@@ -13,6 +13,7 @@ import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
 import { createSubmissionRoutes } from '../../src/routes/submissions.ts';
 import { createGradingRoutes } from '../../src/routes/grading.ts';
 import { verifyReviewBackupDraftSource } from '../../src/services/backup-draft-source.ts';
+import { verifyReviewBackupClosureSource } from '../../src/services/backup-closure-source.ts';
 import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 
 // The existing pinned CLI uses a disposable Auth stack that may issue HS256
@@ -530,6 +531,40 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    expect(await rpc('review_capture_backup_learning_source',{...captureArgs,p_actor_id:u.id,p_session_id:u.sessionId})).toEqual({status:'denied'});
  }
  expect(sql("select not has_function_privilege('anon','api.review_capture_backup_learning_source(uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_capture_backup_learning_source(uuid,uuid,uuid)','EXECUTE') and has_function_privilege('service_role','api.review_capture_backup_learning_source(uuid,uuid,uuid)','EXECUTE');")).toBe('t');
+ // Transitive dependency-closure capture across learning records and storage_object_dependencies.
+ const closureParent=crypto.randomUUID();
+ const closureChild=crypto.randomUUID();
+ const closureParentKey='workspaces/'+ws.id+'/versions/'+closureParent;
+ const closureChildKey='workspaces/'+ws.id+'/student/files/'+closureChild;
+ const closureBytes=new TextEncoder().encode('closure-child');
+ const closureSha=createHash('sha256').update(closureBytes).digest('hex');
+ await bucket.put(closureParentKey,payload);
+ await bucket.put(closureChildKey,closureBytes);
+ sql(`do $closure$
+ declare w uuid:='${ws.id}'; a uuid:='${owner.id}'; rev bigint;
+ begin
+  select draft_revision into strict rev from public.workspaces where id=w;
+  perform api.reserve_storage_object(a,'${closureParent}','workspace_version',${payload.byteLength},'${sha}',w,null,'${closureParentKey}');
+  perform api.complete_storage_object(a,'${closureParent}',${payload.byteLength},'${sha}');
+  perform api.reserve_storage_object(a,'${closureChild}','workspace_file',${closureBytes.byteLength},'${closureSha}',w,null,'${closureChildKey}');
+  perform api.complete_storage_object(a,'${closureChild}',${closureBytes.byteLength},'${closureSha}');
+  insert into public.storage_object_dependencies(parent_key,child_key) values('${closureParentKey}','${closureChildKey}');
+  insert into public.workspace_versions(workspace_id,draft_revision,object_key,created_by,retain_until,label)
+  values(w,rev,'${closureParentKey}',a,now()+interval '1 day','closure-test');
+ end $closure$;`);
+ const closureSource=await rpc('review_capture_backup_closure_source',captureArgs) as {objects:Array<{key:string}>;dependencyCount:number;objectCount:number;totalBytes:number;draftRevision:string};
+ expect(closureSource).toMatchObject({status:'ok',format:'classtime.review.backup-closure-source.v1',workspaceId:ws.id,draftRevision:source.draftRevision});
+ const closureKeys=closureSource.objects.map(o=>o.key);
+ expect(closureKeys).toContain(objectKey);
+ expect(closureKeys).toContain(closureParentKey);
+ expect(closureKeys).toContain(closureChildKey);
+ expect(closureSource.dependencyCount).toBeGreaterThanOrEqual(1);
+ expect(await verifyReviewBackupClosureSource(bucket,ws.id,closureSource)).toMatchObject({draftRevision:source.draftRevision,objectCount:closureSource.objectCount,totalBytes:closureSource.totalBytes,dependencyCount:closureSource.dependencyCount});
+ for(const u of [teacher,student]){
+   expect(await rpc('review_capture_backup_closure_source',{...captureArgs,p_actor_id:u.id,p_session_id:u.sessionId})).toEqual({status:'denied'});
+ }
+ expect(await rpc('review_capture_backup_closure_source',{...captureArgs,p_session_id:teacher.sessionId})).toEqual({status:'denied'});
+ expect(sql("select not has_function_privilege('anon','api.review_capture_backup_closure_source(uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_capture_backup_closure_source(uuid,uuid,uuid)','EXECUTE') and has_function_privilege('service_role','api.review_capture_backup_closure_source(uuid,uuid,uuid)','EXECUTE');")).toBe('t');
  // Review catalog lists metadata only. Seed two existing legacy records at
  // the same transaction timestamp through the real retention guard.
  const backupPath=root+'/backups';
@@ -602,6 +637,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await request(owner,backupPath,404);
  expect(await rpc('review_capture_backup_draft_source',captureArgs)).toEqual({status:'denied'});
  expect(await rpc('review_capture_backup_learning_source',captureArgs)).toEqual({status:'denied'});
+ expect(await rpc('review_capture_backup_closure_source',captureArgs)).toEqual({status:'denied'});
  await request(teacher,root+':restore',404,'POST',undefined,restoreKey);
  await request(owner,root+':restore',200,'POST',undefined,restoreKey);
  expect(await (await request(owner,root+'/gradebook',200)).json()).toEqual(beforeTrash);
