@@ -8,6 +8,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { guardTeacherIpc, teacherChannel } = require('../electron/ipc-security.cjs');
 const { createCloudServices, registerCloudHandlers, CHANNELS, WEB_PAGES } = require('../electron/cloud/ipc.cjs');
+const { registerStudentCloudHandlers } = require('../electron/cloud/student-ipc.cjs');
+const { ENROLLMENT_CLOUD_CHANNELS } = require('../electron/cloud/enrollment/ipc.cjs');
+const { LEARNING_CLOUD_CHANNELS } = require('../electron/cloud/learning/ipc.cjs');
 const { startFakeCloud, fakeSafeStorage, PUBLISHABLE_KEY, USER } = require('./helpers/cloud-fake-server.cjs');
 
 function harness(t, { role = 'student', env = {}, safeStorage = fakeSafeStorage(), packaged = false, fetch = globalThis.fetch } = {}) {
@@ -23,7 +26,7 @@ function harness(t, { role = 'student', env = {}, safeStorage = fakeSafeStorage(
     log: line => logs.push(line), notify: payload => notices.push(payload) });
   registerCloudHandlers(guarded, { services, shell: { openExternal: async url => { opened.push(url); } } });
   const invoke = (name, payload, sender = main) => handlers.get(name)({ sender, senderFrame: sender.mainFrame }, payload);
-  return { dir, handlers, invoke, main, preview, tutor, services, opened, logs, notices };
+  return { dir, guarded, handlers, invoke, main, preview, tutor, services, opened, logs, notices };
 }
 
 test('only the Student/Editor main window may use cloud:*; preview and the AI tutor window are refused', async t => {
@@ -108,6 +111,33 @@ test('without a configured account nothing touches the network, at start-up or f
   assert.equal((await h.invoke('cloud:auth-sign-in', { email: USER.email, password: USER.password })).error.code, 'not_configured');
   assert.equal(calls.length, 0);
   assert.deepEqual(fs.readdirSync(h.dir), []);
+});
+
+test('Student cloud IPC reports unconfigured with no service initialization, including invalid API config', async t => {
+  for (const env of [{}, { CLASSTIME_API_URL: 'invalid' }]) {
+    const h = harness(t, { env, fetch: () => assert.fail('unexpected network access') });
+    const registered = registerStudentCloudHandlers(h.guarded, { services: h.services });
+    assert.deepEqual(registered, { cloudEnrollment: null, cloudLearning: null });
+    for (const channel of [...ENROLLMENT_CLOUD_CHANNELS, ...LEARNING_CLOUD_CHANNELS]) {
+      const response = await h.invoke(channel);
+      assert.equal(response.ok, false);
+      assert.equal(response.error.code, 'not_configured');
+      await assert.rejects(async () => h.invoke(channel, undefined, h.preview), /미리보기/);
+    }
+    assert.deepEqual(fs.readdirSync(h.dir), []);
+    assert.equal(h.logs.length, env.CLASSTIME_API_URL ? 1 : 0);
+  }
+});
+
+test('configured Student registers real services, keeps auth checks and surfaces initialization errors', async t => {
+  const h = harness(t, { env: { CLASSTIME_API_URL: 'http://127.0.0.1:9' }, fetch: () => assert.fail('unexpected network access') });
+  assert.throws(() => registerStudentCloudHandlers(h.guarded, { services: h.services }), /userData|learning/);
+  const registered = registerStudentCloudHandlers(h.guarded, { services: h.services, userData: h.dir, learning: {} });
+  assert.ok(registered.cloudEnrollment.service);
+  assert.ok(registered.cloudLearning.service);
+  assert.equal((await h.invoke('cloud:enrollment-list')).error.code, 'unauthorized');
+  const response = await h.invoke('cloud:learning-list-announcements', { cloudWorkspaceId: '00000000-0000-4000-8000-000000000001' });
+  assert.equal(response.error.code, 'unauthorized');
 });
 
 test('preload exposes the five cloud channels and a change listener, and refuses them in the preview window', async () => {

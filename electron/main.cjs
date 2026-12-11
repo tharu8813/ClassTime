@@ -572,27 +572,14 @@ async function registerHandlers() {
     require('./cloud/grading/ipc.cjs').registerCloudGradingHandlers(guardedIpc, { api: cloudServices.api, auth: cloudServices.auth, syncEngine: cloudWorkspaceSync, workspaceApi, gradebookApi, getToolchains, dbService, dialog: fileDialogs, appVersion: app.getVersion(), log: message => settingsService?.log(message), onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:grading-event', payload); } });
   }
   if (ROLE === 'student' && learning) {
-    cloudEnrollment = require('./cloud/enrollment/ipc.cjs').registerCloudEnrollmentHandlers(guardedIpc, {
-      auth: cloudServices.auth,
-      api: cloudServices.api,
-      status: cloudServices.status,
+    ({ cloudEnrollment, cloudLearning } = require('./cloud/student-ipc.cjs').registerStudentCloudHandlers(guardedIpc, {
+      services: cloudServices,
       userData: app.getPath('userData'),
       learning,
       log: message => settingsService?.log(message),
-      onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:enrollment-event', payload); }
-    });
-    // Phase 6B: Student online learning sync & submissions
-    cloudLearning = require('./cloud/learning/ipc.cjs').registerCloudLearningHandlers(guardedIpc, {
-      auth: cloudServices.auth,
-      api: cloudServices.api,
-      status: cloudServices.status,
-      userData: app.getPath('userData'),
-      learning,
-      enrollmentService: cloudEnrollment.service,
-      log: message => settingsService?.log(message),
-      onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:learning-event', payload); }
-    });
-    cloudServices.status.addQueueProvider?.('learning', () => cloudLearning.service.getQueueSummary());
+      onEnrollmentEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:enrollment-event', payload); },
+      onLearningEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:learning-event', payload); }
+    }));
   }
 }
 // Renderer pages stay offline. The main process handles app updates, requested toolchain downloads
