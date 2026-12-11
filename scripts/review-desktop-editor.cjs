@@ -33,10 +33,21 @@ process.argv.push('--classtime-documents=' + resolve(profile, 'documents'));
 async function run(win) {
   const page = 'classtime://app/src/' + role + '.html';
   if (win.webContents.getURL() !== page) throw Error('Unexpected ClassTime page');
+  // Fresh profiles open the real first-run wizard before rendering the workbench.
+  const selector = role === 'teacher' ? '#app > .ide' : '#app > .app-shell';
+  let rendered = false;
+  for (let attempt = 0; attempt < 100 && !rendered; attempt++) {
+    rendered = await win.webContents.executeJavaScript(`(() => {
+      const skip = document.querySelector('.startup-wizard[data-first-run][open] .startup-wizard-footer > button');
+      if (skip && !skip.disabled) skip.click();
+      return Boolean(document.querySelector(${JSON.stringify(selector)}));
+    })()`);
+    if (!rendered) await new Promise(done => setTimeout(done, 100));
+  }
+  if (!rendered) throw Error('ClassTime workbench did not render');
   const ready = await win.webContents.executeJavaScript(`(async () => {
     const info = await window.classTime.invoke('app:info');
-    return { role:info.role, review:info.collaborationReview === true, isolated:typeof require === 'undefined',
-      rendered:document.querySelectorAll('button').length > 3 };
+    return { role:info.role, review:info.collaborationReview === true, isolated:typeof require === 'undefined', rendered:true };
   })()`);
   send({ ready });
 

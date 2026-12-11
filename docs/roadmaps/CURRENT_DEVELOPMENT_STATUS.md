@@ -64,3 +64,16 @@
 ## 6. 후속 사용자 결정: 다중 교사 및 운영자 콘솔
 
 기준 main 0b7b4144bcb25a2755a73152eda2163970170270, #199 병합 및 main CI 2종 성공. #200 head 0238a43 R2 합성 복원 5/5 및 전체 CI 성공, draft 병합 대기. #201은 [관리자 승인형 다중 교사 전환](../backend/MULTI_TEACHER_CLASSROOM_DESIGN.md): 설계 단계. 기존 단일 교사 제한은 전환 전 유지, 구독·결제·기관·공개 운영 보류. 실제 서비스 관리자 로그인/이메일 확인, 교사 승인/초대/공유 구현 및 검증은 미완료. #185 Pages 자동 배포는 승인 전 HOLD. DEVFLOW_STOP.
+
+## 7. 다중 교사 로컬 개발 인수인계 (2026-12-11)
+
+| 단계 | PR | 확인 범위 |
+|---|---|---|
+| F3c-2c | [#257](https://github.com/tharu8813/ClassTime/pull/257) | `40dc0be` CI 4/4. 일회용 workerd, Auth/DB, R2, 캐시 및 세션 철회 검증 |
+| F3c-2d-1 | [#258](https://github.com/tharu8813/ClassTime/pull/258) | `7657c6d` CI 4/4. 실제 교사 웹 신청·승인 반영·로그아웃 |
+| F3c-2d-2 | [#259](https://github.com/tharu8813/ClassTime/pull/259) | `c385992` CI 4/4. 관리자 검토 페이지의 OTP·승인·거절과 API/DB의 정지·철회·감사 검증 |
+| F3c-2d-3 | [#260](https://github.com/tharu8813/ClassTime/pull/260) | 실제 Editor 두 프로필과 Student의 연결 검증 후보. 최신 CI와 남은 시나리오는 PR에서 확인 |
+
+[#201](https://github.com/tharu8813/ClassTime/issues/201)의 검토 스택은 #202에서 시작해 각 선행 PR을 base로 이어진다. #255의 `b0a9090`과 #256의 `acffd18`은 동일 동작을 검증한다. `22103c6`과 `b0a9090`의 로컬 merge-tree는 충돌 없이 `22103c6`의 tree와 일치했다. #185와 #200은 별도로 추적한다.
+
+관리자 교사 목록·상태 관리 UI, 실제 Editor의 화면 클릭 흐름, 채점 변경, 백업·복원, Windows 설치본은 별도 검증 대상으로 남아 있다. 운영 전환에는 권한 마이그레이션 승격, 기존 강의·학생·성적 보존, 논리 DB 및 R2 복구, 메일 예산 검토가 필요하다. [다중 교사 승격 조건](../backend/MULTI_TEACHER_PROMOTION_GATES.md) 참조. DEVFLOW_STOP 유지.
