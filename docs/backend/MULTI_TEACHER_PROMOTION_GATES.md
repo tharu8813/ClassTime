@@ -243,3 +243,18 @@ assertions are retained. Require verified JWT and successful actual
 upstream response both before access denial and after session removal.
 This alternative is still unverified until its CI succeeds; do not
 claim that the exact low-level cause of the prior fetch-error is known.
+
+
+Runtime build follow-up: #257 at 1a73cd1 passed Worker API and runtime
+contracts, but the standalone dev server failed to bundle because Wrangler's
+alias plugin could not resolve ../../node_modules/zod. The subsequent
+HTTP timeout is a consequence of the missing bundle; the original
+transport failure has not yet been retested. Move the review-only config
+to workers/api beside wrangler.jsonc, use the existing proven
+./node_modules/zod alias, and point main at test/integration/runtime-review-worker.ts.
+The CI workflow explicitly bundles the review entrypoint with --dry-run
+before the lifecycle; it does not upload or deploy. The server test then
+requires the dedicated readiness marker after fixture guards before
+authenticated requests. Only the bounded read-only readiness probe is
+retried. Keep all prior access, storage and session assertions unchanged.
+Do not claim runtime integration success until the new CI confirms it.
