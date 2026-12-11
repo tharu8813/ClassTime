@@ -1,6 +1,7 @@
 import { readConfig, startPage } from './common.mjs';
 import { signInAccount } from '../flows.mjs';
-import { applicationView, createTeacherPreview } from '../teacher-preview.mjs';
+import { createTeacherPreview } from '../teacher-preview.mjs';
+import { createTeacherApplicationSession } from '../teacher-review-api.mjs';
 import { $, showView, clearFormErrors, bindPasswordToggles, resetFieldErrorOnInput,
   showFieldErrors, showFormAlert, setBusy, announce } from '../ui.mjs';
 
@@ -16,16 +17,25 @@ async function main() {
   const picker = $('#preview-state');
   bindPasswordToggles(form);
   resetFieldErrorOnInput(form);
-  function render() {
-    const result = preview.getStatus();
-    const view = applicationView(result.ok ? result.data : null);
-    $('[data-teacher-title]').textContent = view.title;
-    $('[data-teacher-description]').textContent = view.description;
-    apply.disabled = !view.canApply;
-    picker.disabled = !result.ok;
-    if (result.ok) picker.value = view.state;
-    announce(view.title);
-  }
+  const refresh = $('#refresh-btn');
+  const errorText = $('[data-teacher-error]');
+  const messages = {
+    unauthorized: '로그인이 만료되었습니다. 다시 로그인하세요.',
+    forbidden: '교사 신청 권한을 확인할 수 없습니다.',
+    state_conflict: '신청 상태가 변경되었습니다. 최신 상태를 확인하세요.',
+    rate_limited: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.',
+  };
+  const session = createTeacherApplicationSession(preview, ({ signedIn, busy, view, error }) => {
+    $('[data-teacher-title]').textContent = busy ? '상태 확인 중' : view.title;
+    $('[data-teacher-description]').textContent = busy ? '신청 상태를 확인하고 있습니다.' : view.description;
+    apply.disabled = !signedIn || busy || !view.canApply;
+    refresh.disabled = !signedIn || busy;
+    picker.disabled = !signedIn || busy || view.state === 'unavailable';
+    if (!picker.disabled) picker.value = view.state;
+    errorText.textContent = error ? (messages[error] || '상태를 확인하지 못했습니다. 다시 확인하세요.') : '';
+    errorText.hidden = !error;
+    if (!busy && signedIn) announce(view.title);
+  });
   showView('signin', { focus: false });
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -45,8 +55,8 @@ async function main() {
       }
       preview.clear();
       form.reset();
-      render();
       showView('application');
+      await session.start();
     } catch {
       showFormAlert(form, '로그인할 수 없습니다.');
     } finally {
@@ -54,29 +64,18 @@ async function main() {
       setBusy(btn, false);
     }
   });
-  apply.addEventListener('click', () => {
-    const result = preview.request();
-    $('[data-teacher-error]').textContent = result.ok ? '' : '신청할 수 없습니다. 현재 상태를 확인하세요.';
-    $('[data-teacher-error]').hidden = result.ok;
-    render();
-  });
-  $('#refresh-btn').addEventListener('click', () => {
-    $('[data-teacher-error]').hidden = true;
-    render();
-  });
+  apply.addEventListener('click', () => session.request());
+  refresh.addEventListener('click', () => session.refresh());
   picker.addEventListener('change', () => {
+    if (session.snapshot().busy || !session.snapshot().signedIn) return;
     preview.simulate(picker.value);
-    $('[data-teacher-error]').hidden = true;
-    render();
+    session.refresh();
   });
   $('#signout-btn').addEventListener('click', async () => {
-    apply.disabled = true;
-    picker.disabled = true;
-    await auth.signOut();
+    session.stop();
     preview.clear();
     form.reset();
-    $('[data-teacher-error]').hidden = true;
-    render();
+    await auth.signOut();
     showView('signin');
   });
 }
