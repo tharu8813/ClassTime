@@ -497,6 +497,15 @@ export function renderCloudWorkspaceManager(host, {
   let loadError = '';
   let busyId = null;
   let disposed = false;
+  let loadGeneration = 0, accountGeneration = 0;
+  const accountKey = a => a?.signedIn ? JSON.stringify([a.loginGeneration??null,a.email??null]) : 'signed-out';
+  const currentAccount = g => !disposed && g === accountGeneration;
+  function invalidateAccount(next){
+    accountGeneration++;loadGeneration++;items=[];entitlements=null;usage=null;busyId=null;
+    authState=next;loadError='';loading=false;
+    if(review) collaborationReview.dispose?.();
+    paintQuota();paintList();
+  }
 
   const container = el('section', 'cloud-manager view-enter');
   container.setAttribute('aria-label', '클라우드 워크스페이스 관리');
@@ -617,16 +626,14 @@ export function renderCloudWorkspaceManager(host, {
     });
   }
 
-  async function runRowAction(id, task) {
-    if (busyId || disposed) return;
-    busyId = id;
+  async function runRowAction(item, task) {
+    if (busyId || disposed || loading || !authState?.signedIn || !items.includes(item)) return;
+    const g=accountGeneration;
+    const current=()=>currentAccount(g);
+    busyId=item.id;
     paintList();
-    try {
-      await task();
-    } finally {
-      busyId = null;
-      if (!disposed) paintList();
-    }
+    try { if(current()) await task(current); }
+    finally { if(current()){busyId=null;paintList();} }
   }
 
   function paintList() {
@@ -755,47 +762,52 @@ export function renderCloudWorkspaceManager(host, {
 
       const rowActions = el('div', 'cloud-workspace-row-actions');
       if (activeTab === 'active') {
-        const openBtn = action('열기', () => runRowAction(item.id, async () => {
+        const openBtn = action('열기', () => runRowAction(item, async (current) => {
           if (cap && !cap.open) return;
           const res = await client.openWorkspace({ workspaceId: item.id });
+          if (!current()) return;
           if (res?.ok === false) { toast(res.error?.message || '워크스페이스를 열지 못했습니다.', 'error'); return; }
           await onOpenWorkspace?.(res);
         }), 'button primary compact', 'folderOpen');
 
-        const renameBtn = action('이름 변경', () => runRowAction(item.id, async () => {
+        const renameBtn = action('이름 변경', () => runRowAction(item, async (current) => {
           if (cap && !cap.edit) return;
           const nextTitle = await promptRenameDialog(item.title);
-          if (!nextTitle || nextTitle === item.title) return;
+          if (!current() || !nextTitle || nextTitle === item.title) return;
           const res = await client.renameWorkspace({ workspaceId: item.id, title: nextTitle });
+          if (!current()) return;
           if (res?.ok === false) { toast(res.error?.message || '이름을 변경하지 못했습니다.', 'error'); return; }
           item.title = nextTitle;
           item.updatedAt = new Date().toISOString();
           toast('워크스페이스 이름을 변경했습니다.', 'success');
         }), 'button subtle compact', 'edit');
 
-        const dupBtn = action('복제', () => runRowAction(item.id, async () => {
+        const dupBtn = action('복제', () => runRowAction(item, async (current) => {
           if (cap && !cap.clone) return;
           const res = await client.duplicateWorkspace({ workspaceId: item.id });
+          if (!current()) return;
           if (res?.ok === false) { toast(res.error?.message || '워크스페이스를 복제하지 못했습니다.', 'error'); return; }
           toast('워크스페이스를 복제했습니다.', 'success');
           await load();
         }), 'button subtle compact', 'copy');
 
-        const exportBtn = action('로컬 내보내기', () => runRowAction(item.id, async () => {
+        const exportBtn = action('로컬 내보내기', () => runRowAction(item, async (current) => {
           if (cap && !cap.export) return;
           const res = await client.exportLocalWorkspace({ workspaceId: item.id });
+          if (!current()) return;
           if (res?.canceled) return;
           if (res?.ok === false) { toast(res.error?.message || '내보내기에 실패했습니다.', 'error'); return; }
           toast(res?.path ? `.classworkspace 파일로 내보냈습니다: ${res.path}` : '.classworkspace 파일로 내보냈습니다.', 'success');
         }), 'button subtle compact', 'export');
 
-        const delBtn = action('삭제', () => runRowAction(item.id, async () => {
+        const delBtn = action('삭제', () => runRowAction(item, async (current) => {
           if (cap && !cap.remove) return;
           if (!await confirmAction(`‘${item.title}’ 워크스페이스를 휴지통으로 이동할까요?`, '휴지통으로 이동', {
             detail: '휴지통에서 복구할 수 있습니다. 로컬에 이미 내려받은 파일은 삭제되지 않습니다.',
             warning: true
-          })) return;
+          }) || !current()) return;
           const res = await client.deleteWorkspace({ workspaceId: item.id });
+          if (!current()) return;
           if (res?.ok === false) { toast(res.error?.message || '삭제하지 못했습니다.', 'error'); return; }
           toast('휴지통으로 이동했습니다.', 'info');
           await load();
@@ -811,19 +823,20 @@ export function renderCloudWorkspaceManager(host, {
         }
         rowActions.append(openBtn, renameBtn, dupBtn, exportBtn, delBtn);
         if (cap?.invite && typeof collaborationReview.onInvite === 'function') {
-          const inviteBtn = action('교사 초대',()=>runRowAction(item.id,()=>collaborationReview.onInvite({workspaceId:item.id,title:item.title})),'button subtle compact');
+          const inviteBtn = action('교사 초대',()=>runRowAction(item,()=>collaborationReview.onInvite({workspaceId:item.id,title:item.title})),'button subtle compact');
           inviteBtn.disabled=rowBusy;
           rowActions.append(inviteBtn);
         }
         if (cap?.invite && typeof collaborationReview.onRoster === 'function') {
-          const rosterBtn = action('공동 관리 교사',()=>runRowAction(item.id,()=>collaborationReview.onRoster({workspaceId:item.id,title:item.title})),'button subtle compact');
+          const rosterBtn = action('공동 관리 교사',()=>runRowAction(item,()=>collaborationReview.onRoster({workspaceId:item.id,title:item.title})),'button subtle compact');
           rosterBtn.disabled=rowBusy;
           rowActions.append(rosterBtn);
         }
       } else {
-        const restoreBtn = action('복구', () => runRowAction(item.id, async () => {
+        const restoreBtn = action('복구', () => runRowAction(item, async (current) => {
           if (review && item.canRestore !== true) return;
           const res = await client.restoreWorkspace({ workspaceId: item.id });
+          if (!current()) return;
           if (res?.ok === false) { toast(res.error?.message || '복구하지 못했습니다.', 'error'); return; }
           toast('워크스페이스를 복구했습니다.', 'success');
           await load();
@@ -840,15 +853,22 @@ export function renderCloudWorkspaceManager(host, {
 
   async function load({ checkStatus = false } = {}) {
     if (disposed) return;
+    const requestGeneration=++loadGeneration;
+    const current=()=>!disposed&&requestGeneration===loadGeneration;
     loading = true;
     loadError = '';
+    if(review) items=[];
     paintList();
     try {
       const [nextAuth, nextStatus] = await Promise.all([
         client.getAuthState(),
         client.getStatus(checkStatus ? { check: true } : undefined)
       ]);
-      if (disposed) return;
+      if (!current()) return;
+      if(authState && accountKey(authState)!==accountKey(nextAuth)){
+        accountGeneration++;items=[];entitlements=null;usage=null;busyId=null;
+        if(review) collaborationReview.dispose?.();
+      }
       authState = nextAuth;
       statusState = nextStatus;
 
@@ -865,7 +885,8 @@ export function renderCloudWorkspaceManager(host, {
         client.getEntitlements().catch(() => null),
         client.getQuota().catch(() => null)
       ]);
-      if (disposed) return;
+      if (!current()) return;
+      if (review && listRes?.cached===true) {items=[];entitlements=null;usage=null;loadError='공동 관리 권한은 온라인에서 다시 확인해야 합니다.';paintQuota();return;}
       if (entRes?.ok !== false) entitlements = entRes?.entitlements || entRes?.data || entRes || null;
       if (quotaRes?.ok !== false) usage = quotaRes?.usage || quotaRes?.data || quotaRes || null;
       paintQuota();
@@ -878,9 +899,9 @@ export function renderCloudWorkspaceManager(host, {
           : (Array.isArray(listRes?.data) ? listRes.data : (Array.isArray(listRes) ? listRes : []));
       }
     } catch (error) {
-      if (!disposed) loadError = error?.message || '목록을 불러오지 못했습니다.';
+      if (current()) {items=[];loadError = error?.message || '목록을 불러오지 못했습니다.';}
     } finally {
-      if (!disposed) {
+      if (current()) {
         loading = false;
         paintList();
       }
@@ -891,8 +912,11 @@ export function renderCloudWorkspaceManager(host, {
     if (disposed) return;
     if (event?.type === 'cloud') {
       if (event.payload?.account) {
-        authState = event.payload.account;
-        if (review) collaborationReview.dispose?.();
+        const next=event.payload.account;
+        if(accountKey(authState)!==accountKey(next)){
+          invalidateAccount(next);
+          if(next.signedIn)void load();
+        }else authState=next;
       }
       if (event.payload?.status) statusState = event.payload.status;
       paintQuota();
@@ -911,7 +935,7 @@ export function renderCloudWorkspaceManager(host, {
       void load();
     },
     dispose() {
-      disposed = true;
+      disposed = true;loadGeneration++;accountGeneration++;
       if (review) collaborationReview.dispose?.();
       unsubscribe?.();
     }

@@ -608,3 +608,59 @@ test('review roster dialog pages and confirms membership termination before refr
  assert.ok(dom.body.text().includes('공동 관리 권한을 철회했습니다.'));
  dialogs.dispose();
 });
+
+
+test('manager clears old account rows and rejects delayed list results and detached buttons',async t=>{
+ let generation=1,resolveOld,hold=false,calls=[];
+ const dom=installDom(t,async(channel,payload)=>{
+  calls.push([channel,payload]);
+  if(channel==='cloud:auth-state')return {configured:true,signedIn:true,email:'same@example.invalid',loginGeneration:generation};
+  if(channel==='cloud:status')return {connectivity:'online'};
+  if(channel==='cloud:workspace-list'){
+   if(hold)return new Promise(r=>{resolveOld=r;});
+   return {ok:true,items:[{id:'course-'+generation,title:'Course '+generation,permissions:['owner','edit','grade','clone']}]};
+  }
+  return {ok:true};
+ });
+ const {renderCloudWorkspaceManager}=await import('../src/shared/cloud-workspace-ui.mjs');
+ const host=new Element('div');let opened=0,disposed=0;
+ const manager=renderCloudWorkspaceManager(host,{onOpenWorkspace:()=>opened++,collaborationReview:{enabled:true,dispose:()=>disposed++}});
+ await flush();
+ const row=host.find(n=>n.dataset?.workspaceId==='course-1');
+ assert.ok(row);
+ const stale=row.find(n=>n.tag==='button'&&n.textContent==='열기');
+ hold=true;
+ const request=manager.refresh();await flush();
+ assert.equal(typeof resolveOld,'function');
+ generation=2;hold=false;
+ dom.emitCloud({account:{configured:true,signedIn:true,email:'same@example.invalid',loginGeneration:generation}});
+ await flush();
+ assert.ok(host.find(n=>n.dataset?.workspaceId==='course-2'));
+ resolveOld({ok:true,items:[{id:'old-response',title:'Private old account'}]});
+ await request;await flush();
+ assert.equal(host.find(n=>n.dataset?.workspaceId==='old-response'),undefined);
+ stale.dispatchEvent(new Event('click'));await flush();
+ assert.equal(opened,0);
+ assert.equal(calls.filter(([channel])=>channel==='cloud:workspace-open').length,0);
+ assert.ok(disposed>0);
+ dom.emitCloud({account:{configured:true,signedIn:false,loginGeneration:3}});
+ await flush();
+ assert.equal(host.find(n=>n.dataset?.workspaceId==='course-2'),undefined);
+ manager.dispose();
+});
+
+test('review manager rejects cached collaboration lists rather than rendering stale grants',async t=>{
+ installDom(t,async(channel)=>{
+  if(channel==='cloud:auth-state')return {configured:true,signedIn:true,loginGeneration:1};
+  if(channel==='cloud:status')return {connectivity:'offline'};
+  if(channel==='cloud:workspace-list')return {ok:true,cached:true,items:[{id:'old',title:'Revoked course',permissions:['edit','grade']}]};
+  return {ok:true};
+ });
+ const {renderCloudWorkspaceManager}=await import('../src/shared/cloud-workspace-ui.mjs');
+ const host=new Element('div');
+ const manager=renderCloudWorkspaceManager(host,{collaborationReview:{enabled:true}});
+ await flush();
+ assert.equal(host.find(n=>n.dataset?.workspaceId==='old'),undefined);
+ assert.ok(host.text().includes('공동 관리 권한은 온라인에서 다시 확인해야 합니다.'));
+ manager.dispose();
+});

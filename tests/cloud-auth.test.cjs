@@ -49,7 +49,10 @@ test('sign-in keeps the access token in memory, stores only the encrypted refres
   const loaded = ctx.auth.publicState();
   assert.equal(loaded.displayName, '테스트 학생');
   assert.deepEqual(loaded.roles, ['student']);
-  assert.deepEqual(Object.keys(loaded).sort(), ['apiConfigured', 'configured', 'displayName', 'email', 'entitlementsSummary', 'profileStatus', 'reason', 'rememberAvailable', 'remembered', 'roles', 'signedIn', 'verified', 'webConfigured']);
+  assert.deepEqual(Object.keys(loaded).sort(), ['apiConfigured', 'configured', 'displayName', 'email', 'entitlementsSummary', 'loginGeneration', 'profileStatus', 'reason', 'rememberAvailable', 'remembered', 'roles', 'signedIn', 'verified', 'webConfigured']);
+  assert.ok(Number.isSafeInteger(loaded.loginGeneration));
+  assert.equal(loaded.loginGeneration,state.loginGeneration);
+  assert.equal(loaded.loginGeneration,ctx.auth.getLoginGeneration());
   const saved = fs.readFileSync(ctx.file, 'utf8');
   assert.deepEqual(Object.keys(JSON.parse(saved)).sort(), ['format', 'savedAt', 'secret', 'userId', 'version']);
   assertNoSecrets(saved, fake);

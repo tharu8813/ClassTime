@@ -68,7 +68,7 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
   const logger = createCloudLogger(log);
   let session = null;            // { userId, email, accessToken, expiresAt, refreshToken }
   let remembered = false, profile = null, profileStatus = null, reason = null;
-  let refreshing = null, signingIn = null, epoch = 0;
+  let refreshing = null, signingIn = null, epoch = 0, loginGeneration = 0;
   let apiClient = api;
   const changed = () => { try { onChange(publicState()); } catch { /* a closed window must not break auth */ } };
 
@@ -101,7 +101,7 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
     catch (error) { remembered = false; logger(`세션 저장 실패: ${error.code || error.name}`); }
   }
   async function dropSession(code) {
-    epoch++;
+    epoch++;loginGeneration++;
     session = null; profile = null; profileStatus = null; remembered = false;
     reason = code ? { code, message: new CloudError(code).message } : null;
     await store.clear();
@@ -113,6 +113,7 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
     if (!config?.authConfigured) throw new CloudError('not_configured');
     if (signingIn) throw new CloudError('busy');
     const myEpoch = ++epoch; // an older refresh finishing now must not replace this sign-in
+    loginGeneration++;
     signingIn = (async () => {
       const result = await authPost('/auth/v1/token?grant_type=password', { body: credentials });
       if (!result.ok) {
@@ -123,7 +124,7 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
       const next = parseTokenResponse(result.body, result.started, now);
       if (myEpoch !== epoch) throw new CloudError('busy');
       const previousUser = session?.userId;
-      session = next; reason = null; profile = null; profileStatus = null;
+      session = next;loginGeneration++; reason = null; profile = null; profileStatus = null;
       if (previousUser && previousUser !== next.userId) logger('다른 계정으로 로그인');
       await remember(next);
       logger(`로그인 완료 (기억: ${remembered ? '예' : '아니오'})`);
@@ -218,6 +219,7 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
     const saved = await store.load();
     if (!saved || session) return publicState();
     session = { userId: saved.userId, email: saved.email, refreshToken: saved.refreshToken, accessToken: null, expiresAt: 0 };
+    loginGeneration++;
     remembered = true; reason = null;
     changed();
     return publicState();
@@ -236,6 +238,7 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
       apiConfigured: Boolean(config?.apiConfigured),
       webConfigured: Boolean(config?.webConfigured),
       signedIn,
+      loginGeneration,
       email: signedIn ? session.email || '' : '',
       displayName: signedIn ? profile?.displayName || '' : '',
       roles: signedIn ? [...(profile?.roles || [])] : [],
@@ -269,6 +272,7 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
   return { signIn, signOut, refresh, getAccessToken, handleUnauthorized, restore, verifyInBackground, loadProfile, publicState,
     getAccountId: () => session?.userId || null,
     captureReviewSession,
+    getLoginGeneration: () => loginGeneration,
     setApi: client => { apiClient = client; } };
 }
 
