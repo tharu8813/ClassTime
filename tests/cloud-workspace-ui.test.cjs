@@ -563,3 +563,36 @@ test('review invitation dialogs validate target, submit narrow payload, and disc
   assert.equal(dom.body.find(n=>n.tag==='dialog'),undefined);
   dialogs.dispose();
 });
+
+test('review roster dialog pages and confirms membership termination before refreshing',async t=>{
+ let confirm=false,confirmed=0,changed=0;
+ const dom=installDom(t,async channel=>{if(channel==='window:confirm'){confirmed++;return confirm;}return {ok:true};});
+ const {createCollaborationDialogs}=await import('../src/shared/cloud-collaboration-dialogs.mjs');
+ const workspaceId='d1000000-0000-4000-8000-000000000001';
+ const pendingId='d1000000-0000-4000-8000-000000000002';
+ const acceptedId='d1000000-0000-4000-8000-000000000003';
+ const calls=[];let ended=false;
+ const dialogs=createCollaborationDialogs({review:true,isCurrent:()=>true,onChanged:()=>changed++,
+  invoke:async(channel,payload)=>{
+   calls.push([channel,payload]);
+   if(channel==='cloud:workspace-collaboration-end'){ended=true;return {ok:true,status:'revoked'};}
+   if(ended)return {ok:true,items:[],nextCursor:null};
+   if(payload.cursor===pendingId)return {ok:true,items:[{id:acceptedId,status:'accepted',eligible:true,displayName:'공동 교사'}],nextCursor:null};
+   return {ok:true,items:[{id:pendingId,status:'pending',eligible:true,displayName:'대기 교사',expiresAt:'2026-12-18T00:00:00Z'}],nextCursor:pendingId};
+  }});
+ dialogs.onRoster({workspaceId,title:'Synthetic course'});await flush();
+ const btn=label=>dom.body.find(n=>n.tag==='button'&&n.textContent===label);
+ assert.ok(dom.body.text().includes('수락 대기 중'));
+ btn('다음 페이지').dispatchEvent(new Event('click'));await flush();
+ assert.deepEqual(calls[1],['cloud:workspace-collaboration-roster',{workspaceId,cursor:pendingId}]);
+ assert.ok(dom.body.text().includes('공동 관리 중'));
+ btn('권한 철회').dispatchEvent(new Event('click'));await flush();
+ assert.equal(confirmed,1);assert.equal(calls.length,2);
+ confirm=true;
+ btn('권한 철회').dispatchEvent(new Event('click'));await flush();
+ assert.deepEqual(calls[2],['cloud:workspace-collaboration-end',{invitationId:acceptedId}]);
+ assert.deepEqual(calls[3],['cloud:workspace-collaboration-roster',{workspaceId,cursor:null}]);
+ assert.equal(changed,1);
+ assert.ok(dom.body.text().includes('공동 관리 권한을 철회했습니다.'));
+ dialogs.dispose();
+});
