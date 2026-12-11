@@ -19,6 +19,7 @@ import { verifyReviewBackupStudentManifests } from '../../src/services/backup-st
 import { verifyReviewBackupPublicationManifests } from '../../src/services/backup-publication-manifest.ts';
 import { verifyReviewBackupWorkspaceVersions } from '../../src/services/workspace-version-source.ts';
 import { verifyReviewBackupGradingDetails } from '../../src/services/backup-grading-details.ts';
+import { verifyReviewBackupDraftIdentities } from '../../src/services/backup-draft-identities.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
 import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 
@@ -587,6 +588,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(learningSource).toMatchObject({status:'ok',format:'classtime.review.learning-source.v1',
    workspaceId:ws.id,draftRevision:source.draftRevision,draftSource:source});
  const records=learningSource.records as Record<string,Row[]>;
+ expect(verifyReviewBackupDraftIdentities(ws.id,learningSource)).toMatchObject({deletedLessonCount:0,deletedProblemCount:0,deletedAncestorProblemCount:0});
  expect(Object.keys(records).sort()).toEqual([
    'draft_lessons','draft_problems','publications','publication_snapshots','publication_snapshot_problems','enrollments','student_progress',
    'student_code_versions','problem_attempts','submissions','grading_runs','grading_test_results','grades',
@@ -802,6 +804,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  sql(`update public.lessons set deleted_at='${deletedAt}' where id='${pinLesson}';`);
  const ancestorDeleted=await rpc('review_capture_backup_learning_source',{...captureArgs,p_workspace_id:otherId}) as Row;
  const ancestorRecords=ancestorDeleted.records as Record<string,Row[]>;
+ expect(verifyReviewBackupDraftIdentities(otherId,ancestorDeleted)).toMatchObject({lessonCount:1,problemCount:1,deletedLessonCount:1,deletedProblemCount:0,deletedAncestorProblemCount:1});
  expect(ancestorRecords.draft_lessons).toEqual([expect.objectContaining({id:pinLesson,workspace_id:otherId,deleted_at:expect.any(String)})]);
  expect(ancestorRecords.draft_problems).toEqual([expect.objectContaining({id:pinProblem,lesson_id:pinLesson,deleted_at:null})]);
  sql(`update public.problems set deleted_at='${deletedAt}' where id='${pinProblem}';`);
@@ -815,6 +818,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    }
  }});
  expect((deletedSource.objects as Row[]).map(o=>o.key)).toEqual(expect.arrayContaining([pinAnswerKey,pinTestKey,versionKey]));
+ expect(verifyReviewBackupDraftIdentities(otherId,deletedSource.learningSource)).toMatchObject({lessonCount:1,problemCount:1,deletedLessonCount:1,deletedProblemCount:1,deletedAncestorProblemCount:0});
  expect(await verifyReviewBackupWorkspaceVersions(bucket,otherId,deletedSource)).toMatchObject({workspaceVersionCount:1,versionFileReferenceCount:2});
  historicalKeys.push(pinAnswerKey,pinTestKey,...pinRoots,versionKey);
  await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
