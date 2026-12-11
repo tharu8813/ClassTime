@@ -14,6 +14,8 @@ import { createSubmissionRoutes } from '../../src/routes/submissions.ts';
 import { createGradingRoutes } from '../../src/routes/grading.ts';
 import { verifyReviewBackupDraftSource } from '../../src/services/backup-draft-source.ts';
 import { verifyReviewBackupClosureSource } from '../../src/services/backup-closure-source.ts';
+import { verifyReviewBackupStudentManifests } from '../../src/services/backup-student-manifest.ts';
+import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
 import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 
 // The existing pinned CLI uses a disposable Auth stack that may issue HS256
@@ -280,8 +282,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  sql(`do $fixture$
  declare w uuid:='${ws.id}'; teacher uuid:='${owner.id}'; student uuid:='${student.id}';
   l uuid:=gen_random_uuid(); p uuid:='${problemId}'; snap uuid:=gen_random_uuid(); rev bigint;
-  e uuid; sub uuid:='${submissionId}';
-  a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); c uuid:=gen_random_uuid();
+  e uuid;
+  a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid();
   sha text:='${historicalSha}'; student_key text; private_key text; join_digest text:=repeat('b',64);
  begin
   insert into public.lessons(id,workspace_id,title,position) values(l,w,'Synthetic grading lesson',9);
@@ -313,16 +315,38 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   e:=(api.join_publication(student,join_digest)->'enrollment'->>'id')::uuid;
   perform * from api.update_enrollment_status(teacher,w,e,'active');
   perform api.upsert_student_progress(student,e,p,snap,0,'in_progress',0,null,null,false);
-  perform api.reserve_storage_object(student,c,'submission',10,sha,w,null,
-    'submissions/'||w||'/'||e||'/'||p||'/'||sub||'/'||c);
-  perform api.complete_storage_object(student,c,10,sha);
-  perform api.submit(student,e,p,snap,gen_random_uuid(),c,sha,10,null);
  end $fixture$;`);
- const historicalKeys=sql(`select object_key from public.storage_objects where workspace_id='${ws.id}' and purpose in ('publication_student','publication_private','submission') order by object_key;`).split('\n').filter(Boolean);
- expect(historicalKeys).toHaveLength(3);
+ const historicalKeys=sql(`select object_key from public.storage_objects where workspace_id='${ws.id}' and purpose in ('publication_student','publication_private') order by object_key;`).split('\n').filter(Boolean);
+ expect(historicalKeys).toHaveLength(2);
  for(const key of historicalKeys) await bucket.put(key,historicalBytes);
  const enrollmentId=sql(`select id from public.enrollments where workspace_id='${ws.id}' and student_id='${student.id}';`);
  expect(uuid.test(enrollmentId)).toBe(true);
+ const snapshotId=sql(`select id from public.publication_snapshots where workspace_id='${ws.id}';`);
+ expect(uuid.test(snapshotId)).toBe(true);
+ const studentFileId=crypto.randomUUID(),manifestId=crypto.randomUUID();
+ const studentFileKey='student-progress/'+ws.id+'/'+enrollmentId+'/'+problemId+'/'+studentFileId;
+ const studentFileBytes=new TextEncoder().encode('print(42)');
+ const studentFileSha=createHash('sha256').update(studentFileBytes).digest('hex');
+ const manifestKey='submissions/'+ws.id+'/'+enrollmentId+'/'+problemId+'/'+submissionId+'/'+manifestId;
+ const manifestBytes=new TextEncoder().encode(JSON.stringify({
+   format:'classtime.manifest',version:1,kind:'submission',workspaceId:ws.id,enrollmentId,problemId,snapshotId,
+   gradingVersion:1,createdAt:new Date().toISOString(),
+   files:[{fileId:'synthetic-code',path:'main.py',origin:'starter',objectId:uuidToOpaqueId(studentFileId),
+     sha256:studentFileSha,sizeBytes:studentFileBytes.byteLength,encoding:'utf-8'}],
+   sourceEdits:{},studentProject:{files:[],folders:[]},externalProject:null,quizAnswer:null,
+ }));
+ const manifestSha=createHash('sha256').update(manifestBytes).digest('hex');
+ await bucket.put(studentFileKey,studentFileBytes);
+ await bucket.put(manifestKey,manifestBytes);
+ sql(`do $submission$
+ begin
+  perform api.reserve_storage_object('${student.id}','${studentFileId}','student_draft',${studentFileBytes.byteLength},'${studentFileSha}','${ws.id}',null,'${studentFileKey}');
+  perform api.complete_storage_object('${student.id}','${studentFileId}',${studentFileBytes.byteLength},'${studentFileSha}');
+  perform api.reserve_storage_object('${student.id}','${manifestId}','submission',${manifestBytes.byteLength},'${manifestSha}','${ws.id}',null,'${manifestKey}');
+  perform api.complete_storage_object('${student.id}','${manifestId}',${manifestBytes.byteLength},'${manifestSha}');
+  perform api.submit('${student.id}','${enrollmentId}','${problemId}','${snapshotId}',gen_random_uuid(),'${manifestId}','${manifestSha}',${manifestBytes.byteLength},array['${studentFileId}'::uuid]);
+ end $submission$;`);
+ historicalKeys.push(studentFileKey,manifestKey);
  const submissionPath=root+'/submissions/'+submissionId;
  const runPath=submissionPath+'/grading-runs';
  const runBody={outcome:'completed',score:10,passed:true,engineVersion:'f3e-synthetic',
@@ -564,7 +588,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(closureKeys).toContain(closureParentKey);
  expect(closureKeys).toContain(closureChildKey);
  expect(closureKeys.sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey].sort());
- expect(closureSource.dependencyCount).toBe(3);
+ expect(closureSource.dependencyCount).toBe(4);
+ expect(closureSource).toMatchObject({dependencies:expect.arrayContaining([{parent:manifestKey,child:studentFileKey}])});
+ expect(await verifyReviewBackupStudentManifests(bucket,ws.id,closureSource)).toMatchObject({studentManifestCount:1,studentFileReferenceCount:1,objectCount:closureSource.objectCount});
  expect(await verifyReviewBackupClosureSource(bucket,ws.id,closureSource)).toMatchObject({draftRevision:source.draftRevision,objectCount:closureSource.objectCount,totalBytes:closureSource.totalBytes,dependencyCount:closureSource.dependencyCount});
  // Deliberately corrupt only the disposable registry inside a rolled-back
  // transaction to exercise capture's independent cycle protection.
