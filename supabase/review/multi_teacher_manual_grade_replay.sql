@@ -16,7 +16,7 @@ revoke all on private.review_manual_grade_receipts from public,anon,authenticate
 -- A grade cell is an enrollment/problem, not just one submitted file.
 -- Lock before grade ID allocation; compare revisions in the same transaction.
 create function private.review_grade_cell_revision(w uuid,e uuid,p uuid)
-returns bigint language sql security invoker set search_path='' as $$
+returns bigint language sql stable security invoker set search_path='' as $$
   select coalesce(max(g.id),0) from public.submissions s
   join public.grades g on g.submission_id=s.id
   where s.workspace_id=w and s.enrollment_id=e and s.problem_id=p
@@ -43,10 +43,38 @@ revoke all on function api.review_read_grade_revision(uuid,uuid,uuid,uuid)
 grant execute on function api.review_read_grade_revision(uuid,uuid,uuid,uuid)
   to service_role;
 
+-- The displayed submission detail and logical-cell revision use one MVCC
+-- snapshot. Do not refresh the revision separately just before a write.
+create function api.review_get_workspace_submission_detail(
+  p_actor_id uuid,p_session_id uuid,p_workspace_id uuid,p_submission_id uuid
+) returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare target public.submissions%rowtype; detail jsonb; official jsonb;
+begin
+  if not private.review_worker_staff_access(p_actor_id,p_session_id,p_workspace_id,'grade') then
+    return null;
+  end if;
+  select s.* into target from public.submissions s
+    where s.workspace_id=p_workspace_id and s.id=p_submission_id;
+  if not found then return null; end if;
+  detail:=api.get_workspace_submission_detail(p_actor_id,p_workspace_id,p_submission_id);
+  if detail is null then return null; end if;
+  select jsonb_build_object('submissionId',g.submission_id,'score',g.score,
+    'maxPoints',g.max_points,'passed',g.passed) into official
+    from public.current_official_grades g where g.workspace_id=p_workspace_id
+      and g.enrollment_id=target.enrollment_id and g.problem_id=target.problem_id;
+  return detail||jsonb_build_object(
+    'gradeRevision',private.review_grade_cell_revision(p_workspace_id,target.enrollment_id,target.problem_id)::text,
+    'gradeCellOfficial',official);
+end $$;
+revoke all on function api.review_get_workspace_submission_detail(uuid,uuid,uuid,uuid)
+  from public,anon,authenticated,service_role;
+grant execute on function api.review_get_workspace_submission_detail(uuid,uuid,uuid,uuid)
+  to service_role;
+
 create function api.review_record_manual_grade(
   p_actor_id uuid,p_session_id uuid,p_workspace_id uuid,p_submission_id uuid,
   p_request_id uuid,p_score numeric,p_passed boolean,p_reason text,
-  p_expected_revision bigint default null
+  p_expected_revision bigint
 ) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare
@@ -57,7 +85,7 @@ declare
   current_revision bigint;
 begin
   if p_request_id is null or p_score is null or p_passed is null or
-     length(btrim(coalesce(p_reason,'')))=0 or p_expected_revision<0 then
+     length(btrim(coalesce(p_reason,'')))=0 or p_expected_revision is null or p_expected_revision<0 then
     return jsonb_build_object('status','invalid');
   end if;
   if not private.review_worker_staff_access(p_actor_id,p_session_id,p_workspace_id,'grade') then
@@ -98,11 +126,9 @@ begin
     return jsonb_build_object('status','replayed','grade',result_row);
   end if;
   -- A successful retry is resolved before comparing a newer revision.
-  -- Null preserves the previous review route only until client wiring;
-  -- promotion must require a revision on every official write path.
   current_revision:=private.review_grade_cell_revision(
     p_workspace_id,target.enrollment_id,target.problem_id);
-  if p_expected_revision is not null and current_revision<>p_expected_revision then
+  if current_revision<>p_expected_revision then
     return jsonb_build_object('status','stale','revision',current_revision::text);
   end if;
   -- Existing business RPC enforces grade bounds and writes the audit event.
