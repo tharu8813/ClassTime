@@ -5,6 +5,10 @@ on:
   pull_request:
     paths:
       - 'workers/**'
+      - 'web/account/**'
+      - 'scripts/review-browser-teacher.cjs'
+      - 'package.json'
+      - 'package-lock.json'
       - 'packages/**'
       - 'supabase/**'
       - '.github/workflows/worker-db-integration.yml'
@@ -24,6 +28,26 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: workers/api/package-lock.json
+      - name: Prepare existing Electron and integrity-pinned browser SDK (before local keys)
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          command -v xvfb-run
+          test -x node_modules/electron/dist/electron
+          node --input-type=module <<'JS'
+          import { SUPABASE_JS } from './web/account/assets/js/config.mjs';
+          import { createHash } from 'node:crypto';
+          import { writeFile } from 'node:fs/promises';
+          const url = new URL(SUPABASE_JS.src);
+          if(url.origin !== 'https://cdn.jsdelivr.net' || url.pathname !== '/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js') throw Error('Unexpected SDK origin or version');
+          const response = await fetch(url.href,{redirect:'error',signal:AbortSignal.timeout(30000)});
+          if(!response.ok) throw Error('Pinned SDK download failed');
+          const bytes=Buffer.from(await response.arrayBuffer());
+          if('sha384-'+createHash('sha384').update(bytes).digest('base64')!==SUPABASE_JS.integrity)throw Error('Pinned SDK integrity mismatch');
+          await writeFile(process.env.RUNNER_TEMP+'/classtime-review-sdk.js',bytes,{mode:0o600});
+          JS
+          echo "CLASSTIME_REVIEW_SDK_PATH=$RUNNER_TEMP/classtime-review-sdk.js" >> "$GITHUB_ENV"
       - name: Verify archived migration bytes
         run: node supabase/verify-migration-archive.cjs
       - name: Stage pre-transition account regression
@@ -130,6 +154,7 @@ jobs:
         env:
           CLASSTIME_INTEGRATION: '1'
           CLASSTIME_MULTI_TEACHER_INTEGRATION: '1'
+          CLASSTIME_BROWSER_REVIEW: '1'
         run: npm run test:integration --prefix workers/api -- multi-teacher.integration.test.ts
       - name: Stop disposable stack
         if: always()
