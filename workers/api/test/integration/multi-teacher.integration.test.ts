@@ -1,4 +1,5 @@
 import { expect,it } from 'vitest';
+import { launchTeacherBrowser } from './teacher-browser-review.ts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { getPlatformProxy,unstable_dev } from 'wrangler';
@@ -21,7 +22,7 @@ const secret=process.env.SUPABASE_SECRET_KEY??'';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const prefix='/v1/multi-teacher';
 type Row=Record<string,unknown>;
-type User={id:string;token:string;sessionId:string;email:string};
+type User={id:string;token:string;sessionId:string;email:string;password:string};
 const localFetch:typeof fetch=(input,init)=>{
  const u=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
  if(!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(base)||u.origin!==base||u.username||u.password)throw Error('Non-local endpoint denied');
@@ -39,7 +40,7 @@ async function createUser(label:string):Promise<User>{
  const b=await login.json() as {access_token:string;user:{id:string}};
  const sessionId=claims(b.access_token).session_id;
  if(!uuid.test(b.user.id)||typeof sessionId!=='string'||!uuid.test(sessionId))throw Error('Invalid local identity');
- return {id:b.user.id,token:b.access_token,sessionId,email};
+ return {id:b.user.id,token:b.access_token,sessionId,email,password};
 }
 async function rpc(name:string,args:Row):Promise<unknown>{
  const r=await localFetch(base+'/rest/v1/rpc/'+name,{method:'POST',headers:{...serverHeaders(),'Content-Type':'application/json','Content-Profile':'api','Accept-Profile':'api'},body:JSON.stringify(args)});
@@ -65,6 +66,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   configPath:fileURLToPath(new URL('./wrangler.r2-review.jsonc',import.meta.url).href),
   persist:false,remoteBindings:false
  });
+ let browser:Awaited<ReturnType<typeof launchTeacherBrowser>>|undefined;
  try {
  const bucket=platform.env.CLASSTIME_STORAGE;
  let code='',mailCount=0;
@@ -98,6 +100,16 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  }
  const appId=async(user:User)=>((await (await request(user,prefix+'/application',200,'POST',{})).json()) as {data:{id:string}}).data.id;
  const a=await appId(owner),b=await appId(teacher);
+ const applications=[a,b];
+ if(process.env.CLASSTIME_BROWSER_REVIEW==='1'){
+  const applicant=await createUser('browser');
+  browser=await launchTeacherBrowser({base,publishable,email:applicant.email,password:applicant.password,
+   dispatch:async(path,init)=>app.request(path,init,bindings)});
+  const pending=await (await request(applicant,prefix+'/application',200)).json() as {data:{status:string;id:string}};
+  expect(pending.data.status).toBe('pending');
+  expect(uuid.test(pending.data.id)).toBe(true);
+  applications.push(pending.data.id);
+ }
  await request(owner,'/v1/workspaces',403);
  await request(admin,prefix+'/admin/applications/'+a+'/decision',403,'POST',{decision:'approved'});
  const issue=await request(admin,prefix+'/admin/email/issue',200,'POST',{});
@@ -106,7 +118,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const wrong=code==='000000'?'000001':'000000';
  expect(await (await request(admin,prefix+'/admin/email/verify',200,'POST',{challengeId,code:wrong})).json()).toEqual({data:{verified:false}});
  expect(await (await request(admin,prefix+'/admin/email/verify',200,'POST',{challengeId,code})).json()).toEqual({data:{verified:true}});
- for(const id of [a,b])await request(admin,prefix+'/admin/applications/'+id+'/decision',200,'POST',{decision:'approved'});
+ for(const id of applications)await request(admin,prefix+'/admin/applications/'+id+'/decision',200,'POST',{decision:'approved'});
+ if(browser){await browser.approveObserved();await browser.dispose();browser=undefined;}
  const created=await request(owner,'/v1/workspaces',201,'POST',{title:'Lifecycle integration'},{'Idempotency-Key':crypto.randomUUID()});
  const ws=((await created.json()) as {data:{id:string;draftRevision:number}}).data;
  expect(uuid.test(ws.id)).toBe(true);
@@ -269,5 +282,5 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  }finally{await worker.stop();}
 
  expect(mailCount).toBe(1);
- } finally { await platform.dispose(); }
+ } finally { try{await browser?.dispose();}finally{await platform.dispose();} }
 },120000);
