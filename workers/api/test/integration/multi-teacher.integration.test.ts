@@ -15,6 +15,7 @@ import { createGradingRoutes } from '../../src/routes/grading.ts';
 import { verifyReviewBackupDraftSource } from '../../src/services/backup-draft-source.ts';
 import { verifyReviewBackupClosureSource } from '../../src/services/backup-closure-source.ts';
 import { verifyReviewBackupStudentManifests } from '../../src/services/backup-student-manifest.ts';
+import { verifyReviewBackupPublicationManifests } from '../../src/services/backup-publication-manifest.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
 import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 
@@ -591,6 +592,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(closureSource.dependencyCount).toBe(4);
  expect(closureSource).toMatchObject({dependencies:expect.arrayContaining([{parent:manifestKey,child:studentFileKey}])});
  expect(await verifyReviewBackupStudentManifests(bucket,ws.id,closureSource)).toMatchObject({studentManifestCount:1,studentFileReferenceCount:1,objectCount:closureSource.objectCount});
+ // Historical fixture publication bytes are deliberately not v1 JSON.
+ // Valid registry hashes and edges alone must not authorize an archive.
+ await expect(verifyReviewBackupPublicationManifests(bucket,ws.id,closureSource)).rejects.toMatchObject({code:'state_conflict'});
  expect(await verifyReviewBackupClosureSource(bucket,ws.id,closureSource)).toMatchObject({draftRevision:source.draftRevision,objectCount:closureSource.objectCount,totalBytes:closureSource.totalBytes,dependencyCount:closureSource.dependencyCount});
  // Deliberately corrupt only the disposable registry inside a rolled-back
  // transaction to exercise capture's independent cycle protection.
