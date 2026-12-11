@@ -87,3 +87,5 @@ metadata:
 - `../classtime-backend/references/worker-state.md`
 - `docs/backend/DATABASE_SCHEMA.md` (3.8), `docs/backend/DATABASE_FUNCTIONS.md` (저장소)
 - `../classtime-architecture/assets/survey.json`
+
+- F3f-2a-1 review-only backup catalog: list existing metadata for the current owner of an active course after live-session validation; no object keys/handles. Every legacy row is unverified and cannot be restored. Block new metadata-stub backup creation in Editor and API until a complete archive/provenance contract exists. Do not alter deployed routes, archived migrations or offline backup formats. DEVFLOW_STOP.
