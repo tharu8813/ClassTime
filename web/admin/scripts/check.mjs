@@ -39,6 +39,12 @@ export function runChecks() {
   if (!/<meta name="referrer" content="no-referrer">/.test(html)) problems.push('index.html: referrer meta가 없습니다.');
   if (/\son[a-z]+="/i.test(html) || /\sstyle="/i.test(html)) problems.push('index.html: 인라인 핸들러/스타일 금지.');
 
+  const preview = readFileSync(path.join(ROOT, 'teacher-review/index.html'), 'utf8');
+  const previewCsp = preview.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
+  const expectedPreviewCsp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+  if (!previewCsp || previewCsp[1] !== expectedPreviewCsp) problems.push('teacher-review: preview must deny all network connections and form submission.');
+  if (!/<html lang="ko">/.test(preview) || !/<meta name="referrer" content="no-referrer">/.test(preview) || /\son[a-z]+="/i.test(preview) || /\sstyle="/i.test(preview)) problems.push('teacher-review: invalid static page security markup.');
+  if (/<script\b(?![^>]*\ssrc="[^"]+")[^>]*>/i.test(preview)) problems.push('teacher-review: inline script forbidden.');
   const cfg = readFileSync(path.join(ROOT, 'assets/config.js'), 'utf8');
   if (!/apiBaseUrl:\s*''/.test(cfg)) problems.push('assets/config.js: apiBaseUrl은 빈 문자열이어야 합니다.');
 
