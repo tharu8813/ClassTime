@@ -43,40 +43,40 @@
     <section class="card stack" data-view="signin" hidden data-title="교사 승인 신청" aria-labelledby="signin-title">
       <p class="eyebrow">계정 관리</p>
       <h1 class="title" id="signin-title">교사 승인 신청</h1>
-      <p class="lead">가입 및 이메일 확인을 완료한 뒤 교사 권한을 신청합니다. 이 화면은 가상 계정만 사용하는 미리보기입니다. 실제 비밀번호를 입력하지 마세요.</p>
-      <form id="signin-form" novalidate>
+      <p class="lead" data-teacher-signin-description>가입 및 이메일 확인을 완료한 뒤 교사 권한을 신청합니다. 이 화면은 가상 계정만 사용하는 미리보기입니다. 실제 비밀번호를 입력하지 마세요.</p>
+      <form id="signin-form" method="post" novalidate>
         <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
         <div class="field">
           <label for="signin-email">이메일</label>
-          <input id="signin-email" name="email" type="email" autocomplete="email" inputmode="email" spellcheck="false" required aria-describedby="signin-email-error">
+          <input id="signin-email" name="email" disabled type="email" autocomplete="email" inputmode="email" spellcheck="false" required aria-describedby="signin-email-error">
           <p class="field-error" id="signin-email-error" hidden></p>
         </div>
         <div class="field">
           <label for="signin-password">비밀번호</label>
           <div class="input-row">
-            <input id="signin-password" name="password" type="password" autocomplete="current-password" required aria-describedby="signin-password-error">
+            <input id="signin-password" name="password" disabled type="password" autocomplete="current-password" required aria-describedby="signin-password-error">
             <button class="toggle" type="button" data-toggle-password="signin-password" aria-label="비밀번호 보기">보기</button>
           </div>
           <p class="field-error" id="signin-password-error" hidden></p>
         </div>
-        <button class="btn btn-primary" type="submit">로그인하여 계속</button>
+        <button class="btn btn-primary" type="submit" disabled>로그인하여 계속</button>
       </form>
       <p class="muted">계정이 없다면 <a href="../signup/">계정 만들기</a>에서 가입 흐름을 확인하세요. 이메일 확인 후 이 화면으로 돌아오세요.</p>
-      <p class="muted">예시 이메일: teacher@example.invalid · 비밀번호: 임의의 미리보기용 값</p>
+      <p class="muted" data-teacher-mock-example>예시 이메일: teacher@example.invalid · 비밀번호: 임의의 미리보기용 값</p>
     </section>
 
     <section class="card stack" data-view="application" data-title="교사 승인 상태" hidden aria-labelledby="application-title">
-      <p class="eyebrow">ClassTime Editor · 미리보기</p>
+      <p class="eyebrow" data-teacher-mode>ClassTime Editor · 미리보기</p>
       <h1 class="title" id="application-title" data-teacher-title>교사 승인 신청</h1>
       <p class="lead" data-teacher-description></p>
-      <p class="notice info" role="note">가상 신청 상태입니다. 실제 교사 권한이나 강의 접근이 부여되지 않습니다.</p>
+      <p class="notice info" role="note" data-teacher-notice>가상 신청 상태입니다. 실제 교사 권한이나 강의 접근이 부여되지 않습니다.</p>
       <div class="actions">
         <button class="btn btn-primary" type="button" id="apply-btn" disabled>교사 권한 신청</button>
         <button class="btn" type="button" id="refresh-btn">상태 새로 고침</button>
         <button class="btn" type="button" id="signout-btn">로그아웃</button>
       </div>
       <p class="notice err" role="alert" data-teacher-error hidden></p>
-      <fieldset class="stack">
+      <fieldset class="stack" data-teacher-preview-controls hidden>
         <legend>미리보기 전용 상태 전환</legend>
         <p class="muted">관리자의 심사 결과를 가상으로 확인합니다. 실제 승인 기능이 아닙니다.</p>
         <label for="preview-state">가상 신청 상태</label>
