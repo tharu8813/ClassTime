@@ -302,14 +302,22 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   tests:[{testRef:'hidden-fixture',visibility:'hidden',outcome:'passed',earnedPoints:10,maxPoints:10}],
   recordAsOfficialGrade:true};
  const runKey={'Idempotency-Key':crypto.randomUUID()};
- await request(teacher,submissionPath,200);
+ const ungradedDetail=await (await request(teacher,submissionPath,200)).json();
+ expect(ungradedDetail).toMatchObject({data:{gradeRevision:'0',gradeCellOfficial:null}});
  await request(student,submissionPath,404);
  const runResponse=await request(teacher,runPath,201,'POST',runBody,runKey);
  const runResult=await runResponse.json();
  expect(runResult).toMatchObject({data:{graderUserId:teacher.id,submissionId,score:10}});
  expect(await (await request(teacher,runPath,200,'POST',runBody,runKey)).json()).toEqual(runResult);
  const manualPath=submissionPath+'/grades';
- const manualBody={score:8,passed:true,reason:'Synthetic manual adjustment'};
+ const detailAfterRun=await (await request(teacher,submissionPath,200)).json() as {data:{gradeRevision:string}};
+ expect(detailAfterRun).toMatchObject({data:{gradeCellOfficial:{submissionId,score:10,maxPoints:10,passed:true}}});
+ const manualBody={score:8,passed:true,reason:'Synthetic manual adjustment',expectedRevision:detailAfterRun.data.gradeRevision};
+ const missingRevision={score:8,passed:true,reason:'Synthetic missing revision'};
+ await request(teacher,manualPath,400,'POST',missingRevision,{'Idempotency-Key':crypto.randomUUID()});
+ await request(teacher,manualPath,400,'POST',{...missingRevision,expectedRevision:'9223372036854775808'},{'Idempotency-Key':crypto.randomUUID()});
+ await request(teacher,manualPath,400,'POST',{...missingRevision,expectedRevision:0},{'Idempotency-Key':crypto.randomUUID()});
+ expect(await (await request(teacher,manualPath,409,'POST',{...missingRevision,expectedRevision:'0'},{'Idempotency-Key':crypto.randomUUID()})).json()).toMatchObject({error:{code:'revision_conflict'}});
  const manualKey={'Idempotency-Key':crypto.randomUUID()};
  // Two concurrent HTTP requests with the same key must create one grade and
  // one audit event even without a Workers Cache API.
@@ -344,21 +352,31 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(priorRevision.status).toBe('ok');
  expect(priorRevision.revision).toMatch(/^[1-9][0-9]*$/);
  expect(await readRevision(teacher)).toEqual(priorRevision);
+ const displayed=await (await request(owner,submissionPath,200)).json();
+ expect(displayed).toMatchObject({data:{gradeRevision:priorRevision.revision,gradeCellOfficial:{submissionId,score:8}}});
  expect(await readRevision(student)).toEqual({status:'denied'});
  expect(await rpc('review_read_grade_revision',{...gradeScope(owner),p_session_id:teacher.sessionId})).toEqual({status:'denied'});
  const writes=[owner,teacher].map((user,i)=>({...gradeScope(user),p_request_id:crypto.randomUUID(),
    p_score:6+i,p_passed:true,p_reason:'Synthetic revision race',p_expected_revision:priorRevision.revision}));
- const raced=await Promise.all(writes.map(args=>rpc('review_record_manual_grade',args))) as Row[];
- expect(raced.map(r=>r.status).sort()).toEqual(['created','stale']);
- const winner=raced.findIndex(r=>r.status==='created');
+ const raceBodies=writes.map(w=>({score:w.p_score,passed:w.p_passed,reason:w.p_reason,expectedRevision:w.p_expected_revision}));
+ const raceResponses=await Promise.all([owner,teacher].map((user,i)=>{
+   const body=JSON.stringify(raceBodies[i]);
+   return app.request(manualPath,{method:'POST',headers:{Authorization:'Bearer '+user.token,
+     'Idempotency-Key':writes[i]!.p_request_id,'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(body))},body},bindings);
+ }));
+ expect(raceResponses.map(r=>r.status).sort()).toEqual([201,409]);
+ const winner=raceResponses.findIndex(r=>r.status===201);
+ const raceResults=await Promise.all(raceResponses.map(r=>r.json()));
  const loser=1-winner;
  const afterRevision=await readRevision(owner);
  expect(afterRevision.status).toBe('ok');
  expect(BigInt(afterRevision.revision!)).toBeGreaterThan(BigInt(priorRevision.revision!));
- expect(raced[loser]).toEqual({status:'stale',revision:afterRevision.revision});
- expect(await rpc('review_record_manual_grade',writes[winner]!)).toEqual({...raced[winner],status:'replayed'});
+ expect(raceResults[loser]).toMatchObject({error:{code:'revision_conflict'}});
+ expect(raceResults[winner]).toMatchObject({data:{score:6+winner}});
+ const replay=await request([owner,teacher][winner]!,manualPath,200,'POST',raceBodies[winner],{'Idempotency-Key':writes[winner]!.p_request_id});
+ expect(await replay.json()).toEqual(raceResults[winner]);
  expect(await rpc('review_record_manual_grade',{...writes[winner],p_expected_revision:afterRevision.revision})).toEqual({status:'conflict'});
- expect(await rpc('review_record_manual_grade',{...writes[loser],p_request_id:crypto.randomUUID()})).toEqual(raced[loser]);
+ expect(await rpc('review_record_manual_grade',{...writes[loser],p_request_id:crypto.randomUUID()})).toEqual({status:'stale',revision:afterRevision.revision});
  expect(sql(`select count(*) from public.grades where submission_id='${submissionId}' and source='manual';`)).toBe('2');
  expect(sql(`select count(*) from public.audit_logs where target_id='${submissionId}' and action='grade.manual_override' and result='success';`)).toBe('2');
  expect(await (await request(owner,root+'/gradebook',200)).json()).toMatchObject({data:{students:[{officialScoreTotal:6+winner}]}});
