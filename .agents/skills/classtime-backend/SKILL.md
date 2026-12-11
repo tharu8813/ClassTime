@@ -126,3 +126,5 @@ metadata:
 - Student manifest reconciliation is internal-only: exact edge inventory plus verified R2 bytes, no external payload or raw diagnostic keys. Keep backup POST blocked until other formats, restore mapping, and bounded archival copy are verified. DEVFLOW_STOP.
 
 - Internal publication verifier checks sealed identity, problem grading revisions, public/private references and edge completeness. Legacy format and missing private pins are rejected; no new route or archival success claim. Review publication producer pin registration separately. DEVFLOW_STOP.
+
+- Isolated publication review calls review_create_publication_snapshot with verified session and separate private IDs. Legacy RPC shape remains unchanged. New RPC checks current edit scope and selected draft revision; all edges and seal succeed or roll back together. No deployment or historical rewrite. DEVFLOW_STOP.
