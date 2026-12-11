@@ -22,6 +22,7 @@ import { verifyReviewBackupGradingDetails } from '../../src/services/backup-grad
 import { verifyReviewBackupDraftIdentities } from '../../src/services/backup-draft-identities.ts';
 import { verifyReviewBackupLearningRelations } from '../../src/services/backup-learning-relations.ts';
 import { buildReviewRestoreIdPlan } from '../../src/services/backup-restore-id-plan.ts';
+import { prepareReviewStudentManifestRewrites } from '../../src/services/backup-student-rewrite.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
 import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 
@@ -643,6 +644,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(restorePlan.ids.filter(x=>x.kind==='submission')).toEqual([{kind:'submission',sourceId:submissionId,targetId:expect.any(String)}]);
  expect(restorePlan.ids.some(x=>x.sourceId===student.id||x.sourceId===teacher.id||x.sourceId===owner.id)).toBe(false);
  expect(restorePlan.objects.every(x=>x.sourceKey!==x.targetKey)).toBe(true);
+ // The historical fixture has a non-JSON publication root: no starter
+ // identity can be established, even though the student bytes are valid.
+ await expect(prepareReviewStudentManifestRewrites(bucket,ws.id,closureSource)).rejects.toMatchObject({code:'state_conflict'});
  for(const object of restorePlan.objects)expect(await bucket.head(object.targetKey)).toBeNull();
  expect(await verifyReviewBackupGradingDetails(bucket,ws.id,closureSource)).toMatchObject({gradingRunCount:4,gradingDetailCount:1,detailTestCount:1});
  await bucket.put(detailKey,new Uint8Array(detailBytes.byteLength));
