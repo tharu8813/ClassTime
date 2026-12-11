@@ -12,7 +12,7 @@ type ReviewEnv=Env & {REVIEW_FIXTURE:string;REVIEW_PUBLIC_JWK:string};
 
 export default {
  async fetch(request:Request,env:ReviewEnv,ctx:ExecutionContext):Promise<Response>{
-  if(env.REVIEW_FIXTURE!=='disposable-ci-only'||env.SUPABASE_URL!=='https://supabase-review.invalid'||
+  if(env.REVIEW_FIXTURE!=='disposable-ci-only'||!/^http:\/\/127\.0\.0\.1:\d+$/.test(env.SUPABASE_URL)||
      !env.SUPABASE_SECRET_KEY||!env.SUPABASE_PUBLISHABLE_KEY)return new Response(null,{status:404});
   const jwk=JSON.parse(env.REVIEW_PUBLIC_JWK);
   if(jwk.kty!=='EC'||jwk.crv!=='P-256'||jwk.d!==undefined)return new Response(null,{status:404});
@@ -32,7 +32,7 @@ export default {
    rateLimit:async()=>true,
    async fetch(input,init){
     const u=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
-    if(u.origin!==env.SUPABASE_URL||u.username||u.password){upstreamState='origin-denied';throw Error('Non-local fixture upstream denied');}
+    if(u.origin!==env.SUPABASE_URL||u.username||u.password||u.hash||!/^\/rest\/v1\/(?:rpc\/)?[a-z_][a-z0-9_]*$/.test(u.pathname)){upstreamState='origin-denied';throw Error('Non-local fixture upstream denied');}
     try{
      const response=await globalThis.fetch(u.href,{...init,redirect:'error'});
      upstreamState='http-'+response.status;
