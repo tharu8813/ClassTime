@@ -61,6 +61,20 @@ export async function listReviewWorkspaceBackups(ctx: DbContext, workspaceId: st
   return result.rows;
 }
 
+/** Internal review source, never send this response to the renderer. */
+export async function captureReviewBackupDraftSource(ctx: DbContext, workspaceId: string): Promise<unknown> {
+  const result = await privilegedDb(ctx).rpc<{status: string}>(
+    'review_capture_backup_draft_source',
+    {p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_workspace_id:workspaceId},
+    {schema:'api',readOnly:true},
+  );
+  if (result?.status === 'denied') throw new ApiError('not_found');
+  if (result?.status === 'too_large') throw new ApiError('payload_too_large');
+  if (result?.status === 'invalid_source') throw new ApiError('state_conflict');
+  if (result?.status !== 'ok') throw new ApiError('upstream_unavailable');
+  return result;
+}
+
 export interface DraftSyncRow {
   draft_revision: number | string;
   updated_at: string;
