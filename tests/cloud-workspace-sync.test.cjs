@@ -634,3 +634,71 @@ test('authenticated JSON retry cannot switch accounts during retry delay or toke
   await assert.rejects(other.request('GET','/v1/workspaces'),{code:'sync_cancelled'});
   assert.equal(calls,1);
 });
+
+
+test('whole workspace operation rejects login transition between GET and PATCH',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-workflow-'));
+  let generation=1,release,entered;
+  const calls=[];
+  const auth={getAccountId:()=>TEACHER_USER.id,getLoginGeneration:()=>generation};
+  const api={request:async(method,url)=>{
+    calls.push([method,url]);entered();
+    return new Promise(r=>{release=r;});
+  }};
+  const engine=createCloudWorkspaceSyncEngine({auth,api,userData:dir,collaborationReview:true});
+  t.after(()=>{engine.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const ready=new Promise(r=>{entered=r;});
+  const task=engine.renameCloudWorkspace({cloudWorkspaceId:'d1000000-0000-4000-8000-000000000001',title:'새 이름'});
+  await ready;generation++;
+  engine.handleAccountChange(TEACHER_USER.id);
+  release({data:{draftRevision:1}});
+  await assert.rejects(task,{code:'sync_cancelled'});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][0],'GET');
+});
+
+test('review managed workspace must be authorized online before opening cached file',async t=>{
+  const {CloudError}=require('../electron/cloud/errors.cjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-review-open-'));
+  const id='d1000000-0000-4000-8000-000000000002';
+  let denied=null;
+  const auth={getAccountId:()=>TEACHER_USER.id,getLoginGeneration:()=>1};
+  const api={request:async(method,url)=>{
+    if(denied)throw new CloudError(denied);
+    return {data:{id,draftRevision:1},etag:'"1"'};
+  }};
+  const engine=createCloudWorkspaceSyncEngine({auth,api,userData:dir,collaborationReview:true});
+  t.after(()=>{engine.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const created=await engine.createCloudWorkspace({title:'가상 공동 강의'});
+  const bytes=fs.readFileSync(created.targetPath);
+  assert.equal((await engine.openCloudWorkspace({cloudWorkspaceId:id})).targetPath,created.targetPath);
+  for(const code of ['network_unavailable','forbidden','not_found']){
+    denied=code;
+    await assert.rejects(engine.openCloudWorkspace({cloudWorkspaceId:id}),{code});
+    assert.deepEqual(fs.readFileSync(created.targetPath),bytes);
+  }
+});
+
+test('same-account relogin cancels old queue claim without completing or corrupting the resumed item',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-review-queue-'));
+  const id='d1000000-0000-4000-8000-000000000003';
+  let generation=1,hold=false,entered,release;
+  const auth={getAccountId:()=>TEACHER_USER.id,getLoginGeneration:()=>generation};
+  const api={request:async(method,url)=>{
+    if(hold){entered();return new Promise(r=>{release=r;});}
+    return {data:{id,draftRevision:1},etag:'"1"'};
+  }};
+  const engine=createCloudWorkspaceSyncEngine({auth,api,userData:dir,collaborationReview:true});
+  t.after(()=>{engine.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const created=await engine.createCloudWorkspace({title:'대기열 검증'});
+  const item=engine.enqueueSync(created.targetPath);
+  assert.ok(item);
+  const ready=new Promise(r=>{entered=r;});
+  hold=true;const flush=engine.flushQueue();await ready;
+  generation++;engine.handleAccountChange(TEACHER_USER.id);
+  release({data:{id,draftRevision:1}});await flush;
+  assert.equal(engine.getQueueState().items.find(row=>row.id===item.id)?.status,'pending');
+  hold=false;
+  await engine.flushQueue();
+  assert.equal(engine.getQueueState().items.some(row=>row.id===item.id),false);
+});
