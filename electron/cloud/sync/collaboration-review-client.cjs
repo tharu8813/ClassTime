@@ -15,6 +15,19 @@ function createCollaborationReviewClient({api,review=false}={}){
     return res.data;
   }
   return Object.freeze({
+    async searchTeachers({workspaceId,query,signal}={}){
+      if(typeof query!=='string')throw new CloudError('invalid_request');
+      const text=query.trim();
+      if(text.length<2||text.length>80||/[\u0000-\u001f\u007f@]/.test(text))throw new CloudError('invalid_request');
+      const r=await call('POST','/courses/'+requireId(workspaceId)+'/teachers/search',{query:text},signal);
+      if(r.status!=='ok'||!Array.isArray(r.items)||r.items.length>20)throw invalid();
+      const seen=new Set();
+      return r.items.map(x=>{
+        if(!row(x)||!validId(x.id)||seen.has(x.id)||typeof x.displayName!=='string'||[...x.displayName].length<1||[...x.displayName].length>100||x.displayName.includes('@'))throw invalid();
+        seen.add(x.id);
+        return {id:x.id,displayName:x.displayName};
+      });
+    },
     async invite({workspaceId,teacherId,signal}={}){
       const r=await call('POST','/courses/'+requireId(workspaceId)+'/invitations',{teacherId:requireId(teacherId)},signal);
       if(r.status!=='ok'||!validId(r.id))throw invalid();
