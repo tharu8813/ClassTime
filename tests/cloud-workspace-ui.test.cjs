@@ -430,6 +430,27 @@ test('sync conflict dialog: compares versions and resolves without auto-overwrit
   assert.deepEqual(resolutions, [{ workspaceId: 'ws-1', strategy: 'save_copy' }]);
 });
 
+test('shared conflict dialog hides copy and drops replies after access changes', async t => {
+  const dom = installDom(t);
+  const { openSyncConflictDialog } = await import('../src/shared/cloud-workspace-ui.mjs');
+  const {promise: response, resolve} = Promise.withResolvers();
+  let current = true, resolved = false;
+  const result = openSyncConflictDialog({workspaceId: 'shared'}, {
+    canSaveCopy: false,
+    isCurrent: () => current,
+    client: {resolveConflict: () => response},
+    onResolved: () => { resolved = true; }
+  });
+  const dialog = dom.body.find(n => n.tag === 'dialog');
+  assert.equal(Boolean(dialog.find(n => n.tag === 'button' && n.textContent === '별도 복사본 저장')), false);
+  assert.match(dialog.text(), /별도 복사본을 만들 수 없습니다/);
+  dialog.find(n => n.tag === 'button' && n.textContent === '클라우드 버전 불러오기').dispatchEvent(new Event('click'));
+  current = false;
+  resolve({ok: true});
+  assert.equal(await result, null);
+  assert.equal(resolved, false);
+});
+
 test('start screen, offline UX, session expiry preservation, and status bar sync states', async t => {
   let syncCalls = 0;
   let stored = createWorkspace('클라우드 수업');

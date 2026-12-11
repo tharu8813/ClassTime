@@ -1,0 +1,68 @@
+name: Windows installer review
+on:
+  pull_request:
+    branches: [codex/multi-teacher-windows-qa]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: installer-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  install:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Prepare Inno Setup on the disposable runner
+        run: |
+          choco install innosetup --version=6.7.1 --yes --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - run: npm ci
+      - run: .\node_modules\.bin\install-electron.cmd
+      - run: npm run fetch:java
+      - run: npm run dist:windows
+      - run: node scripts/verify-package-security.cjs all
+      - name: Record candidate metadata
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $installers = @(Get-ChildItem release/windows -Filter "*-$version-x64-Setup.exe")
+          if ($installers.Count -ne 2) { throw 'Expected both candidate installers' }
+          $report = @{
+            commit = (git rev-parse HEAD)
+            version = $version
+            builtAtUtc = [DateTime]::UtcNow.ToString('o')
+            packageSecurity = 'passed (both offline roles)'
+            bundled = @('Electron','Temurin JDK 25','JUnit','ClassTimeSandbox')
+            optional = @('Python','MinGW','dotnet SDK','JDT LS')
+            installers = @($installers | ForEach-Object {
+              @{ name=$_.Name; bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash;
+                 authenticode=(Get-AuthenticodeSignature -LiteralPath $_.FullName).Status.ToString() }
+            })
+          }
+          $report | ConvertTo-Json -Depth 5 | Tee-Object -FilePath release/windows/candidate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-offline-candidates-${{ github.event.pull_request.head.sha || github.sha }}
+          path: release/windows/
+          retention-days: 7
+          compression-level: 0
+      - name: Exercise install, upgrade, association launch and uninstall
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/review-windows-installer.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-installation-evidence
+          path: ${{ runner.temp }}/classtime-install-review/*.log
+          if-no-files-found: ignore

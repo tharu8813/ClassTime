@@ -57,6 +57,7 @@ if(auth){
     $('login-form').hidden=state.signedIn;
     for(const id of ['login-email','login-password','login-button'])$(id).disabled=state.signedIn||state.busy;
     $('logout-button').hidden=!state.signedIn;
+    $('logout-button').disabled=!state.signedIn;
     $('auth-status').textContent=state.signedIn?(state.verified?'추가 인증 완료':'추가 인증 필요'):'로그인 필요';
     $('proof-panel').hidden=!state.signedIn;
     $('issue-code').disabled=state.busy;

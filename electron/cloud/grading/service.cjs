@@ -62,12 +62,22 @@ function createCloudGradingService({
   const problemMaps = new Map(); // account:cloudWorkspaceId -> Map(cloud problem uuid -> local problem id)
   const jobs = new Map(); // jobId -> AbortController
   const limitedApprovals = new Set(); // native approvals for this app run, scoped to workspace + criteria + engine
-  let active = null;
+  let active = null, singleJob = null;
 
   function requireClient() {
     if (!grading || !blobs) throw new CloudError('not_configured');
     if (!auth?.getAccountId?.()) throw new CloudError('unauthorized');
     return grading;
+  }
+
+  function bindAccount() {
+    requireClient();
+    const accountId = auth.getAccountId(), generation = auth.getLoginGeneration?.();
+    return () => {
+      if (auth.getAccountId() !== accountId || auth.getLoginGeneration?.() !== generation) {
+        throw new CloudError('sync_cancelled');
+      }
+    };
   }
 
   function emit(type, payload = {}) {
@@ -104,12 +114,14 @@ function createCloudGradingService({
     const key = accountKey(cloudWorkspaceId);
     if (!refresh && problemMaps.has(key)) return problemMaps.get(key);
     let index = { legacy: new Map(), titles: new Map() };
-    const c = requireClient();
+    const assertCurrent = bindAccount();
+    const c = grading;
     try {
       index = c.getDraftProblemIndex
         ? await c.getDraftProblemIndex({ workspaceId: cloudWorkspaceId, signal })
         : { legacy: await c.getDraftProblemMap({ workspaceId: cloudWorkspaceId, signal }), titles: new Map() };
     } catch (error) { if (error?.code === 'unauthorized' || error?.code === 'network_unavailable') throw error; }
+    assertCurrent();
     problemMaps.set(key, index);
     return index;
   }
@@ -120,13 +132,16 @@ function createCloudGradingService({
 
   // Problem titles are not part of the submission/gradebook API; they come from the teacher's own draft.
   async function titleFor(cloudWorkspaceId, signal) {
+    const assertCurrent = bindAccount();
     let index = await problemIndex(cloudWorkspaceId, signal);
     let refreshed = false;
     return async problemId => {
+      assertCurrent();
       if (!index.titles.has(problemId) && !refreshed) {
         refreshed = true;
         index = await problemIndex(cloudWorkspaceId, signal, { refresh: true }).catch(() => index);
       }
+      assertCurrent();
       return index.titles.get(problemId) || '문제';
     };
   }
@@ -148,11 +163,14 @@ function createCloudGradingService({
   }
 
   async function loadCode(cloudWorkspaceId, submissionId, signal) {
-    const c = requireClient();
+    const assertCurrent = bindAccount();
+    const c = grading;
     const cacheKey = accountKey(`${cloudWorkspaceId}:${submissionId}`);
     if (codeCache.has(cacheKey)) return codeCache.get(cacheKey);
     const ref = await c.getManifestRef({ workspaceId: cloudWorkspaceId, submissionId, signal });
+    assertCurrent();
     const manifestBuffer = await downloadText(ref.objectId, ref.sha256, signal);
+    assertCurrent();
     let manifest;
     try { manifest = JSON.parse(manifestBuffer.toString('utf8')); } catch { throw new CloudError('invalid_response', { message: '제출 매니페스트 형식이 올바르지 않습니다.' }); }
     if (manifest?.format !== 'classtime.manifest' || manifest.version !== 1 || manifest.kind !== 'submission' || !Array.isArray(manifest.files)) {
@@ -169,6 +187,7 @@ function createCloudGradingService({
       if (entry.objectId) {
         if (!OPAQUE_ID.test(entry.objectId)) throw new CloudError('integrity_mismatch');
         buffer = await downloadText(entry.objectId, entry.sha256, signal);
+        assertCurrent();
       } else if (typeof entry.content === 'string') {
         buffer = Buffer.from(entry.content, 'utf8');
         if (sha256Hex(buffer) !== entry.sha256) throw new CloudError('integrity_mismatch');
@@ -202,7 +221,7 @@ function createCloudGradingService({
     return result;
   }
 
-  async function nativeApprove(key, options) {
+  async function nativeApprove(key, options, assertCurrent) {
     if (limitedApprovals.has(key)) return true;
     const ask = confirmNative || (async opts => {
       if (!dialog?.showMessageBox) return false;
@@ -215,32 +234,40 @@ function createCloudGradingService({
       return decision?.response === 1;
     });
     const approved = (await ask(options)) === true;
+    assertCurrent();
     if (approved) limitedApprovals.add(key);
     return approved;
   }
 
-  function limitedConfirmer(cloudWorkspaceId, authority, allowed) {
+  function limitedConfirmer(cloudWorkspaceId, authority, allowed, assertCurrent) {
     const criteria = sha256Hex(JSON.stringify(authority));
     // Both the renderer's explicit request (confirmLimitedExternal) and a native dialog are required.
-    return async (options = {}) => allowed === true && nativeApprove(accountKey(`${cloudWorkspaceId}:${criteria}:${options.engine || 'no-db'}`), options);
+    return async (options = {}) => {
+      assertCurrent();
+      return allowed === true && nativeApprove(accountKey(`${cloudWorkspaceId}:${criteria}:${options.engine || 'no-db'}`), options, assertCurrent);
+    };
   }
 
   // Shared by single and batch grading: downloads, verifies and grades one submission.
-  async function gradeOne({ cloudWorkspaceId, submissionId, authorityInfo, confirmLimitedExternal, signal, recordAsOfficialGrade }) {
+  async function gradeOne({ cloudWorkspaceId, submissionId, authorityInfo, confirmLimitedExternal, signal, recordAsOfficialGrade, assertCurrent }) {
     const c = requireClient();
     const detail = await c.getSubmissionDetail({ workspaceId: cloudWorkspaceId, submissionId, signal });
+    assertCurrent();
     const { lesson, problem } = await locateProblem(cloudWorkspaceId, detail, authorityInfo.workspace, signal);
+    assertCurrent();
     const limited = limitedKind(authorityInfo.workspace, lesson, problem);
     if (limited && confirmLimitedExternal !== true) {
       return { limited, detail, problem, skipped: true };
     }
     const code = await loadCode(cloudWorkspaceId, submissionId, signal);
+    assertCurrent();
     const submission = buildSubmission({ submissionId, snapshotId: detail.snapshotId || code.manifest.snapshotId, manifest: code.raw, files: code.files, problem });
     const authority = scopeAuthority(authorityInfo.workspace, lesson, problem);
     const verification = await engine.grade({
       submission, authority, signal,
-      confirmLimitedExternal: limitedConfirmer(cloudWorkspaceId, authority, confirmLimitedExternal)
+      confirmLimitedExternal: limitedConfirmer(cloudWorkspaceId, authority, confirmLimitedExternal, assertCurrent)
     });
+    assertCurrent();
     if (signal?.aborted) throw new CloudError('sync_cancelled', { message: '일괄 채점을 취소했습니다.' });
     const run = toGradingRun(verification, problem, { recordAsOfficialGrade, engineVersion });
     const criteriaChanged = Number.isFinite(detail.gradingVersion) && Number.isFinite(problem.gradingVersion) && detail.gradingVersion !== problem.gradingVersion;
@@ -272,11 +299,14 @@ function createCloudGradingService({
   }
 
   async function gradeSubmission({ cloudWorkspaceId, submissionId, recordAsOfficialGrade = true, confirmLimitedExternal = false }) {
-    requireClient();
+    const assertCurrent = bindAccount();
     const done = beginExclusive('single');
+    const controller = new AbortController();
+    singleJob = controller;
     try {
       const authorityInfo = resolveAuthority(cloudWorkspaceId);
-      const result = await gradeOne({ cloudWorkspaceId, submissionId, authorityInfo, confirmLimitedExternal, recordAsOfficialGrade });
+      const result = await gradeOne({ cloudWorkspaceId, submissionId, authorityInfo, confirmLimitedExternal, recordAsOfficialGrade, signal: controller.signal, assertCurrent });
+      assertCurrent();
       if (result.skipped) {
         emit('limited_external_confirm', {
           cloudWorkspaceId, submissionIds: [submissionId],
@@ -285,6 +315,7 @@ function createCloudGradingService({
         return { gradingRun: null, officialGrade: null, requiresLimitedConfirm: true };
       }
       const recorded = await grading.recordGradingRun({ workspaceId: cloudWorkspaceId, submissionId, run: result.run, idempotencyKey: uuid() });
+      assertCurrent();
       let officialGrade = recorded.officialGrade;
       if (recordAsOfficialGrade && !officialGrade) {
         try {
@@ -292,6 +323,7 @@ function createCloudGradingService({
           officialGrade = refreshed.grades?.[0] || null;
         } catch { /* best effort refresh */ }
       }
+      assertCurrent();
       return {
         gradingRun: recorded.gradingRun,
         officialGrade,
@@ -300,11 +332,12 @@ function createCloudGradingService({
         criteriaChanged: result.criteriaChanged,
         hasLocalChanges: authorityInfo.hasLocalChanges
       };
-    } finally { done(); }
+    } finally { singleJob = null; done(); }
   }
 
-  async function flush(cloudWorkspaceId, buffer, counters) {
+  async function flush(cloudWorkspaceId, buffer, counters, assertCurrent) {
     while (buffer.length) {
+      assertCurrent();
       const chunk = buffer.splice(0, BATCH_LIMIT);
       try {
         const { results } = await grading.recordGradingRunsBatch({ workspaceId: cloudWorkspaceId, items: chunk.map(item => item.payload), idempotencyKey: uuid() });
@@ -320,7 +353,7 @@ function createCloudGradingService({
   }
 
   async function gradeBatch({ cloudWorkspaceId, submissionIds, recordAsOfficialGrade = true, confirmLimitedExternal = false }) {
-    requireClient();
+    const assertCurrent = bindAccount();
     const ids = [...new Set(submissionIds)];
     if (!ids.length || ids.length > MAX_BATCH_SUBMISSIONS) throw new CloudError('invalid_request');
     const done = beginExclusive('batch');
@@ -342,10 +375,11 @@ function createCloudGradingService({
       const authorityInfo = resolveAuthority(cloudWorkspaceId);
       progress('started');
       for (const submissionId of ids) {
+        assertCurrent();
         if (controller.signal.aborted) break;
         progress('grading', { submissionId });
         try {
-          const result = await gradeOne({ cloudWorkspaceId, submissionId, authorityInfo, confirmLimitedExternal, signal: controller.signal, recordAsOfficialGrade });
+          const result = await gradeOne({ cloudWorkspaceId, submissionId, authorityInfo, confirmLimitedExternal, signal: controller.signal, recordAsOfficialGrade, assertCurrent });
           if (result.skipped) {
             skippedLimited.push(submissionId);
             limitedProblems.set(result.detail.submission.problemId, { problemId: result.detail.submission.problemId, title: String(result.problem.title || '문제').slice(0, 200), kind: result.limited.kind, gui: result.limited.gui, engine: result.limited.engine });
@@ -354,14 +388,16 @@ function createCloudGradingService({
           counters.completed++;
           if (result.run.outcome === 'failed') counters.fail(submissionId, 'grading_unavailable');
           buffer.push({ payload: { submissionId, requestId: uuid(), ...result.run } });
-          if (buffer.length >= BATCH_LIMIT) { progress('uploading'); await flush(cloudWorkspaceId, buffer, counters); }
+          if (buffer.length >= BATCH_LIMIT) { progress('uploading'); await flush(cloudWorkspaceId, buffer, counters, assertCurrent); }
         } catch (error) {
           if (controller.signal.aborted) break;
           counters.fail(submissionId, error?.code || 'internal');
         }
       }
+      assertCurrent();
       // Results graded before a cancellation are still official runs: upload them rather than discard work.
-      if (buffer.length) { progress('uploading'); await flush(cloudWorkspaceId, buffer, counters); }
+      if (buffer.length) { progress('uploading'); await flush(cloudWorkspaceId, buffer, counters, assertCurrent); }
+      assertCurrent();
       if (skippedLimited.length) {
         emit('limited_external_confirm', { cloudWorkspaceId, jobId, submissionIds: skippedLimited, problems: [...limitedProblems.values()] });
       }
@@ -451,9 +487,12 @@ function createCloudGradingService({
   }
 
   async function exportGradebookCsv({ cloudWorkspaceId }) {
+    const assertCurrent = bindAccount();
     const book = await loadGradebook(cloudWorkspaceId);
+    assertCurrent();
     if (!dialog?.showSaveDialog) throw new CloudError('not_configured');
     const choice = await dialog.showSaveDialog({ defaultPath: 'ClassTime_온라인_공식성적.csv', filters: [{ name: 'CSV 성적표', extensions: ['csv'] }] });
+    assertCurrent();
     if (choice?.canceled || !choice?.filePath) return { path: null, count: 0 };
     const target = choice.filePath.toLowerCase().endsWith('.csv') ? choice.filePath : `${choice.filePath}.csv`;
     const rows = gradebookRows(book);
@@ -477,7 +516,9 @@ function createCloudGradingService({
   async function updateAnnouncement({ cloudWorkspaceId, announcementId, title, body } = {}) {
     const c = requireClient();
     // Create the replacement announcement before withdrawing the old one so a failure never leaves the class without a notice.
+    const assertCurrent = bindAccount();
     const created = await c.createAnnouncement({ workspaceId: cloudWorkspaceId, title, body, idempotencyKey: uuid() });
+    assertCurrent();
     let withdrawWarning = null;
     try {
       await c.withdrawAnnouncement({ workspaceId: cloudWorkspaceId, announcementId });
@@ -496,6 +537,7 @@ function createCloudGradingService({
   }
 
   function handleAccountChange() {
+    singleJob?.abort();
     codeCache.clear();
     problemMaps.clear();
     limitedApprovals.clear();

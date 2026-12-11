@@ -210,6 +210,32 @@ test('격리 실행 환경이 없으면 비격리 호스트 실행으로 대체�
   assert.equal(h.fake.state.grades.length, 0);
 });
 
+test('로그인 세대가 바뀌면 완료된 이전 단건 및 일괄 채점을 업로드하지 않는다', async t => {
+  for (const batch of [false, true]) {
+    const { promise: started, resolve: start } = Promise.withResolvers();
+    const { promise: finish, resolve: complete } = Promise.withResolvers();
+    const runner = { grade: async () => {
+      start();
+      await finish;
+      return { status: 'unavailable', score: null, problems: [] };
+    } };
+    const h = await harness(t, { runner });
+    await h.signIn();
+    const enrollment = h.fake.addEnrollment(h.ws, 'Synthetic student');
+    const sub = h.fake.addSubmission(h.ws, { enrollment, problem: h.problem('short1'), quizAnswer: { values: ['println'] } });
+    const request = h.invoke(batch ? 'cloud:grading-grade-batch' : 'cloud:grading-grade-submission', {
+      cloudWorkspaceId: h.ws.id, ...(batch ? { submissionIds: [sub.id] } : { submissionId: sub.id })
+    });
+    await started;
+    assert.equal((await h.invoke('cloud:auth-sign-out', {})).ok, true);
+    await h.signIn();
+    complete();
+    const result = await request;
+    assert.equal(result.error?.code, 'sync_cancelled');
+    assert.equal(h.fake.state.calls.some(c => c.method === 'POST' && c.path.includes('/grading-runs')), false);
+  }
+});
+
 test('limited 외부 채점은 확인 전에는 실행하지 않고 이벤트를 보내며, 확인과 시스템 승인이 모두 있어야 허용된다', async t => {
   let captured = null, verifyCalls = 0, nativeAsked = 0, nativeAnswer = false;
   const runner = createGradingRunner({

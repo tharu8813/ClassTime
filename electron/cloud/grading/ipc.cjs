@@ -75,7 +75,12 @@ function failure(error) {
 function registerCloudGradingHandlers(ipc, { service = null, onEvent = () => {}, ...deps } = {}) {
   const svc = service || createCloudGradingService({ ...deps, onEvent });
   const handle = (channel, keys, run) => ipc.handle(channel, async (_event, payload) => {
-    try { return { ok: true, ...(await run(payloadOf(payload, keys))) }; }
+    const generation = deps.auth?.getLoginGeneration?.();
+    try {
+      const result = await run(payloadOf(payload, keys));
+      if (deps.auth?.getLoginGeneration?.() !== generation) throw new CloudError('sync_cancelled');
+      return { ok: true, ...result };
+    }
     catch (error) { return failure(error); }
   });
 

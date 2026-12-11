@@ -341,7 +341,7 @@ export function openCloudImportDialog({ client = createCloudWorkspaceClient(), o
 // ---------------------------------------------------------------------------
 // Sync Conflict Resolution Dialog (STEP 7)
 // ---------------------------------------------------------------------------
-export function openSyncConflictDialog(conflict, { client = createCloudWorkspaceClient(), onResolved } = {}) {
+export function openSyncConflictDialog(conflict, { client = createCloudWorkspaceClient(), onResolved, canSaveCopy = true, isCurrent = () => true } = {}) {
   return new Promise(resolve => {
     const previous = document.activeElement;
     const dialog = createDialog('app-settings-dialog cloud-conflict-dialog', { labelledBy: 'cloud-conflict-title' });
@@ -405,6 +405,7 @@ export function openSyncConflictDialog(conflict, { client = createCloudWorkspace
     const safetyNote = el('p', 'small-muted cloud-conflict-safety',
       '클라우드 버전을 불러오더라도 현재 로컬 작업본은 덮어쓰기 전에 자동으로 로컬 백업으로 안전하게 보관됩니다.');
     body.append(safetyNote);
+    if (!canSaveCopy) body.append(el('p', 'small-muted', '공동 관리 워크스페이스에서는 별도 복사본을 만들 수 없습니다.'));
 
     const notice = el('p', 'field-warning');
     notice.setAttribute('role', 'alert');
@@ -425,6 +426,7 @@ export function openSyncConflictDialog(conflict, { client = createCloudWorkspace
     const buttons = [];
     async function choose(strategy, label) {
       if (pending || closed) return;
+      if (!isCurrent()) { finish(null); return; }
       pending = true;
       for (const b of buttons) b.disabled = true;
       notice.hidden = true;
@@ -433,6 +435,7 @@ export function openSyncConflictDialog(conflict, { client = createCloudWorkspace
           workspaceId: conflict?.workspaceId,
           strategy
         });
+        if (!isCurrent()) { finish(null); return; }
         if (res && res.ok === false) {
           notice.textContent = res.error?.message || `${label} 처리에 실패했습니다. 다시 시도해 주세요.`;
           notice.hidden = false;
@@ -442,6 +445,7 @@ export function openSyncConflictDialog(conflict, { client = createCloudWorkspace
         onResolved?.({ strategy, result: res });
         finish({ strategy, result: res });
       } catch (error) {
+        if (!isCurrent()) { finish(null); return; }
         notice.textContent = error?.message || `${label} 처리에 실패했습니다.`;
         notice.hidden = false;
       } finally {
@@ -452,12 +456,15 @@ export function openSyncConflictDialog(conflict, { client = createCloudWorkspace
 
     const keepLocalBtn = action('로컬 버전 보존', () => choose('keep_local', '로컬 버전 보존'), 'button primary');
     const useCloudBtn = action('클라우드 버전 불러오기', () => choose('use_cloud', '클라우드 버전 불러오기'), 'button');
-    const saveCopyBtn = action('별도 복사본 저장', () => choose('save_copy', '별도 복사본 저장'), 'button subtle', 'copy');
+    const saveCopyBtn = canSaveCopy ? action('별도 복사본 저장', () => choose('save_copy', '별도 복사본 저장'), 'button subtle', 'copy') : null;
     const cancelBtn = action('나중에 결정', () => finish(null), 'button subtle');
-    buttons.push(keepLocalBtn, useCloudBtn, saveCopyBtn, cancelBtn);
+    buttons.push(keepLocalBtn, useCloudBtn, cancelBtn);
+    if (saveCopyBtn) buttons.push(saveCopyBtn);
 
     const actionGroup = el('div', 'row-buttons cloud-conflict-actions');
-    actionGroup.append(cancelBtn, saveCopyBtn, useCloudBtn, keepLocalBtn);
+    actionGroup.append(cancelBtn);
+    if (saveCopyBtn) actionGroup.append(saveCopyBtn);
+    actionGroup.append(useCloudBtn, keepLocalBtn);
     footer.append(actionGroup);
     wrap.append(header, body, footer);
 

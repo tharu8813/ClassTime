@@ -520,6 +520,7 @@ async function registerHandlers() {
   // default session stays fully offline (configureOffline). Tokens never reach a renderer.
   const cloudSession = session.fromPartition('classtime-cloud-api', { cache: false });
   cloudSession.setPermissionRequestHandler((_w, _p, callback) => callback(false));
+  let cloudGrading, gradingLoginGeneration;
   cloudServices = require('./cloud/ipc.cjs').createCloudServices({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged,
     userData: app.getPath('userData'), safeStorage, fetch: (url, init) => cloudSession.fetch(url, init), isOnline: () => net.isOnline(),
     log: message => settingsService?.log(message),
@@ -527,6 +528,11 @@ async function registerHandlers() {
       if(collaborationReviewEnabled)workspaceApi?.checkActiveCloudAccess?.({offline:payload?.status?.connectivity==='offline'});
       cloudWorkspaceSync?.handleAccountChange?.(cloudServices.auth.getAccountId?.() || null);
       cloudWorkspaceSync?.handleConnectivityChange?.(payload?.status?.connectivity);
+      const nextGradingGeneration = cloudServices.auth.getLoginGeneration();
+      if (nextGradingGeneration !== gradingLoginGeneration) {
+        gradingLoginGeneration = nextGradingGeneration;
+        cloudGrading?.service.handleAccountChange();
+      }
       cloudEnrollment?.service?.handleAccountChange?.();
       cloudLearning?.service?.handleAccountChange?.(cloudServices.auth.getAccountId?.() || null);
       cloudLearning?.service?.handleConnectivityChange?.(payload?.status?.connectivity);
@@ -569,7 +575,7 @@ async function registerHandlers() {
     require('./cloud/sync/ipc.cjs').registerCloudWorkspaceHandlers(guardedIpc, { engine: cloudWorkspaceSync, workspaceApi, dialog: fileDialogs, reviewAuth: collaborationReviewEnabled ? cloudServices.auth : null });
     require('./cloud/publish/ipc.cjs').registerCloudPublishHandlers(guardedIpc, { api: cloudServices.api, auth: cloudServices.auth, syncEngine: cloudWorkspaceSync, workspaceApi, log: message => settingsService?.log(message), onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:publish-event', payload); } });
     // Phase 6C: online submission management and official regrading with the shared core/gradebook.cjs engine.
-    require('./cloud/grading/ipc.cjs').registerCloudGradingHandlers(guardedIpc, { api: cloudServices.api, auth: cloudServices.auth, syncEngine: cloudWorkspaceSync, workspaceApi, gradebookApi, getToolchains, dbService, dialog: fileDialogs, appVersion: app.getVersion(), log: message => settingsService?.log(message), onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:grading-event', payload); } });
+    cloudGrading = require('./cloud/grading/ipc.cjs').registerCloudGradingHandlers(guardedIpc, { api: cloudServices.api, auth: cloudServices.auth, syncEngine: cloudWorkspaceSync, workspaceApi, gradebookApi, getToolchains, dbService, dialog: fileDialogs, appVersion: app.getVersion(), log: message => settingsService?.log(message), onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:grading-event', payload); } });
   }
   if (ROLE === 'student' && learning) {
     ({ cloudEnrollment, cloudLearning } = require('./cloud/student-ipc.cjs').registerStudentCloudHandlers(guardedIpc, {

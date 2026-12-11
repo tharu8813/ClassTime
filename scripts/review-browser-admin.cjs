@@ -45,10 +45,13 @@ module.exports = async function reviewAdmin({ win, origin, input, lines, until, 
   await win.loadURL(origin + '/admin/teacher-local/');
   setStage('admin-denial');
   for (const account of input.denied) {
+    setStage('admin-denial-login');
     await login(account);
+    setStage('admin-denial-issue');
     await run("document.getElementById('issue-code').click()");
     await ready(`document.getElementById('action-status').textContent === '관리 권한 또는 추가 인증을 확인하세요.' &&
       document.getElementById('applications-panel').hidden && document.getElementById('verify-form').hidden`);
+    setStage('admin-denial-logout');
     await logout();
   }
 

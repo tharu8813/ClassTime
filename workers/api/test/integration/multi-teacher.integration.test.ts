@@ -10,6 +10,7 @@ import { createStorageRoutes } from '../../src/routes/storage.ts';
 import { createApp } from '../../src/app.ts';
 import { ApiError } from '../../src/errors.ts';
 import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
+import { createSubmissionRoutes } from '../../src/routes/submissions.ts';
 import { createGradingRoutes } from '../../src/routes/grading.ts';
 import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 
@@ -86,7 +87,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    }
    return {sub,sessionId,exp,...(passwordAuthenticatedAt===undefined?{}:{passwordAuthenticatedAt})};
   },
- },createWorkspaceRoutes(true),{grading:createGradingRoutes(true),storage:createStorageRoutes(true)});
+ },createWorkspaceRoutes(true),{grading:createGradingRoutes(true),submission:createSubmissionRoutes(true),storage:createStorageRoutes(true)});
  app.route('/',createMultiTeacherReviewRoutes({enabled:true,secretHex:'01'.repeat(32),send:async input=>{
   if(input.recipient!==admin.email||!uuid.test(input.challengeId))throw Error('Unexpected local mail fixture');
   const sessionId=sql(`select session_id from private.review_admin_email_challenges where id='${input.challengeId}' and user_id='${admin.id}';`);
@@ -263,7 +264,66 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const pending=((await (await request(teacher,'/v1/storage/uploads',201,'POST',pendingBody,{'Idempotency-Key':pendingKey})).json()) as {data:{uploadId:string}}).data.uploadId;
  const pendingObjectKey='workspaces/'+ws.id+'/private/materials/'+pendingKey;
  expect(await bucket.head(pendingObjectKey)).toBeNull();
+ const submissionId=crypto.randomUUID(),enrollmentId=crypto.randomUUID(),problemId=crypto.randomUUID();
+ sql(`do $fixture$
+ declare w uuid:='${ws.id}'; teacher uuid:='${owner.id}'; student uuid:='${student.id}';
+  l uuid:=gen_random_uuid(); p uuid:='${problemId}'; snap uuid; pub uuid;
+  e uuid:='${enrollmentId}'; sub uuid:='${submissionId}';
+  a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); c uuid:=gen_random_uuid();
+  sha text:=repeat('a',64); student_key text; private_key text;
+ begin
+  insert into public.lessons(id,workspace_id,title,sort_order) values(l,w,'Synthetic grading lesson',9);
+  insert into public.problems(id,workspace_id,lesson_id,title,kind,language,points,sort_order)
+    values(p,w,l,'Synthetic grading problem','code','python',10,1);
+  select id into snap from api.create_publication_snapshot(teacher,w,null);
+  student_key:='published/'||w||'/'||snap||'/student/'||a;
+  private_key:='published/'||w||'/'||snap||'/private/'||b;
+  perform api.reserve_storage_object(teacher,a,'publication_student',10,sha,w,null,student_key);
+  perform api.complete_storage_object(teacher,a,10,sha);
+  perform api.reserve_storage_object(teacher,b,'publication_private',10,sha,w,null,private_key);
+  perform api.complete_storage_object(teacher,b,10,sha);
+  update public.publication_snapshots set student_manifest_key=student_key,private_manifest_key=private_key,sealed_at=now() where id=snap;
+  insert into public.publications(workspace_id,snapshot_id,is_live,join_enabled,approval_required)
+    values(w,snap,true,true,false) returning id into pub;
+  insert into public.enrollments(id,workspace_id,publication_id,student_id,status)
+    values(e,w,pub,student,'active');
+  perform api.upsert_student_progress(student,e,p,snap,0,'in_progress',0,null,null,false);
+  perform api.reserve_storage_object(student,c,'submission',10,sha,w,null,
+    'submissions/'||w||'/'||e||'/'||p||'/'||sub||'/'||c);
+  perform api.complete_storage_object(student,c,10,sha);
+  perform api.submit(student,e,p,snap,gen_random_uuid(),c,sha,10,null);
+ end $fixture$;`);
+ const submissionPath=root+'/submissions/'+submissionId;
+ const runPath=submissionPath+'/grading-runs';
+ const runBody={outcome:'completed',score:10,passed:true,engineVersion:'f3e-synthetic',
+  tests:[{testRef:'hidden-fixture',visibility:'hidden',outcome:'passed',earnedPoints:10,maxPoints:10}],
+  recordAsOfficialGrade:true};
+ const runKey={'Idempotency-Key':crypto.randomUUID()};
+ await request(teacher,submissionPath,200);
+ await request(student,submissionPath,403);
+ const runResponse=await request(teacher,runPath,201,'POST',runBody,runKey);
+ const runResult=await runResponse.json();
+ expect(runResult).toMatchObject({data:{graderUserId:teacher.id,submissionId,score:10}});
+ expect(await (await request(teacher,runPath,200,'POST',runBody,runKey)).json()).toEqual(runResult);
+ const manualPath=submissionPath+'/grades';
+ const manualBody={score:8,passed:true,reason:'Synthetic manual adjustment'};
+ const manualKey={'Idempotency-Key':crypto.randomUUID()};
+ expect(await (await request(teacher,manualPath,201,'POST',manualBody,manualKey)).json())
+  .toMatchObject({data:{recordedBy:teacher.id,submissionId,score:8}});
+ expect(await (await request(owner,root+'/gradebook',200)).json())
+  .toMatchObject({data:{students:[{officialScoreTotal:8}]}});
+ const studentDetail=await request(student,'/v1/enrollments/'+enrollmentId+'/submissions/'+submissionId,200);
+ expect(await studentDetail.text()).not.toContain('hidden-fixture');
+ expect(sql(`select count(*) from public.audit_logs where actor_user_id='${teacher.id}'
+  and target_id='${submissionId}' and action='grade.manual_override' and result='success';`)).toBe('1');
+ const unrelated=await request(owner,'/v1/workspaces',201,'POST',{title:'Unshared grading workspace'},{'Idempotency-Key':crypto.randomUUID()});
+ const otherId=((await unrelated.json()) as {data:{id:string}}).data.id;
+ await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
  await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');
+ await request(teacher,submissionPath,404);
+ await request(teacher,runPath,404,'POST',runBody,runKey);
+ await request(teacher,manualPath,404,'POST',manualBody,manualKey);
+ expect(sql(`select count(*) from public.grading_runs where submission_id='${submissionId}';`)).toBe('1');
  await request(teacher,objectPath,404);
  await request(teacher,objectPath,404,'GET',undefined,etag);
  await request(teacher,'/v1/storage/uploads',404,'POST',uploadBody,{'Idempotency-Key':reservedKey});
