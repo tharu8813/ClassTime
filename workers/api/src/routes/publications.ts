@@ -298,6 +298,7 @@ publicationRoutes.post('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSessi
         privateManifestSha256: built.privateSha256,
         problems: built.problems,
         studentDependencyRequestIds: built.studentDependencyRequestIds,
+        ...(review===true?{privateDependencyRequestIds:built.privateDependencyRequestIds}:{}),
       });
 
       // A selected publish client must receive proof of the filtered lesson set.
