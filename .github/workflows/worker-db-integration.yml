@@ -97,6 +97,32 @@ jobs:
             printf 'COMMIT;\n'
             printf "notify pgrst, 'reload schema';\n"
           } | docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1
+      - name: Wait for reviewed PostgREST schema readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SUPABASE_URL" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]
+          # The reset restarts PostgREST; NOTIFY is asynchronous. Probe the
+          # actual new read-only RPC, not just an HTTP health endpoint.
+          node --input-type=module <<'JS'
+          const origin = process.env.SUPABASE_URL;
+          const key = process.env.SUPABASE_SECRET_KEY;
+          const nil = '00000000-0000-0000-0000-000000000000';
+          const headers = {apikey:key,'Content-Type':'application/json','Content-Profile':'api','Accept-Profile':'api',...(key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{})};
+          for(let attempt=0;attempt<30;attempt++){
+            try {
+              const response = await fetch(origin+'/rest/v1/rpc/review_worker_staff_access',{
+                method:'POST',headers,redirect:'error',signal:AbortSignal.timeout(2000),
+                body:JSON.stringify({p_actor_id:nil,p_session_id:nil,p_workspace_id:null,p_action:'staff'})
+              });
+              const result = await response.json();
+              if(response.ok && result===false){console.log('Reviewed PostgREST schema ready');process.exit(0);}
+              console.log('Schema probe:', response.status, typeof result?.code==='string'?result.code:'unexpected response');
+            } catch { console.log('Schema probe unavailable'); }
+            await new Promise(resolve=>setTimeout(resolve,1000));
+          }
+          throw Error('Reviewed PostgREST schema not ready');
+          JS
       - name: Worker multi-teacher lifecycle against real disposable Auth and SQL
         env:
           CLASSTIME_INTEGRATION: '1'
