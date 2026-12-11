@@ -148,10 +148,18 @@ the reset and schema reload. It verifies a nil identity returns false;
 no write or application request is retried. Readiness is a hypothesis
 until the rerun succeeds.
 
-The connected integration test now uses the existing Wrangler-locked
-Miniflare version as an explicit development dependency, creating a
-fresh in-memory local R2 binding with no Wrangler config, remote
-binding, or persistent storage. It disposes the simulator in finally.
+The first readiness rerun reached the draft replay: Node lacks
+Workers Cache API, so the stale If-Match correctly returned 409 rather
+than a cached 200. The integration test now requires revision_conflict
+and verifies the revision is unchanged after replay. The existing workerd
+composition test still checks cached 200 and denial after revocation.
+
+The direct Miniflare v5 beta constructor was incompatible with the old
+options and binding types. Use Wrangler's documented getPlatformProxy
+with a dedicated test-only R2 config, remoteBindings:false, persist:false,
+and a synthetic bucket name; no production Wrangler config is loaded.
+The existing Wrangler dependency and lockfile are unchanged. Dispose the
+proxy in finally. The revised CI has not yet passed.
 The collaborator reserves and uploads private bytes, checks checksum,
 conditional reads and student denial, then loses membership. Reads,
 conditional GET, reservation replay, completed upload replay and a
