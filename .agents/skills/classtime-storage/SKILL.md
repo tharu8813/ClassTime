@@ -109,3 +109,5 @@ metadata:
 - Review workspace version root contains server-captured exact JSON and leaf inventory, not a local stub. Validate bytes/refs before seal; recheck digest and pin under DB locks, cap single-request creation at 30 leaves, leave unreferenced failed uploads to normal cleanup. Legacy roots fail closed, restore disabled. DEVFLOW_STOP.
 
 - Grading detail review: allow legitimate DB-only runs; optional private detail v1 must match submission/run identity, canonical leaf key, registry hash, bytes and captured test results. Unknown historical payloads fail closed. No new producer, HTTP exposure or restore. DEVFLOW_STOP.
+
+- Backup learning capture preserves all draft lesson/problem rows and deletion markers separately from the ordinary draft DTO. Validate historical parent identities and retain child object refs; do not revive deleted ancestors or infer restore readiness. Existing capture budgets apply. DEVFLOW_STOP.

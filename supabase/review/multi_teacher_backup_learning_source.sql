@@ -12,6 +12,67 @@ begin
   if draft_source->>'status' is distinct from 'ok' then
     return jsonb_build_object('status',coalesce(draft_source->>'status','invalid_source'));
   end if;
+  -- Preserve every lesson/problem identity and deletion marker, including
+  -- problems with a deleted ancestor. The ordinary draft DTO is unchanged.
+  -- Child project/test/material/library rows and their objects are captured
+  -- by draftSource; these rows supply the missing historical parent records.
+  select coalesce(jsonb_agg(r.item order by r.sort_0),'[]'::jsonb) into items
+    from (select jsonb_build_object(
+          'id',t.id,
+          'workspace_id',t.workspace_id,
+          'legacy_id',t.legacy_id,
+          'title',t.title,
+          'settings',t.settings,
+          'position',t.position,
+          'created_at',t.created_at,
+          'updated_at',t.updated_at,
+          'deleted_at',t.deleted_at) as item, t.id as sort_0
+          from public.lessons t where t.workspace_id=p_workspace_id
+          order by t.id limit 5001) r;
+  if jsonb_array_length(items)>5000 then return jsonb_build_object('status','too_large'); end if;
+  row_count:=row_count+jsonb_array_length(items);
+  if row_count>10000 then return jsonb_build_object('status','too_large'); end if;
+  records:=records||jsonb_build_object('draft_lessons',items);
+  if octet_length(records::text)>5000000 then return jsonb_build_object('status','too_large'); end if;
+
+  select coalesce(jsonb_agg(r.item order by r.sort_0),'[]'::jsonb) into items
+    from (select jsonb_build_object(
+          'id',t.id,
+          'workspace_id',t.workspace_id,
+          'lesson_id',t.lesson_id,
+          'legacy_id',t.legacy_id,
+          'title',t.title,
+          'description',t.description,
+          'problem_type',t.problem_type,
+          'language',t.language,
+          'points',t.points,
+          'position',t.position,
+          'difficulty',t.difficulty,
+          'learning_objectives',t.learning_objectives,
+          'hint',t.hint,
+          'examples',t.examples,
+          'settings',t.settings,
+          'quiz_prompt',t.quiz_prompt,
+          'project_settings',t.project_settings,
+          'assessment_mode',t.assessment_mode,
+          'require_identity_confirmation',t.require_identity_confirmation,
+          'ai_help',t.ai_help,
+          'ai_tutor_guidance',t.ai_tutor_guidance,
+          'deferred_grading',t.deferred_grading,
+          'grading_version',t.grading_version::text,
+          'allow_student_create_file',t.allow_student_create_file,
+          'allow_student_create_folder',t.allow_student_create_folder,
+          'created_at',t.created_at,
+          'updated_at',t.updated_at,
+          'deleted_at',t.deleted_at) as item, t.id as sort_0
+          from public.problems t where t.workspace_id=p_workspace_id
+          order by t.id limit 5001) r;
+  if jsonb_array_length(items)>5000 then return jsonb_build_object('status','too_large'); end if;
+  row_count:=row_count+jsonb_array_length(items);
+  if row_count>10000 then return jsonb_build_object('status','too_large'); end if;
+  records:=records||jsonb_build_object('draft_problems',items);
+  if octet_length(records::text)>5000000 then return jsonb_build_object('status','too_large'); end if;
+
   select coalesce(jsonb_agg(r.item order by r.sort_0),'[]'::jsonb) into items
     from (select jsonb_build_object(
           'id',t.id,

@@ -134,3 +134,5 @@ metadata:
 - Review version POST is owner-only, accepts label and safe server If-Match; legacy request schema unchanged. Editor review path must not upload a metadata stub. SQL capture/seal checks exact source digest and pins before retention insert. One version per revision; cache replay is not durable; canRestore remains false. CI pending. DEVFLOW_STOP.
 
 - Grading detail backup verifier is internal only. Existing Editor writes detailsObjectId=null; never fabricate an optional file. Review v1 normalized details are tested with synthetic RPC/R2 data, not a deployed producer; preserve hidden visibility and exact duration strings. CI pending. DEVFLOW_STOP.
+
+- Review backup draft identity closure: explicit draft_lessons/draft_problems allowlists in the stable learning source, exact grading revision strings, independent parent/child deletion state and snapshot membership checks. No live permissions or restore mapping generated. CI pending. DEVFLOW_STOP.

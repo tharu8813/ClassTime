@@ -775,3 +775,20 @@ The Editor producer remains unchanged; no detail upload feature or restoration
 is claimed. Historical unknown files need explicit handling before promotion.
 CI pending. Deleted draft entities, referential closure/ID remapping, unified
 bounded validation, durable archive and restore remain gates. DEVFLOW_STOP.
+
+### F3f-2a-2b-3d retained draft parent identities (review only)
+
+Baseline #279 at d0f075d passed all four triggered workflows. Capture explicitly
+allowlisted complete lesson/problem rows, including deleted_at and decimal-string
+grading_version, as draft_lessons/draft_problems inside the existing stable
+learning capture. The ordinary draft DTO is unchanged. Both new arrays count
+toward existing per-relation, total row and byte budgets, so large active drafts
+may reach the budget earlier. Internal identity verification checks matching
+workspace/revision, unique IDs, active DTO membership, parent lessons, child
+material/test/project/library references, snapshot membership and historical
+problem references. Independently nondeleted problems under deleted lessons
+retain their own state; do not silently cascade deletion or revive them. Unit
+and disposable DB/R2 tests cover deleted published parents and retained bytes.
+CI pending. This is not full relational validation or a restore ID mapping;
+account/enrollment/grade relationships, typed remapping, archive creation and
+restoration remain separate gates. DEVFLOW_STOP.
