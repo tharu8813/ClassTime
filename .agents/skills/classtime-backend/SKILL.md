@@ -130,3 +130,5 @@ metadata:
 - Isolated publication review calls review_create_publication_snapshot with verified session and separate private IDs. Legacy RPC shape remains unchanged. New RPC checks current edit scope and selected draft revision; all edges and seal succeed or roll back together. No deployment or historical rewrite. DEVFLOW_STOP.
 
 - Student history backup review: preserve each decimal bigint history revision; capture actual draft root, validate history-only manifests and exact dependencies, deduplicate reads for consistent shared roots. Separate workspace-version and grading payload/restore gates remain. CI pending. DEVFLOW_STOP.
+
+- Review version POST is owner-only, accepts label and safe server If-Match; legacy request schema unchanged. Editor review path must not upload a metadata stub. SQL capture/seal checks exact source digest and pins before retention insert. One version per revision; cache replay is not durable; canRestore remains false. CI pending. DEVFLOW_STOP.

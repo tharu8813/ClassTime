@@ -734,3 +734,25 @@ producer currently writes a metadata-only local-ID/revision stub; grading detail
 payload contract is not established by the existing desktop grading producer.
 Neither is a proven restorable format; separate review required. No HTTP archive
 creation or hosted changes. DEVFLOW_STOP.
+
+### F3f-2a-2b-3c-2 server-authored workspace version (review only)
+
+Baseline #277 at 53a5564 passed all five workflows. The owner-only review
+producer captures a canonical server draft DTO and registry inventory as exact
+SQL UTF-8 JSON text, preserves decimal revision strings, verifies leaf file
+references and bytes, and reserves/uploads a version root. The seal RPC locks
+workspace and billing scope, recomputes digest, checks exact root metadata,
+and registers every validated file dependency before the retention insert in
+one transaction. Review Editor sends a label and synced server revision, not
+local metadata stubs; reject dirty local content, stale revisions, client object
+IDs and nonowners. Review list/create report canRestore=false until restore
+is implemented. Legacy production route and payload remain unchanged.
+Historical v1 review roots must match the version row, registry/edges and
+verified bytes; legacy stubs, dangling deleted-entity references and unsupported
+formats fail closed. Single-request creation capped at 30 leaf reads; larger
+versions need resumable processing. One version per revision under DB lock;
+cache idempotency remains best-effort (no durable request receipt); failed seals
+can leave unreferenced reserved/ready objects for normal retention cleanup.
+No distributed DB/R2 transaction or permanent archive is claimed. Positive
+synthetic HTTP/DB/R2 test, stale/denied/legacy cases, unit verification and
+Editor mock regression added; CI pending. DEVFLOW_STOP.

@@ -948,11 +948,29 @@ function createCloudWorkspaceSyncEngine({
   async function createVersion({ cloudWorkspaceId, filename, label } = {}) {
     requireConfigured();
     requireAccount();
+    if (collaborationReview === true) {
+      await requireReviewOwner(cloudWorkspaceId);
+      let revision;
+      if (filename) {
+        const localState=readLocalState(filename);
+        if(localState.link?.accountIdHash!==accountIdHash(auth.getAccountId())||
+           localState.link?.cloudWorkspaceId!==cloudWorkspaceId) throw new CloudError('account_mismatch');
+        if(localState.digest!==localState.link.lastSyncedDigest) throw new CloudError('state_conflict',{message:'먼저 수업을 동기화해 주세요.'});
+        revision=localState.link.lastSyncedRevision;
+      } else {
+        const remote=await workspaces.getWorkspace({workspaceId:cloudWorkspaceId});
+        revision=remote.workspace?.draftRevision;
+      }
+      checkOperation();
+      if(!Number.isSafeInteger(revision)||revision<1) throw new CloudError('state_conflict');
+      const result=await workspaces.createVersion({workspaceId:cloudWorkspaceId,label,ifMatch:revision});
+      checkOperation();
+      return result;
+    }
     let manifestObjectId;
     let ifMatch;
     if (filename) {
       const localState = readLocalState(filename);
-      if (collaborationReview === true && (localState.link?.accountIdHash !== accountIdHash(auth.getAccountId()) || localState.link?.cloudWorkspaceId !== cloudWorkspaceId)) throw new CloudError('account_mismatch');
       ifMatch = localState.link?.lastSyncedRevision;
       const manifestBuf = Buffer.from(JSON.stringify({
         format: 'classtime.manifest',
@@ -962,7 +980,7 @@ function createCloudWorkspaceSyncEngine({
         revision: localState.revision,
         createdAt: new Date(now()).toISOString()
       }));
-      const stored = await storage.uploadBlob({ purpose: 'workspace_version', buffer: manifestBuf, scope: { workspaceId: cloudWorkspaceId }, skipDedup: collaborationReview === true });
+      const stored = await storage.uploadBlob({ purpose: 'workspace_version', buffer: manifestBuf, scope: { workspaceId: cloudWorkspaceId }, skipDedup: false });
       checkOperation();
       manifestObjectId = stored.objectId;
     }

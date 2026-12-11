@@ -17,6 +17,7 @@ import { verifyReviewBackupDraftSource } from '../../src/services/backup-draft-s
 import { verifyReviewBackupClosureSource } from '../../src/services/backup-closure-source.ts';
 import { verifyReviewBackupStudentManifests } from '../../src/services/backup-student-manifest.ts';
 import { verifyReviewBackupPublicationManifests } from '../../src/services/backup-publication-manifest.ts';
+import { verifyReviewBackupWorkspaceVersions } from '../../src/services/workspace-version-source.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
 import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 
@@ -607,6 +608,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  // Historical fixture publication bytes are deliberately not v1 JSON.
  // Valid registry hashes and edges alone must not authorize an archive.
  await expect(verifyReviewBackupPublicationManifests(bucket,ws.id,closureSource)).rejects.toMatchObject({code:'state_conflict'});
+ await expect(verifyReviewBackupWorkspaceVersions(bucket,ws.id,closureSource)).rejects.toMatchObject({code:'state_conflict'});
  expect(await verifyReviewBackupClosureSource(bucket,ws.id,closureSource)).toMatchObject({draftRevision:source.draftRevision,objectCount:closureSource.objectCount,totalBytes:closureSource.totalBytes,dependencyCount:closureSource.dependencyCount});
  // Deliberately corrupt only the disposable registry inside a rolled-back
  // transaction to exercise capture's independent cycle protection.
@@ -748,7 +750,27 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    raise exception 'Failed seal left partial dependencies or snapshot';
   end if;
  end $reject$;`);
- historicalKeys.push(pinAnswerKey,pinTestKey,...pinRoots);
+ // Server-generated version: no client manifest or arbitrary object ID.
+ const versionRoute='/v1/workspaces/'+otherId+'/versions';
+ const versionRevision=sql(`select draft_revision from public.workspaces where id='${otherId}';`);
+ const versionHeaders=()=>({'If-Match':'"'+versionRevision+'"','Idempotency-Key':crypto.randomUUID()});
+ await request(teacher,versionRoute,404,'POST',{label:'not owner'},versionHeaders());
+ await request(student,versionRoute,404,'POST',{label:'not staff'},versionHeaders());
+ await request(owner,versionRoute,400,'POST',{objectId:uuidToOpaqueId(pinAnswer),label:'untrusted'},versionHeaders());
+ await request(owner,versionRoute,409,'POST',{label:'stale'},{...versionHeaders(),'If-Match':'"'+(Number(versionRevision)+1)+'"'});
+ const version=await (await request(owner,versionRoute,201,'POST',{label:'server snapshot'},versionHeaders())).json() as {data:{id:string;canRestore:boolean;draftRevision:number}};
+ expect(version.data).toMatchObject({canRestore:false,draftRevision:Number(versionRevision)});
+ expect(uuid.test(version.data.id)).toBe(true);
+ const versionKey=sql(`select object_key from public.workspace_versions where id='${version.data.id}';`);
+ expect(versionKey).toMatch(/^workspaces\//);
+ expect(sql(`select child_key from public.storage_object_dependencies where parent_key='${versionKey}' order by child_key;`).split('\n')).toEqual([pinAnswerKey,pinTestKey].sort());
+ const versionSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId});
+ expect(await verifyReviewBackupWorkspaceVersions(bucket,otherId,versionSource)).toMatchObject({workspaceVersionCount:1,versionFileReferenceCount:2});
+ const listed=await (await request(owner,versionRoute,200)).json();
+ expect(listed).toMatchObject({data:[{id:version.data.id,canRestore:false}]});
+ expect(await rpc('review_capture_workspace_version_source',{...captureArgs,p_workspace_id:otherId,p_session_id:teacher.sessionId})).toEqual({status:'denied'});
+ expect(sql("select not has_function_privilege('anon','api.review_capture_workspace_version_source(uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_seal_workspace_version(uuid,uuid,uuid,bigint,uuid,text,text)','EXECUTE') and has_function_privilege('service_role','api.review_seal_workspace_version(uuid,uuid,uuid,bigint,uuid,text,text)','EXECUTE');")).toBe('t');
+ historicalKeys.push(pinAnswerKey,pinTestKey,...pinRoots,versionKey);
  await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
  await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');

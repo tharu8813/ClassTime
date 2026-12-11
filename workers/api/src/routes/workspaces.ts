@@ -55,6 +55,7 @@ import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts
 import { waitUntilFor } from '../services/wait-until.ts';
 import { opaqueIdToUuid, uuidToOpaqueId } from '../storage/opaque-id.ts';
 import type { AppEnv } from '../context.ts';
+import { createReviewWorkspaceVersion } from '../services/workspace-version-source.ts';
 
 /**
  * `/v1/workspaces/*` (WORKSPACE_API_CONTRACT.md).
@@ -434,17 +435,33 @@ workspaceRoutes.get('/v1/workspaces/:wsId/versions', requireAuth({ liveSession: 
 
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
-  const data = pageRows.map(toVersionDto);
+  const data = pageRows.map(row => toVersionDto(review === true ? {...row,can_restore:false} : row));
   const last = pageRows.at(-1);
   const nextCursor = hasMore && last ? encodeCursor({ revision: Number(last.draft_revision) }) : null;
   return c.json({ data, page: { nextCursor } });
 });
 
 /** POST /v1/workspaces/:wsId/versions — create a draft version snapshot for current revision. */
-workspaceRoutes.post('/v1/workspaces/:wsId/versions', requireAuth({ liveSession: true }), userRateLimit, gate('edit'), async (c) => {
+workspaceRoutes.post('/v1/workspaces/:wsId/versions', requireAuth({ liveSession: true }), userRateLimit, gate(review === true ? 'owner' : 'edit'), async (c) => {
   const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
   const expectedRevision = parseIfMatch(c.req.header('If-Match'), true)!;
   const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
+  if (review === true) {
+    const body=await readJsonBody(c,z.strictObject({label:z.string().max(150).optional()}));
+    const ctx=dbContext(c);
+    await currentOwnedWorkspace(ctx,wsId);
+    const bucket=c.env.CLASSTIME_STORAGE;
+    if(!bucket) throw new ApiError('upstream_unavailable');
+    const result=await withIdempotency(
+      {actorId:ctx.actorId,operation:operation(`workspaces.versions:${wsId}:${expectedRevision}`),
+        key,body:JSON.stringify(body),waitUntil:waitUntilFor(c)},
+      async()=>{
+        const row=await rethrowWithCurrentRevision(ctx,wsId,()=>createReviewWorkspaceVersion(ctx,bucket,wsId,expectedRevision,body.label??''));
+        return {status:201,data:toVersionDto(row)};
+      },
+    );
+    return c.json({data:result.data},201,result.replayed?{'Idempotent-Replayed':'true'}:{});
+  }
   const body = await readJsonBody(c, WorkspaceVersionCreate);
   const objectRequestId = opaqueIdToUuid(body.objectId, 'objectId');
   const ctx = dbContext(c);
