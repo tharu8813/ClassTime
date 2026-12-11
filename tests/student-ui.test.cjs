@@ -17,6 +17,11 @@ class Element extends EventTarget {
     child.parent = this;
   }
   prepend(...children) { this.append(...children); }
+  get localName() { return this.tag; }
+  replaceWith(replacement) {
+    this.parentElement?.insertBefore(replacement, this);
+    this.remove();
+  }
   replaceChildren() { this.children = []; }
   focus() { this.focused = true; }
   setAttribute() {}
