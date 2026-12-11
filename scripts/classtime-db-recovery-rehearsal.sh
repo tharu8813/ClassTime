@@ -127,6 +127,7 @@ docker exec -i "$container_id" psql -X -U postgres -d "$target" -v ON_ERROR_STOP
   done
   cat supabase/review/multi_teacher_migration_after.sql
   cat supabase/review/multi_teacher_legacy_owner_bootstrap.sql
+  cat supabase/review/multi_teacher_legacy_status.sql
   cat supabase/review/multi_teacher_migration_learning_verify.sql
   cat supabase/review/multi_teacher_legacy_owner_bootstrap_regression.sql
   printf 'ROLLBACK;\n'

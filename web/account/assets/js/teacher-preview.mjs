@@ -1,5 +1,8 @@
 // Candidate UI state only. Never infer approval from Auth roles or browser input.
 const STATES = Object.freeze({
+  legacy_active: { title: '기존 교사 승인 완료', description: '기존 교사 권한의 별도 전환 승인이 완료되었습니다.', canApply: false },
+  legacy_awaiting_review: { title: '기존 교사 전환 검토 필요', description: '관리자의 별도 전환 승인이 필요합니다. 일반 교사 신청은 사용할 수 없습니다.', canApply: false },
+  legacy_revoked: { title: '기존 교사 권한 철회', description: '기존 전환 승인이 철회되었습니다. 관리자에게 문의하세요.', canApply: false },
   none: { title: '교사 승인 신청', description: '이메일 확인을 마친 계정으로 교사 권한을 신청할 수 있습니다.', canApply: true },
   pending: { title: '승인 대기 중', description: '관리자가 신청을 검토하고 있습니다. 승인 전에는 온라인 강의를 만들 수 없습니다.', canApply: false },
   active: { title: '교사 승인 완료', description: '승인 상태입니다. 실제 강의 접근은 서버 권한 검사로 결정됩니다.', canApply: false },
@@ -16,6 +19,7 @@ export function applicationView(row) {
   let state = 'unavailable';
   if (row && typeof row === 'object' && !Array.isArray(row)) {
     if (row.status === 'none' && row.id === undefined && row.teacherStatus === undefined) state = 'none';
+    else if (row.status === 'legacy_owner' && row.id === undefined && ['active','awaiting_review','revoked'].includes(row.teacherStatus)) state = 'legacy_' + row.teacherStatus;
     else if (validId(row.id)) {
       if (['pending', 'rejected', 'withdrawn'].includes(row.status) && row.teacherStatus === null) state = row.status;
       else if (row.status === 'approved' && ['active', 'suspended', 'revoked'].includes(row.teacherStatus)) state = row.teacherStatus;

@@ -30,7 +30,7 @@ export function createTeacherReviewApi({ auth, base, review = false }) {
       const row = envelope?.data;
       if (method === 'GET') {
         if (applicationView(row).state === 'unavailable') return fail('invalid_response');
-        return { ok: true, data: row.status === 'none' ? {status:'none'} : {status:row.status,id:row.id,teacherStatus:row.teacherStatus} };
+        return { ok: true, data: row.status === 'none' ? {status:'none'} : row.status === 'legacy_owner' ? {status:row.status,teacherStatus:row.teacherStatus} : {status:row.status,id:row.id,teacherStatus:row.teacherStatus} };
       }
       if (row?.status !== 'pending' || !validId(row.id)) return fail('invalid_response');
       return { ok:true, data:{ status:'pending',id:row.id } };

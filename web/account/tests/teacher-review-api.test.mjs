@@ -85,3 +85,21 @@ test('logout invalidates in-flight read and write results across sessions',async
   assert.equal(session.snapshot().view.state,'none');
   assert.equal(reads,3);
 });
+
+
+test('legacy singleton status is preserved without a fabricated application ID and never permits self-application',async()=>{
+  const {applicationView}=await import('../assets/js/teacher-preview.mjs');
+  for(const teacherStatus of ['active','awaiting_review','revoked']){
+    const data={status:'legacy_owner',teacherStatus};
+    const api=createTeacherReviewApi({review:true,base:'http://localhost',auth:{kind:'live',authorizedFetch:async()=>json({data})}});
+    assert.deepEqual(await api.getStatus(),{ok:true,data});
+    const view=applicationView(data);
+    assert.equal(view.state,'legacy_'+teacherStatus);
+    assert.equal(view.canApply,false);
+  }
+  for(const data of [{status:'legacy_owner',teacherStatus:'pending'},{status:'legacy_owner',teacherStatus:'active',id},{status:'legacy_owner',teacherStatus:null}]){
+    const api=createTeacherReviewApi({review:true,base:'http://localhost',auth:{kind:'live',authorizedFetch:async()=>json({data})}});
+    assert.equal((await api.getStatus()).code,'invalid_response');
+    assert.equal(applicationView(data).canApply,false);
+  }
+});
