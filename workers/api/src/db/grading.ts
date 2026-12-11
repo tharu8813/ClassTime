@@ -104,6 +104,7 @@ export async function recordReviewManualGrade(ctx: DbContext, input: {
     workspaceId: string;
     submissionId: string;
     requestId: string;
+    expectedRevision: string;
     score: number;
     passed: boolean;
     reason: string;
@@ -117,6 +118,7 @@ export async function recordReviewManualGrade(ctx: DbContext, input: {
       p_workspace_id: input.workspaceId,
       p_submission_id: input.submissionId,
       p_request_id: input.requestId,
+      p_expected_revision: input.expectedRevision,
       p_score: input.score,
       p_passed: input.passed,
       p_reason: input.reason,
@@ -125,6 +127,7 @@ export async function recordReviewManualGrade(ctx: DbContext, input: {
   );
   if (result?.status === 'denied') throw new ApiError('not_found');
   if (result?.status === 'conflict') throw new ApiError('idempotency_conflict');
+  if (result?.status === 'stale') throw new ApiError('revision_conflict');
   if (result?.status === 'invalid') throw new ApiError('invalid_request');
   if ((result?.status !== 'created' && result?.status !== 'replayed') || !result.grade) {
     throw new ApiError('upstream_unavailable');
