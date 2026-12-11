@@ -2,6 +2,7 @@
 // Disposable local integration only. The production main/preload do not
 // register these channels. Never accept a renderer-supplied endpoint or token.
 const {createApiClient}=require('../api-client.cjs');
+const {CloudError}=require('../errors.cjs');
 const {createCollaborationReviewClient}=require('./collaboration-review-client.cjs');
 function loopback(value){
  try {
@@ -23,7 +24,12 @@ function createCollaborationReviewSessionPort({review=false,config,auth,fetch,ve
    // The shared client's network retry is disabled for every review request.
    // The bound auth port also refuses a 401 refresh, including DELETE retries.
    const client=createCollaborationReviewClient({review:true,api:{
-    request:(method,path,options)=>api.request(method,path,{...options,retry:false})
+    async request(method,path,options){
+     if(!binding.isCurrent())throw new CloudError('sync_cancelled');
+     const response=await api.request(method,path,{...options,retry:false});
+     if(!binding.isCurrent())throw new CloudError('sync_cancelled');
+     return response;
+    }
    }});
    const session=Object.freeze({client});
    bindings.set(session,binding);
