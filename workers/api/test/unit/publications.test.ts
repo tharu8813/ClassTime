@@ -329,6 +329,8 @@ describe('publications API (/v1/workspaces/:wsId/*)', () => {
 
     // Check dependencies passed to RPC exclude private material
     expect(capturedSnapshotRpc?.['p_student_dependency_request_ids']).toEqual([NODE_REQ_ID, DRAFT_NODE, LIB_REQ_ID, DRAFT_LIB]);
+    expect(capturedSnapshotRpc).not.toHaveProperty('p_private_dependency_request_ids');
+    expect(capturedSnapshotRpc).not.toHaveProperty('p_session_id');
 
     // Explicit selection must filter before upload, including dependency and private manifest scope.
     const selectedHeaders = { ...bearer(token), 'If-Match': '"3"', 'Idempotency-Key': crypto.randomUUID() };

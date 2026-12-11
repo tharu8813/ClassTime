@@ -21,6 +21,8 @@ const draft={
 type Manifest=Record<string,any>;
 async function fixture(mutate?:(student:Manifest,teacher:Manifest)=>void) {
   const built=await buildSnapshotManifests(draft,snapshotId);
+  expect(built.studentDependencyRequestIds).toEqual([id(11),id(12)]);
+  expect(built.privateDependencyRequestIds).toEqual([id(13),id(14)]);
   const student=JSON.parse(new TextDecoder().decode(built.studentBytes));
   const teacher=JSON.parse(new TextDecoder().decode(built.privateBytes));
   mutate?.(student,teacher);
