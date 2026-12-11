@@ -7,6 +7,8 @@ on:
       - 'workers/**'
       - 'web/account/**'
       - 'scripts/review-browser-teacher.cjs'
+      - 'scripts/review-desktop-editor.cjs'
+      - 'web/admin/**'
       - 'package.json'
       - 'package-lock.json'
       - 'packages/**'
@@ -51,6 +53,8 @@ jobs:
           await writeFile(process.env.RUNNER_TEMP+'/classtime-review-sdk.js',bytes,{mode:0o600});
           JS
           echo "CLASSTIME_REVIEW_SDK_PATH=$RUNNER_TEMP/classtime-review-sdk.js" >> "$GITHUB_ENV"
+      - name: Build Editor and Student renderers for the disposable desktop review
+        run: npm run build:ui
       - name: Verify archived migration bytes
         run: node supabase/verify-migration-archive.cjs
       - name: Stage pre-transition account regression
@@ -158,6 +162,7 @@ jobs:
           CLASSTIME_INTEGRATION: '1'
           CLASSTIME_MULTI_TEACHER_INTEGRATION: '1'
           CLASSTIME_BROWSER_REVIEW: '1'
+          CLASSTIME_EDITOR_REVIEW: '1'
         run: npm run test:integration --prefix workers/api -- multi-teacher.integration.test.ts
       - name: Stop disposable stack
         if: always()
