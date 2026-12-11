@@ -650,3 +650,16 @@ validates the full inventory and canonical workspace-scoped keys before reading
 R2, then streams and checks every object's size and SHA-256 sequentially.
 Deleted draft entities, restore ID remapping, durable archive packaging, and
 actual restore remain open. Backup POST stays blocked. DEVFLOW_STOP.
+
+Review handoff hardening: retain Gemini's imported 11 files as exact Git blobs
+before follow-up fixes. Capture traverses each distinct vertex once and bounds
+edge expansion to 20,000 edges; topological peeling detects cycles and rejects
+paths beyond the depth budget. Check workspace billing account, historical root
+key identities, and the student-manifest edge purpose rule. Disposable tests
+materialize all synthetic historical manifest bytes and cover shared descendants,
+a rolled-back cyclic registry, missing and same-size corrupted R2 files. This
+verifies registry-declared closure and captured bytes only: manifest-content
+reference reconciliation, unsupported attachment/legacy formats, durable copies,
+free-plan Worker subrequest limits (5000 objects is an inventory ceiling, not a
+single-request execution budget), deleted draft content and restore mapping
+remain promotion gates. Backup POST remains blocked. CI pending. DEVFLOW_STOP.
