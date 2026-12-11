@@ -110,6 +110,7 @@ export function describeGradingError(error) {
     workspace_permission_required: ['채점 권한이 없습니다', '이 수업의 소유자·편집자·채점자만 제출을 보고 채점할 수 있습니다.'],
     forbidden: ['채점 권한이 없습니다', '이 수업의 소유자·편집자·채점자만 제출을 보고 채점할 수 있습니다.'],
     resubmission_already_open: ['이미 열린 재제출 요청이 있습니다', '기존 재제출 요청을 종료한 뒤 새로 만드세요.'],
+    revision_conflict: ['성적 변경 충돌', '다른 교사가 성적을 변경했습니다. 최신 점수를 확인하고 다시 채점하세요.'],
     busy: ['다른 채점이 진행 중입니다', error?.message || '진행 중인 채점이 끝난 뒤 다시 시도하세요.'],
     sync_cancelled: ['채점을 취소했습니다', '끝난 제출의 결과만 저장했습니다.'],
     network_unavailable: ['인터넷 연결을 확인하세요', '오프라인에서는 온라인 제출을 볼 수 없습니다. 파일로 받은 제출(.classresult)은 성적표에서 계속 채점할 수 있습니다.'],
