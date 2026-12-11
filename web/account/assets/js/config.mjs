@@ -109,7 +109,7 @@ export function resolveConfig(raw, env) {
     policyReady: input.policyReady === true,
     downloadUrl: 'https://github.com/tharu8813/ClassTime/releases/latest',
     homeUrl: 'https://class-time.app/',
-    features: Object.freeze({ accountDeletion: deletion }),
+    features: Object.freeze({ accountDeletion: deletion, teacherReview: input.features?.teacherReview === 'local' ? 'local' : 'disabled' }),
   });
 }
 

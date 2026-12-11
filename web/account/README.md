@@ -101,3 +101,15 @@ v=2.x.y; curl -sf "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@$v/dist/um
 ## Dev external integration checkpoint (2026-12-10 KST)
 
 User-reported custom domains, SMTP, eight Auth templates and Resend webhook configuration are recorded in [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](../../docs/backend/DEV_EXTERNAL_INTEGRATION_RUNBOOK.md). This checkpoint supersedes older domain-not-configured statements; deployment identity, remote DB migration status, signed webhook/outbox and desktop login E2E remain unverified. No remote deployment, mail dispatch or secret changes authorized by this checkpoint.
+
+
+### 교사 승인 화면 로컬 인증 통합 검토
+
+기본 배포 설정에서는 실제 교사 승인 페이지가 잠겨 있습니다. 검토 전용으로
+`features.teacherReview: 'local'` 및 live 설정을 지정할 수 있지만, 페이지의 실제
+출처와 Auth/API 주소가 모두 동일한 정확한 loopback origin이어야 합니다.
+기존 CSP를 완화하지 않습니다. 별도의 폐기 가능한 로컬 reverse proxy에서
+정적 페이지, 테스트 Auth의 /auth/v1 경로 및 검토 Worker의 /v1 경로를 제공해야
+합니다. 기존 preview 서버는 이러한 proxy를 제공하지 않습니다.
+실제 계정이나 운영 데이터를 사용하지 마세요. Mock 상태 전환은 local 모드에서
+표시하거나 실행하지 않습니다. 로컬 브라우저 통합 실측과 배포 승인은 별도 단계입니다.
