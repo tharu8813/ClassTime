@@ -42,7 +42,7 @@ const ClosureSource = z.strictObject({
   objects: z.array(ClosureObject).max(MAX_CLOSURE_OBJECTS),
   objectCount: z.int().min(0).max(MAX_CLOSURE_OBJECTS),
   totalBytes: z.int().min(0).max(MAX_CLOSURE_TOTAL_BYTES),
-  dependencyCount: z.int().min(0),
+  dependencyCount: z.int().min(0).max(20_000),
 });
 
 function hasValidClosureKeyScope(
@@ -124,13 +124,13 @@ export async function verifyReviewBackupClosureSource(
   const seenKeys = new Set<string>();
   for (const object of source.objects) {
     if (
-      seenIds.has(object.objectRequestId) ||
+      seenIds.has(object.objectRequestId.toLowerCase()) ||
       seenKeys.has(object.key) ||
       !hasValidClosureKeyScope(workspaceId, object)
     ) {
       return invalidBackupSource();
     }
-    seenIds.add(object.objectRequestId);
+    seenIds.add(object.objectRequestId.toLowerCase());
     seenKeys.add(object.key);
   }
 
