@@ -715,3 +715,22 @@ reconciliation, missing pins, failed seal rollback and denied access; CI pending
 Already sealed historical publications are not rewritten. Missing historical
 pins remain a blocking condition. Review route is not deployed; archive creation,
 other formats, historical recovery policy and promotion remain gated. DEVFLOW_STOP.
+
+### F3f-2a-2b-3c-1 retained student history reconciliation (review only)
+
+Baseline #276 at 78e1ee7 passed all five triggered workflows. The actual
+upsert_student_progress and guard_version_retention contract retains the
+student_draft object (not a new student_version object). Correct closure root
+purpose and exact key scope accordingly. Reconcile all retained history rows
+against the v1 draft manifest and pinned children, including history-only roots.
+Distinct history rows may share an immutable draft with current progress or each
+other; verify bytes once, preserve every history record, reject duplicate record
+IDs/revisions, conflicting snapshot claims and unsupported student_version
+objects. Preserve decimal bigint revision strings. A historical snapshot mismatch
+is a blocker, not permission to rewrite evidence. Unit tests cover shared/old
+roots and invalid history, and disposable integration records two real history
+rows via progress RPC against the same manifest. CI pending. Workspace version
+producer currently writes a metadata-only local-ID/revision stub; grading detail
+payload contract is not established by the existing desktop grading producer.
+Neither is a proven restorable format; separate review required. No HTTP archive
+creation or hosted changes. DEVFLOW_STOP.
