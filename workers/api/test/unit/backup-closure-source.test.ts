@@ -109,6 +109,8 @@ describe('internal review backup closure source verification', () => {
       { ...validSource, learningSource: { ...validSource.learningSource, workspaceId: otherWorkspaceId } },
       { ...validSource, learningSource: { ...validSource.learningSource, draftRevision: '1' } },
       { ...validSource, objectCount: objects.length + 1 },
+      { ...validSource, dependencyCount: 20_001 },
+      { ...validSource, objects: [objects[0]!, {...objects[0]!, objectRequestId: objects[0]!.objectRequestId.toUpperCase()}], objectCount: 2, totalBytes: 6 },
       { ...validSource, totalBytes: objects.length * 3 + 1 },
       { ...validSource, objects: [{ ...objects[0]!, key: 'untrusted/key' }], objectCount: 1, totalBytes: 3 },
       { ...validSource, objects: [{ ...objects[1]!, key: foreignKey }], objectCount: 1, totalBytes: 3 },
