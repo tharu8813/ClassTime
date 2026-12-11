@@ -61,6 +61,7 @@ const validSource = {
   objectCount: objects.length,
   totalBytes: objects.length * 3,
   dependencyCount: 2,
+  dependencies: [{parent:objects[4]!.key,child:objects[2]!.key},{parent:objects[6]!.key,child:objects[0]!.key}],
 };
 
 function makeBucket(overrides: Record<string, { data: string | null; size?: number }> = {}) {
@@ -110,6 +111,9 @@ describe('internal review backup closure source verification', () => {
       { ...validSource, learningSource: { ...validSource.learningSource, draftRevision: '1' } },
       { ...validSource, objectCount: objects.length + 1 },
       { ...validSource, dependencyCount: 20_001 },
+      { ...validSource, dependencies: [] },
+      { ...validSource, dependencies: [validSource.dependencies[0], validSource.dependencies[0]] },
+      { ...validSource, dependencies: [{parent:objects[4]!.key,child:'missing'},validSource.dependencies[1]] },
       { ...validSource, objects: [objects[0]!, {...objects[0]!, objectRequestId: objects[0]!.objectRequestId.toUpperCase()}], objectCount: 2, totalBytes: 6 },
       { ...validSource, totalBytes: objects.length * 3 + 1 },
       { ...validSource, objects: [{ ...objects[0]!, key: 'untrusted/key' }], objectCount: 1, totalBytes: 3 },
