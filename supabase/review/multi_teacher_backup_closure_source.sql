@@ -36,37 +36,44 @@ begin
       obj->>'key' as object_key,
       obj->>'sha256' as expected_sha256,
       (obj->>'sizeBytes')::bigint as expected_size,
-      obj->>'purpose' as purpose
+      obj->>'purpose' as purpose,
+      null::text as expected_prefix
     from jsonb_array_elements(coalesce(learning_source->'draftSource'->'objects','[]'::jsonb)) as obj
     union all
-    select ps.student_manifest_key,ps.student_manifest_sha256,null::bigint,'publication_student'::text
+    select ps.student_manifest_key,ps.student_manifest_sha256,null::bigint,'publication_student'::text,
+      'published/'||ps.workspace_id::text||'/'||ps.id::text||'/student/'
       from public.publication_snapshots ps
       where ps.workspace_id=p_workspace_id
     union all
-    select ps.private_manifest_key,ps.private_manifest_sha256,null::bigint,'publication_private'::text
+    select ps.private_manifest_key,ps.private_manifest_sha256,null::bigint,'publication_private'::text,
+      'published/'||ps.workspace_id::text||'/'||ps.id::text||'/private/'
       from public.publication_snapshots ps
       where ps.workspace_id=p_workspace_id
     union all
-    select sp.draft_object_key,sp.draft_sha256,sp.draft_size_bytes,'student_draft'::text
+    select sp.draft_object_key,sp.draft_sha256,sp.draft_size_bytes,'student_draft'::text,
+      'student-progress/'||sp.workspace_id::text||'/'||sp.enrollment_id::text||'/'||sp.problem_id::text||'/'
       from public.student_progress sp
       where sp.workspace_id=p_workspace_id and sp.draft_object_key is not null
     union all
-    select scv.object_key,null::text,null::bigint,'student_version'::text
+    select scv.object_key,null::text,null::bigint,'student_version'::text,
+      'student-progress/'||scv.workspace_id::text||'/'||scv.enrollment_id::text||'/'||scv.problem_id::text||'/versions/'
       from public.student_code_versions scv
       where scv.workspace_id=p_workspace_id
     union all
-    select s.manifest_object_key,s.manifest_sha256,s.size_bytes,'submission'::text
+    select s.manifest_object_key,s.manifest_sha256,s.size_bytes,'submission'::text,
+      'submissions/'||s.workspace_id::text||'/'||s.enrollment_id::text||'/'||s.problem_id::text||'/'||s.id::text||'/'
       from public.submissions s
       where s.workspace_id=p_workspace_id
     union all
-    select gr.details_object_key,gr.details_sha256,null::bigint,'grading'::text
+    select gr.details_object_key,gr.details_sha256,null::bigint,'grading'::text,
+      'grading/'||gr.submission_id::text||'/'||gr.id::text||'/private/'
       from public.grading_runs gr
       where exists(
         select 1 from public.submissions s
         where s.id=gr.submission_id and s.workspace_id=p_workspace_id
       ) and gr.details_object_key is not null
     union all
-    select wv.object_key,null::text,null::bigint,'workspace_version'::text
+    select wv.object_key,null::text,null::bigint,'workspace_version'::text,null::text
       from public.workspace_versions wv
       where wv.workspace_id=p_workspace_id
   ), checked_roots as (
@@ -80,7 +87,8 @@ begin
         and o.sha256 ~ '^[0-9a-f]{64}$'
         and o.size_bytes is not null
         and (r.expected_sha256 is null or o.sha256=r.expected_sha256)
-        and (r.expected_size is null or o.size_bytes=r.expected_size),
+        and (r.expected_size is null or o.size_bytes=r.expected_size)
+        and (r.expected_prefix is null or o.object_key=r.expected_prefix||o.request_id::text),
         false
       ) as valid
     from root_refs r
@@ -121,6 +129,16 @@ begin
         limit (20001-dependency_count)) d;
     dependency_count:=dependency_count+jsonb_array_length(edge_batch);
     if dependency_count>20000 then return jsonb_build_object('status','too_large'); end if;
+    -- Revalidate the manifest-edge policy; never follow private material
+    -- under a student publication, even if an imported registry is corrupt.
+    if exists(select 1 from jsonb_to_recordset(edge_batch) as e(parent text,child text)
+      join public.storage_objects p on p.object_key=e.parent
+      left join public.storage_objects c on c.object_key=e.child
+      where c.object_key is null
+        or p.purpose not in ('publication_student','publication_private','student_draft','submission','workspace_version','student_version')
+        or (p.purpose='publication_student' and c.purpose not in ('workspace_file','library','publication_student'))) then
+      return jsonb_build_object('status','invalid_source');
+    end if;
     all_edges:=all_edges||edge_batch;
     select coalesce(array_agg(distinct e.child),array[]::text[]) into next_frontier
       from jsonb_to_recordset(edge_batch) as e(parent text,child text)
@@ -138,7 +156,8 @@ begin
       from unnest(remaining) as k(key)
       where not exists(select 1
         from jsonb_to_recordset(all_edges) as e(parent text,child text)
-        where e.child=k.key and e.parent=any(remaining));
+        join unnest(remaining) as parent_keys(key) on parent_keys.key=e.parent
+        where e.child=k.key);
     if cardinality(removable)=0 then return jsonb_build_object('status','invalid_source'); end if;
     level_no:=level_no+1;
     if level_no>32 then return jsonb_build_object('status','too_large'); end if;
