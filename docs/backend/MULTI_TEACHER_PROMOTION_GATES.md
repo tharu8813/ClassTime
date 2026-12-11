@@ -699,3 +699,19 @@ fixtures use actual builder output with synthetic complete pins; disposable DB
 fixture exercises rejection of legacy/non-JSON publication bytes. Full positive
 DB publication roundtrip, other manifest formats, restore ID mapping, semantic
 payload/path validation and bounded copy remain gates. CI pending. DEVFLOW_STOP.
+
+### F3f-2a-2b-3b-1 private publication pins (review only)
+
+Baseline #275 at 7a8b66b passed all four triggered workflows. The builder
+returns private material and hidden/official/assessment test dependency UUIDs
+separately from public pins. The isolated review route calls a new service-role
+RPC that rechecks live session and edit scope, locks the draft revision and
+billing account, derives the exact private dependency set from selected live
+problems, validates ready same-scope leaf objects, inserts private edges before
+sealing, and delegates existing student pin and snapshot logic in the same
+transaction. A failed seal rolls back pins. Legacy RPC arguments remain unchanged.
+Disposable tests exercise actual review HTTP publication, R2/DB reference
+reconciliation, missing pins, failed seal rollback and denied access; CI pending.
+Already sealed historical publications are not rewritten. Missing historical
+pins remain a blocking condition. Review route is not deployed; archive creation,
+other formats, historical recovery policy and promotion remain gated. DEVFLOW_STOP.
