@@ -792,3 +792,20 @@ and disposable DB/R2 tests cover deleted published parents and retained bytes.
 CI pending. This is not full relational validation or a restore ID mapping;
 account/enrollment/grade relationships, typed remapping, archive creation and
 restoration remain separate gates. DEVFLOW_STOP.
+
+### F3f-2a-2b-3e learning relational preflight (review only)
+
+Baseline #280 at a694c03 passed all five workflows. Extend the draft identity
+preflight with all 19 captured relation names, exact total row count and unique
+primary/composite identities, publication/enrollment/progress chains, historical
+snapshot membership, submission order, grading run/test/grade relationships,
+feedback, resubmission fulfillment, deadline, visibility, announcement and
+workspace-version references. Compare points to the historical snapshot, not
+the current publication, and preserve bigint decimal strings. External account
+references are counted only: captured profile IDs confer no authority and do
+not create target accounts. Unit corruption fixtures and disposable captured
+DB evidence tests added. CI pending. This is relational preflight, not full
+field/schema validation or restore mapping. Typed target ID allocation,
+account resolution policy, remapping embedded manifest references and durable
+ordered replay remain separate gates. No archive creation or HTTP exposure.
+DEVFLOW_STOP.
