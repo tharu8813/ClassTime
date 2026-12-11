@@ -105,6 +105,7 @@ export function buildReviewRestoreIdPlan(workspaceId:string,raw:unknown,allocate
   const objects:ObjectEntry[]=[];
   const keys=new Map<string,string>();
   const targetKeys=new Set<string>();
+  const sourceKeys=new Set(closure.objects.map(o=>o.key));
   for(const o of closure.objects) {
     const p=o.key.split('/');
     const objectUuid=mapped('storageObject',o.objectRequestId);
@@ -132,7 +133,7 @@ export function buildReviewRestoreIdPlan(workspaceId:string,raw:unknown,allocate
           gradingRunId:mapped('gradingRun',p[2]),objectUuid});break;
       case 'student_version':return invalidBackupSource();
     }
-    if(targetKeys.has(targetKey)||closure.objects.some(x=>x.key===targetKey))return invalidBackupSource();
+    if(targetKeys.has(targetKey)||sourceKeys.has(targetKey))return invalidBackupSource();
     targetKeys.add(targetKey);keys.set(o.key,targetKey);
     objects.push({sourceKey:o.key,targetKey,sourceObjectId:o.objectRequestId,targetObjectId:objectUuid,
       sourceOpaqueId:uuidToOpaqueId(o.objectRequestId),targetOpaqueId:uuidToOpaqueId(objectUuid),
