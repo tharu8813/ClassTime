@@ -117,7 +117,13 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const headers={'If-Match':'"'+ws.draftRevision+'"','Idempotency-Key':crypto.randomUUID()};
  const draft={changes:[{op:'upsert',entity:'lesson',legacyId:'l1',fields:{title:'Lesson',position:0}}]};
  await request(teacher,root+'/draft',200,'PATCH',draft,headers);
- expect((await request(teacher,root+'/draft',200,'PATCH',draft,headers)).headers.get('Idempotent-Replayed')).toBe('true');
+ const revisionAfter=((await (await request(teacher,root,200)).json()) as {data:{draftRevision:number}}).data.draftRevision;
+ expect(revisionAfter).toBeGreaterThan(ws.draftRevision);
+ // Node has no Workers Cache API. A duplicate must fail on stale If-Match
+ // without another mutation; the workerd unit suite tests cached 200 replay.
+ const duplicate=await request(teacher,root+'/draft',409,'PATCH',draft,headers);
+ expect(await duplicate.json()).toMatchObject({error:{code:'revision_conflict'}});
+ expect(await (await request(teacher,root,200)).json()).toMatchObject({data:{draftRevision:revisionAfter}});
  await request(teacher,root+':clone',404,'POST',{}, {'Idempotency-Key':crypto.randomUUID()});
  await request(teacher,root,404,'DELETE');
  await request(teacher,root+'/gradebook',200);
