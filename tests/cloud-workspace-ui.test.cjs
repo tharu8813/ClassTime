@@ -731,3 +731,34 @@ test('bound manager fails closed without a lease and does not load account rows'
  assert.ok(!calls.some(([ch])=>ch==='cloud:workspace-list'));
  manager.dispose();
 });
+
+
+test('bound manager removes online-only rows on disconnect and rebinds after reconnect',async t=>{
+ const id='d1000000-0000-4000-8000-000000000011';
+ const lease='d1000000-0000-4000-8000-000000000012';
+ let connectivity='online',bindings=0;
+ const invoke=async(channel)=>{
+  if(channel==='cloud:auth-state')return {configured:true,signedIn:true,loginGeneration:1};
+  if(channel==='cloud:status')return {connectivity};
+  if(channel==='cloud:workspace-collaboration-session'){bindings++;return {ok:true,reviewSessionId:lease};}
+  if(channel==='cloud:workspace-list')return {ok:true,items:[{id,title:'Online course',permissions:['owner','edit']}]};
+  if(channel==='cloud:workspace-collaboration-inbox')return {ok:true,items:[]};
+  return {ok:true};
+ };
+ const dom=installDom(t,invoke);
+ const {renderCloudWorkspaceManager}=await import('../src/shared/cloud-workspace-ui.mjs');
+ const host=new Element('div');
+ const manager=renderCloudWorkspaceManager(host,{collaborationReview:{enabled:true,invoke}});
+ await flush();
+ assert.ok(host.find(n=>n.dataset?.workspaceId===id));
+ host.find(n=>n.tag==='button'&&n.textContent==='교사 초대함').dispatchEvent(new Event('click'));await flush();
+ assert.ok(dom.body.find(n=>n.tag==='dialog'));
+ connectivity='offline';dom.emitCloud({status:{connectivity}});await flush();
+ assert.equal(host.find(n=>n.dataset?.workspaceId===id),undefined);
+ assert.equal(dom.body.find(n=>n.tag==='dialog'),undefined);
+ assert.equal(host.find(n=>n.tag==='button'&&n.textContent==='교사 초대함').disabled,true);
+ connectivity='online';dom.emitCloud({status:{connectivity}});await flush();
+ assert.equal(bindings,2);
+ assert.ok(host.find(n=>n.dataset?.workspaceId===id));
+ manager.dispose();
+});
