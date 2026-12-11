@@ -325,8 +325,13 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
     }
 
     async function refreshDetail() {
-      const res = await client.getSubmissionDetail({ cloudWorkspaceId, submissionId: state.detailId });
-      if (res?.ok && !closed) { state.detail = res; renderBody(); }
+      const submissionId = state.detailId;
+      if (!submissionId) return false;
+      const res = await client.getSubmissionDetail({ cloudWorkspaceId, submissionId });
+      if (closed || state.detailId !== submissionId) return false;
+      if (res?.ok) { state.detail = res; renderBody(); return true; }
+      showError(res?.error);
+      return false;
     }
 
     async function gradeCurrent(confirmLimitedExternal = false) {
@@ -404,7 +409,12 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       const section = el('section', 'test-card');
       section.append(el('h3', '', '공식 성적'));
       const current = detail.grades?.[0] || null;
-      section.append(el('p', '', current ? `현재 공식 점수 ${formatScore(current.score, current.maxPoints ?? detail.submission.maxPoints)} · ${current.source === 'manual' ? '수동 수정' : '교사 PC 채점'} · ${formatDateTime(current.createdAt)}` : '아직 공식 성적이 없습니다.'));
+      const hasRevision = typeof detail.gradeRevision === 'string';
+      if (hasRevision) {
+        const official = detail.gradeCellOfficial;
+        section.append(el('p', '', official ? `학생·문제 공식 점수 ${formatScore(official.score, official.maxPoints)}${official.submissionId !== detail.submission.id ? ' (다른 제출물)' : ''}` : '아직 공식 성적이 없습니다.'));
+      }
+      section.append(el('p', '', current ? `${hasRevision ? '이 제출물의 최근 점수' : '현재 공식 점수'} ${formatScore(current.score, current.maxPoints ?? detail.submission.maxPoints)} · ${current.source === 'manual' ? '수동 수정' : '교사 PC 채점'} · ${formatDateTime(current.createdAt)}` : (hasRevision ? '이 제출물에는 성적 이력이 없습니다.' : '아직 공식 성적이 없습니다.')));
       const buttons = el('div', 'row-buttons');
       buttons.append(action('공식 채점 실행', () => gradeCurrent(false), 'button primary compact', 'play'));
       section.append(buttons);
@@ -420,9 +430,21 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
         const value = Number(score.value);
         if (score.value === '' || !Number.isFinite(value) || value < 0) { toast('점수를 입력하세요.', 'warning'); return; }
         if (!reason.value.trim()) { toast('성적을 수정하는 사유를 입력하세요.', 'warning'); reason.focus(); return; }
-        const res = await run(() => client.recordManualGrade({ cloudWorkspaceId, submissionId: state.detailId, score: value, passed: passed.checked, reason: reason.value.trim() }));
-        if (!res) return;
-        if (!res.ok) { showError(res.error); return; }
+        const submissionId = detail.submission.id;
+        if (closed || state.detailId !== submissionId || state.detail !== detail) return;
+        const res = await run(() => client.recordManualGrade({ cloudWorkspaceId, submissionId, score: value, passed: passed.checked, reason: reason.value.trim(),
+          ...(hasRevision ? { expectedRevision: detail.gradeRevision } : {}) }));
+        if (!res || closed || state.detailId !== submissionId || state.detail !== detail) return;
+        if (!res.ok) {
+          if (res.error?.code === 'revision_conflict') {
+            // Invalidate the stale form before any refresh. No automatic retry.
+            state.detail = null;
+            renderBody();
+            if (await refreshDetail()) toast('다른 교사가 성적을 변경했습니다. 최신 점수를 확인하고 다시 입력하세요.', 'warning');
+            else toast('성적이 변경되었습니다. 제출 목록에서 다시 열어 주세요.', 'warning');
+          } else showError(res.error);
+          return;
+        }
         toast('수동 성적을 기록했습니다. 사유와 변경 이력이 남습니다.', 'success');
         await refreshDetail();
       }, 'button subtle compact', 'edit'));
