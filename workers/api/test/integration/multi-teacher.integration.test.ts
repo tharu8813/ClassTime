@@ -1,7 +1,8 @@
 import { expect,it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { Miniflare } from 'miniflare';
+import { getPlatformProxy } from 'wrangler';
+import { fileURLToPath } from 'node:url';
 import { createStorageRoutes } from '../../src/routes/storage.ts';
 import { createApp } from '../../src/app.ts';
 import { ApiError } from '../../src/errors.ts';
@@ -58,10 +59,13 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  insert into private.classroom_owner(owner_id) values('${admin.id}');
  update public.profiles set display_name='Synthetic collaborator' where id='${teacher.id}';
  update public.service_feature_flags set enabled=true,updated_by='${admin.id}' where code='email_dispatch';`);
- // No Wrangler config, remote binding, or persistence directory is loaded.
- const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response(null,{status:404})}}',compatibilityDate:'2026-12-07',host:'127.0.0.1',port:0,r2Buckets:['CLASSTIME_STORAGE'],r2Persist:false});
+ // Only the dedicated local test config, never the project's deploy config.
+ const platform=await getPlatformProxy<{CLASSTIME_STORAGE:R2Bucket}>({
+  configPath:fileURLToPath(new URL('./wrangler.r2-review.jsonc',import.meta.url)),
+  persist:false,remoteBindings:false
+ });
  try {
- const bucket=await mf.getR2Bucket('CLASSTIME_STORAGE');
+ const bucket=platform.env.CLASSTIME_STORAGE;
  let code='',mailCount=0;
  const app=createApp({
   rateLimit:async()=>true,fetch:localFetch,
@@ -137,8 +141,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   const r=await request(teacher,'/v1/storage/uploads',201,'POST',uploadBody,{'Idempotency-Key':key});
   return ((await r.json()) as {data:{uploadId:string}}).data.uploadId;
  }
- async function put(user:User,uploadId:string,expected:number,bytes:Uint8Array<ArrayBuffer>=payload){
-  const r=await app.request('/v1/storage/uploads/'+uploadId,{method:'PUT',headers:{Authorization:'Bearer '+user.token,'Content-Type':'application/octet-stream','Content-Length':String(bytes.byteLength)},body:bytes},bindings);
+ async function put(user:User,uploadId:string,expected:number,bytes:Uint8Array=payload){
+  const r=await app.request('/v1/storage/uploads/'+uploadId,{method:'PUT',headers:{Authorization:'Bearer '+user.token,'Content-Type':'application/octet-stream','Content-Length':String(bytes.byteLength)},body:new Uint8Array(bytes).buffer},bindings);
   expect(r.status,'PUT storage reservation').toBe(expected);return r;
  }
  const uploadId=await reserve(reservedKey);
@@ -177,5 +181,5 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  sql(`delete from auth.sessions where id='${teacher.sessionId}' and user_id='${teacher.id}';`);
  await request(teacher,'/v1/workspaces',401);
  expect(mailCount).toBe(1);
- } finally { await mf.dispose(); }
+ } finally { await platform.dispose(); }
 },120000);
