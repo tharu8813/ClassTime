@@ -9,11 +9,15 @@ const Size = z.string().regex(/^(0|[1-9][0-9]{0,7})$/);
 const Scope = z.object({
   workspace_id: Uuid, enrollment_id: Uuid, problem_id: Uuid, snapshot_id: Uuid,
 });
+const Revision = z.string().regex(/^[1-9][0-9]{0,18}$/);
 const Records = z.object({
   student_progress: z.array(Scope.extend({
     draft_object_key: z.string().nullable(),
     draft_sha256: Hash.nullable(),
     draft_size_bytes: Size.nullable(),
+  })).max(5_000),
+  student_code_versions: z.array(Scope.extend({
+    id: Uuid, draft_revision: Revision, object_key: z.string(),
   })).max(5_000),
   submissions: z.array(Scope.extend({
     id: Uuid, manifest_object_key: z.string(), manifest_sha256: Hash, size_bytes: Size,
@@ -56,16 +60,24 @@ export async function verifyReviewBackupStudentManifests(
     children.set(edge.parent,set);
   }
   const roots = new Map<string,Claim>();
-  function addRoot(claim: Claim) {
+  function addRoot(claim: Claim, allowSharedHistory = false) {
     const object = objects.get(claim.key);
     if (claim.workspace_id !== workspaceId || !object || object.purpose !== claim.kind ||
-        object.sha256 !== claim.sha256 || object.sizeBytes !== claim.sizeBytes ||
-        roots.has(claim.key)) return invalidBackupSource();
+        object.sha256 !== claim.sha256 || object.sizeBytes !== claim.sizeBytes) return invalidBackupSource();
     const scope = [workspaceId,claim.enrollment_id,claim.problem_id].join('/');
     const prefix = claim.kind === 'submission'
       ? 'submissions/'+scope+'/'+claim.submissionId+'/'
       : 'student-progress/'+scope+'/';
     if (claim.key !== prefix+object.objectRequestId.toLowerCase()) return invalidBackupSource();
+    const previous=roots.get(claim.key);
+    if(previous) {
+      // History rows can reuse the same immutable current/older draft bytes.
+      // Never silently merge conflicting snapshot or student identity claims.
+      if(!allowSharedHistory || previous.kind!=='student_draft' || claim.kind!=='student_draft' ||
+         previous.enrollment_id!==claim.enrollment_id || previous.problem_id!==claim.problem_id ||
+         previous.snapshot_id!==claim.snapshot_id) return invalidBackupSource();
+      return;
+    }
     roots.set(claim.key,claim);
   }
   for (const row of parsed.data.student_progress) {
@@ -82,6 +94,21 @@ export async function verifyReviewBackupStudentManifests(
     addRoot({...row,kind:'submission',key:row.manifest_object_key,
       sha256:row.manifest_sha256,sizeBytes:Number(row.size_bytes),submissionId:row.id});
   }
+  const historyIds=new Set<string>();
+  const historyRevisions=new Set<string>();
+  for(const row of parsed.data.student_code_versions) {
+    const identity=row.enrollment_id+'/'+row.problem_id+'/'+row.draft_revision;
+    if(historyIds.has(row.id)||historyRevisions.has(identity) ||
+       BigInt(row.draft_revision)>9223372036854775807n) return invalidBackupSource();
+    historyIds.add(row.id);historyRevisions.add(identity);
+    const object=objects.get(row.object_key);
+    if(!object) return invalidBackupSource();
+    addRoot({...row,kind:'student_draft',key:row.object_key,
+      sha256:object.sha256,sizeBytes:object.sizeBytes},true);
+  }
+  // Dedicated student_version objects have no supported producer/retention
+  // contract here. Do not silently count them as validated history.
+  if(source.objects.some(o=>o.purpose==='student_version')) return invalidBackupSource();
   // Every submission in the captured inventory must have its source record.
   for (const object of source.objects) {
     if (object.purpose === 'submission' && !roots.has(object.key)) return invalidBackupSource();
@@ -120,5 +147,6 @@ export async function verifyReviewBackupStudentManifests(
     if (actual.size !== registered.size) return invalidBackupSource();
   }
   return { draftRevision:source.draftRevision, objectCount:source.objectCount,
-    studentManifestCount:roots.size, studentFileReferenceCount };
+    studentManifestCount:roots.size, studentFileReferenceCount,
+    studentHistoryRecordCount:historyIds.size };
 }
