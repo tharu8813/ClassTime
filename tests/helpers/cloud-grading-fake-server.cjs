@@ -22,7 +22,8 @@ async function startFakeGradingCloud() {
     resubmissions: [],
     announcements: [],
     idempotency: new Map(),
-    nextError: null
+    nextError: null,
+    reviewGrades: false
   };
 
   function issue(user = TEACHER_USER) {
@@ -120,6 +121,22 @@ async function startFakeGradingCloud() {
       hasOpenResubmissionRequest: Boolean(openRequest(sub.id)),
       isLate: sub.isLate === true, feedbackCount: state.feedback.filter(fb => fb.submissionId === sub.id).length
     };
+  }
+  // Optional fixture mode mirrors the review transport; real concurrency
+  // and transaction semantics are covered separately by Worker DB CI.
+  function cellSnapshot(ws, sub) {
+    const submissions = ws.submissions.filter(s => s.enrollmentId === sub.enrollmentId && s.problemId === sub.problemId);
+    const ids = new Set(submissions.map(s => s.id));
+    const grades = state.grades.filter(g => ids.has(g.submissionId));
+    const official = [...submissions].sort((a,b) => b.order-a.order).map(s => latestGrade(s.id)).find(Boolean);
+    return { gradeRevision: String(Math.max(0, ...grades.map(g => g.id))),
+      gradeCellOfficial: official ? { submissionId: official.submissionId, score: official.score, maxPoints: official.maxPoints, passed: official.passed } : null };
+  }
+  function reviewedRunError(ws, sub, body) {
+    if (!state.reviewGrades) return null;
+    if (typeof body.expectedRevision !== 'string' || !/^(0|[1-9][0-9]{0,18})$/.test(body.expectedRevision)) return 'invalid_request';
+    if (body.recordAsOfficialGrade && body.outcome === 'completed' && body.expectedRevision !== cellSnapshot(ws, sub).gradeRevision) return 'revision_conflict';
+    return null;
   }
   function recordRun(sub, body) {
     const run = { id: crypto.randomUUID(), submissionId: sub.id, source: 'teacher_local', graderUserId: null, outcome: body.outcome, score: body.score, passed: body.passed,
@@ -244,6 +261,8 @@ async function startFakeGradingCloud() {
       const results = body.items.map(item => {
         const sub = ws.submissions.find(s => s.id === item.submissionId);
         if (!sub) return { submissionId: item.submissionId, ok: false, error: { code: 'not_found' } };
+        const error = reviewedRunError(ws, sub, item);
+        if (error) return { submissionId: sub.id, ok: false, error: { code: error } };
         return { submissionId: sub.id, ok: true, ...recordRun(sub, item) };
       });
       return send(res, 200, { data: { results } });
@@ -284,6 +303,7 @@ async function startFakeGradingCloud() {
         submittedAt: sub.submittedAt, order: sub.order, manifestObjectId: sub.manifestObjectId, sha256: sub.manifestSha256, sizeBytes: sub.manifestSizeBytes,
         dueAt: sub.isLate ? '2026-12-08T00:00:00.000Z' : null, isLate: sub.isLate === true,
         officialGrade: gradeSummary(latestGrade(sub.id)),
+        ...(state.reviewGrades ? cellSnapshot(ws, sub) : {}),
         gradingRuns: state.gradingRuns.filter(r => r.submissionId === sub.id).reverse().map(({ recordAsOfficialGrade, ...r }) => r),
         grades: state.grades.filter(g => g.submissionId === sub.id).reverse(),
         feedback: state.feedback.filter(f => f.submissionId === sub.id),
@@ -294,7 +314,12 @@ async function startFakeGradingCloud() {
       return send(res, 200, { data: { submissionId: sub.id, manifestObjectId: sub.manifestObjectId, sha256: sub.manifestSha256, sizeBytes: sub.manifestSizeBytes,
         snapshotId: sub.snapshotId, problemId: sub.problemId, enrollmentId: sub.enrollmentId } });
     }
-    if (req.method === 'POST' && tail === '/grading-runs') return send(res, 201, { data: recordRun(sub, body) });
+    if (req.method === 'POST' && tail === '/grading-runs') {
+      const error = reviewedRunError(ws, sub, body);
+      if (error) return apiError(res, error === 'revision_conflict' ? 409 : 400, error);
+      const result = recordRun(sub, body);
+      return send(res, 201, { data: state.reviewGrades ? { ...result.gradingRun, officialGrade: result.officialGrade } : result });
+    }
     if (req.method === 'POST' && tail === '/grades') {
       if (!body.reason) return apiError(res, 400, 'invalid_request');
       const grade = { id: state.grades.length + 1, submissionId: sub.id, gradingRunId: null, source: 'manual', recordedBy: session.userId, score: body.score,
