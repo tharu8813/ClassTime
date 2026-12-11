@@ -1,5 +1,6 @@
 import { describe,expect,it } from 'vitest';
 import { verifyReviewBackupLearningRelations } from '../../src/services/backup-learning-relations.ts';
+import { buildReviewRestoreIdPlan } from '../../src/services/backup-restore-id-plan.ts';
 
 const id=(n:number)=>'11111111-1111-4111-8111-'+String(n).padStart(12,'0');
 const ws=id(1),lesson=id(2),problem=id(3),oldSnap=id(4),newSnap=id(5),publication=id(6),
@@ -76,5 +77,57 @@ describe('review learning relation preflight',()=>{
     const g=fixture();
     const invalid={...g,records:{...g.records,user_roles:[]}};
     expect(()=>verifyReviewBackupLearningRelations(ws,invalid)).toThrow();
+  });
+});
+
+
+describe('review restore identity allocation plan',()=>{
+  const closure=()=>{
+    const learning=fixture();
+    const draft=learning.draftSource.draft;
+    const learningSource={...learning,draftSource:{...learning.draftSource,draft:{
+      ...draft,projectNodes:[{id:id(20),problemId:problem}],tests:[{id:id(21),problemId:problem}],
+      libraries:[{id:id(22)}],
+    }}};
+    const objects=[
+      {key:'workspaces/'+ws+'/student/files/'+id(30),objectRequestId:id(30),purpose:'workspace_file'},
+      {key:'published/'+ws+'/'+oldSnap+'/student/'+id(31),objectRequestId:id(31),purpose:'publication_student'},
+      {key:'student-progress/'+ws+'/'+enrollment+'/'+problem+'/'+id(32),objectRequestId:id(32),purpose:'student_draft'},
+      {key:'submissions/'+ws+'/'+enrollment+'/'+problem+'/'+submission+'/'+id(33),objectRequestId:id(33),purpose:'submission'},
+      {key:'grading/'+submission+'/'+run+'/private/'+id(34),objectRequestId:id(34),purpose:'grading'},
+      {key:'workspaces/'+ws+'/versions/'+id(35),objectRequestId:id(35),purpose:'workspace_version'},
+    ].map(o=>({...o,sha256:'a'.repeat(64),sizeBytes:1}));
+    return {status:'ok',format:'classtime.review.backup-closure-source.v1',workspaceId:ws,draftRevision:'2',
+      learningSource,objects,objectCount:objects.length,totalBytes:objects.length,dependencyCount:1,
+      dependencies:[{parent:objects[1]!.key,child:objects[0]!.key}]};
+  };
+  const allocator=()=>{let n=1000;return ()=>id(++n);};
+  it('allocates typed identities and canonical new keys without changing source or resolving accounts',()=>{
+    const source=closure(),before=structuredClone(source);
+    const plan=buildReviewRestoreIdPlan(ws,source,allocator());
+    expect(source).toEqual(before);
+    expect(plan).toMatchObject({sourceWorkspaceId:ws,targetWorkspaceId:id(1001),canRestore:false,unresolvedAccountReferenceCount:2});
+    const get=(kind:string,sourceId:string)=>plan.ids.find(x=>x.kind===kind&&x.sourceId===sourceId)!.targetId;
+    expect(new Set(plan.ids.map(x=>x.targetId)).size).toBe(plan.ids.length);
+    expect(plan.ids.some(x=>x.sourceId===student||x.sourceId===teacher)).toBe(false);
+    expect(plan.objects[3]!.targetKey).toBe('submissions/'+plan.targetWorkspaceId+'/'+get('enrollment',enrollment)+'/'+get('problem',problem)+'/'+get('submission',submission)+'/'+get('storageObject',id(33)));
+    expect(plan.objects[4]!.targetKey).toBe('grading/'+get('submission',submission)+'/'+get('gradingRun',run)+'/private/'+get('storageObject',id(34)));
+    expect(plan.objects[0]!.requiresManifestRewrite).toBe(false);
+    expect(plan.objects.slice(1).every(x=>x.requiresManifestRewrite)).toBe(true);
+    expect(plan.objects.every(x=>x.sourceOpaqueId!==x.targetOpaqueId)).toBe(true);
+    expect(plan.dependencies).toEqual([{parent:plan.objects[1]!.targetKey,child:plan.objects[0]!.targetKey}]);
+    expect(plan.submissionInsertOrder.map(x=>x.sourceOrder)).toEqual(['9007199254740993','9007199254740994']);
+    expect(plan.gradeInsertOrder).toEqual(['9007199254740993']);
+    expect(buildReviewRestoreIdPlan(ws,source,allocator())).toEqual(plan);
+  });
+  it('rejects source, account and target collisions and unmapped key scopes',()=>{
+    for(const allocate of [()=>ws,()=>teacher,()=>id(1000),()=> 'invalid']) {
+      expect(()=>buildReviewRestoreIdPlan(ws,closure(),allocate)).toThrow();
+    }
+    const bad=closure();bad.objects[3]!.key='submissions/'+ws+'/'+enrollment+'/'+problem+'/'+id(99)+'/'+id(33);
+    expect(()=>buildReviewRestoreIdPlan(ws,bad,allocator())).toThrow();
+    const duplicate=closure();
+    duplicate.learningSource.draftSource.draft.projectNodes.push(duplicate.learningSource.draftSource.draft.projectNodes[0]!);
+    expect(()=>buildReviewRestoreIdPlan(ws,duplicate,allocator())).toThrow();
   });
 });

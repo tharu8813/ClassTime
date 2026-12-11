@@ -138,3 +138,5 @@ metadata:
 - Review backup draft identity closure: explicit draft_lessons/draft_problems allowlists in the stable learning source, exact grading revision strings, independent parent/child deletion state and snapshot membership checks. No live permissions or restore mapping generated. CI pending. DEVFLOW_STOP.
 
 - Review learning relation preflight validates all captured relation names, row counts, historical scope and unique keys, including grade-to-run and resubmission cell/order bindings. Account references never grant authority. Typed ID mapping and restore execution remain separate. CI pending. DEVFLOW_STOP.
+
+- Internal restore allocation candidate validates learning relations and closure metadata; no live writes or authority. Account references remain unresolved; numeric submission/grade identities preserve source ordering for future DB allocation. Target DB collision checks, authenticated archive binding and durable replay are required before restore. CI pending. DEVFLOW_STOP.
