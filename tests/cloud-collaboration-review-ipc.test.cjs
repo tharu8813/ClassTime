@@ -9,11 +9,11 @@ function fixture(client){
  const handlers=new Map(),frame={url:appPageUrl('teacher')},sender={mainFrame:frame};
  const trusted=new Set([sender]),pages=new Map([[sender,'teacher']]);
  const ipc=guardTeacherIpc({handle:(name,fn)=>handlers.set(name,fn)},'teacher',trusted,pages);
- let session={client};
- const port={capture:()=>session,isCurrent:s=>s===session};
+ let session={client},generation=1;
+ const port={capture:g=>g===generation?session:null,isCurrent:s=>s===session};
  let reviewSessionId;
  const raw=(name,payload)=>handlers.get(name)({sender,senderFrame:frame},payload);
- return {ipc,handlers,port,raw,async bind(){const r=await raw(CHANNELS.session,{});reviewSessionId=r.reviewSessionId;return r;},invoke:(name,payload)=>raw(name,{...payload,reviewSessionId}),switchSession:()=>{session={client};}};
+ return {ipc,handlers,port,raw,async bind(){const r=await raw(CHANNELS.session,{loginGeneration:generation});reviewSessionId=r.reviewSessionId;return r;},invoke:(name,payload)=>raw(name,{...payload,reviewSessionId}),switchSession:()=>{generation++;session={client};}};
 }
 test('review collaboration IPC remains unregistered by default and uses teacher-only prefix',()=>{
  const f=fixture({});
@@ -77,4 +77,14 @@ test('old renderer lease cannot execute a new account action, even after a new l
  assert.equal(writes,0);
  assert.equal((await f.invoke(CHANNELS.invite,{workspaceId:w,teacherId:t})).ok,true);
  assert.equal(writes,1);
+});
+
+test('lease acquisition refuses obsolete manager login generation before binding current account',async()=>{
+ const f=fixture({});
+ registerCollaborationReviewHandlers(f.ipc,{review:true,sessionPort:f.port});
+ assert.equal((await f.raw(CHANNELS.session,{})).error.code,'invalid_request');
+ assert.equal((await f.raw(CHANNELS.session,{loginGeneration:1})).ok,true);
+ f.switchSession();
+ assert.equal((await f.raw(CHANNELS.session,{loginGeneration:1})).error.code,'unauthorized');
+ assert.equal((await f.raw(CHANNELS.session,{loginGeneration:2})).ok,true);
 });
