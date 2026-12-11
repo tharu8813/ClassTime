@@ -15,6 +15,7 @@ import {
   getWorkspaceGradebook,
   recordGradingRun,
   recordManualGrade,
+  recordReviewManualGrade,
 } from '../db/grading.ts';
 import { ApiError } from '../errors.ts';
 import { readJsonBody } from '../http/body.ts';
@@ -136,6 +137,18 @@ gradingRoutes.post(
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
     const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
     const body = await readJsonBody(c, ManualGradeCreate);
+
+    if (review === true) {
+      const { row, replayed } = await recordReviewManualGrade(dbContext(c), {
+        workspaceId,
+        submissionId,
+        requestId: key,
+        score: body.score,
+        passed: body.passed,
+        reason: body.reason,
+      });
+      return c.json({ data: toOfficialGradeFromRow(row) }, replayed ? 200 : 201);
+    }
 
     const { status, data } = await withIdempotency(
       {
