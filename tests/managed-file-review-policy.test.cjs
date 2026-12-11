@@ -27,16 +27,16 @@ function fixture(t){
   }finally{store.close();}
  }
  write(managed,true);write(local,false);write(copied,true);
- let account='teacher-a',generation=1,denied=null,handler=null,calls=0;
+ let account='teacher-a',generation=1,denied=null,handler=null,calls=0,clock=1000,permissions=['edit','grade'];
  const auth={getAccountId:()=>account,getLoginGeneration:()=>generation};
  const api={request:async(method,url)=>{
   calls++;
   if(handler)return handler();
   if(denied)throw new CloudError(denied);
   assert.equal(method,'GET');assert.equal(url,'/v1/workspaces/'+id);
-  return {data:{id,draftRevision:1}};
+  return {data:{id,draftRevision:1,permissions,deletedAt:null}};
  }};
- const policy=createManagedFileReviewPolicy({review:true,userData,auth,api});
+ const policy=createManagedFileReviewPolicy({review:true,userData,auth,api,now:()=>clock});
  const handles=new Map();
  const recent=[{id:'managed',path:managed,title:'Private shared course'},{id:'local',path:local,title:'Local course'},{id:'copy',path:copied,title:'Private copy'}];
  fs.writeFileSync(path.join(userData,'recent-workspaces.json'),JSON.stringify(recent));
@@ -45,7 +45,7 @@ function fixture(t){
  workspace.setCloudReviewPolicy(policy);
  t.after(()=>{workspace.close();fs.rmSync(userData,{recursive:true,force:true});});
  return {managed,local,copied,policy,workspace,invoke:(name,payload)=>handles.get(name)({},payload),select:v=>{selected=v;},
-  switchAccount:v=>{account=v;generation++;},deny:v=>{denied=v;},setHandler:v=>{handler=v;},calls:()=>calls};
+  switchAccount:v=>{account=v;generation++;},deny:v=>{denied=v;},setHandler:v=>{handler=v;},calls:()=>calls,advance:ms=>{clock+=ms;},setPermissions:v=>{permissions=v;}};
 }
 test('review recent list hides managed and linked files even when account is authorized; local file remains available',async t=>{
  const f=fixture(t);
@@ -83,4 +83,60 @@ test('old login cannot finish direct managed-file opening after new login',async
  release({data:{id}});
  await assert.rejects(opening,{code:'sync_cancelled'});
  assert.equal(f.workspace.hasOpenWorkspace(),false);
+});
+
+
+test('active managed editor loses access when edit permission is withdrawn and old saves cannot target another file',async t=>{
+ const f=fixture(t),events=[];
+ f.workspace.setOnReviewInvalidated(e=>events.push(e));
+ const opened=await f.workspace.openPath(f.managed);
+ const access=opened.reviewAccess;
+ assert.ok(access.id);
+ const changed={...opened.workspace,title:'Saved before revocation'};
+ const saved=f.invoke('workspace:save',{workspace:changed,revision:opened.revision,reviewAccessId:access.id});
+ assert.equal(saved.workspace.title,changed.title);
+ const before=fs.readFileSync(f.managed);
+ f.setPermissions(['grade']);
+ assert.equal(await f.workspace.revalidateActiveCloudAccess(),false);
+ assert.equal(f.workspace.hasOpenWorkspace(),false);
+ assert.deepEqual(events,[{reviewAccessId:access.id,code:'forbidden'}]);
+ assert.deepEqual(fs.readFileSync(f.managed),before);
+ await assert.rejects(f.workspace.openPath(f.managed),{code:'forbidden'});
+ const local=await f.workspace.openPath(f.local);
+ assert.throws(()=>f.invoke('workspace:save',{workspace:changed,revision:local.revision,reviewAccessId:access.id}),{code:'sync_cancelled'});
+ assert.equal(f.invoke('workspace:history').length,1);
+});
+
+test('expired verification closes active access even when revalidation is still pending; late result cannot close a new local file',async t=>{
+ const f=fixture(t),events=[];
+ f.workspace.setOnReviewInvalidated(e=>events.push(e));
+ const opened=await f.workspace.openPath(f.managed);
+ let entered,release;
+ const ready=new Promise(r=>{entered=r;});
+ f.setHandler(()=>{entered();return new Promise(r=>{release=r;});});
+ const checking=f.workspace.revalidateActiveCloudAccess();
+ await ready;f.advance(20000);
+ assert.equal(await f.workspace.revalidateActiveCloudAccess(),false);
+ assert.equal(f.workspace.hasOpenWorkspace(),false);
+ assert.equal(events[0].reviewAccessId,opened.reviewAccess.id);
+ await f.workspace.openPath(f.local);
+ release({data:{id,permissions:['edit','grade']}});
+ assert.equal(await checking,false);
+ assert.equal(f.workspace.getFilename(),fs.realpathSync.native(f.local));
+ assert.equal(events.length,1);
+});
+
+test('disconnect and same-account relogin immediately invalidate active editor, preserving ordinary local access',async t=>{
+ const f=fixture(t),events=[];
+ f.workspace.setOnReviewInvalidated(e=>events.push(e));
+ const first=await f.workspace.openPath(f.managed);
+ assert.equal(f.workspace.checkActiveCloudAccess({offline:true}),false);
+ assert.equal(events[0].reviewAccessId,first.reviewAccess.id);
+ const second=await f.workspace.openPath(f.managed);
+ f.switchAccount('teacher-a');
+ assert.equal(f.workspace.checkActiveCloudAccess(),false);
+ assert.equal(events[1].reviewAccessId,second.reviewAccess.id);
+ await f.workspace.openPath(f.local);
+ assert.equal(f.workspace.checkActiveCloudAccess({offline:true}),true);
+ assert.equal(f.workspace.hasOpenWorkspace(),true);
 });
