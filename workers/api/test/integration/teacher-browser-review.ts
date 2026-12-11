@@ -30,7 +30,7 @@ export async function launchTeacherBrowser(options:Options){
    if(url.origin!==origin||url.username||url.password){res.writeHead(404).end();return;}
    const method=req.method??'GET';
    res.setHeader('Cache-Control','no-store');
-   if(method==='GET'&&url.pathname==='/__review/sdk.js'&&!url.search){res.writeHead(200,{'Content-Type':mime['.js']!}).end(sdk);return;}
+   if(method==='GET'&&url.pathname==='/__review/sdk.js'&&!url.search){res.writeHead(200,{'Content-Type':mime['.js']!,'Access-Control-Allow-Origin':'*'}).end(sdk);return;}
    if(method==='GET'&&url.pathname==='/account/assets/config.js'&&!url.search){
     const config={mode:'live',supabaseUrl:origin,supabasePublishableKey:options.publishable,apiUrl:origin,siteUrl:origin+'/account',features:{teacherReview:'local',accountDeletion:'disabled'}};
     res.writeHead(200,{'Content-Type':mime['.js']!}).end('window.CLASSTIME_ACCOUNT_CONFIG = '+JSON.stringify(config)+';');return;
@@ -84,7 +84,9 @@ export async function launchTeacherBrowser(options:Options){
   origin='http://127.0.0.1:'+address.port;
   // Wrangler augments ProcessEnv with required Worker bindings. The child must
   // receive only this explicit allowlist, not the parent's Worker credentials.
-  const browserEnv={PATH:process.env.PATH,HOME:profile,TMPDIR:profile,LANG:'C.UTF-8',GITHUB_ACTIONS:'true',CLASSTIME_BROWSER_REVIEW:'1',CLASSTIME_REVIEW_PROFILE:profile} as NodeJS.ProcessEnv;
+  // The double assertion bridges generated required bindings to Node's spawn
+  // type without copying, fabricating, or exposing any of those bindings.
+  const browserEnv={PATH:process.env.PATH,HOME:profile,TMPDIR:profile,LANG:'C.UTF-8',GITHUB_ACTIONS:'true',CLASSTIME_BROWSER_REVIEW:'1',CLASSTIME_REVIEW_PROFILE:profile} as unknown as NodeJS.ProcessEnv;
   const launched=spawn('xvfb-run',['-a',resolve(root,'node_modules/electron/dist/electron'),'--no-sandbox',resolve(root,'scripts/review-browser-teacher.cjs')],{
    cwd:root,detached:true,stdio:['pipe','pipe','pipe'],env:browserEnv
   });
@@ -92,19 +94,22 @@ export async function launchTeacherBrowser(options:Options){
   launched.stdout?.on('data',chunk=>{output=(output+String(chunk)).slice(-8192);});
   launched.stderr?.resume();
   launched.on('error',()=>{exited=true;exitCode=1;});
-  launched.on('exit',code=>{exited=true;exitCode=code;});
+  // close occurs after stdio drains, unlike exit.
+  launched.on('close',code=>{exited=true;exitCode=code;});
   launched.stdin?.on('error',()=>{});
   launched.stdin?.write(JSON.stringify({origin,email:options.email,password:options.password})+'\n');
   async function wait(marker:string){
    for(let i=0;i<300;i++){
     if(output.split(/\r?\n/).includes(marker))return;
     if(exited||output.includes('REVIEW_FAILED')){
-     const stage=output.match(/REVIEW_FAILED ([a-z]+)/)?.[1]??'startup';
+     const stages=[...output.matchAll(/^REVIEW_STAGE (load|login|apply|approval|logout)$/gm)];
+     const stage=output.match(/^REVIEW_FAILED (setup|load|login|apply|approval|logout|cleanup)$/m)?.[1]??stages.at(-1)?.[1]??(output.includes('REVIEW_READY')?'setup':output.includes('REVIEW_STARTED')?'ready':'startup');
      throw Error('Browser review failed at '+stage+' (exit '+String(exitCode)+')');
     }
     await delay(100);
    }
-   throw Error('Browser review milestone timeout: '+marker);
+   const stages=[...output.matchAll(/^REVIEW_STAGE (load|login|apply|approval|logout)$/gm)];
+   throw Error('Browser review milestone timeout: '+marker+' at '+(stages.at(-1)?.[1]??'startup'));
   }
   await wait('REVIEW_PENDING');
   if(authRequests<1||applicationWrites!==1)throw Error('Browser did not perform real login and one application');
