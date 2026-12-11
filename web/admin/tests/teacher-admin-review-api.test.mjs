@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAdminTeacherReviewApi,createAdminTeacherReviewSession} from '../assets/teacher-admin-review-api.mjs';
+const id='d1000000-0000-4000-8000-000000000001',actor='d1000000-0000-4000-8000-000000000002';
+const row={id,applicantId:actor,displayName:'Synthetic teacher',requestedAt:'2026-12-11T00:00:00Z'};
+const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
+const ok=data=>({ok:true,data});
+test('admin review HTTP contract uses fixed local routes and strips unneeded fields',async()=>{
+ const calls=[];const responses=[{challengeId:id,expiresAtMs:300000},{verified:true},{status:'ok',items:[{...row,extra:'not returned'}]},{status:'approved'},{status:'suspended'}];
+ const api=createAdminTeacherReviewApi({review:true,base:'http://127.0.0.1:8787',now:()=>1,auth:{kind:'live',authorizedFetch:async(url,options)=>{calls.push({url,options});return json({data:responses.shift()});}}});
+ assert.deepEqual(await api.issue(),ok({challengeId:id,expiresAtMs:300000}));
+ assert.deepEqual(await api.verify(id,'123456'),ok({verified:true}));
+ assert.deepEqual(await api.applications(),ok({items:[row]}));
+ assert.deepEqual(await api.decide(id,'approved'),ok({status:'approved'}));
+ assert.deepEqual(await api.changeStatus(actor,'suspended'),ok({status:'suspended'}));
+ assert.deepEqual(calls.map(c=>c.url),['/email/issue','/email/verify','/applications','/applications/'+id+'/decision','/teachers/'+actor+'/status'].map(p=>'http://127.0.0.1:8787/v1/multi-teacher/admin'+p));
+ assert.deepEqual(calls.map(c=>c.options.method),['POST','POST','GET','POST','PATCH']);
+ assert.deepEqual(calls.map(c=>c.options.body),['{}',JSON.stringify({challengeId:id,code:'123456'}),undefined,'{"decision":"approved"}','{"status":"suspended"}']);
+ for(const c of calls){assert.equal(c.options.redirect,'error');assert.equal(c.options.cache,'no-store');assert.equal(c.options.credentials,'omit');assert.ok(c.options.signal instanceof AbortSignal);}
+});
+test('disabled or remote origin never calls transport; invalid IDs never enter paths',async()=>{
+ let calls=0;const auth={kind:'live',authorizedFetch:async()=>{calls++;return json({});}};
+ for(const base of ['https://api-dev.class-time.app','http://localhost.evil.test','http://localhost/path','http://localhost/?x=y','http://localhost/#x','http://u:p@localhost']){
+  assert.equal((await createAdminTeacherReviewApi({auth,base,review:true}).issue()).ok,false);
+ }
+ assert.equal((await createAdminTeacherReviewApi({auth,base:'http://localhost'}).issue()).ok,false);
+ const api=createAdminTeacherReviewApi({auth,base:'http://localhost',review:true});
+ assert.equal((await api.decide('../evil','approved')).code,'invalid_request');
+ assert.equal((await api.changeStatus(actor,'admin')).code,'invalid_request');
+ assert.equal((await api.verify(id,'a'.repeat(129))).code,'invalid_request');
+ assert.equal(calls,0);
+});
+test('malformed responses and HTTP proof denials fail closed',async()=>{
+ for(const [status,code] of [[401,'unauthorized'],[403,'forbidden'],[429,'rate_limited'],[502,'unavailable']]){
+  const api=createAdminTeacherReviewApi({review:true,base:'http://localhost',auth:{kind:'live',authorizedFetch:async()=>json({data:{verified:true}},status)}});
+  assert.deepEqual(await api.verify(id,'123456'),{ok:false,code});
+ }
+ for(const data of [{verified:'true'},{verified:1},{}]){
+  const api=createAdminTeacherReviewApi({review:true,base:'http://localhost',auth:{kind:'live',authorizedFetch:async()=>json({data})}});
+  assert.equal((await api.verify(id,'123456')).code,'invalid_response');
+ }
+ for(const items of [[row,row],[{...row,id:'bad'}],[{...row,requestedAt:'bad'}]]){
+  const api=createAdminTeacherReviewApi({review:true,base:'http://localhost',auth:{kind:'live',authorizedFetch:async()=>json({data:{status:'ok',items}})}});
+  assert.equal((await api.applications()).code,'invalid_response');
+ }
+});
+test('login and server proof gate application listing, decisions and expiry',async()=>{
+ let now=1,reads=0,writes=0,denied=false;
+ const api={issue:async()=>ok({challengeId:id,expiresAtMs:now+300000}),verify:async(_,code)=>ok({verified:code==='123456'}),
+ applications:async()=>{reads++;return denied?{ok:false,code:'forbidden'}:ok({items:writes?[]:[row]});},
+ decide:async()=>{writes++;return ok({status:'approved'});}};
+ const auth={signInWithPassword:async()=>ok(),signOut:async()=>ok()};
+ const s=createAdminTeacherReviewSession({api,auth,now:()=>now});
+ assert.equal(await s.refresh(),false);assert.equal(await s.issue(),false);
+ assert.equal(await s.signIn('synthetic@example.invalid','fixture'),true);
+ assert.equal(await s.decide(id,'approved'),false);assert.equal(reads,0);
+ await s.issue();assert.equal(await s.verify('000000'),false);
+ assert.equal(reads,0);assert.equal(s.snapshot().verified,false);
+ await s.verify('123456');assert.deepEqual(s.snapshot().items,[row]);
+ assert.equal(await s.decide(actor,'approved'),false);
+ assert.equal(await s.decide(id,'approved'),true);assert.equal(writes,1);assert.equal(reads,2);
+ denied=true;assert.equal(await s.refresh(),false);assert.equal(s.snapshot().verified,false);assert.deepEqual(s.snapshot().items,[]);
+ denied=false;await s.issue();await s.verify('123456');now+=1800000;
+ assert.equal(s.snapshot().verified,false);assert.equal(await s.refresh(),false);
+});
+test('logout clears in-flight application list and serializes decisions',async()=>{
+ let resolve,reads=0,writes=0;const pending=new Promise(r=>{resolve=r;});
+ const auth={signInWithPassword:async()=>ok(),signOut:async()=>ok()};
+ const api={issue:async()=>ok({challengeId:id,expiresAtMs:300001}),verify:async()=>ok({verified:true}),applications:async()=>{reads++;return reads===1?ok({items:[row]}):pending;},decide:async()=>{writes++;return ok({status:'approved'});}};
+ const s=createAdminTeacherReviewSession({api,auth,now:()=>1});
+ await s.signIn('synthetic@example.invalid','fixture');await s.issue();await s.verify('123456');
+ const first=s.decide(id,'approved');assert.equal(await s.decide(id,'approved'),false);
+ await s.signOut();resolve(ok({items:[row]}));await first;
+ assert.equal(writes,1);assert.equal(s.snapshot().signedIn,false);assert.deepEqual(s.snapshot().items,[]);
+});
