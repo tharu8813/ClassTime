@@ -1,0 +1,16 @@
+{
+  "name": "classtime-workerd-review-local-only",
+  "main": "runtime-review-worker.ts",
+  "compatibility_date": "2026-12-07",
+  "workers_dev": false,
+  "alias": {
+    "zod": "../../node_modules/zod"
+  },
+  "r2_buckets": [
+    {
+      "binding": "CLASSTIME_STORAGE",
+      "bucket_name": "classtime-workerd-review-synthetic-only",
+      "remote": false
+    }
+  ]
+}
