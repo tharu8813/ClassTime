@@ -809,3 +809,23 @@ field/schema validation or restore mapping. Typed target ID allocation,
 account resolution policy, remapping embedded manifest references and durable
 ordered replay remain separate gates. No archive creation or HTTP exposure.
 DEVFLOW_STOP.
+
+### F3f-2a-2b-3f typed restore identity allocation candidate (review only)
+
+Baseline #281 at 4fd5074 passed all four triggered workflows. Internal pure
+planner validates captured closure metadata and learning relationships, then
+allocates separate typed fresh UUIDs for captured workspace, draft entities,
+publication/snapshot/enrollment/learning/grade-related entities and storage
+objects. Reject source/account/target collisions within the captured inventory.
+Rebuild canonical target keys and dependency edges, provide opaque object ID
+mapping, preserve exact submission and grade insert order as decimal strings.
+Student draft objects require later root/leaf classification; manifest rewrite
+is not performed. No target hash or size is inferred from old manifest bytes.
+Historical account references remain unresolved, never mapped into new users
+or permissions. Source-only collisions are checked; target DB uniqueness,
+organization/billing assignment, embedded historical entity IDs, authenticated
+source binding, full payload validation, manifest rewriting, durable plan
+persistence/replay and actual restore remain gates. The plan is not safe to
+execute by itself and canRestore remains false. Unit and disposable capture
+fixtures added; CI pending. No HTTP exposure, live writes or archive creation.
+DEVFLOW_STOP.
