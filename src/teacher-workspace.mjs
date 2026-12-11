@@ -51,6 +51,8 @@ let cloudMeta = null, publishMeta = null, syncState = 'saved', pendingSyncCount 
 let connectivity = 'unknown', authExpired = false;
 let startScreenView = 'home', disposeCloudManager = () => {}, ideRef = null;
 let cloudEventUnsub = null, publishEventUnsub = null;
+let activeReviewAccess = null;
+const invalidatedReviewAccess = new Set();
 let refreshPublishBadge = () => {};
 async function refreshPublishStatus() {
   const wsId = cloudMeta?.workspaceId;
@@ -67,8 +69,13 @@ async function refreshPublishStatus() {
 // gradebook tab stays disabled until there is one.
 export function hasOpenWorkspace() { return !!state; }
 export function setOpenedWorkspace(saved) {
+  if(saved?.reviewAccess?.id && invalidatedReviewAccess.has(saved.reviewAccess.id)) {
+    toast('이미 종료된 공동 관리 편집 세션입니다. 강의를 다시 열어 주세요.','error');
+    return false;
+  }
+  activeReviewAccess = saved?.reviewAccess || null;
   state = saved; generation++; savedReadinessEpoch = ++readinessEpoch;
-  cloudMeta = saved?.cloud || (saved?.workspace?.cloudWorkspaceId ? { workspaceId: saved.workspace.cloudWorkspaceId } : null);
+  cloudMeta = saved?.cloud || (activeReviewAccess ? { workspaceId: activeReviewAccess.workspaceId } : saved?.workspace?.cloudWorkspaceId ? { workspaceId: saved.workspace.cloudWorkspaceId } : null);
   publishMeta = null;
   syncState = connectivity === 'offline' ? 'offline' : 'saved';
   pendingSyncCount = 0; syncError = ''; conflictInfo = null; startScreenView = 'home';
@@ -783,13 +790,13 @@ function status(message, tone = '') {
 }
 function persist(reason = 'autosave') {
   if (!state) return queue;
-  const document = structuredClone(state.workspace), session = generation, epoch = readinessEpoch;
+  const document = structuredClone(state.workspace), session = generation, epoch = readinessEpoch, reviewAccessId = activeReviewAccess?.id;
   queue = queue.catch(() => {}).then(async () => {
     if (session !== generation) return;
     status('저장 중…', 'info');
     if (cloudMeta) { syncState = 'saving'; updateSyncStatusBar(); }
     try {
-      const saved = await api.invoke('workspace:save', { workspace: document, revision: state.revision, reason });
+      const saved = await api.invoke('workspace:save', { workspace: document, revision: state.revision, reason, ...(reviewAccessId?{reviewAccessId}:{}) });
       if (session !== generation) return saved; // Never update the newly opened workspace with an old save response.
       state.revision = saved.revision;
       if (epoch === readinessEpoch) status(saved.warning || `${reason === 'manual' ? '저장됨' : '자동 저장됨'} · 저장본 ${saved.revision}`, saved.warning ? 'warn' : '');
@@ -812,6 +819,7 @@ function persist(reason = 'autosave') {
   return queue;
 }
 function changed() {
+  if(!state)return;
   readinessEpoch++;
   pendingReadiness();
   status('변경됨 · 자동 저장 대기', 'info');
@@ -1115,6 +1123,22 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       }
     } else if (event?.type === 'workspace') {
       const p = event.payload || {};
+      if(p.reviewAccessInvalidated?.reviewAccessId){
+        const id=p.reviewAccessInvalidated.reviewAccessId;
+        invalidatedReviewAccess.add(id);
+        if(activeReviewAccess?.id===id){
+          clearTimeout(timer);timer=null;
+          generation++;historyToken++;readinessEpoch++;
+          state=null;activeReviewAccess=null;cloudMeta=null;publishMeta=null;conflictInfo=null;
+          activeProblem=null;authoringProblem=null;pendingSyncCount=0;syncError='';syncState='saved';startScreenView='home';
+          disposeWorkspaceEditor();
+          status('공동 관리 접근이 종료되었습니다. 마지막 저장본은 로컬에 남아 있습니다.','warn');
+          workspaceStateListener?.(false);
+          rerenderWorkspace();
+          toast('권한 또는 연결이 변경되어 강의를 닫았습니다. 저장되지 않은 변경 사항은 반영되지 않을 수 있습니다.','warn');
+        }
+        return;
+      }
       if (!state || (p.workspaceId && cloudMeta?.workspaceId && p.workspaceId !== cloudMeta.workspaceId)) return;
       if (p.syncState) syncState = p.syncState;
       if (typeof p.pendingCount === 'number') pendingSyncCount = p.pendingCount;
