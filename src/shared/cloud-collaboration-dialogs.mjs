@@ -35,28 +35,56 @@ export function createCollaborationDialogs({review=false,invoke,isCurrent,onChan
  function invite({workspaceId,title}={}){
   if(!validId(workspaceId))return;
   const d=open('교사 초대');if(!d)return;
-  d.body.append(el('p','',title||'강의'),el('p','small-muted','승인된 교사의 계정 ID(UUID)를 입력하세요. 교사 검색 기능은 아직 준비 중입니다.'));
-  const field=labeled('교사 계정 ID','');field.input.maxLength=36;
+  d.body.append(el('p','',title||'강의'),el('p','small-muted','승인된 교사의 이름을 두 글자 이상 입력해 검색하세요.'));
+  const field=labeled('교사 이름','');field.input.maxLength=80;
+  const list=el('div','cloud-workspace-list');
+  let generation=0,selected=null;
+  const clearSelection=()=>{generation++;selected=null;list.replaceChildren();submit.disabled=true;};
   const submit=action('초대 보내기',()=>d.run(async current=>{
-    const teacherId=field.input.value.trim().toLowerCase();
-    if(!validId(teacherId)){d.status.textContent='올바른 계정 ID를 입력하세요.';return;}
-    submit.disabled=true;
-    try{
-     const r=await invoke('cloud:workspace-collaboration-invite',{workspaceId,teacherId});
-     if(!current())return;
-     if(r?.ok!==true){d.status.textContent='초대하지 못했습니다. 권한과 계정 ID를 확인하세요.';return;}
-     d.status.textContent='초대를 등록했습니다. 상대방의 수락이 필요합니다.';
-     field.input.value='';onChanged();
-    }finally{if(current())submit.disabled=false;}
+    if(!selected||selected.generation!==generation||field.input.value.trim()!==selected.query)return;
+    const teacher=selected;
+    clearSelection();
+    const r=await invoke('cloud:workspace-collaboration-invite',{workspaceId,teacherId:teacher.id});
+    if(!current())return;
+    if(r?.ok!==true||!validId(r.invitation?.id)){d.status.textContent='초대하지 못했습니다. 다시 검색하세요.';return;}
+    d.status.textContent='초대를 등록했습니다. 상대방의 수락이 필요합니다.';
+    field.input.value='';onChanged();
   }),'button primary');
-  d.body.append(field.wrap,submit);field.input.focus?.();
+  submit.disabled=true;
+  const search=action('검색',()=>d.run(async current=>{
+    clearSelection();
+    const query=field.input.value.trim(),g=generation;
+    if(query.length<2||query.length>80||/[\u0000-\u001f\u007f@]/.test(query)){d.status.textContent='올바른 교사 이름을 두 글자 이상 입력하세요.';return;}
+    search.disabled=true;
+    try{
+     const r=await invoke('cloud:workspace-collaboration-search',{workspaceId,query});
+     if(!current()||g!==generation||field.input.value.trim()!==query)return;
+     if(r?.ok!==true||!Array.isArray(r.items)||r.items.length>20){d.status.textContent='검색하지 못했습니다. 다시 확인하세요.';return;}
+     const seen=new Set();
+     if(r.items.some(item=>!validId(item?.id)||seen.has(item.id)||typeof item.displayName!=='string'||!item.displayName.trim()||item.displayName.length>100||item.displayName.includes('@')||!seen.add(item.id))){d.status.textContent='검색 결과를 확인할 수 없습니다.';return;}
+     d.status.textContent=r.items.length?'검색 결과 '+r.items.length+'명':'검색 결과가 없습니다.';
+     for(const item of r.items){
+      const btn=action(item.displayName,()=>{
+       if(!current()||g!==generation||field.input.value.trim()!==query)return;
+       selected={id:item.id,query,generation:g};
+       submit.disabled=false;
+       d.status.textContent=item.displayName+' 교사를 선택했습니다.';
+      },'button subtle');
+      list.append(btn);
+     }
+    }finally{if(current())search.disabled=false;}
+  }),'button subtle');
+  field.input.addEventListener('input',()=>{clearSelection();d.status.textContent='검색 버튼을 눌러 이름을 확인하세요.';});
+  d.body.append(field.wrap,search,list,submit);field.input.focus?.();
  }
  function inbox(){
   const d=open('교사 초대함');if(!d)return;
   const list=el('div','cloud-workspace-list');
+  let rowGeneration=0;
   const refresh=action('새로 고침',()=>d.run(load),'button subtle');
   d.body.append(refresh,list);
   async function load(current){
+   const g=++rowGeneration;
    list.replaceChildren();refresh.disabled=true;
    try{
     const r=await invoke('cloud:workspace-collaboration-inbox',{});
@@ -71,8 +99,9 @@ export function createCollaborationDialogs({review=false,invoke,isCurrent,onChan
      row.append(main);
      for(const [decision,label] of [['accepted','수락'],['declined','거절']]){
       const btn=action(label,()=>d.run(async current=>{
+       if(g!==rowGeneration)return;
        if(Date.parse(item.expiresAt)<=now()){d.status.textContent='만료된 초대입니다.';return;}
-       list.replaceChildren();
+       rowGeneration++;list.replaceChildren();
        const result=await invoke('cloud:workspace-collaboration-respond',{invitationId:item.id,decision});
        if(!current())return;
        if(result?.ok!==true){d.status.textContent='초대 응답에 실패했습니다. 새로 고침하세요.';return;}
@@ -90,13 +119,14 @@ export function createCollaborationDialogs({review=false,invoke,isCurrent,onChan
  function roster({workspaceId,title}={}){
   if(!validId(workspaceId))return;
   const d=open('공동 관리 교사');if(!d)return;
-  let cursor=null;
+  let cursor=null,rowGeneration=0;
   const list=el('div','cloud-workspace-list');
   const refresh=action('새로 고침',()=>d.run(current=>load(current,null)),'button subtle');
   const next=action('다음 페이지',()=>d.run(current=>load(current,cursor)),'button subtle');
   next.disabled=true;
   d.body.append(el('p','',title||'강의'),refresh,list,next);
   async function load(current,pageCursor){
+   const g=++rowGeneration;
    list.replaceChildren();cursor=null;next.disabled=true;refresh.disabled=true;
    try{
     const r=await invoke('cloud:workspace-collaboration-roster',{workspaceId,cursor:pageCursor});
@@ -114,8 +144,9 @@ export function createCollaborationDialogs({review=false,invoke,isCurrent,onChan
      row.append(main);
      const label=item.status==='pending'?'초대 취소':'권한 철회';
      const end=action(label,()=>d.run(async current=>{
-      if(!await confirmAction('이 교사의 초대 또는 공동 관리 권한을 종료할까요?',label,{warning:true,detail:'상대가 이미 초대를 수락했다면 공동 관리 권한을 철회합니다. 이미 내려받은 로컬 파일은 삭제하지 않습니다.'})||!current())return;
-      list.replaceChildren();next.disabled=true;cursor=null;
+      if(g!==rowGeneration)return;
+      if(!await confirmAction('이 교사의 초대 또는 공동 관리 권한을 종료할까요?',label,{warning:true,detail:'상대가 이미 초대를 수락했다면 공동 관리 권한을 철회합니다. 이미 내려받은 로컬 파일은 삭제하지 않습니다.'})||!current()||g!==rowGeneration)return;
+      rowGeneration++;list.replaceChildren();next.disabled=true;cursor=null;
       const result=await invoke('cloud:workspace-collaboration-end',{invitationId:item.id});
       if(!current())return;
       if(result?.ok!==true||!['canceled','revoked'].includes(result.status)){d.status.textContent='처리하지 못했습니다. 목록을 새로 고침하세요.';return;}
