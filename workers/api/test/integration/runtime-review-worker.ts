@@ -17,6 +17,9 @@ export default {
   const jwk=JSON.parse(env.REVIEW_PUBLIC_JWK);
   if(jwk.kty!=='EC'||jwk.crv!=='P-256'||jwk.d!==undefined)return new Response(null,{status:404});
   const keySet=createLocalJWKSet({keys:[jwk]});
+  if(request.method==='GET'&&new URL(request.url).pathname==='/__review/ready'){
+   return new Response('classtime-workerd-review-ready',{headers:{'Cache-Control':'no-store'}});
+  }
   // Per-request diagnostic states only: no credentials, URLs, upstream
   // response bodies, account IDs or error messages enter the test output.
   let jwtState='not-run',sessionState='not-run',upstreamState='not-run';
