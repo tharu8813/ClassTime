@@ -15,6 +15,24 @@ function createCollaborationReviewClient({api,review=false}={}){
     return res.data;
   }
   return Object.freeze({
+    async courseRoster({workspaceId,cursor=null,signal}={}){
+      if(cursor!==null&&!validId(cursor))throw new CloudError('invalid_request');
+      const r=await call('POST','/courses/'+requireId(workspaceId)+'/teachers/list',cursor===null?{}:{cursor},signal);
+      if(r.status!=='ok'||!Array.isArray(r.items)||r.items.length>50)throw invalid();
+      let last=cursor;const seen=new Set();
+      const items=r.items.map(x=>{
+        if(!row(x)||!validId(x.id)||!validId(x.teacherId)||seen.has(x.teacherId)||(last!==null&&x.id<=last)||
+          typeof x.displayName!=='string'||[...x.displayName].length<1||[...x.displayName].length>100||/[\u0000-\u001f\u007f@]/.test(x.displayName)||
+          !['pending','accepted'].includes(x.status)||typeof x.eligible!=='boolean'||
+          typeof x.createdAt!=='string'||typeof x.expiresAt!=='string'||!Number.isFinite(Date.parse(x.createdAt))||
+          !(Date.parse(x.expiresAt)>Date.parse(x.createdAt))||
+          (x.status==='pending'?x.respondedAt!==null:typeof x.respondedAt!=='string'||!(Date.parse(x.respondedAt)>=Date.parse(x.createdAt)&&Date.parse(x.respondedAt)<Date.parse(x.expiresAt))))throw invalid();
+        last=x.id;seen.add(x.teacherId);
+        return {id:x.id,teacherId:x.teacherId,displayName:x.displayName,status:x.status,eligible:x.eligible,createdAt:x.createdAt,expiresAt:x.expiresAt,respondedAt:x.respondedAt};
+      });
+      if(r.nextCursor!==null&&(!validId(r.nextCursor)||items.length!==50||r.nextCursor!==last))throw invalid();
+      return {items,nextCursor:r.nextCursor};
+    },
     async searchTeachers({workspaceId,query,signal}={}){
       if(typeof query!=='string')throw new CloudError('invalid_request');
       const text=query.trim();

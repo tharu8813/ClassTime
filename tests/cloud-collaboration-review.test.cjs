@@ -50,3 +50,20 @@ test('teacher search accepts a narrow name prefix and strips extra fields',async
  for(const query of ['x','a@b','x'.repeat(81)])await assert.rejects(client.searchTeachers({workspaceId:w,query}),{code:'invalid_request'});
  assert.equal(calls.length,1);
 });
+
+test('roster transport validates sorted cursor pages and removes private fields',async()=>{
+ const calls=[];
+ const rows=Array.from({length:50},(_,n)=>({id:'d2000000-0000-4000-8000-'+String(n+1).padStart(12,'0'),teacherId:'d3000000-0000-4000-8000-'+String(n+1).padStart(12,'0'),displayName:'Review Teacher',status:'pending',eligible:true,createdAt:'2026-12-01T00:00:00Z',expiresAt:'2026-12-08T00:00:00Z',respondedAt:null,email:'hidden@example.invalid'}));
+ let data={status:'ok',items:rows,nextCursor:rows[49].id};
+ const client=createCollaborationReviewClient({review:true,api:{request:async(...args)=>{calls.push(args);return {data};}}});
+ const page=await client.courseRoster({workspaceId:w});
+ assert.equal(page.items.length,50);assert.equal(page.nextCursor,rows[49].id);
+ assert.equal(page.items[0].email,undefined);
+ data={status:'ok',items:[],nextCursor:null};
+ assert.deepEqual(await client.courseRoster({workspaceId:w,cursor:page.nextCursor}),{items:[],nextCursor:null});
+ assert.deepEqual(calls[1][2].body,{cursor:page.nextCursor});
+ data={status:'ok',items:[rows[0]],nextCursor:null};
+ await assert.rejects(client.courseRoster({workspaceId:w,cursor:page.nextCursor}),{code:'upstream_unavailable'});
+ data={status:'ok',items:[rows[0]],nextCursor:rows[0].id};
+ await assert.rejects(client.courseRoster({workspaceId:w}),{code:'upstream_unavailable'});
+});

@@ -19,7 +19,7 @@ test('review collaboration IPC remains unregistered by default and uses teacher-
  assert.equal(f.handlers.size,0);
  for(const channel of Object.values(CHANNELS))assert.equal(teacherChannel(channel,'student'),true);
  assert.equal(registerCollaborationReviewHandlers(f.ipc,{review:true,sessionPort:f.port}),true);
- assert.equal(f.handlers.size,4);
+ assert.equal(f.handlers.size,6);
  assert.throws(()=>f.handlers.get(CHANNELS.inbox)({sender:{},senderFrame:{}},{}));
 });
 test('review IPC validates exact payload and delegates narrow operations',async()=>{
@@ -43,4 +43,16 @@ test('account transition discards pending results and blocks concurrent operatio
  f.switchSession();resolve([{id:i,title:'Old account private title'}]);
  const result=await first;
  assert.equal(result.error.code,'sync_cancelled');assert.equal(result.items,undefined);
+});
+
+test('roster and search IPC are exact-payload session-bound operations',async()=>{
+ const calls=[];
+ const f=fixture({courseRoster:async p=>{calls.push(p);return {items:[],nextCursor:null};},searchTeachers:async p=>{calls.push(p);return [];}});
+ registerCollaborationReviewHandlers(f.ipc,{review:true,sessionPort:f.port});
+ assert.equal((await f.invoke(CHANNELS.roster,{workspaceId:w,cursor:'bad'})).error.code,'invalid_request');
+ assert.equal((await f.invoke(CHANNELS.search,{workspaceId:w,query:'a@b'})).error.code,'invalid_request');
+ assert.equal((await f.invoke(CHANNELS.search,{workspaceId:w,query:'Review',actorId:t})).error.code,'invalid_request');
+ assert.deepEqual(await f.invoke(CHANNELS.roster,{workspaceId:w,cursor:null}),{ok:true,items:[],nextCursor:null});
+ assert.deepEqual(await f.invoke(CHANNELS.search,{workspaceId:w,query:' Review '}),{ok:true,items:[]});
+ assert.deepEqual(calls,[{workspaceId:w,cursor:null},{workspaceId:w,query:'Review'}]);
 });

@@ -53,6 +53,11 @@ begin
  or api.review_teacher_bridge(f.b,gen_random_uuid(),'search_teachers',w,null,'Review')->>'status' is distinct from 'denied'
  or api.review_teacher_bridge(f.c,f.sc,'search_teachers',w,null,'Review')->>'status' is distinct from 'denied'
  or api.review_teacher_bridge(f.d,f.sd,'search_teachers',w,null,'Review')->>'status' is distinct from 'denied' then raise exception 'Teacher discovery authorization mismatch'; end if;
+ if api.review_teacher_bridge(f.b,f.sb,'course_roster',w,null,null) is distinct from '{"status":"ok","items":[],"nextCursor":null}'::jsonb
+ or api.review_teacher_bridge(f.c,f.sc,'course_roster',w,null,null)->>'status' is distinct from 'denied'
+ or api.review_teacher_bridge(f.b,gen_random_uuid(),'course_roster',w,null,null)->>'status' is distinct from 'denied'
+ or api.review_teacher_bridge(f.b,f.sb,'course_roster',w,null,'bad')->>'status' is distinct from 'invalid'
+ then raise exception 'Initial course roster mismatch'; end if;
  -- A pre-existing clone share is not an approved collaboration.
  insert into public.workspace_shares(workspace_id,grantee_user_id,granted_by,permission) values(w,f.c,f.b,'clone');
  if exists(select 1 from api.get_workspace(f.c,w)) then raise exception 'Legacy share auto-activated'; end if;
@@ -60,9 +65,19 @@ begin
  inv:=(j->>'id')::uuid;
  if j->>'status' is distinct from 'ok' or inv is null then raise exception 'Invitation failed'; end if;
  if exists(select 1 from api.get_workspace(f.c,w)) then raise exception 'Pending invite granted access'; end if;
+ j:=api.review_teacher_bridge(f.b,f.sb,'course_roster',w,null,null);
+ if j->>'status' is distinct from 'ok' or jsonb_array_length(j->'items')<>1
+ or j->'items'->0->>'id' is distinct from inv::text or j->'items'->0->>'invitee_id' is distinct from f.c::text
+ or j->'items'->0->>'status' is distinct from 'pending' or j->'items'->0->>'eligible' is distinct from 'true'
+ or j->'items'->0 ? 'email' or j->'nextCursor' is distinct from 'null'::jsonb
+ then raise exception 'Pending roster mismatch'; end if;
+ if api.review_teacher_bridge(f.b,f.sb,'course_roster',w,null,inv::text)->'items' is distinct from '[]'::jsonb then raise exception 'Roster cursor repeated row'; end if;
  if api.review_teacher_bridge(f.b,f.sb,'search_teachers',w,null,'Review')->'items' is distinct from '[]'::jsonb then raise exception 'Pending invite remained discoverable'; end if;
  j:=api.review_teacher_bridge(f.c,f.sc,'respond',inv,null,'accepted');
  if j->>'status' is distinct from 'accepted' then raise exception 'Acceptance failed'; end if;
+ if api.review_teacher_bridge(f.b,f.sb,'course_roster',w,null,null)->'items'->0->>'status' is distinct from 'accepted'
+ or api.review_teacher_bridge(f.c,f.sc,'course_roster',w,null,null)->>'status' is distinct from 'denied'
+ then raise exception 'Accepted roster mismatch'; end if;
  if api.review_teacher_bridge(f.c,f.sc,'search_teachers',w,null,'Review')->>'status' is distinct from 'denied' or api.review_teacher_bridge(f.b,f.sb,'search_teachers',w,null,'Review')->'items' is distinct from '[]'::jsonb then raise exception 'Accepted collaboration discovery mismatch'; end if;
  select x.draft_revision,x.permissions into strict rev,perms from api.get_workspace(f.c,w) x;
  if perms is distinct from array['edit','grade']::text[]
@@ -77,6 +92,7 @@ begin
  exception when raise_exception then if sqlerrm<>'Workspace unavailable' then raise; end if; end;
  j:=api.review_teacher_bridge(f.b,f.sb,'end',inv,null,null);
  if j->>'status' is distinct from 'revoked' then raise exception 'Revocation failed'; end if;
+ if api.review_teacher_bridge(f.b,f.sb,'course_roster',w,null,null)->'items' is distinct from '[]'::jsonb then raise exception 'Revoked roster row persisted'; end if;
  if exists(select 1 from api.get_workspace(f.c,w)) or private.can_grade_workspace(w,f.c)
  or private.can_view_workspace_enrollments(w,f.c) then raise exception 'Revoked access survived'; end if;
  begin perform api.update_workspace(f.c,w,rev,'{"title":"Unauthorized"}'::jsonb); raise exception 'Revoked write accepted';

@@ -5,6 +5,8 @@ const {CloudError,messageFor}=require('../errors.cjs');
 const CHANNELS=Object.freeze({
  invite:'cloud:workspace-collaboration-invite',
  inbox:'cloud:workspace-collaboration-inbox',
+ roster:'cloud:workspace-collaboration-roster',
+ search:'cloud:workspace-collaboration-search',
  respond:'cloud:workspace-collaboration-respond',
  end:'cloud:workspace-collaboration-end'
 });
@@ -43,6 +45,14 @@ function registerCollaborationReviewHandlers(ipc,{review=false,sessionPort}={}){
   return {invitation:await c.invite(p)};
  });
  bind(CHANNELS.inbox,[],async(c)=>({items:await c.inbox()}));
+ bind(CHANNELS.roster,['workspaceId','cursor'],async(c,p)=>{
+  if(!id(p.workspaceId)||(p.cursor!==null&&!id(p.cursor)))throw new CloudError('invalid_request');
+  return await c.courseRoster(p);
+ });
+ bind(CHANNELS.search,['workspaceId','query'],async(c,p)=>{
+  if(!id(p.workspaceId)||typeof p.query!=='string'||p.query.trim().length<2||p.query.trim().length>80||/[\u0000-\u001f\u007f@]/.test(p.query))throw new CloudError('invalid_request');
+  return {items:await c.searchTeachers({workspaceId:p.workspaceId,query:p.query.trim()})};
+ });
  bind(CHANNELS.respond,['invitationId','decision'],async(c,p)=>{
   if(!id(p.invitationId)||!['accepted','declined'].includes(p.decision))throw new CloudError('invalid_request');
   return await c.respond(p);

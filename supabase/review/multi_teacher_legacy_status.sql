@@ -40,6 +40,34 @@ begin
     outcome:=private.review_decide_teacher(a,s,entity,value);
   elsif op='teacher_status' then
     outcome:=private.review_change_teacher_status(a,s,target,value);
+  elsif op='course_roster' then
+    -- Owner-only current roster. Do not interpret invitation expiry as the
+    -- expiry of accepted membership. Inactive targets remain manageable.
+    if private.review_course_permission(entity,a,s,'invite') is distinct from true then
+      return jsonb_build_object('status','denied');
+    end if;
+    if value is not null and (value !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        or value='00000000-0000-0000-0000-000000000000') then
+      return jsonb_build_object('status','invalid');
+    end if;
+    with candidates as (
+      select i.id,i.invitee_id,
+        case when char_length(btrim(p.display_name)) between 1 and 100 and p.display_name !~ '[[:cntrl:]@]'
+          then p.display_name else '교사' end as display_name,
+        i.status,i.created_at,i.expires_at,i.responded_at,
+        coalesce(private.review_teacher_active(i.invitee_id),false) as eligible
+      from private.classroom_teacher_invitations i join public.profiles p on p.id=i.invitee_id
+      where i.workspace_id=entity and i.inviter_id=a
+        and (i.status='accepted' or (i.status='pending' and i.expires_at>clock_timestamp()))
+        and (value is null or i.id>value::uuid)
+      order by i.id limit 51
+    ), page as (select * from candidates order by id limit 50)
+    select jsonb_build_object('status','ok',
+      'items',coalesce(jsonb_agg(to_jsonb(page) order by page.id),'[]'::jsonb),
+      'nextCursor',case when (select count(*) from candidates)>50
+        then (select id from page order by id desc limit 1) else null end)
+      into result from page;
+    return result;
   elsif op='search_teachers' then
     -- Only an active owner with invite permission may discover eligible teachers.
     -- Literal prefix, bounded results, no email search or Auth records.

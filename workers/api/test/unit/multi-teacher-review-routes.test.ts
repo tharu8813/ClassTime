@@ -156,4 +156,25 @@ describe('multi-teacher candidate HTTP routes (disposable test app only)',()=>{
     }
   });
 
+  it('course roster is owner-scoped, validates cursor and exposes only safe membership fields',async()=>{
+    const f=await fixture();const path='/courses/'+id+'/teachers/list';
+    const created='2026-12-01T00:00:00Z',expires='2026-12-08T00:00:00Z',accepted='2026-12-02T00:00:00Z';
+    const row={id,invitee_id:other,display_name:'Review Teacher',status:'accepted',eligible:true,created_at:created,expires_at:expires,responded_at:accepted,email:'hidden@example.invalid'};
+    for(const body of [{cursor:'bad'},{actorId:other},{cursor:null}]) expect((await f.request(path,'POST',body)).status).toBe(400);
+    expect(f.calls).toHaveLength(0);
+    f.reply({status:'ok',items:[row],nextCursor:null});
+    const r=await f.request(path,'POST',{});
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({data:{status:'ok',items:[{id,teacherId:other,displayName:'Review Teacher',status:'accepted',eligible:true,createdAt:created,expiresAt:expires,respondedAt:accepted}],nextCursor:null}});
+    expect(f.calls[0]).toMatchObject({p_action:'course_roster',p_entity_id:id,p_value:null});
+    f.reply({status:'ok',items:[],nextCursor:null});
+    expect((await f.request(path,'POST',{cursor:id})).status).toBe(200);
+    expect(f.calls[1]).toMatchObject({p_action:'course_roster',p_value:id});
+    f.reply({status:'denied'});
+    expect((await f.request(path,'POST',{})).status).toBe(403);
+    for(const bad of [{items:[row],nextCursor:id},{items:[{...row,status:'pending'}],nextCursor:null},{items:[{...row,eligible:'true'}],nextCursor:null},{items:[row,row],nextCursor:null}]){
+      f.reply({status:'ok',...bad});expect((await f.request(path,'POST',{})).status).toBe(502);
+    }
+  });
+
 });
