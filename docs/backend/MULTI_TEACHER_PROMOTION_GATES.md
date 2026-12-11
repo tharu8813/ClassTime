@@ -222,3 +222,24 @@ permitted by the hook. The original global fetch is restored in finally
 after closing the harness. The test asserts actual forwarded live-session
 requests occurred. Production issuer, JWT verifier, database clients and
 authorization rules are untouched. CI must confirm the fix.
+
+
+Runtime transport second follow-up: #257 at 093df60 again passed three
+workflows but failed with verified JWT, session error and fetch-error.
+The synthetic-origin global fetch relay did not resolve the problem.
+Remove that interception entirely and run a standalone local Wrangler
+HTTP development server using the pinned version's unstable_dev API.
+This API is deprecated upstream, but is a deliberately scoped fallback
+to the failing recommended test harness; it is not a product dependency
+change or an instruction to migrate the deployed Worker. Set local and
+forceLocal, disable persistence/dev registry and inspector, use a
+loopback listener with an allocated port, and send native Node HTTP
+requests directly to that listener. The reviewed Worker accepts only
+IPv4 loopback Supabase REST/RPC destinations and refuses redirects.
+Only disposable CI Auth/DB keys are passed; no hosted bindings or provider
+credentials are used. Close the server in finally. Existing Node/DB/R2
+regression and workerd JWT, cache replay, storage and access-denial
+assertions are retained. Require verified JWT and successful actual
+upstream response both before access denial and after session removal.
+This alternative is still unverified until its CI succeeds; do not
+claim that the exact low-level cause of the prior fetch-error is known.
