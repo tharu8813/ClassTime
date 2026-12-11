@@ -187,7 +187,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
     ].join('\n'));
   const browserSession=browserAdmin.sessionId;
   expect(sql(`with aged as (update private.review_admin_email_proofs
-    set verified_at=clock_timestamp()-interval '2 hours',expires_at=clock_timestamp()-interval '1 hour'
+    set verified_at=verified_at-interval '1 hour',expires_at=expires_at-interval '1 hour'
     where session_id='${browserSession}' and user_id='${admin.id}' returning session_id) select session_id from aged;`)).toBe(browserSession);
   await request(browserAdmin,statusPath,403,'PATCH',{status:'active'});
   adminBrowser.send('expired-proof');
