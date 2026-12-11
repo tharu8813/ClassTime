@@ -519,6 +519,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  historicalKeys.push(detailKey);
  const nonOfficial={...acceptedArgs,p_request_id:crypto.randomUUID(),p_record_official_grade:false,p_expected_revision:'0',p_details_request_id:detailObjectId};
  expect(await rpc('review_record_grading_run',nonOfficial)).toMatchObject({status:'created',result:{officialGrade:null,gradingRun:{id:detailRunId}}});
+ const detailPath='/v1/storage/objects/'+uuidToOpaqueId(detailObjectId);
+ await request(student,detailPath,404);
+ expect(new Uint8Array(await (await request(teacher,detailPath,200)).arrayBuffer())).toEqual(detailBytes);
  expect(await readRevision(owner)).toEqual(finalVerifiedRevision);
  expect(await (await request(owner,root+'/gradebook',200)).json()).toMatchObject({data:{students:[{officialScoreTotal:9}]}});
  expect(sql(`select count(*) from public.grading_runs where submission_id='${submissionId}';`)).toBe('3');
