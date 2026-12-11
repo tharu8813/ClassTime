@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
 import {
   BatchGradingRunCreate,
   BatchGradingRunResult,
@@ -44,6 +45,10 @@ import type { AppEnv } from '../context.ts';
 
 
 /** Shared routes; review mode is chosen only by isolated app construction. */
+const ReviewManualGradeCreate = ManualGradeCreate.extend({
+  expectedRevision: z.string().regex(/^(0|[1-9][0-9]{0,18})$/).refine(value => BigInt(value) <= 9223372036854775807n),
+});
+
 export function createGradingRoutes(review = false): Hono<AppEnv> {
 const gradingRoutes = new Hono<AppEnv>();
 const gate = (action:'grade') => review === true ? requireReviewStaff(true,action) : requireClassroomOwner;
@@ -136,13 +141,13 @@ gradingRoutes.post(
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
     const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
-    const body = await readJsonBody(c, ManualGradeCreate);
-
     if (review === true) {
+      const body = await readJsonBody(c, ReviewManualGradeCreate);
       const { row, replayed } = await recordReviewManualGrade(dbContext(c), {
         workspaceId,
         submissionId,
         requestId: key,
+        expectedRevision: body.expectedRevision,
         score: body.score,
         passed: body.passed,
         reason: body.reason,
@@ -150,6 +155,7 @@ gradingRoutes.post(
       return c.json({ data: toOfficialGradeFromRow(row) }, replayed ? 200 : 201);
     }
 
+    const body = await readJsonBody(c, ManualGradeCreate);
     const { status, data } = await withIdempotency(
       {
         actorId: c.get('auth').actorId,
