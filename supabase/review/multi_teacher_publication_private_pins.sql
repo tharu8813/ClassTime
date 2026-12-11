@@ -39,6 +39,8 @@ begin
      or (select count(distinct j.value->>'problemId') from jsonb_array_elements(p_problems) as j(value))<>jsonb_array_length(p_problems) then
     raise exception 'Snapshot requires valid problems';
   end if;
+  -- Match the storage trigger lock order: billing account before objects.
+  perform 1 from public.billing_accounts b where b.id=ws.billing_account_id for update;
   snap:=split_part(p_student_manifest_key,'/',3)::uuid;
   select * into parent from public.storage_objects o where o.object_key=p_private_manifest_key for update;
   if not found or parent.workspace_id is distinct from p_workspace_id or parent.billing_account_id is distinct from ws.billing_account_id
