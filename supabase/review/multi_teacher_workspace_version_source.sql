@@ -3,7 +3,7 @@
 create function api.review_capture_workspace_version_source(
   p_actor_id uuid,p_session_id uuid,p_workspace_id uuid
 ) returns jsonb language plpgsql stable security definer set search_path='' as $$
-declare src jsonb; manifest_text text;
+declare src jsonb; manifest_text text; field_name text;
 begin
   src:=api.review_capture_backup_draft_source(p_actor_id,p_session_id,p_workspace_id);
   if src->>'status' is distinct from 'ok' then return src; end if;
@@ -13,6 +13,14 @@ begin
     select coalesce(jsonb_agg(jsonb_set(p.value,'{gradingVersion}',to_jsonb(p.value->>'gradingVersion')) order by p.ordinality),'[]'::jsonb)
     from jsonb_array_elements(src->'draft'->'problems') with ordinality p(value,ordinality)
   ));
+  -- Existing draft DTO has non-unique ordering (positions/path/name) and
+  -- some unordered arrays. Canonicalize rows; positions remain in each row.
+  foreach field_name in array array['lessons','problems','projectNodes','tests','libraries','problemLibraries','privateMaterials'] loop
+    src:=jsonb_set(src,array['draft',field_name],(
+      select coalesce(jsonb_agg(j.value order by j.value::text collate "C"),'[]'::jsonb)
+      from jsonb_array_elements(src->'draft'->field_name) j(value)
+    ));
+  end loop;
   manifest_text:=jsonb_build_object('format','classtime.review.workspace-version.v1',
     'workspaceId',p_workspace_id,'draftRevision',src->>'draftRevision','source',src)::text;
   if octet_length(manifest_text)>10000000 then return jsonb_build_object('status','too_large'); end if;
@@ -70,7 +78,8 @@ begin
   end loop;
   insert into public.storage_object_dependencies(parent_key,child_key)
     select parent.object_key,j.value->>'key' from jsonb_array_elements(manifest->'source'->'objects') j(value);
-  -- Existing retention trigger, unique revision constraint and version insert.
+  -- Existing retention trigger and version insert; the workspace lock
+  -- serializes one-version-per-revision checks in this candidate.
   select to_jsonb(v)||jsonb_build_object('can_restore',false) into strict result
     from api.create_workspace_version(p_actor_id,p_workspace_id,p_expected_revision,p_object_request_id,p_label) v;
   return jsonb_build_object('status','ok','row',result);
