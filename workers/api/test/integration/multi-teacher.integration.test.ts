@@ -1,6 +1,9 @@
 import { expect,it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { getPlatformProxy } from 'wrangler';
+import { fileURLToPath } from 'node:url';
+import { createStorageRoutes } from '../../src/routes/storage.ts';
 import { createApp } from '../../src/app.ts';
 import { ApiError } from '../../src/errors.ts';
 import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
@@ -56,6 +59,13 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  insert into private.classroom_owner(owner_id) values('${admin.id}');
  update public.profiles set display_name='Synthetic collaborator' where id='${teacher.id}';
  update public.service_feature_flags set enabled=true,updated_by='${admin.id}' where code='email_dispatch';`);
+ // Only the dedicated local test config, never the project's deploy config.
+ const platform=await getPlatformProxy<{CLASSTIME_STORAGE:R2Bucket}>({
+  configPath:fileURLToPath(new URL('./wrangler.r2-review.jsonc',import.meta.url).href),
+  persist:false,remoteBindings:false
+ });
+ try {
+ const bucket=platform.env.CLASSTIME_STORAGE;
  let code='',mailCount=0;
  const app=createApp({
   rateLimit:async()=>true,fetch:localFetch,
@@ -71,14 +81,14 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    }
    return {sub,sessionId,exp,...(passwordAuthenticatedAt===undefined?{}:{passwordAuthenticatedAt})};
   },
- },createWorkspaceRoutes(true),{grading:createGradingRoutes(true)});
+ },createWorkspaceRoutes(true),{grading:createGradingRoutes(true),storage:createStorageRoutes(true)});
  app.route('/',createMultiTeacherReviewRoutes({enabled:true,secretHex:'01'.repeat(32),send:async input=>{
   expect(input.recipient).toBe(admin.email);
   expect(await rpc('review_email_send_permit',{p_kind:'admin',p_entity_id:input.challengeId,p_attempt:1,p_actor_id:admin.id,p_session_id:admin.sessionId,p_recipient_hash:createHash('sha256').update(input.recipient).digest('hex'),p_cap:85})).toBe('allowed');
   expect(await rpc('review_bind_admin_provider',{p_actor_id:admin.id,p_session_id:admin.sessionId,p_challenge_id:input.challengeId,p_provider_message_id:'fixture-'+crypto.randomUUID()})).toBe(true);
   code=input.code;mailCount++;return true;
  }}));
- const bindings={SUPABASE_URL:base,SUPABASE_PUBLISHABLE_KEY:publishable,SUPABASE_SECRET_KEY:secret,PRIVATE_CLASSROOM_OWNER_ID:admin.id,API_VERSION:'1.0',BUILD_COMMIT:'integration',MIN_CLIENT_VERSION:'2.0.0',RECOMMENDED_CLIENT_VERSION:'2.0.1',MAINTENANCE_MODE:'false'} as Env;
+ const bindings={CLASSTIME_STORAGE:bucket,SUPABASE_URL:base,SUPABASE_PUBLISHABLE_KEY:publishable,SUPABASE_SECRET_KEY:secret,PRIVATE_CLASSROOM_OWNER_ID:admin.id,API_VERSION:'1.0',BUILD_COMMIT:'integration',MIN_CLIENT_VERSION:'2.0.0',RECOMMENDED_CLIENT_VERSION:'2.0.1',MAINTENANCE_MODE:'false'} as unknown as Env;
  async function request(user:User,path:string,status:number,method='GET',body?:unknown,extra:Record<string,string>={}){
   const json=body===undefined?undefined:JSON.stringify(body);
   const r=await app.request(path,{method,headers:{Authorization:'Bearer '+user.token,...extra,...(json===undefined?{}:{'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(json))})},...(json===undefined?{}:{body:json})},bindings);
@@ -121,7 +131,48 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await request(teacher,root+':clone',404,'POST',{}, {'Idempotency-Key':crypto.randomUUID()});
  await request(teacher,root,404,'DELETE');
  await request(teacher,root+'/gradebook',200);
+ // A collaborator writes a private material object through real SQL and the
+ // local workerd-backed R2 binding; student and revoked access must not leak.
+ const payload=new TextEncoder().encode('Synthetic private material');
+ const sha=createHash('sha256').update(payload).digest('hex');
+ const reservedKey=crypto.randomUUID(),pendingKey=crypto.randomUUID();
+ const uploadBody={purpose:'private_material',sizeBytes:payload.byteLength,sha256:sha,scope:{workspaceId:ws.id}};
+ async function reserve(key:string){
+  const r=await request(teacher,'/v1/storage/uploads',201,'POST',uploadBody,{'Idempotency-Key':key});
+  return ((await r.json()) as {data:{uploadId:string}}).data.uploadId;
+ }
+ async function put(user:User,uploadId:string,expected:number,bytes:Uint8Array=payload){
+  const r=await app.request('/v1/storage/uploads/'+uploadId,{method:'PUT',headers:{Authorization:'Bearer '+user.token,'Content-Type':'application/octet-stream','Content-Length':String(bytes.byteLength)},body:new Uint8Array(bytes).buffer},bindings);
+  expect(r.status,'PUT storage reservation').toBe(expected);return r;
+ }
+ const uploadId=await reserve(reservedKey);
+ const stored=((await (await put(teacher,uploadId,200)).json()) as {data:{objectId:string;status:string;sha256:string}}).data;
+ expect(stored).toMatchObject({status:'ready',sha256:sha});
+ const objectPath='/v1/storage/objects/'+stored.objectId;
+ const objectKey='workspaces/'+ws.id+'/private/materials/'+reservedKey;
+ expect(await (await bucket.get(objectKey))?.text()).toBe(new TextDecoder().decode(payload));
+ const read=await request(teacher,objectPath,200);
+ expect(read.headers.get('Cache-Control')).toBe('private, no-store');
+ expect(new Uint8Array(await read.arrayBuffer())).toEqual(payload);
+ const etag={'If-None-Match':'"'+sha+'"'};
+ await request(teacher,objectPath,304,'GET',undefined,etag);
+ await request(student,objectPath,404);
+ await request(student,objectPath,404,'GET',undefined,etag);
+ // Different content avoids deduplication. Leave a reserved object unfinished.
+ const pendingBytes=new TextEncoder().encode('Synthetic pending material');
+ const pendingBody={...uploadBody,sizeBytes:pendingBytes.byteLength,sha256:createHash('sha256').update(pendingBytes).digest('hex')};
+ const pending=((await (await request(teacher,'/v1/storage/uploads',201,'POST',pendingBody,{'Idempotency-Key':pendingKey})).json()) as {data:{uploadId:string}}).data.uploadId;
+ const pendingObjectKey='workspaces/'+ws.id+'/private/materials/'+pendingKey;
+ expect(await bucket.head(pendingObjectKey)).toBeNull();
  await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');
+ await request(teacher,objectPath,404);
+ await request(teacher,objectPath,404,'GET',undefined,etag);
+ await request(teacher,'/v1/storage/uploads',404,'POST',uploadBody,{'Idempotency-Key':reservedKey});
+ await put(teacher,uploadId,404);
+ await put(teacher,pending,404,pendingBytes);
+ expect(await bucket.head(pendingObjectKey)).toBeNull();
+ expect((await bucket.list()).objects.map(o=>o.key)).toEqual([objectKey]);
+ expect(new Uint8Array(await (await request(owner,objectPath,200)).arrayBuffer())).toEqual(payload);
  expect(await (await request(teacher,'/v1/workspaces',200)).json()).toMatchObject({data:[]});
  await request(teacher,root,404);
  await request(teacher,root+'/gradebook',404);
@@ -130,4 +181,5 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  sql(`delete from auth.sessions where id='${teacher.sessionId}' and user_id='${teacher.id}';`);
  await request(teacher,'/v1/workspaces',401);
  expect(mailCount).toBe(1);
+ } finally { await platform.dispose(); }
 },120000);
