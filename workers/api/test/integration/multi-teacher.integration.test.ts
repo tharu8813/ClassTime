@@ -701,6 +701,42 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const pinSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId});
  expect(await verifyReviewBackupPublicationManifests(bucket,otherId,pinSource)).toMatchObject({publicationManifestCount:2,publicationFileReferenceCount:2,objectCount:4});
  expect(sql("select not has_function_privilege('anon','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE') and not has_function_privilege('authenticated','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE') and has_function_privilege('service_role','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE');")).toBe('t');
+ // A failed seal after registering private pins must roll them back.
+ const rejectSnap=crypto.randomUUID(),rejectStudent=crypto.randomUUID(),rejectPrivate=crypto.randomUUID();
+ const rejectStudentKey='published/'+otherId+'/'+rejectSnap+'/student/'+rejectStudent;
+ const rejectPrivateKey='published/'+otherId+'/'+rejectSnap+'/private/'+rejectPrivate;
+ sql(`do $reject$
+ declare
+  problem_refs jsonb;
+  v_revision bigint;
+ begin
+  select draft_revision into v_revision from public.workspaces where id='${otherId}';
+  select jsonb_build_array(jsonb_build_object('problemId',id,'gradingVersion',grading_version)) into problem_refs
+    from public.problems where id='${pinProblem}';
+  perform api.reserve_storage_object('${owner.id}','${rejectStudent}','publication_student',1,repeat('d',64),'${otherId}',null,'${rejectStudentKey}');
+  perform api.complete_storage_object('${owner.id}','${rejectStudent}',1,repeat('d',64));
+  perform api.reserve_storage_object('${owner.id}','${rejectPrivate}','publication_private',1,repeat('e',64),'${otherId}',null,'${rejectPrivateKey}');
+  perform api.complete_storage_object('${owner.id}','${rejectPrivate}',1,repeat('e',64));
+  begin
+   perform api.review_create_publication_snapshot('${owner.id}','${owner.sessionId}','${otherId}',v_revision,
+    '${rejectStudentKey}',repeat('d',64),'${rejectPrivateKey}',repeat('e',64),problem_refs,'{}'::uuid[],'{}'::uuid[]);
+   raise exception 'Expected missing private dependency failure';
+  exception when others then
+   if sqlerrm<>'Snapshot private dependencies mismatch' then raise; end if;
+  end;
+  begin
+   perform api.review_create_publication_snapshot('${owner.id}','${owner.sessionId}','${otherId}',v_revision,
+    '${rejectStudentKey}',repeat('d',64),'${rejectPrivateKey}',repeat('e',64),problem_refs,
+    array['${pinAnswer}'::uuid],array['${pinAnswer}'::uuid,'${pinTest}'::uuid]);
+   raise exception 'Expected public dependency failure';
+  exception when others then
+   if sqlerrm<>'Private object in student publication' then raise; end if;
+  end;
+  if exists(select 1 from public.storage_object_dependencies where parent_key in ('${rejectStudentKey}','${rejectPrivateKey}'))
+    or exists(select 1 from public.publication_snapshots where id='${rejectSnap}') then
+   raise exception 'Failed seal left partial dependencies or snapshot';
+  end if;
+ end $reject$;`);
  historicalKeys.push(pinAnswerKey,pinTestKey,...pinRoots);
  await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
