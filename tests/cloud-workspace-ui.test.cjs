@@ -762,3 +762,33 @@ test('bound manager removes online-only rows on disconnect and rebinds after rec
  assert.ok(host.find(n=>n.dataset?.workspaceId===id));
  manager.dispose();
 });
+
+
+test('review invalidation closes active Editor, skips stale open response, and leaves unrelated local workspace alone',async t=>{
+ const calls=[];
+ const dom=installDom(t,async(channel,payload)=>{
+  calls.push([channel,payload]);
+  if(channel==='workspace:recent')return [];
+  return {ok:true};
+ });
+ const {renderTeacherWorkspace,setOpenedWorkspace,hasOpenWorkspace,flushWorkspace}=await import('../src/teacher-workspace.mjs');
+ const workspace=createWorkspace('Revocable review course');
+ const access={id:'d1000000-0000-4000-8000-000000000051',workspaceId:'d1000000-0000-4000-8000-000000000052',loginGeneration:1};
+ const saved={workspace,revision:1,reviewAccess:access};
+ setOpenedWorkspace(saved);
+ const ide=createFakeIde();
+ renderTeacherWorkspace(ide);await flush();
+ assert.equal(hasOpenWorkspace(),true);
+ assert.equal(ide.getWorkAreaVisible(),true);
+ dom.emitWorkspace({reviewAccessInvalidated:{reviewAccessId:access.id,code:'forbidden'}});
+ await flush();
+ assert.equal(hasOpenWorkspace(),false);
+ assert.equal(ide.getWorkAreaVisible(),false);
+ assert.equal(setOpenedWorkspace(saved),false);
+ assert.equal(hasOpenWorkspace(),false);
+ await flushWorkspace();
+ assert.equal(calls.filter(([channel])=>channel==='workspace:save').length,0);
+ setOpenedWorkspace({workspace:createWorkspace('Local unaffected'),revision:1});
+ dom.emitWorkspace({reviewAccessInvalidated:{reviewAccessId:access.id,code:'forbidden'}});
+ assert.equal(hasOpenWorkspace(),true);
+});
