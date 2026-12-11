@@ -542,7 +542,7 @@ test('review cloud manager separates owner/shared courses and disables owner-onl
   manager.dispose();
 });
 
-test('review invitation dialogs validate target, submit narrow payload, and discard closed-account results', async t => {
+test('review teacher picker searches, selects only returned targets and discards stale account results', async t => {
   const dom=installDom(t,async()=>({ok:true}));
   const {createCollaborationDialogs}=await import('../src/shared/cloud-collaboration-dialogs.mjs');
   const id='d1000000-0000-4000-8000-000000000001';
@@ -552,13 +552,25 @@ test('review invitation dialogs validate target, submit narrow payload, and disc
     invoke:async(channel,payload)=>{calls.push([channel,payload]);return new Promise(r=>{resolve=r;});}});
   assert.equal(createCollaborationDialogs({invoke:async()=>{},isCurrent:()=>true}),null);
   dialogs.onInvite({workspaceId:id,title:'Synthetic course'});
-  const button=dom.body.find(n=>n.tag==='button'&&n.textContent==='초대 보내기');
+  const btn=label=>dom.body.find(n=>n.tag==='button'&&n.textContent===label);
   const input=dom.body.find(n=>n.tag==='input');
-  input.value='bad';button.dispatchEvent(new Event('click'));await flush();
+  assert.equal(btn('초대 보내기').disabled,true);
+  input.value='x';btn('검색').dispatchEvent(new Event('click'));await flush();
   assert.equal(calls.length,0);
-  input.value=teacher;button.dispatchEvent(new Event('click'));await flush();
-  assert.deepEqual(calls,[['cloud:workspace-collaboration-invite',{workspaceId:id,teacherId:teacher}]]);
-  current=false;resolve({ok:true});await flush();
+  input.value='가상';btn('검색').dispatchEvent(new Event('click'));await flush();
+  assert.deepEqual(calls,[['cloud:workspace-collaboration-search',{workspaceId:id,query:'가상'}]]);
+  resolve({ok:true,items:[{id:teacher,displayName:'가상 교사'}]});await flush();
+  const old=btn('가상 교사');
+  input.value='다른';input.dispatchEvent(new Event('input'));
+  old.dispatchEvent(new Event('click'));await flush();
+  assert.equal(btn('초대 보내기').disabled,true);
+  btn('검색').dispatchEvent(new Event('click'));await flush();
+  resolve({ok:true,items:[{id:teacher,displayName:'다른 교사'}]});await flush();
+  btn('다른 교사').dispatchEvent(new Event('click'));await flush();
+  assert.equal(btn('초대 보내기').disabled,false);
+  btn('초대 보내기').dispatchEvent(new Event('click'));await flush();
+  assert.deepEqual(calls[2],['cloud:workspace-collaboration-invite',{workspaceId:id,teacherId:teacher}]);
+  current=false;resolve({ok:true,invitation:{id:teacher}});await flush();
   assert.equal(changed,0);
   assert.equal(dom.body.find(n=>n.tag==='dialog'),undefined);
   dialogs.dispose();
