@@ -311,8 +311,24 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const manualPath=submissionPath+'/grades';
  const manualBody={score:8,passed:true,reason:'Synthetic manual adjustment'};
  const manualKey={'Idempotency-Key':crypto.randomUUID()};
- expect(await (await request(teacher,manualPath,201,'POST',manualBody,manualKey)).json())
-  .toMatchObject({data:{recordedBy:teacher.id,submissionId,score:8}});
+ // Two concurrent HTTP requests with the same key must create one grade and
+ // one audit event even without a Workers Cache API.
+ const manualJson=JSON.stringify(manualBody);
+ const manualResponses=await Promise.all([0,1].map(()=>app.request(manualPath,{
+   method:'POST',headers:{Authorization:'Bearer '+teacher.token,...manualKey,
+     'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(manualJson))},
+   body:manualJson
+ },bindings)));
+ expect(manualResponses.map(r=>r.status).sort()).toEqual([200,201]);
+ const manualResults=await Promise.all(manualResponses.map(r=>r.json()));
+ expect(manualResults[0]).toMatchObject({data:{recordedBy:teacher.id,submissionId,score:8}});
+ expect(manualResults[1]).toEqual(manualResults[0]);
+ expect(await (await request(teacher,manualPath,200,'POST',manualBody,manualKey)).json()).toEqual(manualResults[0]);
+ expect(await (await request(teacher,manualPath,409,'POST',{...manualBody,score:7},manualKey)).json())
+   .toMatchObject({error:{code:'idempotency_conflict'}});
+ expect(sql(`select count(*) from public.grades where submission_id='${submissionId}' and source='manual';`)).toBe('1');
+ expect(sql(`select count(*) from private.review_manual_grade_receipts where submission_id='${submissionId}';`)).toBe('1');
+ expect(sql("select not has_function_privilege('anon','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text)','EXECUTE') and not has_function_privilege('authenticated','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text)','EXECUTE') and has_function_privilege('service_role','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text)','EXECUTE') and not has_table_privilege('service_role','private.review_manual_grade_receipts','INSERT') and not has_table_privilege('service_role','private.review_manual_grade_receipts','SELECT');")).toBe('t');
  expect(await (await request(owner,root+'/gradebook',200)).json())
   .toMatchObject({data:{students:[{officialScoreTotal:8}]}});
  const studentDetail=await request(student,'/v1/enrollments/'+enrollmentId+'/submissions/'+submissionId,200);
