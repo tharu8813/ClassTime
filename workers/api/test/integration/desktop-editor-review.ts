@@ -169,6 +169,12 @@ export async function exerciseDesktopReview(options:Options){
   await teacher('cloud:auth-sign-out');
   await login(teacher,options.teacher,'teacher');
   await login(owner,options.owner,'teacher');
+  // Exercise the interrupted transport before opening a managed workspace.
+  // The main process may close any already active editor on disconnect.
+  offline=true;
+  expect((await teacher('cloud:workspace-list')).ok,'no cached list on disconnect').toBe(false);
+  offline=false;
+  expect((await teacher('cloud:workspace-list')).ok,'list recovers when the transport returns').toBe(true);
   const workspace=await owner('cloud:workspace-create',{title:'Desktop review class'});
   expect(workspace.ok,'owner creates the class in Editor').toBe(true);
   const workspaceId=workspace.cloud!.workspaceId;
@@ -192,10 +198,7 @@ export async function exerciseDesktopReview(options:Options){
   await respond(invitationId,'accepted');
   const listed=await teacher('cloud:workspace-list');
   expect(listed.items?.find(item=>item.id===workspaceId)?.permissions).toEqual(['edit','grade']);
-  offline=true;
-  expect((await teacher('cloud:workspace-list')).ok).toBe(false);
-  offline=false;
-  expect((await owner('cloud:workspace-list')).items?.some(item=>item.id===workspaceId)).toBe(true);
+
   expect((await teacher('cloud:workspace-list')).items?.some(item=>item.id===workspaceId)).toBe(true);
   const opened=await teacher('cloud:workspace-open',{workspaceId});
   expect(opened.ok,'collaborator opens a separate local copy').toBe(true);
@@ -207,7 +210,8 @@ export async function exerciseDesktopReview(options:Options){
    reviewAccessId:file.reviewAccess?.id,revision:file.revision,reason,
    workspace:{...file.workspace,lessons:[{id:'l-desktop',title,problems:[]}]}
   });
-  expect((await save(owner,workspace,'manual','Owner lesson')).rejected).not.toBe(true);
+  expect((await owner('workspace:history')).rejected,'owner has an active workspace before saving').not.toBe(true);
+  expect((await save(owner,workspace,'manual','Owner lesson')).rejected,'owner can save changes').not.toBe(true);
   expect((await owner('cloud:workspace-sync')).status).toBe('synced');
   expect((await save(teacher,opened,'manual','Competing lesson')).rejected).not.toBe(true);
   expect((await teacher('cloud:workspace-sync')).status).toBe('conflict');
