@@ -30,6 +30,7 @@ import { userRateLimit } from '../middleware/rate-limit.ts';
 import {
   recordGradingRunsBatch,
   toGradingRun,
+  toOfficialGradeFromJson,
   toOfficialGradeFromRow,
   toResubmissionRequest,
   toStudentFeedback,
@@ -78,7 +79,9 @@ gradingRoutes.post(
         tests: body.tests, recordAsOfficialGrade: body.recordAsOfficialGrade,
         expectedRevision: body.expectedRevision,
       });
-      return c.json({ data: toGradingRun(res['gradingRun'] as Record<string, unknown>) }, res['replayed'] === true ? 200 : 201);
+      const run = toGradingRun(res['gradingRun'] as Record<string, unknown>);
+      const officialGrade = res['officialGrade'] ? toOfficialGradeFromJson(res['officialGrade'] as Record<string, unknown>) : null;
+      return c.json({ data: { ...run, officialGrade } }, res['replayed'] === true ? 200 : 201);
     }
     const body = await readJsonBody(c, GradingRunCreate);
 
