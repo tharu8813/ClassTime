@@ -267,12 +267,14 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const pendingObjectKey='workspaces/'+ws.id+'/private/materials/'+pendingKey;
  expect(await bucket.head(pendingObjectKey)).toBeNull();
  const submissionId=crypto.randomUUID(),problemId=crypto.randomUUID();
+ const historicalBytes=new TextEncoder().encode('fixture-v1');
+ const historicalSha=createHash('sha256').update(historicalBytes).digest('hex');
  sql(`do $fixture$
  declare w uuid:='${ws.id}'; teacher uuid:='${owner.id}'; student uuid:='${student.id}';
   l uuid:=gen_random_uuid(); p uuid:='${problemId}'; snap uuid:=gen_random_uuid(); rev bigint;
   e uuid; sub uuid:='${submissionId}';
   a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); c uuid:=gen_random_uuid();
-  sha text:=repeat('a',64); student_key text; private_key text; join_digest text:=repeat('b',64);
+  sha text:='${historicalSha}'; student_key text; private_key text; join_digest text:=repeat('b',64);
  begin
   insert into public.lessons(id,workspace_id,title,position) values(l,w,'Synthetic grading lesson',9);
   insert into public.problems(id,workspace_id,lesson_id,title,problem_type,language,points,position)
@@ -296,6 +298,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   perform api.complete_storage_object(student,c,10,sha);
   perform api.submit(student,e,p,snap,gen_random_uuid(),c,sha,10,null);
  end $fixture$;`);
+ const historicalKeys=sql(`select object_key from public.storage_objects where workspace_id='${ws.id}' and purpose in ('publication_student','publication_private','submission') order by object_key;`).split('\n').filter(Boolean);
+ expect(historicalKeys).toHaveLength(3);
+ for(const key of historicalKeys) await bucket.put(key,historicalBytes);
  const enrollmentId=sql(`select id from public.enrollments where workspace_id='${ws.id}' and student_id='${student.id}';`);
  expect(uuid.test(enrollmentId)).toBe(true);
  const submissionPath=root+'/submissions/'+submissionId;
@@ -558,6 +563,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(closureKeys).toContain(objectKey);
  expect(closureKeys).toContain(closureParentKey);
  expect(closureKeys).toContain(closureChildKey);
+ expect(closureKeys.sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey].sort());
  expect(closureSource.dependencyCount).toBeGreaterThanOrEqual(1);
  expect(await verifyReviewBackupClosureSource(bucket,ws.id,closureSource)).toMatchObject({draftRevision:source.draftRevision,objectCount:closureSource.objectCount,totalBytes:closureSource.totalBytes,dependencyCount:closureSource.dependencyCount});
  for(const u of [teacher,student]){
@@ -625,7 +631,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await put(teacher,uploadId,404);
  await put(teacher,pending,404,pendingBytes);
  expect(await bucket.head(pendingObjectKey)).toBeNull();
- expect((await bucket.list()).objects.map(o=>o.key)).toEqual([objectKey]);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey].sort());
  expect(new Uint8Array(await (await request(owner,objectPath,200)).arrayBuffer())).toEqual(payload);
  expect(await (await request(teacher,'/v1/workspaces',200)).json()).toMatchObject({data:[]});
  await request(teacher,root,404);
