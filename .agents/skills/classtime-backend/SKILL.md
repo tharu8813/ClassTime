@@ -124,3 +124,5 @@ metadata:
 - Closure capture edge budget is 20,000, distinct object budget 5,000. These are capture ceilings, not a Worker single-request subrequest allowance. Keep internal-only verification and no archive registration until manifest reconciliation, bounded execution and restore gates pass. DEVFLOW_STOP.
 
 - Student manifest reconciliation is internal-only: exact edge inventory plus verified R2 bytes, no external payload or raw diagnostic keys. Keep backup POST blocked until other formats, restore mapping, and bounded archival copy are verified. DEVFLOW_STOP.
+
+- Internal publication verifier checks sealed identity, problem grading revisions, public/private references and edge completeness. Legacy format and missing private pins are rejected; no new route or archival success claim. Review publication producer pin registration separately. DEVFLOW_STOP.
