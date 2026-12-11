@@ -47,6 +47,7 @@ type Claim = ScopeRow & { kind: 'student_draft'|'submission'; key: string; sha25
  */
 export async function verifyReviewBackupStudentManifests(
   bucket: Pick<R2Bucket,'get'>, workspaceId: string, raw: unknown,
+  visitRoot?: (key:string,manifest:unknown)=>void|Promise<void>,
 ) {
   const source = parseReviewBackupClosureSource(workspaceId, raw);
   const parsed = Records.safeParse(source.learningSource.records);
@@ -145,6 +146,7 @@ export async function verifyReviewBackupStudentManifests(
     // Identical bytes may be reused by multiple files, but the set of
     // registered edges must equal the distinct manifest references.
     if (actual.size !== registered.size) return invalidBackupSource();
+    await visitRoot?.(object.key,json);
   }
   return { draftRevision:source.draftRevision, objectCount:source.objectCount,
     studentManifestCount:roots.size, studentFileReferenceCount,

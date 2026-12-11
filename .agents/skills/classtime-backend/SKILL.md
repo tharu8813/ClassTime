@@ -140,3 +140,5 @@ metadata:
 - Review learning relation preflight validates all captured relation names, row counts, historical scope and unique keys, including grade-to-run and resubmission cell/order bindings. Account references never grant authority. Typed ID mapping and restore execution remain separate. CI pending. DEVFLOW_STOP.
 
 - Internal restore allocation candidate validates learning relations and closure metadata; no live writes or authority. Account references remain unresolved; numeric submission/grade identities preserve source ordering for future DB allocation. Target DB collision checks, authenticated archive binding and durable replay are required before restore. CI pending. DEVFLOW_STOP.
+
+- Internal starter-only student rewrite returns an allocation plan and separate rewritten root bytes/hashes; not a durable executable restore plan. Historical publication rewrite, complex local student metadata, account resolution, DB reference rewrites and actual restore remain blocked. CI pending. DEVFLOW_STOP.

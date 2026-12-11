@@ -829,3 +829,28 @@ persistence/replay and actual restore remain gates. The plan is not safe to
 execute by itself and canRestore remains false. Unit and disposable capture
 fixtures added; CI pending. No HTTP exposure, live writes or archive creation.
 DEVFLOW_STOP.
+
+### F3f-2a-2b-3g-1 bounded starter-only student manifest rewrite (review only)
+
+Baseline #282 at bf911db passed all four triggered workflows. The internal
+candidate generates a typed allocation plan and invokes existing verified
+publication/student visitors with a pre-read cap of 20 objects and 25 MB.
+The historical public snapshot supplies starter file identity (legacyId or
+server project-node UUID) and exact path; all referenced historical nodes must
+already have a mapped captured identity. Strict v1 student roots with only
+unchanged starter structure and empty edits/student project, null external
+project/quiz payload, and safe distinct paths can be rewritten in memory.
+Rewrite workspace/enrollment/problem/snapshot UUIDs, starter UUID fallback
+and opaque object refs, retain legacy IDs and original content hashes of raw
+student files, compute new root SHA-256 and byte length (10 MB aggregate output
+limit). Unclaimed student drafts, unknown fields, missing historical mappings,
+unsafe paths and corrupted bytes fail closed. Two full verification passes are
+bounded; no bytes are copied to R2. The existing allocation plan is not modified
+into a durable executable plan; the separate rewrite results are candidates.
+Actual publication rewrite must preserve the same legacy identity semantics.
+Student-created/renamed/deleted files, sourceEdits, quiz and external projects,
+historical-only node allocation, other manifests, DB references, account binding,
+streaming archive and actual restore remain open. Unit fixture uses the real
+publication builder; disposable integration rejects existing non-JSON publication
+fixture. CI pending, no positive DB restore roundtrip or local run. canRestore=false.
+DEVFLOW_STOP.
