@@ -29,6 +29,7 @@ async function fixture(body:unknown=manifest,mode:'submission'|'student_draft'='
     status:'ok',format:'classtime.review.backup-closure-source.v1',workspaceId,draftRevision:'1',
     learningSource:{status:'ok',format:'classtime.review.learning-source.v1',workspaceId,draftRevision:'1',
       records:{student_progress:mode==='student_draft'?[{...row,draft_object_key:key,draft_sha256:hash,draft_size_bytes:String(bytes.byteLength)}]:[],
+        student_code_versions:[] as Array<typeof row & {id:string;draft_revision:string;object_key:string}>,
         submissions:mode==='submission'?[{...row,id:submissionId,manifest_object_key:key,manifest_sha256:hash,size_bytes:String(bytes.byteLength)}]:[]}},
     objects:[root,child],objectCount:2,totalBytes:bytes.byteLength+3,dependencyCount:1,
     dependencies:[{parent:key,child:childKey}],
@@ -47,7 +48,7 @@ describe('student backup manifest reconciliation',()=>{
   it('verifies actual submission bytes, matching metadata and deduplicated edges',async()=>{
     const f=await fixture({...manifest,files:[file,{...file,fileId:'f2',path:'Other.java'}]});
     expect(await verifyReviewBackupStudentManifests(f.bucket,workspaceId,f.source)).toEqual({
-      draftRevision:'1',objectCount:2,studentManifestCount:1,studentFileReferenceCount:2,
+      draftRevision:'1',objectCount:2,studentManifestCount:1,studentFileReferenceCount:2,studentHistoryRecordCount:0,
     });
     expect(f.reads).toEqual([rootKey,childKey]);
   });
@@ -57,6 +58,38 @@ describe('student backup manifest reconciliation',()=>{
       studentManifestCount:1,studentFileReferenceCount:1,
     });
     expect(f.reads).toEqual([f.key,childKey]);
+  });
+  it('validates history-only roots and deduplicates repeated immutable draft references',async()=>{
+    const f=await fixture({...manifest,kind:'student_draft'},'student_draft');
+    const rows=f.source.learningSource.records;
+    const row={id:otherId,workspace_id:workspaceId,enrollment_id:enrollmentId,problem_id:problemId,snapshot_id:snapshotId,
+      draft_revision:'9007199254740993',object_key:f.key};
+    rows.student_code_versions=[row,{...row,id:submissionId,draft_revision:'9007199254740994'}];
+    expect(await verifyReviewBackupStudentManifests(f.bucket,workspaceId,f.source)).toMatchObject({
+      studentManifestCount:1,studentFileReferenceCount:1,studentHistoryRecordCount:2,
+    });
+    expect(f.reads).toEqual([f.key,childKey]);
+    rows.student_progress=[];
+    f.reads.length=0;
+    expect(await verifyReviewBackupStudentManifests(f.bucket,workspaceId,f.source)).toMatchObject({
+      studentManifestCount:1,studentHistoryRecordCount:2,
+    });
+    expect(f.reads).toEqual([f.key,childKey]);
+  });
+  it('rejects conflicting, missing, duplicate or unsupported history roots',async()=>{
+    for(const changes of [
+      {snapshot_id:otherId},{enrollment_id:otherId},{object_key:'missing'},{draft_revision:'9223372036854775808'},
+    ]){
+      const f=await fixture({...manifest,kind:'student_draft'},'student_draft');
+      f.source.learningSource.records.student_code_versions=[{id:otherId,workspace_id:workspaceId,enrollment_id:enrollmentId,
+        problem_id:problemId,snapshot_id:snapshotId,draft_revision:'2',object_key:f.key,...changes}];
+      await expect(verifyReviewBackupStudentManifests(f.bucket,workspaceId,f.source)).rejects.toMatchObject({code:'state_conflict'});
+    }
+    const f=await fixture({...manifest,kind:'student_draft'},'student_draft');
+    const row={id:otherId,workspace_id:workspaceId,enrollment_id:enrollmentId,problem_id:problemId,
+      snapshot_id:snapshotId,draft_revision:'2',object_key:f.key};
+    f.source.learningSource.records.student_code_versions=[row,{...row,id:submissionId}];
+    await expect(verifyReviewBackupStudentManifests(f.bucket,workspaceId,f.source)).rejects.toMatchObject({code:'state_conflict'});
   });
   it('rejects malformed or mismatched manifests even when their registry hash matches',async()=>{
     for(const body of [
