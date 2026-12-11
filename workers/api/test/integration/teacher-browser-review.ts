@@ -83,7 +83,7 @@ export async function launchTeacherBrowser(options:Options){
   if(!address||typeof address==='string')throw Error('Browser fixture listener missing');
   origin='http://127.0.0.1:'+address.port;
   child=spawn('xvfb-run',['-a',resolve(root,'node_modules/electron/dist/electron'),'--no-sandbox',resolve(root,'scripts/review-browser-teacher.cjs')],{
-   cwd:root,detached:true,stdio:['pipe','pipe','pipe'],env:{...process.env,ELECTRON_RUN_AS_NODE:'',CLASSTIME_REVIEW_PROFILE:profile}
+   cwd:root,detached:true,stdio:['pipe','pipe','pipe'],env:{PATH:process.env.PATH,HOME:profile,TMPDIR:profile,LANG:'C.UTF-8',GITHUB_ACTIONS:'true',CLASSTIME_BROWSER_REVIEW:'1',CLASSTIME_REVIEW_PROFILE:profile}
   });
   child.stdout?.on('data',chunk=>{output=(output+String(chunk)).slice(-8192);});
   child.stderr?.resume();
