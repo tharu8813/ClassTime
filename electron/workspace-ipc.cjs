@@ -231,8 +231,8 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   async function revalidateActiveCloudAccess(){
     const access=activeCloudAccess;
     if(!access?.reviewAccess)return true;
-    if(reviewChecking?.access===access)return reviewChecking.task;
     if(!checkActiveCloudAccess())return false;
+    if(reviewChecking?.access===access)return reviewChecking.task;
     const task=(async()=>{
       try{await access.verify();return activeCloudAccess===access&&checkActiveCloudAccess();}
       catch(error){invalidateCloudAccess(access,error?.code||'sync_cancelled');return false;}
