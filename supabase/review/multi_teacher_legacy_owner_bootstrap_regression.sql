@@ -13,6 +13,7 @@ begin
  update auth.users set email='legacy-bootstrap@example.invalid',email_confirmed_at=now() where id=a;
  insert into auth.sessions(id,user_id,created_at,updated_at) values(s,a,now(),now());
  if private.review_bootstrap_legacy_owner(a,s,ref) is distinct from false then raise exception 'Bootstrap without additional proof accepted'; end if;
+ if api.review_teacher_bridge(a,s,'my_status',null,null,null) is distinct from '{"status":"legacy_owner","teacherStatus":"awaiting_review"}'::jsonb then raise exception 'Unapproved singleton status mismatch'; end if;
  -- Exercise the reviewed challenge lifecycle with synthetic provider metadata.
  update public.service_feature_flags set enabled=true,updated_by=a where code='email_dispatch';
  ch:=private.review_reserve_admin_challenge(a,s);
@@ -24,6 +25,8 @@ begin
  if private.review_bootstrap_legacy_owner(other,s,ref) is distinct from false or private.review_bootstrap_legacy_owner(a,s,null) is distinct from false then raise exception 'Invalid bootstrap identity or reference accepted'; end if;
  if api.review_teacher_bridge(a,s,'request',null,null,null)->>'status' is distinct from 'conflict' then raise exception 'Normal self-approval request opened'; end if;
  if private.review_bootstrap_legacy_owner(a,s,ref) is distinct from true then raise exception 'Explicit fixture bootstrap failed'; end if;
+ if api.review_teacher_bridge(a,s,'my_status',null,null,null) is distinct from '{"status":"legacy_owner","teacherStatus":"active"}'::jsonb then raise exception 'Approved singleton status mismatch'; end if;
+ if api.review_teacher_bridge(a,gen_random_uuid(),'my_status',null,null,null)->>'status' is distinct from 'denied' then raise exception 'Invalid session status leaked'; end if;
  if private.review_staff_active(a) is distinct from true or private.review_worker_staff_access(a,s,w,'owner') is distinct from true
  or private.review_staff_active(other) or private.review_staff_scope(w,other,'read') then raise exception 'Bootstrap scope mismatch'; end if;
  if private.review_bootstrap_legacy_owner(a,s,gen_random_uuid()) is distinct from false then raise exception 'Second bootstrap accepted'; end if;
@@ -48,6 +51,7 @@ begin
  or has_function_privilege('anon','private.review_bootstrap_legacy_owner(uuid,uuid,uuid)','execute')
  or has_table_privilege('service_role','private.review_legacy_owner_approval','SELECT,INSERT,UPDATE,DELETE')
  then raise exception 'Bootstrap ACL exposed'; end if;
+ if api.review_teacher_bridge(a,s,'my_status',null,null,null) is distinct from '{"status":"legacy_owner","teacherStatus":"revoked"}'::jsonb then raise exception 'Retired singleton status mismatch'; end if;
 end $test$;
 set local role service_role;
 do $acl$
