@@ -343,11 +343,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       case 'choose': {
         requireIdle();
         const chosen = await chooseFile(LESSON_FILTERS); if (!chosen) return null;
-        let filename = chosen.filename;
-        if (!classtimeFile.isClassTimeFile(chosen.buffer)) {
-          filename = await convertLegacy(chosen.filename, await readLesson(chosen.buffer)); if (!filename) return null;
-        }
-        allow(filename); return files.inspect(filename);
+        return inspectSelectedLesson(chosen.filename, chosen.buffer);
       }
       case 'inspect': return files.inspect(checkPath(p.path));
       case 'update-target': {
