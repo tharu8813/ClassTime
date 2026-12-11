@@ -9,6 +9,7 @@ import {
 import { dbContext } from '../db/context.ts';
 import {
   getMySubmission,
+  getReviewWorkspaceSubmissionDetail,
   getWorkspaceSubmissionDetail,
   getWorkspaceSubmissionManifest,
   listMySubmissions,
@@ -224,11 +225,18 @@ submissionRoutes.get(
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
-    const raw = await getWorkspaceSubmissionDetail(dbContext(c), workspaceId, submissionId);
+    const raw = await (review === true ? getReviewWorkspaceSubmissionDetail : getWorkspaceSubmissionDetail)(dbContext(c), workspaceId, submissionId);
     if (!raw) {
       throw new ApiError('not_found');
     }
-    return c.json({ data: toWorkspaceSubmissionDetail(raw) }, 200);
+    const data = toWorkspaceSubmissionDetail(raw);
+    if (review === true) {
+      const revision = z.string().regex(/^(0|[1-9][0-9]{0,18})$/).safeParse(raw['gradeRevision']);
+      const official = z.object({ submissionId: Uuid, score: z.number().min(0), maxPoints: z.number().min(0), passed: z.boolean() }).nullable().safeParse(raw['gradeCellOfficial']);
+      if (!revision.success || !official.success) throw new ApiError('upstream_unavailable');
+      return c.json({ data: { ...data, gradeRevision: revision.data, gradeCellOfficial: official.data } }, 200);
+    }
+    return c.json({ data }, 200);
   },
 );
 
