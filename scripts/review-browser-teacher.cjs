@@ -3,6 +3,8 @@
 const {app,BrowserWindow,session}=require('electron');
 const readline=require('node:readline');
 const assert=require('node:assert/strict');
+if(process.env.GITHUB_ACTIONS!=='true'||process.env.CLASSTIME_BROWSER_REVIEW!=='1'||!process.env.CLASSTIME_REVIEW_PROFILE)process.exit(1);
+app.setPath('userData',process.env.CLASSTIME_REVIEW_PROFILE);
 const lines=readline.createInterface({input:process.stdin,crlfDelay:Infinity})[Symbol.asyncIterator]();
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let stage='setup';
