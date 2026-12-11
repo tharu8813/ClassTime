@@ -18,6 +18,7 @@ import { verifyReviewBackupClosureSource } from '../../src/services/backup-closu
 import { verifyReviewBackupStudentManifests } from '../../src/services/backup-student-manifest.ts';
 import { verifyReviewBackupPublicationManifests } from '../../src/services/backup-publication-manifest.ts';
 import { verifyReviewBackupWorkspaceVersions } from '../../src/services/workspace-version-source.ts';
+import { verifyReviewBackupGradingDetails } from '../../src/services/backup-grading-details.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
 import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 
@@ -500,8 +501,24 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(await rpc('review_record_grading_run',{...acceptedArgs,p_request_id:crypto.randomUUID(),
    p_expected_revision:afterRevision.revision})).toEqual({status:'stale',revision:finalVerifiedRevision.revision});
  // Non-official runs retain evidence without changing the official score/revision.
- const nonOfficial={...acceptedArgs,p_request_id:crypto.randomUUID(),p_record_official_grade:false,p_expected_revision:'0'};
- expect(await rpc('review_record_grading_run',nonOfficial)).toMatchObject({status:'created',result:{officialGrade:null}});
+ // Optional normalized private detail artifact, produced only by this fixture.
+ const detailRunId=crypto.randomUUID(),detailObjectId=crypto.randomUUID();
+ const detailKey='grading/'+submissionId+'/'+detailRunId+'/private/'+detailObjectId;
+ const detailBytes=new TextEncoder().encode(JSON.stringify({
+   format:'classtime.review.grading-detail.v1',workspaceId:ws.id,submissionId,gradingRunId:detailRunId,
+   outcome:'completed',score:9,passed:true,engineVersion:'f3f-verified-fixture',
+   tests:[{testRef:'hidden-fixture',visibility:'hidden',outcome:'passed',earnedPoints:9,maxPoints:10,durationMs:null}],
+ }));
+ const detailSha=createHash('sha256').update(detailBytes).digest('hex');
+ await bucket.put(detailKey,detailBytes);
+ sql(`do $detail$
+ begin
+   perform api.reserve_storage_object('${teacher.id}','${detailObjectId}','grading',${detailBytes.byteLength},'${detailSha}','${ws.id}',null,'${detailKey}');
+   perform api.complete_storage_object('${teacher.id}','${detailObjectId}',${detailBytes.byteLength},'${detailSha}');
+ end $detail$;`);
+ historicalKeys.push(detailKey);
+ const nonOfficial={...acceptedArgs,p_request_id:crypto.randomUUID(),p_record_official_grade:false,p_expected_revision:'0',p_details_request_id:detailObjectId};
+ expect(await rpc('review_record_grading_run',nonOfficial)).toMatchObject({status:'created',result:{officialGrade:null,gradingRun:{id:detailRunId}}});
  expect(await readRevision(owner)).toEqual(finalVerifiedRevision);
  expect(await (await request(owner,root+'/gradebook',200)).json()).toMatchObject({data:{students:[{officialScoreTotal:9}]}});
  expect(sql(`select count(*) from public.grading_runs where submission_id='${submissionId}';`)).toBe('3');
@@ -603,6 +620,10 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(closureKeys).toContain(closureChildKey);
  expect(closureKeys.sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey].sort());
  expect(closureSource.dependencyCount).toBe(5);
+ expect(await verifyReviewBackupGradingDetails(bucket,ws.id,closureSource)).toMatchObject({gradingRunCount:4,gradingDetailCount:1,detailTestCount:1});
+ await bucket.put(detailKey,new Uint8Array(detailBytes.byteLength));
+ try { await expect(verifyReviewBackupGradingDetails(bucket,ws.id,closureSource)).rejects.toMatchObject({code:'state_conflict'}); }
+ finally { await bucket.put(detailKey,detailBytes); }
  expect(closureSource).toMatchObject({dependencies:expect.arrayContaining([{parent:manifestKey,child:studentFileKey}])});
  expect(await verifyReviewBackupStudentManifests(bucket,ws.id,closureSource)).toMatchObject({studentManifestCount:2,studentFileReferenceCount:2,studentHistoryRecordCount:2,objectCount:closureSource.objectCount});
  // Historical fixture publication bytes are deliberately not v1 JSON.
