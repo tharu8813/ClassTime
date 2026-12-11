@@ -279,6 +279,7 @@ function createGradingClient({ api, uuid = randomUUID } = {}) {
   }
 
   async function recordGradingRun({ workspaceId, submissionId, run, idempotencyKey = uuid(), signal } = {}) {
+    if (run?.expectedRevision !== undefined && !gradeRevision(run.expectedRevision)) throw new CloudError('invalid_request');
     const res = await api.request('POST', `${sub(workspaceId, submissionId)}/grading-runs`, { body: run, idempotencyKey, signal });
     const raw = res.data || {};
     const gradingRun = sanitizeGradingRun(raw.gradingRun || raw);
@@ -287,7 +288,10 @@ function createGradingClient({ api, uuid = randomUUID } = {}) {
 
   async function recordGradingRunsBatch({ workspaceId, items, idempotencyKey = uuid(), signal } = {}) {
     if (!Array.isArray(items) || !items.length || items.length > BATCH_LIMIT) throw new CloudError('invalid_request');
-    for (const item of items) { assertUuid(item?.submissionId); assertUuid(item?.requestId); }
+    for (const item of items) {
+      assertUuid(item?.submissionId); assertUuid(item?.requestId);
+      if (item.expectedRevision !== undefined && !gradeRevision(item.expectedRevision)) throw new CloudError('invalid_request');
+    }
     const res = await api.request('POST', `${base(workspaceId)}/grading-runs:batch`, { body: { items }, idempotencyKey, signal });
     const results = list(res.data?.results).map(r => ({
       submissionId: uuidOrNull(r?.submissionId),
@@ -378,5 +382,5 @@ function createGradingClient({ api, uuid = randomUUID } = {}) {
 
 module.exports = {
   createGradingClient, sanitizeSubmissionRow, sanitizeDetail, sanitizeGradebook,
-  SUBMISSION_STATUSES, SUBMISSION_SORTS, STATUS_FROM_API, STATUS_TO_API, BATCH_LIMIT
+  SUBMISSION_STATUSES, SUBMISSION_SORTS, STATUS_FROM_API, STATUS_TO_API, BATCH_LIMIT, gradeRevision
 };
