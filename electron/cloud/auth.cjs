@@ -248,8 +248,27 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
     };
   }
 
+  // Main-process-only review capability: one already verified, unexpired
+  // access token, bound to this login generation. Never refresh or retry a
+  // rejected token with a different session. Never expose this through IPC.
+  function captureReviewSession() {
+    if (!session?.accessToken || signingIn || refreshing || session.expiresAt <= now()) return null;
+    const captured = session, generation = epoch;
+    const isCurrent = () => epoch === generation && session === captured &&
+      !signingIn && !refreshing && captured.expiresAt > now();
+    return Object.freeze({
+      isCurrent,
+      async getAccessToken() {
+        if (!isCurrent()) throw new CloudError('sync_cancelled');
+        return captured.accessToken;
+      },
+      async handleUnauthorized() { return null; }
+    });
+  }
+
   return { signIn, signOut, refresh, getAccessToken, handleUnauthorized, restore, verifyInBackground, loadProfile, publicState,
     getAccountId: () => session?.userId || null,
+    captureReviewSession,
     setApi: client => { apiClient = client; } };
 }
 

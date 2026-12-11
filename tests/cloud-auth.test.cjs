@@ -266,3 +266,69 @@ test('input is validated before any request; nothing is sent when the account is
   assert.equal(calls.length, 0);
   assert.equal(await configured.getAccessToken(), null);
 });
+
+
+test('review session binding never refreshes or adopts the next login token', async t => {
+  const fake=await startFakeCloud();t.after(fake.close);
+  const ctx=setup(t,fake);
+  assert.equal(ctx.auth.captureReviewSession(),null);
+  await ctx.auth.signIn({email:USER.email,password:USER.password});
+  await waitFor(()=>ctx.auth.publicState().profileStatus==='loaded');
+  const binding=ctx.auth.captureReviewSession();
+  assert.ok(binding?.isCurrent());
+  const token=await binding.getAccessToken();
+  assert.equal(await binding.handleUnauthorized(token,'token_expired'),null);
+  assert.equal(fake.state.refreshCalls,0);
+  await ctx.auth.signIn({email:USER.email,password:USER.password});
+  assert.equal(binding.isCurrent(),false,'even same-account re-login invalidates previous operations');
+  await assert.rejects(binding.getAccessToken(),{code:'sync_cancelled'});
+  await waitFor(()=>ctx.auth.publicState().profileStatus==='loaded');
+  const next=ctx.auth.captureReviewSession();
+  assert.ok(next.isCurrent());
+  await ctx.auth.signOut();
+  assert.equal(next.isCurrent(),false);
+  await assert.rejects(next.getAccessToken(),{code:'sync_cancelled'});
+  assert.equal(ctx.auth.captureReviewSession(),null);
+});
+
+test('review collaboration port rejects stale login response and disables 401 refresh and network retry',async t=>{
+  const {createCollaborationReviewSessionPort}=require('../electron/cloud/sync/collaboration-review-session.cjs');
+  const fake=await startFakeCloud();t.after(fake.close);
+  const ctx=setup(t,fake);
+  const config={source:'development',apiBaseUrl:fake.base,supabaseUrl:fake.base};
+  let calls=0,mode='401',release,entered;
+  const started=new Promise(r=>{entered=r;});
+  const pending=new Promise(r=>{release=r;});
+  const fetch=async(url,init)=>{
+    calls++;
+    assert.equal(url,fake.base+'/v1/multi-teacher/invitations');
+    assert.ok(init.headers.Authorization.startsWith('Bearer '));
+    if(mode==='network')throw new Error('synthetic offline');
+    if(mode==='401')return new Response(JSON.stringify({error:{code:'token_expired'}}),{status:401});
+    entered();await pending;
+    return new Response(JSON.stringify({data:{status:'ok',items:[]}}),{status:200});
+  };
+  const options={config,auth:ctx.auth,fetch,now:()=>ctx.clock.now};
+  assert.equal(createCollaborationReviewSessionPort(options),null);
+  assert.equal(createCollaborationReviewSessionPort({...options,review:true,config:{...config,source:'installed'}}),null);
+  assert.equal(createCollaborationReviewSessionPort({...options,review:true,config:{...config,supabaseUrl:'https://example.invalid'}}),null);
+  const port=createCollaborationReviewSessionPort({...options,review:true});
+  assert.equal(port.capture(),null);
+  await ctx.auth.signIn({email:USER.email,password:USER.password});
+  await waitFor(()=>ctx.auth.publicState().profileStatus==='loaded');
+  const session=port.capture();assert.ok(port.isCurrent(session));
+  await assert.rejects(session.client.inbox(),{code:'session_expired'});
+  assert.equal(calls,1);assert.equal(fake.state.refreshCalls,0);
+  mode='network';
+  await assert.rejects(session.client.inbox(),{code:'network_unavailable'});
+  assert.equal(calls,2);
+  mode='pending';
+  const task=session.client.inbox();
+  await started;
+  await ctx.auth.signOut();
+  release();
+  await assert.rejects(task,{code:'sync_cancelled'});
+  assert.equal(port.isCurrent(session),false);
+  await assert.rejects(session.client.inbox(),{code:'sync_cancelled'});
+  assert.equal(calls,3);
+});
