@@ -448,3 +448,27 @@ replay after revocation. CI must confirm these results; separate keys and two
 teachers still require an explicit grade revision contract and shared write
 serialization with official grading runs. Receipt retention/deletion and
 backup/restore policy must be reviewed during migration promotion. DEVFLOW_STOP.
+
+
+### F3f-1b-1. Grade-cell revision DB candidate
+
+The official grade view selects the latest graded submission by submission order,
+then the latest grade on that submission. A submission-only revision would miss
+writes to another submission of the same enrollment/problem. The disposable
+manual-grade candidate therefore locks workspace/enrollment/problem before
+allocating a grade ID and compares the maximum grade ID across that cell. Zero
+means no grade; the read RPC returns a decimal string to avoid bigint precision
+loss. Both RPCs are service-role only with a live session and current grade scope;
+manual writes recheck authorization after waiting. The expected revision is part
+of the durable receipt digest; a successful identical replay precedes stale
+revision checking, but a changed revision on the same key conflicts. A stale
+write creates neither grade nor receipt nor audit. The connected CI exercises
+independent owner/collaborator requests with separate keys and the same revision,
+a winner and a stale loser, replay, changed revision, read/write denial, ACLs and
+counts. This is a DB-contract candidate, not yet a client feature: the existing
+review HTTP caller omits the optional revision for compatibility. The next gate
+must bind the revision to the displayed grade snapshot, require it on review
+manual writes, handle the 409 in Editor, and serialize/check individual and batch
+verified-run writers on the same cell before promotion. Other submissions,
+recovery and restore epochs, and receipt lifecycle must also be rehearsed.
+No production migration, external data or deployment. DEVFLOW_STOP. CI pending.
