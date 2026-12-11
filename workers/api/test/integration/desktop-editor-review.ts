@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -13,6 +13,7 @@ type Options = {
  dispatch:(path:string,init:RequestInit)=>Promise<Response>;
 };
 type Result = {
+ profileStatus?:string;
  ok?:boolean; rejected?:boolean; status?:string; error?:{code:string};
  account?:{signedIn:boolean; roles:string[]}; roles?:string[]; loginGeneration?:number; reviewSessionId?:string;
  items?:Array<{id:string;permissions?:string[]}>; invitation?:{id:string};
@@ -31,7 +32,12 @@ const sleep=(ms:number)=>new Promise<void>(done=>setTimeout(done,ms));
 
 async function launchDesktop(origin:string,publishable:string,role:'teacher'|'student'){
  const profile=await mkdtemp(resolve(tmpdir(),'classtime-editor-ci-'));
- const child=spawn('xvfb-run',['-a',runtime,'--no-sandbox',driver,'--'+role],{
+ // Use a normal unpackaged Electron app entry with the actual package
+ // version, so ClassTime-Client passes the real minimum version middleware.
+ const appPackage=JSON.parse(await readFile(resolve(root,'package.json'),'utf8')) as {version:string};
+ await writeFile(resolve(profile,'package.json'),JSON.stringify({name:'classtime-review',version:appPackage.version,main:'main.cjs'}));
+ await writeFile(resolve(profile,'main.cjs'),'require('+JSON.stringify(driver)+');');
+ const child=spawn('xvfb-run',['-a',runtime,'--no-sandbox',profile,'--'+role],{
   cwd:root,detached:true,stdio:['pipe','pipe','pipe'],
   // The app receives development endpoints and a public key only.
   env:{PATH:process.env.PATH,HOME:profile,TMPDIR:profile,LANG:'C.UTF-8',
@@ -70,7 +76,7 @@ async function launchDesktop(origin:string,publishable:string,role:'teacher'|'st
  }
  try{
   await wait(()=>Boolean(ready),'startup');
-  expect(ready).toEqual({role,review:role==='teacher',isolated:true,rendered:true});
+  expect(ready).toEqual({role,version:appPackage.version,review:role==='teacher',isolated:true,rendered:true});
   return {
    async invoke(channel:string,payload?:unknown){
     const id=++sequence;
@@ -140,11 +146,15 @@ export async function exerciseDesktopReview(options:Options){
   async function login(invoke:typeof owner,{email,password}:Account,role:string){
    const result=await invoke('cloud:auth-sign-in',{email,password});
    expect(result.account?.signedIn,'desktop sign in').toBe(true);
+   let profileStatus='pending';
    for(let attempt=0;attempt<60;attempt++){
-    if((await invoke('cloud:auth-state')).roles?.includes(role))return;
+    const state=await invoke('cloud:auth-state');
+    profileStatus=state.profileStatus??'pending';
+    if(state.roles?.includes(role))return;
+    if(['error','unavailable','offline','loaded'].includes(profileStatus))break;
     await sleep(100);
    }
-   throw Error('Desktop profile role did not load: '+role);
+   throw Error('Desktop profile role did not load: '+role+' ('+profileStatus+')');
   }
   async function lease(invoke:typeof owner){
    const {loginGeneration}=await invoke('cloud:auth-state');

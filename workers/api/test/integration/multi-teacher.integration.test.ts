@@ -270,6 +270,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await request(teacher,root+'/draft',404,'PATCH',draft,headers);
  await request(owner,root,200);
  if(process.env.CLASSTIME_EDITOR_REVIEW==='1'){
+  expect(await (await request(student,'/v1/me',200)).json()).toMatchObject({data:{roles:['student']}});
   await exerciseDesktopReview({base,publishable,owner,teacher,unapproved:student,
    dispatch:async(path,init)=>app.request(path,init,bindings)});
  }

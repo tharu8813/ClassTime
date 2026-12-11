@@ -47,7 +47,7 @@ async function run(win) {
   if (!rendered) throw Error('ClassTime workbench did not render');
   const ready = await win.webContents.executeJavaScript(`(async () => {
     const info = await window.classTime.invoke('app:info');
-    return { role:info.role, review:info.collaborationReview === true, isolated:typeof require === 'undefined', rendered:true };
+    return { role:info.role, version:info.version, review:info.collaborationReview === true, isolated:typeof require === 'undefined', rendered:true };
   })()`);
   send({ ready });
 
