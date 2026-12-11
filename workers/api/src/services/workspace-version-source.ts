@@ -8,7 +8,7 @@ import { buildStorageObjectKey } from '../storage/keys.ts';
 import { invalidBackupSource, verifyR2ObjectBytes } from './backup-draft-source.ts';
 import { parseReviewBackupClosureSource } from './backup-closure-source.ts';
 
-const Revision=z.string().regex(/^[1-9][0-9]{0,18}$/).refine(s=>BigInt(s)<=9223372036854775807n);
+const Revision=z.string().regex(/^[1-9][0-9]{0,18}$/).refine(s=>s.length<19||(s.length===19&&s<='9223372036854775807'));
 const Hash=z.string().regex(/^[0-9a-f]{64}$/);
 const Size=z.int().min(0).max(10_000_000);
 const Leaf=z.strictObject({key:z.string().max(1024),objectRequestId:Uuid,sha256:Hash,sizeBytes:Size,
