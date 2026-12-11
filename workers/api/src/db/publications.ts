@@ -85,10 +85,11 @@ export async function createPublicationSnapshot(ctx: DbContext, input: {
     privateManifestSha256: string;
     problems: { problemId: string; gradingVersion: number }[];
     studentDependencyRequestIds: string[];
+    privateDependencyRequestIds?: string[];
   },
 ): Promise<PublicationSnapshotRow> {
   const rows = await privilegedDb(ctx).rpc<PublicationSnapshotRow[]>(
-    'create_publication_snapshot',
+    input.privateDependencyRequestIds === undefined ? 'create_publication_snapshot' : 'review_create_publication_snapshot',
     {
       p_actor_id: ctx.actorId,
       p_workspace_id: input.workspaceId,
@@ -98,7 +99,9 @@ export async function createPublicationSnapshot(ctx: DbContext, input: {
       p_private_manifest_key: input.privateManifestKey,
       p_private_manifest_sha256: input.privateManifestSha256,
       p_problems: input.problems,
-      p_student_dependency_keys: [],
+      ...(input.privateDependencyRequestIds === undefined ? {p_student_dependency_keys: []} : {
+        p_session_id:ctx.sessionId,p_private_dependency_request_ids:input.privateDependencyRequestIds,
+      }),
       p_student_dependency_request_ids: input.studentDependencyRequestIds,
     },
     { schema: 'api', readOnly: false },
