@@ -663,3 +663,20 @@ reference reconciliation, unsupported attachment/legacy formats, durable copies,
 free-plan Worker subrequest limits (5000 objects is an inventory ceiling, not a
 single-request execution budget), deleted draft content and restore mapping
 remain promotion gates. Backup POST remains blocked. CI pending. DEVFLOW_STOP.
+
+### F3f-2a-2b-3a student manifest reconciliation (review only)
+
+Baseline #273 at a481460 passed all five CI workflows. The internal capture now
+returns sorted registry edges, not just their count. Worker validates edge
+count, uniqueness and endpoints before R2 reads. Student progress draft and
+submission roots are identified by captured records, not by guessing from file
+contents. For classtime.manifest v1, match scope, snapshot, kind, opaque file IDs,
+SHA-256, sizes and the exact distinct direct dependency set. Allow deduplicated
+file bytes, reject duplicate file IDs, non-leaf or foreign-scope source files,
+malformed/unknown manifest versions and missing or extra edges. Read each object
+once with the existing byte integrity helper. Unit fixtures and a disposable
+submission with real synthetic manifest bytes and registered file dependency
+exercise the contract. No HTTP exposure or archive creation. Publication,
+workspace versions, student code versions, grading/legacy formats, path/restore
+semantics and bounded multi-request archive copy remain separate promotion gates.
+CI pending for this change. DEVFLOW_STOP.

@@ -30,7 +30,7 @@ export function invalidBackupSource(): never {
 export async function verifyR2ObjectBytes(
   bucket: Pick<R2Bucket, 'get'>,
   object: { key: string; sizeBytes: number; sha256: string },
-): Promise<void> {
+): Promise<Uint8Array> {
   const stored = await bucket.get(object.key);
   if (!stored) return invalidBackupSource();
   if (stored.size !== object.sizeBytes) {
@@ -56,6 +56,7 @@ export async function verifyR2ObjectBytes(
   const digest = await crypto.subtle.digest('SHA-256',bytes.buffer);
   const hash = [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
   if (hash !== object.sha256) return invalidBackupSource();
+  return bytes;
 }
 
 /** Internal candidate only. Not mounted on HTTP. Reads without writing R2.
