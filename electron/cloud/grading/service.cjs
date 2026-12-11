@@ -420,8 +420,10 @@ function createCloudGradingService({
     return { cancelled: true };
   }
 
-  async function recordManualGrade({ cloudWorkspaceId, submissionId, score, passed, reason }) {
-    const res = await requireClient().recordManualGrade({ workspaceId: cloudWorkspaceId, submissionId, score, passed, reason, idempotencyKey: uuid() });
+  async function recordManualGrade({ cloudWorkspaceId, submissionId, score, passed, reason, expectedRevision }) {
+    const assertCurrent = bindAccount();
+    const res = await requireClient().recordManualGrade({ workspaceId: cloudWorkspaceId, submissionId, score, passed, reason, expectedRevision, idempotencyKey: uuid() });
+    assertCurrent();
     return { officialGrade: res.officialGrade };
   }
 
