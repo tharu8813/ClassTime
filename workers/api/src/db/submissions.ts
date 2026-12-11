@@ -176,6 +176,14 @@ export async function getWorkspaceSubmissionDetail(ctx: DbContext, workspaceId: 
   );
 }
 
+export async function getReviewWorkspaceSubmissionDetail(ctx: DbContext, workspaceId: string, submissionId: string): Promise<Record<string, unknown> | null> {
+  return privilegedDb(ctx).rpc<Record<string, unknown> | null>(
+    'review_get_workspace_submission_detail',
+    { p_actor_id: ctx.actorId, p_session_id: ctx.sessionId, p_workspace_id: workspaceId, p_submission_id: submissionId },
+    { schema: 'api', readOnly: true },
+  );
+}
+
 export async function getWorkspaceSubmissionManifest(ctx: DbContext, workspaceId: string, submissionId: string): Promise<SubmissionManifestRefRow | null> {
   const rows = await privilegedDb(ctx).rpc<SubmissionManifestRefRow[]>(
     'get_workspace_submission_manifest',
