@@ -328,13 +328,13 @@ export async function createWorkspaceVersion(ctx: DbContext, workspaceId: string
 }
 
 /** Internal owner-only capture; the SQL text must reach R2 unchanged. */
-export async function captureReviewWorkspaceVersionSource(ctx:DbContext,workspaceId:string):Promise<unknown> {
+export async function captureReviewWorkspaceVersionSource(ctx: DbContext, workspaceId: string):Promise<unknown> {
   return privilegedDb(ctx).rpc<unknown>('review_capture_workspace_version_source',{
     p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_workspace_id:workspaceId,
   },{schema:'api',readOnly:true});
 }
 
-export async function sealReviewWorkspaceVersion(ctx:DbContext,workspaceId:string,revision:number,input:{
+export async function sealReviewWorkspaceVersion(ctx: DbContext, workspaceId: string, revision: number, input: {
   objectRequestId:string;sha256:string;label:string;
 }):Promise<WorkspaceVersionRow> {
   const result=await privilegedDb(ctx).rpc<{status:string;row?:WorkspaceVersionRow}>('review_seal_workspace_version',{
