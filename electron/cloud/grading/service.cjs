@@ -249,10 +249,14 @@ function createCloudGradingService({
   }
 
   // Shared by single and batch grading: downloads, verifies and grades one submission.
-  async function gradeOne({ cloudWorkspaceId, submissionId, authorityInfo, confirmLimitedExternal, signal, recordAsOfficialGrade, assertCurrent }) {
+  async function gradeOne({ cloudWorkspaceId, submissionId, authorityInfo, confirmLimitedExternal, signal, recordAsOfficialGrade, assertCurrent, expectedRevision }) {
     const c = requireClient();
     const detail = await c.getSubmissionDetail({ workspaceId: cloudWorkspaceId, submissionId, signal });
     assertCurrent();
+    // Capture before downloading or executing. A displayed single-grade
+    // revision must still match; never replace it with a fresher token.
+    const revision = detail.gradeRevision;
+    if (expectedRevision !== undefined && revision !== expectedRevision) throw new CloudError('revision_conflict');
     const { lesson, problem } = await locateProblem(cloudWorkspaceId, detail, authorityInfo.workspace, signal);
     assertCurrent();
     const limited = limitedKind(authorityInfo.workspace, lesson, problem);
@@ -269,7 +273,8 @@ function createCloudGradingService({
     });
     assertCurrent();
     if (signal?.aborted) throw new CloudError('sync_cancelled', { message: '일괄 채점을 취소했습니다.' });
-    const run = toGradingRun(verification, problem, { recordAsOfficialGrade, engineVersion });
+    const run = { ...toGradingRun(verification, problem, { recordAsOfficialGrade, engineVersion }),
+      ...(revision === undefined ? {} : { expectedRevision: revision }) };
     const criteriaChanged = Number.isFinite(detail.gradingVersion) && Number.isFinite(problem.gradingVersion) && detail.gradingVersion !== problem.gradingVersion;
     return { detail, problem, run, verification: summarizeVerification(verification), criteriaChanged, limited };
   }
@@ -298,29 +303,30 @@ function createCloudGradingService({
     }
   }
 
-  async function gradeSubmission({ cloudWorkspaceId, submissionId, recordAsOfficialGrade = true, confirmLimitedExternal = false }) {
+  async function gradeSubmission({ cloudWorkspaceId, submissionId, recordAsOfficialGrade = true, confirmLimitedExternal = false, expectedRevision }) {
     const assertCurrent = bindAccount();
     const done = beginExclusive('single');
     const controller = new AbortController();
     singleJob = controller;
     try {
       const authorityInfo = resolveAuthority(cloudWorkspaceId);
-      const result = await gradeOne({ cloudWorkspaceId, submissionId, authorityInfo, confirmLimitedExternal, recordAsOfficialGrade, signal: controller.signal, assertCurrent });
+      const result = await gradeOne({ cloudWorkspaceId, submissionId, authorityInfo, confirmLimitedExternal, recordAsOfficialGrade, signal: controller.signal, assertCurrent, expectedRevision });
       assertCurrent();
       if (result.skipped) {
         emit('limited_external_confirm', {
           cloudWorkspaceId, submissionIds: [submissionId],
           problems: [{ problemId: result.detail.submission.problemId, title: String(result.problem.title || '문제').slice(0, 200), kind: result.limited.kind, gui: result.limited.gui, engine: result.limited.engine }]
         });
-        return { gradingRun: null, officialGrade: null, requiresLimitedConfirm: true };
+        return { gradingRun: null, officialGrade: null, requiresLimitedConfirm: true,
+          ...(result.detail.gradeRevision === undefined ? {} : { gradeRevision: result.detail.gradeRevision }) };
       }
       const recorded = await grading.recordGradingRun({ workspaceId: cloudWorkspaceId, submissionId, run: result.run, idempotencyKey: uuid() });
       assertCurrent();
       let officialGrade = recorded.officialGrade;
-      if (recordAsOfficialGrade && !officialGrade) {
+      if (result.run.expectedRevision === undefined && result.run.recordAsOfficialGrade && !officialGrade) {
         try {
           const refreshed = await grading.getSubmissionDetail({ workspaceId: cloudWorkspaceId, submissionId });
-          officialGrade = refreshed.grades?.[0] || null;
+          officialGrade = refreshed.grades?.find(g => g.gradingRunId === recorded.gradingRun?.id) || null;
         } catch { /* best effort refresh */ }
       }
       assertCurrent();
@@ -360,11 +366,14 @@ function createCloudGradingService({
     const jobId = uuid();
     const controller = new AbortController();
     jobs.set(jobId, controller);
-    const failedIds = new Set();
+    const failedIds = new Set(), conflictIds = new Set();
     const counters = {
       completed: 0, uploaded: 0, errors: [],
       get failed() { return failedIds.size; },
-      fail(submissionId, code) { if (!failedIds.has(submissionId)) { failedIds.add(submissionId); this.errors.push({ submissionId, code }); } }
+      fail(submissionId, code) {
+        if (code === 'revision_conflict') conflictIds.add(submissionId);
+        if (!failedIds.has(submissionId)) { failedIds.add(submissionId); this.errors.push({ submissionId, code }); }
+      }
     };
     const skippedLimited = [], limitedProblems = new Map(), buffer = [];
     const progress = (phase, extra = {}) => emit('batch_progress', {
@@ -405,7 +414,7 @@ function createCloudGradingService({
       progress(cancelled ? 'cancelled' : 'done');
       return {
         jobId, total: ids.length, completed: counters.completed, failed: counters.failed, uploaded: counters.uploaded,
-        skippedLimited, cancelled, errors: counters.errors.slice(0, 100), hasLocalChanges: authorityInfo.hasLocalChanges
+        skippedLimited, cancelled, errors: counters.errors.slice(0, 100), revisionConflictIds: [...conflictIds], hasLocalChanges: authorityInfo.hasLocalChanges
       };
     } finally {
       jobs.delete(jobId);
