@@ -170,3 +170,25 @@ router still executes in Node using the real disposable PostgREST and
 local Auth verification override. This is not full workerd HTTP/JWKS
 integration and does not exercise hosted R2. The existing workerd unit
 suite remains complementary. Browser and Electron E2E remain gates.
+
+
+### Workerd integration candidate (F3c-2c)
+
+The corrected #255 run passed all four workflows; #256's connected Auth,
+PostgREST and local R2 run passed. Its remaining type check rejected the
+Worker URL type at Node fileURLToPath; the fix passes the URL string.
+
+After the existing Node-driven lifecycle, a separate synthetic course
+is exercised through Wrangler's createTestHarness with a dedicated
+test-only Worker entrypoint/config and local R2 binding. A fresh ES256
+keypair signs short-lived fixture JWTs whose subject and session IDs
+refer to actual disposable Auth rows. Only the public JWK is passed
+to the Worker. The production verifyWithKeySet signature/issuer/audience
+checks and real live-session RPC are used; hosted JWKS retrieval is not
+tested. The fixture rejects non-loopback upstreams and all email
+challenge routes; no production configuration or provider credentials
+are loaded. Real workerd cache replay, binary PUT/GET, conditional
+read, membership revocation and session removal are asserted.
+The harness closes in finally. This is not evidence of passing runtime
+integration until the new CI succeeds; real browser and Electron
+integration remains outstanding.
