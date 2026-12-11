@@ -584,3 +584,53 @@ test('병렬 블롭 업로드 부분 실패 시 일관된 오류 전파 및 대�
   assert.equal(qItems[0].status, 'failed', 'non-retryable 422 during parallel blob upload must pause item as failed');
   assert.equal(qItems[0].lastErrorCode, 'quota_exceeded');
 });
+
+
+test('review list rejects stale responses across account switch and same account relogin, never reads legacy cache',async t=>{
+  const {createCloudCache}=require('../electron/cloud/sync/cache.cjs');
+  const {CloudError}=require('../electron/cloud/errors.cjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-review-list-'));
+  let account='teacher-a',generation=1,mode='pending',release,entered;
+  const cache=createCloudCache({userData:dir});
+  const auth={getAccountId:()=>account,getLoginGeneration:()=>generation};
+  const api={request:async()=>{
+    if(mode==='offline')throw new CloudError('network_unavailable');
+    if(mode==='success')return {data:[{id:'current',title:'현재 강의'}]};
+    entered();
+    return new Promise(r=>{release=r;});
+  }};
+  const engine=createCloudWorkspaceSyncEngine({auth,api,userData:dir,collaborationReview:true});
+  t.after(()=>{engine.close();fs.rmSync(dir,{recursive:true,force:true});});
+  await cache.saveWorkspaceList(account,[{id:'old',title:'철회된 공동 강의'}]);
+  let ready=new Promise(r=>{entered=r;});
+  const old=engine.listCloudWorkspaces();await ready;
+  account='teacher-b';generation++;engine.handleAccountChange(account);
+  release({data:[{title:'이전 계정 강의'}]});
+  await assert.rejects(old,{code:'sync_cancelled'});
+  assert.equal(cache.loadWorkspaceList(account),null);
+  ready=new Promise(r=>{entered=r;});
+  const trash=engine.listCloudTrash();await ready;
+  generation++;
+  release({data:[{title:'이전 로그인 휴지통'}]});
+  await assert.rejects(trash,{code:'sync_cancelled'});
+  account='teacher-a';generation++;engine.handleAccountChange(account);
+  mode='offline';
+  await assert.rejects(engine.listCloudWorkspaces(),{code:'network_unavailable'});
+  mode='success';
+  assert.deepEqual((await engine.listCloudWorkspaces()).items,[{id:'current',title:'현재 강의'}]);
+  assert.equal(cache.loadWorkspaceList(account).items[0].id,'old','review must not update or replay existing offline list');
+});
+
+test('authenticated JSON retry cannot switch accounts during retry delay or token acquisition',async()=>{
+  let generation=1,calls=0;
+  const auth={getLoginGeneration:()=>generation,getAccessToken:async()=> 'synthetic-token'};
+  const api=createApiClient({baseUrl:'http://127.0.0.1:8787',auth,
+    fetch:async()=>{calls++;return new Response('{}',{status:503});},
+    sleep:async()=>{generation++;}});
+  await assert.rejects(api.request('GET','/v1/workspaces'),{code:'sync_cancelled'});
+  assert.equal(calls,1);
+  const other=createApiClient({baseUrl:'http://127.0.0.1:8787',auth:{...auth,getAccessToken:async()=>{generation++;return 'next-token';}},
+    fetch:async()=>{calls++;return new Response('{}');}});
+  await assert.rejects(other.request('GET','/v1/workspaces'),{code:'sync_cancelled'});
+  assert.equal(calls,1);
+});
