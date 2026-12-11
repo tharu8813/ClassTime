@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>교사 관리 미리보기 | ClassTime</title>
+  <link rel="stylesheet" href="../assets/admin.css">
+  <script type="module" src="../assets/teacher-admin-page.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="ops-header"><div class="ops-header-inner">
+    <strong>ClassTime 운영자 콘솔</strong><span class="ops-badge">교사 관리 · 미리보기 전용</span>
+  </div></header>
+  <main id="main" class="ops-main">
+    <section class="ops-card">
+      <h1>교사 관리</h1>
+      <p>가상 계정과 인증 코드만 사용하는 화면입니다. 실제 로그인, 이메일 발송, 교사 권한 변경은 하지 않습니다.</p>
+      <p><a href="../">기존 운영자 콘솔로 돌아가기</a></p>
+      <div class="ops-row">
+        <button type="button" class="ops-btn primary" id="preview-login">가상 운영자 로그인</button>
+        <button type="button" class="ops-btn" id="preview-logout" disabled>로그아웃</button>
+      </div>
+      <p id="auth-status" role="status" class="ops-status"></p>
+    </section>
+    <section id="proof-panel" class="ops-card" hidden aria-labelledby="proof-title">
+      <h2 id="proof-title">관리자 추가 이메일 인증</h2>
+      <p>가상 인증 코드는 5분 동안 유효하며 최대 5회 입력할 수 있습니다. 실제 메일은 발송하지 않습니다.</p>
+      <button type="button" class="ops-btn" id="issue-code">가상 인증 코드 발급</button>
+      <p id="challenge-info" role="status"></p>
+      <form id="verify-form" hidden>
+        <div class="ops-field"><label for="preview-code">가상 인증 코드</label>
+          <input type="text" id="preview-code" inputmode="numeric" autocomplete="off" maxlength="6" required>
+        </div>
+        <button type="submit" class="ops-btn primary">확인</button>
+      </form>
+    </section>
+    <section id="teachers-panel" class="ops-card" hidden aria-labelledby="teachers-title">
+      <h2 id="teachers-title">교사 승인 및 권한 관리</h2>
+      <div class="ops-grid" id="teacher-metrics"></div>
+      <h3>승인 대기 신청</h3><div id="pending-list" class="ops-stack"></div>
+      <h3>교사 계정 상태</h3><div id="teacher-list" class="ops-stack"></div>
+      <h3>가상 관리 작업 기록</h3><div id="audit-list" class="ops-stack"></div>
+    </section>
+    <p id="action-status" role="status" aria-live="polite" class="ops-status"></p>
+  </main>
+</body>
+</html>
