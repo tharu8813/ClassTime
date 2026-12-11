@@ -77,3 +77,7 @@
 [#201](https://github.com/tharu8813/ClassTime/issues/201)의 검토 스택은 #202에서 시작해 각 선행 PR을 base로 이어진다. #255의 `b0a9090`과 #256의 `acffd18`은 동일 동작을 검증한다. `22103c6`과 `b0a9090`의 로컬 merge-tree는 충돌 없이 `22103c6`의 tree와 일치했다. #185와 #200은 별도로 추적한다.
 
 관리자 교사 목록·상태 관리 UI, 실제 Editor의 화면 클릭 흐름, 채점 변경, 백업·복원, Windows 설치본은 별도 검증 대상으로 남아 있다. 운영 전환에는 권한 마이그레이션 승격, 기존 강의·학생·성적 보존, 논리 DB 및 R2 복구, 메일 예산 검토가 필요하다. [다중 교사 승격 조건](../backend/MULTI_TEACHER_PROMOTION_GATES.md) 참조. DEVFLOW_STOP 유지.
+
+## 8. F3d Windows 배포 후보 (2026-12-12)
+
+[#262](https://github.com/tharu8813/ClassTime/pull/262)는 #261의 브랜치를 기반으로 한다. API 미구성 Student 시작과 구버전 수업 파일의 실행 인수 열기를 복구하고, Editor 동기화 충돌 및 권한 철회 피드백을 보완했다. [F3d Windows 검증](MULTI_TEACHER_F3D_WINDOWS_QA.md)에 후보 커밋·설치 파일 무결성, Windows 및 일회용 CI 검증, #202–#262 의존성 및 보류 조건을 기록한다. DEVFLOW_STOP 유지.

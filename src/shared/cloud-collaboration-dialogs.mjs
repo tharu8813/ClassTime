@@ -152,8 +152,9 @@ export function createCollaborationDialogs({review=false,invoke,isCurrent,onChan
       if(result?.ok!==true||!['canceled','revoked'].includes(result.status)){d.status.textContent='처리하지 못했습니다. 목록을 새로 고침하세요.';return;}
       const refreshed=await load(current,null);
       if(current()){
-       d.status.textContent=(result.status==='revoked'?'공동 관리 권한을 철회했습니다.':'초대를 취소했습니다.')+(refreshed?'':' 목록을 다시 확인하세요.');
-       onChanged();
+       const message=(result.status==='revoked'?'공동 관리 권한을 철회했습니다.':'초대를 취소했습니다.')+(refreshed?'':' 목록을 다시 확인하세요.');
+       d.status.textContent=message;
+       onChanged(message);
       }
      }),'button danger compact');
      row.append(end);list.append(row);

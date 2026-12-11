@@ -362,6 +362,8 @@ remaining checks. DEVFLOW_STOP remains in effect.
 공동 파일 열기, 성적표 읽기, 복제 및 로컬 백업 거부, 연결 회복, 두 편집자의
 revision 충돌, 권한 철회 후 활성 파일·저장·성적표 차단을 확인했다.
 
+후속 Windows 후보 및 배포 보류 사유는 [F3d Windows 검증](../roadmaps/MULTI_TEACHER_F3D_WINDOWS_QA.md)에 기록한다. Windows 개발 앱, 합성 API 화면, 일회용 Auth·DB·Worker CI 및 설치 파일 검증의 결과를 구분한다. 실제 설치와 운영 전환은 열린 게이트다.
+
 | 승격 조건 | 현재 근거와 남은 작업 |
 |---|---|
 | Git·CI | #202부터 이어진 Draft 스택. #255·#256의 같은 테스트 변경은 서로 다른 커밋에 들어갔고 로컬 병합 결과는 #256과 동일하다. 아래 단계 중 하나가 변경되면 후속 PR의 base 및 최신 HEAD CI를 다시 확인한다. |

@@ -243,3 +243,42 @@ test('배포 파일 보호, 학생 파일 다시 열기, 교사 비밀번호 재
   assert.equal(flagged.signature, 'key-changed');
   assert.equal(flagged.studentId, archived.session.profile.id, '다른 키의 제출도 기록하되 표시한다');
 });
+
+test('Student opens an older lesson at startup or by file association and keeps the original', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-legacy-launch-'));
+  const original = path.join(dir, 'older.classtime');
+  const target = path.join(dir, 'converted.classtime');
+  const sample = await fs.readFile(path.join(__dirname, '..', 'samples', 'ClassTime_5_languages.classtime'));
+  await fs.writeFile(original, sample);
+  const handlers = new Map(), events = [];
+  let canceled = true, filePath = target;
+  const dialog = { showSaveDialog: async () => ({ canceled, filePath }) };
+  const learning = registerLearningHandlers({ handle: (name, handler) => handlers.set(name, handler) }, dialog, dir);
+  t.after(async () => { await learning.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const sender = { send: (...args) => events.push(args) };
+  const invoke = payload => handlers.get('student:file')({ sender }, payload);
+
+  assert.equal(learning.openPath(original), original);
+  assert.equal(await invoke({ op: 'launch' }), null, 'Cancel leaves the source intact');
+  await assert.rejects(fs.access(target), { code: 'ENOENT' });
+  assert.equal(await invoke({ op: 'launch' }), null, 'The canceled request is consumed');
+
+  canceled = false;
+  filePath = original;
+  learning.openPath(original);
+  await assert.rejects(invoke({ op: 'launch' }), /원본 수업 파일을 보존/);
+  assert.deepEqual(await fs.readFile(original), sample);
+  filePath = target;
+  assert.equal(learning.openPath(original), original);
+  assert.deepEqual(events.at(-1), ['student:open-file', { path: original }]);
+  assert.equal(await invoke({ op: 'launch', path: target }), null, 'The renderer cannot supply a new launch path');
+  const opened = await invoke({ op: 'launch', path: original });
+  assert.equal(opened.path, target);
+  assert.equal(opened.state, 'fresh');
+  assert.deepEqual(await fs.readFile(original), sample);
+  const converted = classtimeFile.readFresh(classtimeFile.parse(await fs.readFile(target)));
+  assert.equal(converted.workspace.lessons.flatMap(lesson => lesson.problems).length, 5);
+
+  learning.openPath(target);
+  assert.equal((await invoke({ op: 'launch' })).path, target, 'Modern file startup uses the original path');
+});

@@ -308,6 +308,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       filters: [{ name: 'ClassTime 수업 파일', extensions: ['classtime'] }] });
     if (choice.canceled || !choice.filePath) return null;
     const target = choice.filePath.toLowerCase().endsWith('.classtime') ? choice.filePath : `${choice.filePath}.classtime`;
+    if (sameFile(filename, target)) throw new Error('원본 수업 파일을 보존하려면 다른 이름으로 저장하세요.');
     if (fsSync.existsSync(target)) {
       const existing = await files.inspect(target).catch(() => null);
       if (existing?.state === 'locked') throw new Error('그 위치에는 이미 학생 정보가 설정된 학습 파일이 있습니다. 다른 이름으로 저장하세요.');
@@ -315,22 +316,34 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     await writeAtomic(target, classtimeFile.encodeFresh(lesson));
     return target;
   }
+  async function inspectSelectedLesson(filename, buffer) {
+    if (!classtimeFile.isClassTimeFile(buffer)) {
+      filename = await convertLegacy(filename, await readLesson(buffer));
+      if (!filename) return null;
+    }
+    const lesson = await files.inspect(filename);
+    allow(filename);
+    return lesson;
+  }
   ipcMain.handle('student:file', async (event, p) => {
     remember(event);
     if (resetting) throw new Error('진행 상황 초기화가 끝난 뒤 다시 시도하세요.');
     switch (p?.op) {
       case 'recent': return files.recent();
       // The file ClassTime was started with (double-click on a .classtime file), asked once by the start screen.
-      case 'launch': { const filename = launchPath; launchPath = null; return filename ? files.inspect(filename) : null; }
+      case 'launch': {
+        if (!launchPath || (p.path !== undefined && p.path !== launchPath)) return null;
+        requireIdle();
+        const filename = launchPath;
+        launchPath = null;
+        const buffer = await readRegularFile(filename, classtimeFile.MAX_FILE_SIZE);
+        return inspectSelectedLesson(filename, buffer);
+      }
       case 'info': return info();
       case 'choose': {
         requireIdle();
         const chosen = await chooseFile(LESSON_FILTERS); if (!chosen) return null;
-        let filename = chosen.filename;
-        if (!classtimeFile.isClassTimeFile(chosen.buffer)) {
-          filename = await convertLegacy(chosen.filename, await readLesson(chosen.buffer)); if (!filename) return null;
-        }
-        allow(filename); return files.inspect(filename);
+        return inspectSelectedLesson(chosen.filename, chosen.buffer);
       }
       case 'inspect': return files.inspect(checkPath(p.path));
       case 'update-target': {

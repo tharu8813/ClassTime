@@ -900,10 +900,10 @@ export function renderCloudWorkspaceManager(host, {
         if(!current()){port?.dispose();return;}
         if(!port){items=[];entitlements=null;usage=null;loadError='공동 관리 세션을 확인하지 못했습니다. 새로 고침하거나 다시 로그인하세요.';paintQuota();return;}
         reviewPort=port;
-        reviewDialogs=createCollaborationDialogs({review:true,invoke:port.invoke,isCurrent:port.isCurrent,onChanged:()=>{
+        reviewDialogs=createCollaborationDialogs({review:true,invoke:port.invoke,isCurrent:port.isCurrent,onChanged:message=>{
           if(!port.isCurrent())return;
-          toast('공동 관리 상태가 변경되었습니다. 목록을 갱신합니다.','info');
           void load();
+          toast(message || '공동 관리 상태가 변경되었습니다. 목록을 갱신합니다.',message ? 'success' : 'info');
         }});
       }
       const [listRes, entRes, quotaRes] = await Promise.all([
