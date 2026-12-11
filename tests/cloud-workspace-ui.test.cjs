@@ -531,7 +531,10 @@ test('review cloud manager separates owner/shared courses and disables owner-onl
   const currentOwner=host.find(n=>n.dataset?.workspaceId==='owner');
   btn(currentOwner,'교사 초대').dispatchEvent(new Event('click'));await flush();
   assert.deepEqual(invites,[{workspaceId:'owner',title:'내 자바 강의'}]);
-  btn(host,'교사 초대함').dispatchEvent(new Event('click'));assert.equal(inbox,1);
+  btn(host,'교사 초대함').dispatchEvent(new Event('click'));
+  // action() intentionally dispatches handlers in a Promise microtask.
+  await flush();
+  assert.equal(inbox,1);
   const select=host.find(n=>n.tag==='select'&&n.getAttribute('aria-label')==='강의 소유 구분');
   select.value='shared';select.dispatchEvent(new Event('change'));
   assert.ok(host.find(n=>n.dataset?.workspaceId==='shared'));
