@@ -64,7 +64,7 @@ export function createAdminTeacherReviewApi({auth,base,review=false,now=Date.now
 export function createAdminTeacherReviewSession({auth,api,now=Date.now,onChange=()=>{}}){
   let epoch=0,signedIn=false,busy=false,challenge=null,proofUntil=0,items=[],error=null;
   const proven=()=>signedIn&&proofUntil>now();
-  const snapshot=()=>({signedIn,busy,verified:proven(),challenge:challenge&&challenge.expiresAtMs>now()?{...challenge}:null,items:proven()?items.map(x=>({...x})):[],error});
+  const snapshot=()=>({signedIn,busy,verified:proven(),challenge:challenge&&challenge.expiresAtMs>now()?{...challenge}:null,items:proven()&&!busy?items.map(x=>({...x})):[],error});
   const emit=()=>onChange(snapshot());
   const current=g=>g===epoch;
   function clearProof(){challenge=null;proofUntil=0;items=[];}
@@ -99,9 +99,9 @@ export function createAdminTeacherReviewSession({auth,api,now=Date.now,onChange=
       });
     },
     async signOut(){
-      if(!signedIn||busy&&!signedIn)return false;
+      if(!signedIn)return false;
       epoch++;const g=epoch;signedIn=false;clearProof();error=null;busy=true;emit();
-      try{await auth.signOut();return true;}
+      try{const r=await auth.signOut();if(!r?.ok){if(current(g))error='unavailable';return false;}return true;}
       catch{if(current(g))error='unavailable';return false;}
       finally{if(current(g)){busy=false;emit();}}
     },
@@ -117,10 +117,11 @@ export function createAdminTeacherReviewSession({auth,api,now=Date.now,onChange=
     verify(code){
       if(!signedIn||!challenge||challenge.expiresAtMs<=now())return Promise.resolve(false);
       return run(async g=>{
+        const started=now();
         const r=await api.verify(challenge.challengeId,code);if(!current(g))return false;
         if(!r.ok){failure(r.code);return false;}
         if(r.data.verified!==true){failure('incorrect');return false;}
-        challenge=null;proofUntil=now()+30*60000;
+        challenge=null;proofUntil=started+30*60000;
         return load(g);
       });
     },
