@@ -78,6 +78,56 @@ jobs:
         env:
           CLASSTIME_INTEGRATION: '1'
         run: npm run test:integration --prefix workers/api -- workspace-storage.integration.test.ts
+      - name: Reset disposable stack and apply multi-teacher review SQL (CI only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          [[ "$SUPABASE_URL" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]
+          mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
+          test "${#db[@]}" -eq 1
+          npm exec --yes --package=supabase@2.79.0 -- supabase db reset --local --no-seed
+          docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc "select not exists(select 1 from auth.users) and not exists(select 1 from public.workspaces) and not exists(select 1 from private.classroom_owner);" | grep -qx t
+          {
+            printf 'BEGIN;\n'
+            cat supabase/review/student_progress_history_conflict_fix.sql
+            for name in multi_teacher_foundation multi_teacher_approval_lifecycle multi_teacher_course_collaboration admin_email_challenge_lifecycle admin_email_challenge_bridge multi_teacher_bridge multi_teacher_workspace_cutover multi_teacher_storage_cutover multi_teacher_worker_gate multi_teacher_mixed_access shared_email_budget shared_email_outbox_lifecycle shared_email_outbox_recovery shared_email_outbox_webhook admin_email_bounce shared_email_provider_integrity multi_teacher_legacy_owner_bootstrap multi_teacher_legacy_status; do
+              cat "supabase/review/$name.sql"
+            done
+            printf 'COMMIT;\n'
+            printf "notify pgrst, 'reload schema';\n"
+          } | docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1
+      - name: Wait for reviewed PostgREST schema readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SUPABASE_URL" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]
+          # The reset restarts PostgREST; NOTIFY is asynchronous. Probe the
+          # actual new read-only RPC, not just an HTTP health endpoint.
+          node --input-type=module <<'JS'
+          const origin = process.env.SUPABASE_URL;
+          const key = process.env.SUPABASE_SECRET_KEY;
+          const nil = '00000000-0000-0000-0000-000000000000';
+          const headers = {apikey:key,'Content-Type':'application/json','Content-Profile':'api','Accept-Profile':'api',...(key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{})};
+          for(let attempt=0;attempt<30;attempt++){
+            try {
+              const response = await fetch(origin+'/rest/v1/rpc/review_worker_staff_access',{
+                method:'POST',headers,redirect:'error',signal:AbortSignal.timeout(2000),
+                body:JSON.stringify({p_actor_id:nil,p_session_id:nil,p_workspace_id:null,p_action:'staff'})
+              });
+              const result = await response.json();
+              if(response.ok && result===false){console.log('Reviewed PostgREST schema ready');process.exit(0);}
+              console.log('Schema probe:', response.status, typeof result?.code==='string'?result.code:'unexpected response');
+            } catch { console.log('Schema probe unavailable'); }
+            await new Promise(resolve=>setTimeout(resolve,1000));
+          }
+          throw Error('Reviewed PostgREST schema not ready');
+          JS
+      - name: Worker multi-teacher lifecycle against real disposable Auth and SQL
+        env:
+          CLASSTIME_INTEGRATION: '1'
+          CLASSTIME_MULTI_TEACHER_INTEGRATION: '1'
+        run: npm run test:integration --prefix workers/api -- multi-teacher.integration.test.ts
       - name: Stop disposable stack
         if: always()
         run: npm exec --yes --package=supabase@2.79.0 -- supabase stop --no-backup

@@ -1,0 +1,133 @@
+import { expect,it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createApp } from '../../src/app.ts';
+import { ApiError } from '../../src/errors.ts';
+import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
+import { createGradingRoutes } from '../../src/routes/grading.ts';
+import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
+
+// The existing pinned CLI uses a disposable Auth stack that may issue HS256
+// tokens. Verify via the actual Auth user endpoint, then read signed claims.
+// Production asymmetric-only verification is NOT changed or bypassed in app.ts.
+const enabled=process.env.CLASSTIME_MULTI_TEACHER_INTEGRATION==='1';
+const base=process.env.SUPABASE_URL??'';
+const publishable=process.env.SUPABASE_PUBLISHABLE_KEY??'';
+const secret=process.env.SUPABASE_SECRET_KEY??'';
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const prefix='/v1/multi-teacher';
+type Row=Record<string,unknown>;
+type User={id:string;token:string;sessionId:string;email:string};
+const localFetch:typeof fetch=(input,init)=>{
+ const u=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+ if(!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(base)||u.origin!==base||u.username||u.password)throw Error('Non-local endpoint denied');
+ return fetch(input,{...init,redirect:'error'});
+}
+const serverHeaders=():Record<string,string>=>secret.startsWith('eyJ')?{apikey:secret,Authorization:'Bearer '+secret}:{apikey:secret};
+function claims(token:string):Row{return JSON.parse(Buffer.from(token.split('.')[1]??'','base64url').toString('utf8')) as Row;}
+async function createUser(label:string):Promise<User>{
+ const email='ct-multi-'+label+'-'+crypto.randomUUID()+'@example.invalid';
+ const password='It-'+crypto.randomUUID();
+ const result=await localFetch(base+'/auth/v1/admin/users',{method:'POST',headers:{...serverHeaders(),'Content-Type':'application/json'},body:JSON.stringify({email,password,email_confirm:true})});
+ expect(result.status).toBeLessThan(300);await result.body?.cancel();
+ const login=await localFetch(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:publishable,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
+ expect(login.status).toBe(200);
+ const b=await login.json() as {access_token:string;user:{id:string}};
+ const sessionId=claims(b.access_token).session_id;
+ if(!uuid.test(b.user.id)||typeof sessionId!=='string'||!uuid.test(sessionId))throw Error('Invalid local identity');
+ return {id:b.user.id,token:b.access_token,sessionId,email};
+}
+async function rpc(name:string,args:Row):Promise<unknown>{
+ const r=await localFetch(base+'/rest/v1/rpc/'+name,{method:'POST',headers:{...serverHeaders(),'Content-Type':'application/json','Content-Profile':'api','Accept-Profile':'api'},body:JSON.stringify(args)});
+ expect(r.status,name).toBe(200);return r.json();
+}
+it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no provider IO',async()=>{
+ expect(process.env.GITHUB_ACTIONS).toBe('true');
+ expect(base).toMatch(/^http:\/\/(127\.0\.0\.1|localhost):\d+$/);
+ expect(Boolean(secret&&publishable)).toBe(true);
+ const containers=execFileSync('docker',['ps','--filter','name=supabase_db_','--format','{{.Names}}'],{encoding:'utf8'}).trim().split('\n').filter(Boolean);
+ expect(containers).toHaveLength(1);
+ function sql(input:string){
+  return execFileSync('docker',['exec','-i',containers[0]!,'psql','-X','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1','-At'],{input,encoding:'utf8'}).trim();
+ }
+ expect(sql("select not exists(select 1 from auth.users) and not exists(select 1 from public.workspaces) and to_regprocedure('api.review_teacher_bridge(uuid,uuid,text,uuid,uuid,text)') is not null;")).toBe('t');
+ const admin=await createUser('admin'),owner=await createUser('owner'),teacher=await createUser('teacher'),student=await createUser('student');
+ sql(`insert into public.user_roles(user_id,role) values('${admin.id}','admin') on conflict do nothing;
+ insert into private.classroom_owner(owner_id) values('${admin.id}');
+ update public.profiles set display_name='Synthetic collaborator' where id='${teacher.id}';
+ update public.service_feature_flags set enabled=true,updated_by='${admin.id}' where code='email_dispatch';`);
+ let code='',mailCount=0;
+ const app=createApp({
+  rateLimit:async()=>true,fetch:localFetch,
+  async verifyAccessToken(token){
+   const r=await localFetch(base+'/auth/v1/user',{headers:{apikey:publishable,Authorization:'Bearer '+token}});
+   if(!r.ok){await r.body?.cancel();throw new ApiError('unauthorized');}
+   const identity=await r.json() as {id:string};
+   const p=claims(token),sub=p.sub,sessionId=p.session_id,exp=p.exp;
+   if(sub!==identity.id||typeof sub!=='string'||!uuid.test(sub)||typeof sessionId!=='string'||!uuid.test(sessionId)||typeof exp!=='number'||exp<=Date.now()/1000||p.role!=='authenticated')throw new ApiError('unauthorized');
+   let passwordAuthenticatedAt:number|undefined;
+   if(p.is_anonymous===false&&p.client_id===undefined&&typeof p.iat==='number'&&Array.isArray(p.amr)){
+    for(const amr of p.amr){if(amr?.method==='password'&&Number.isSafeInteger(amr.timestamp)&&amr.timestamp>0&&amr.timestamp<=p.iat)passwordAuthenticatedAt=Math.max(passwordAuthenticatedAt??0,amr.timestamp);}
+   }
+   return {sub,sessionId,exp,...(passwordAuthenticatedAt===undefined?{}:{passwordAuthenticatedAt})};
+  },
+ },createWorkspaceRoutes(true),{grading:createGradingRoutes(true)});
+ app.route('/',createMultiTeacherReviewRoutes({enabled:true,secretHex:'01'.repeat(32),send:async input=>{
+  expect(input.recipient).toBe(admin.email);
+  expect(await rpc('review_email_send_permit',{p_kind:'admin',p_entity_id:input.challengeId,p_attempt:1,p_actor_id:admin.id,p_session_id:admin.sessionId,p_recipient_hash:createHash('sha256').update(input.recipient).digest('hex'),p_cap:85})).toBe('allowed');
+  expect(await rpc('review_bind_admin_provider',{p_actor_id:admin.id,p_session_id:admin.sessionId,p_challenge_id:input.challengeId,p_provider_message_id:'fixture-'+crypto.randomUUID()})).toBe(true);
+  code=input.code;mailCount++;return true;
+ }}));
+ const bindings={SUPABASE_URL:base,SUPABASE_PUBLISHABLE_KEY:publishable,SUPABASE_SECRET_KEY:secret,PRIVATE_CLASSROOM_OWNER_ID:admin.id,API_VERSION:'1.0',BUILD_COMMIT:'integration',MIN_CLIENT_VERSION:'2.0.0',RECOMMENDED_CLIENT_VERSION:'2.0.1',MAINTENANCE_MODE:'false'} as Env;
+ async function request(user:User,path:string,status:number,method='GET',body?:unknown,extra:Record<string,string>={}){
+  const json=body===undefined?undefined:JSON.stringify(body);
+  const r=await app.request(path,{method,headers:{Authorization:'Bearer '+user.token,...extra,...(json===undefined?{}:{'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(json))})},...(json===undefined?{}:{body:json})},bindings);
+  expect(r.status,method+' '+path).toBe(status);
+  return r;
+ }
+ const appId=async(user:User)=>((await (await request(user,prefix+'/application',200,'POST',{})).json()) as {data:{id:string}}).data.id;
+ const a=await appId(owner),b=await appId(teacher);
+ await request(owner,'/v1/workspaces',403);
+ await request(admin,prefix+'/admin/applications/'+a+'/decision',403,'POST',{decision:'approved'});
+ const issue=await request(admin,prefix+'/admin/email/issue',200,'POST',{});
+ const challengeId=((await issue.json()) as {data:{challengeId:string}}).data.challengeId;
+ expect(mailCount).toBe(1);
+ const wrong=code==='000000'?'000001':'000000';
+ expect(await (await request(admin,prefix+'/admin/email/verify',200,'POST',{challengeId,code:wrong})).json()).toEqual({data:{verified:false}});
+ expect(await (await request(admin,prefix+'/admin/email/verify',200,'POST',{challengeId,code})).json()).toEqual({data:{verified:true}});
+ for(const id of [a,b])await request(admin,prefix+'/admin/applications/'+id+'/decision',200,'POST',{decision:'approved'});
+ const created=await request(owner,'/v1/workspaces',201,'POST',{title:'Lifecycle integration'},{'Idempotency-Key':crypto.randomUUID()});
+ const ws=((await created.json()) as {data:{id:string;draftRevision:number}}).data;
+ expect(uuid.test(ws.id)).toBe(true);
+ const root='/v1/workspaces/'+ws.id;
+ await request(teacher,root,404);
+ expect(await (await request(owner,prefix+'/courses/'+ws.id+'/teachers/search',200,'POST',{query:'Synthetic'})).json()).toEqual({data:{status:'ok',items:[{id:teacher.id,displayName:'Synthetic collaborator'}]}});
+ const invited=await request(owner,prefix+'/courses/'+ws.id+'/invitations',200,'POST',{teacherId:teacher.id});
+ const invitation=((await invited.json()) as {data:{id:string}}).data.id;
+ await request(teacher,root,404);
+ await request(student,prefix+'/invitations',403);
+ await request(teacher,prefix+'/invitations/'+invitation+'/response',200,'POST',{decision:'accepted'});
+ expect(await (await request(teacher,root,200)).json()).toMatchObject({data:{id:ws.id,permissions:['edit','grade']}});
+ const headers={'If-Match':'"'+ws.draftRevision+'"','Idempotency-Key':crypto.randomUUID()};
+ const draft={changes:[{op:'upsert',entity:'lesson',legacyId:'l1',fields:{title:'Lesson',position:0}}]};
+ await request(teacher,root+'/draft',200,'PATCH',draft,headers);
+ const revisionAfter=((await (await request(teacher,root,200)).json()) as {data:{draftRevision:number}}).data.draftRevision;
+ expect(revisionAfter).toBeGreaterThan(ws.draftRevision);
+ // Node has no Workers Cache API. A duplicate must fail on stale If-Match
+ // without another mutation; the workerd unit suite tests cached 200 replay.
+ const duplicate=await request(teacher,root+'/draft',409,'PATCH',draft,headers);
+ expect(await duplicate.json()).toMatchObject({error:{code:'revision_conflict'}});
+ expect(await (await request(teacher,root,200)).json()).toMatchObject({data:{draftRevision:revisionAfter}});
+ await request(teacher,root+':clone',404,'POST',{}, {'Idempotency-Key':crypto.randomUUID()});
+ await request(teacher,root,404,'DELETE');
+ await request(teacher,root+'/gradebook',200);
+ await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');
+ expect(await (await request(teacher,'/v1/workspaces',200)).json()).toMatchObject({data:[]});
+ await request(teacher,root,404);
+ await request(teacher,root+'/gradebook',404);
+ await request(teacher,root+'/draft',404,'PATCH',draft,headers);
+ await request(owner,root,200);
+ sql(`delete from auth.sessions where id='${teacher.sessionId}' and user_id='${teacher.id}';`);
+ await request(teacher,'/v1/workspaces',401);
+ expect(mailCount).toBe(1);
+},120000);
