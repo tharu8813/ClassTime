@@ -33,3 +33,5 @@
 다중 교사 검증은 [#201](https://github.com/tharu8813/ClassTime/issues/201)의 Draft PR 스택에서 진행한다. 새 체크아웃은 항상 담당 단계의 실제 선행 PR HEAD를 기준으로 만들고 해당 브랜치를 base로 지정한다. [현재 개발 현황](CURRENT_DEVELOPMENT_STATUS.md)의 커밋별 통과 범위와 [권한 승격 조건](../backend/MULTI_TEACHER_PROMOTION_GATES.md)을 확인한다.
 
 개발 환경에서 Docker를 사용할 수 없으면 프로그램 및 단위 검증과 실제 Auth/DB 통합 결과를 구분한다. 실제 통합은 일회용 CI를 사용한다. 사용자 프로필, 학습 데이터, 서비스 키, 운영 환경은 검증에 사용하지 않는다. 남은 Editor 게이트 통과와 별도 승인 전 main 병합이나 외부 서비스 변경을 진행하지 않는다.
+
+F3d 후속 작업은 [#262](https://github.com/tharu8813/ClassTime/pull/262)와 [Windows 후보 보고서](MULTI_TEACHER_F3D_WINDOWS_QA.md)를 기준으로 한다. 기존 설치가 있는 계정의 파일 연결과 제거 등록을 보존해야 하므로 별도 Windows 환경에서 실제 설치·업그레이드·제거를 검증한다. 일회용 CI의 Linux Electron·Auth·DB·Worker 근거와 Windows 개발 앱의 합성 API 근거를 각각 유지한다.

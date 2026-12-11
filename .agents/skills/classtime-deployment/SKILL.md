@@ -103,3 +103,7 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 
 ### 최종 통합 후 백업/복구 차단 조건 (2026-12-10)
 - #192~195 main 병합 및 CI 3종 성공. #185 자동 Pages 배포는 보류. [백업·복구 계획](../../../docs/backend/PRIVATE_CLASSROOM_BACKUP_RECOVERY.md)과 [원격 전환 게이트](../../../docs/backend/PRIVATE_CLASSROOM_REMOTE_READINESS.md)를 우선한다. 무료 플랜 대안은 별도 승인된 암호화 logical export + R2 사본 + 격리 복구 리허설이며, GitHub Actions/artifact/repository에 실제 학생 백업을 올리지 않는다. 원격 DB·R2 내용 추출, 신규 토큰/리소스, 복원, 유지보수, 원격 적용은 각각 승인 필요. 실제 백업 및 복구 증거가 없으면 원격 마이그레이션 중단. DEVFLOW_STOP.
+
+### 다중 교사 F3d Windows 배포 후보
+
+[Windows 후보 보고서](../../../docs/roadmaps/MULTI_TEACHER_F3D_WINDOWS_QA.md)에서 소스 커밋, 역할별 설치 파일의 SHA-256 및 설치 검증 범위를 확인한다. 기존 AppId의 파일 연결과 제거 등록을 보존하려면 실제 설치 테스트에 별도 Windows 계정이나 VM을 사용한다. 패키지 보안 검사와 설치 후 실제 실행을 각각 기록한다. DEVFLOW_STOP 유지.
