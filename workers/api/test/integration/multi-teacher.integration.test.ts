@@ -1,7 +1,8 @@
 import { expect,it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { getPlatformProxy } from 'wrangler';
+import { getPlatformProxy,createTestHarness } from 'wrangler';
+import { generateKeyPair,exportJWK,SignJWT } from 'jose';
 import { fileURLToPath } from 'node:url';
 import { createStorageRoutes } from '../../src/routes/storage.ts';
 import { createApp } from '../../src/app.ts';
@@ -178,8 +179,63 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await request(teacher,root+'/gradebook',404);
  await request(teacher,root+'/draft',404,'PATCH',draft,headers);
  await request(owner,root,200);
- sql(`delete from auth.sessions where id='${teacher.sessionId}' and user_id='${teacher.id}';`);
- await request(teacher,'/v1/workspaces',401);
+ // Use a separate course and runtime bucket; preserve the preceding
+ // real-Auth/Node + R2 test exactly as a complementary boundary.
+ const keys=await generateKeyPair('ES256');
+ const publicJwk={...await exportJWK(keys.publicKey),kid:'review-fixture-key',alg:'ES256',use:'sig'};
+ const sign=async(user:User)=>new SignJWT({role:'authenticated',session_id:user.sessionId,is_anonymous:false})
+  .setProtectedHeader({alg:'ES256',kid:publicJwk.kid}).setSubject(user.id)
+  .setIssuer(base+'/auth/v1').setAudience('authenticated').setIssuedAt().setExpirationTime('5m').sign(keys.privateKey);
+ const [ownerToken,teacherToken,studentToken]=await Promise.all([sign(owner),sign(teacher),sign(student)]);
+ const server=createTestHarness({workers:[{
+  configPath:fileURLToPath(new URL('./wrangler.runtime-review.jsonc',import.meta.url).href),
+  vars:{REVIEW_FIXTURE:'disposable-ci-only',REVIEW_PUBLIC_JWK:JSON.stringify(publicJwk),SUPABASE_URL:base,
+   PRIVATE_CLASSROOM_OWNER_ID:admin.id,API_VERSION:'1.0',BUILD_COMMIT:'runtime-integration',MIN_CLIENT_VERSION:'2.0.0',RECOMMENDED_CLIENT_VERSION:'2.0.1',MAINTENANCE_MODE:'false'},
+  secrets:{SUPABASE_SECRET_KEY:secret,SUPABASE_PUBLISHABLE_KEY:publishable}
+ }]});
+ try{
+  await server.listen();
+  async function runtime(token:string,path:string,status:number,method='GET',body?:unknown,extra:Record<string,string>={}){
+   const json=body===undefined?undefined:JSON.stringify(body);
+   const response=await server.fetch(path,{method,headers:{Authorization:'Bearer '+token,...extra,...(json===undefined?{}:{'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(json))})},...(json===undefined?{}:{body:json})});
+   expect(response.status,'workerd '+method+' '+path).toBe(status);
+   return response;
+  }
+  // Real Worker verifies the signature and the real DB session separately.
+  await runtime(owner.token,'/v1/workspaces',401);
+  await runtime(studentToken,'/v1/workspaces',403);
+  const other=((await (await runtime(ownerToken,'/v1/workspaces',201,'POST',{title:'Runtime integration'},{'Idempotency-Key':crypto.randomUUID()})).json()) as {data:{id:string;draftRevision:number}}).data;
+  const coursePath='/v1/workspaces/'+other.id;
+  await runtime(teacherToken,coursePath,404);
+  const invitedAgain=((await (await runtime(ownerToken,prefix+'/courses/'+other.id+'/invitations',200,'POST',{teacherId:teacher.id})).json()) as {data:{id:string}}).data.id;
+  await runtime(teacherToken,prefix+'/invitations/'+invitedAgain+'/response',200,'POST',{decision:'accepted'});
+  const runtimeHeaders={'If-Match':'"'+other.draftRevision+'"','Idempotency-Key':crypto.randomUUID()};
+  await runtime(teacherToken,coursePath+'/draft',200,'PATCH',draft,runtimeHeaders);
+  const replay=await runtime(teacherToken,coursePath+'/draft',200,'PATCH',draft,runtimeHeaders);
+  expect(replay.headers.get('Idempotent-Replayed')).toBe('true');
+  const runtimeKey=crypto.randomUUID();
+  const reservation=((await (await runtime(teacherToken,'/v1/storage/uploads',201,'POST',{...uploadBody,scope:{workspaceId:other.id}},{'Idempotency-Key':runtimeKey})).json()) as {data:{uploadId:string}}).data.uploadId;
+  const upload=async(status:number)=>{
+   const r=await server.fetch('/v1/storage/uploads/'+reservation,{method:'PUT',headers:{Authorization:'Bearer '+teacherToken,'Content-Type':'application/octet-stream','Content-Length':String(payload.byteLength)},body:new Uint8Array(payload).buffer});
+   expect(r.status,'workerd binary PUT').toBe(status);return r;
+  };
+  const object=((await (await upload(200)).json()) as {data:{objectId:string;sha256:string}}).data;
+  expect(object.sha256).toBe(sha);
+  const runtimeObject='/v1/storage/objects/'+object.objectId;
+  const bytes=await runtime(teacherToken,runtimeObject,200);
+  expect(new Uint8Array(await bytes.arrayBuffer())).toEqual(payload);
+  await runtime(teacherToken,runtimeObject,304,'GET',undefined,etag);
+  await runtime(studentToken,runtimeObject,404);
+  await runtime(ownerToken,prefix+'/invitations/'+invitedAgain,200,'DELETE');
+  await runtime(teacherToken,coursePath+'/draft',404,'PATCH',draft,runtimeHeaders);
+  await runtime(teacherToken,runtimeObject,404,'GET',undefined,etag);
+  await upload(404);
+  expect(new Uint8Array(await (await runtime(ownerToken,runtimeObject,200)).arrayBuffer())).toEqual(payload);
+  sql(`delete from auth.sessions where id='${teacher.sessionId}' and user_id='${teacher.id}';`);
+  await runtime(teacherToken,'/v1/workspaces',401);
+  await request(teacher,'/v1/workspaces',401);
+ }finally{await server.close();}
+
  expect(mailCount).toBe(1);
  } finally { await platform.dispose(); }
 },120000);
