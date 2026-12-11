@@ -186,7 +186,10 @@ begin
     'objects',objects,
     'objectCount',object_count,
     'totalBytes',total_bytes,
-    'dependencyCount',dependency_count
+    'dependencyCount',dependency_count,
+    'dependencies',(select coalesce(jsonb_agg(jsonb_build_object('parent',e.parent,'child',e.child)
+      order by e.parent,e.child),'[]'::jsonb)
+      from jsonb_to_recordset(all_edges) as e(parent text,child text))
   );
 end $$;
 revoke all on function api.review_capture_backup_closure_source(uuid,uuid,uuid)
