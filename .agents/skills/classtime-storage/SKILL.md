@@ -111,3 +111,5 @@ metadata:
 - Grading detail review: allow legitimate DB-only runs; optional private detail v1 must match submission/run identity, canonical leaf key, registry hash, bytes and captured test results. Unknown historical payloads fail closed. No new producer, HTTP exposure or restore. DEVFLOW_STOP.
 
 - Backup learning capture preserves all draft lesson/problem rows and deletion markers separately from the ordinary draft DTO. Validate historical parent identities and retain child object refs; do not revive deleted ancestors or infer restore readiness. Existing capture budgets apply. DEVFLOW_STOP.
+
+- Learning relation preflight checks captured parent and composite identities, historical snapshot scores, grading/feedback/resubmission references and exact decimal order. External account IDs are evidence only. No target IDs or archive/restore writes yet. DEVFLOW_STOP.

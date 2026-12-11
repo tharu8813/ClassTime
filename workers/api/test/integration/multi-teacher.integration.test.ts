@@ -20,6 +20,7 @@ import { verifyReviewBackupPublicationManifests } from '../../src/services/backu
 import { verifyReviewBackupWorkspaceVersions } from '../../src/services/workspace-version-source.ts';
 import { verifyReviewBackupGradingDetails } from '../../src/services/backup-grading-details.ts';
 import { verifyReviewBackupDraftIdentities } from '../../src/services/backup-draft-identities.ts';
+import { verifyReviewBackupLearningRelations } from '../../src/services/backup-learning-relations.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
 import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 
@@ -589,6 +590,12 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    workspaceId:ws.id,draftRevision:source.draftRevision,draftSource:source});
  const records=learningSource.records as Record<string,Row[]>;
  expect(verifyReviewBackupDraftIdentities(ws.id,learningSource)).toMatchObject({deletedLessonCount:0,deletedProblemCount:0,deletedAncestorProblemCount:0});
+ expect(verifyReviewBackupLearningRelations(ws.id,learningSource)).toMatchObject({publicationCount:1,enrollmentCount:1,submissionCount:1,gradingRunCount:4,gradeCount:records.grades?.length});
+ // Change only the captured evidence, never DB rows, to test dangling relations.
+ const badLearning=structuredClone(learningSource);
+ const badRows=badLearning.records as Record<string,Row[]>;
+ badRows.submissions![0]!.enrollment_id=crypto.randomUUID();
+ expect(()=>verifyReviewBackupLearningRelations(ws.id,badLearning)).toThrow();
  expect(Object.keys(records).sort()).toEqual([
    'draft_lessons','draft_problems','publications','publication_snapshots','publication_snapshot_problems','enrollments','student_progress',
    'student_code_versions','problem_attempts','submissions','grading_runs','grading_test_results','grades',
@@ -819,6 +826,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  }});
  expect((deletedSource.objects as Row[]).map(o=>o.key)).toEqual(expect.arrayContaining([pinAnswerKey,pinTestKey,versionKey]));
  expect(verifyReviewBackupDraftIdentities(otherId,deletedSource.learningSource)).toMatchObject({lessonCount:1,problemCount:1,deletedLessonCount:1,deletedProblemCount:1,deletedAncestorProblemCount:0});
+ expect(verifyReviewBackupLearningRelations(otherId,deletedSource.learningSource)).toMatchObject({deletedLessonCount:1,deletedProblemCount:1,submissionCount:0,gradingRunCount:0});
  expect(await verifyReviewBackupWorkspaceVersions(bucket,otherId,deletedSource)).toMatchObject({workspaceVersionCount:1,versionFileReferenceCount:2});
  historicalKeys.push(pinAnswerKey,pinTestKey,...pinRoots,versionKey);
  await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
