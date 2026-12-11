@@ -129,7 +129,16 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
     const retryable = retry && (['GET', 'PUT', 'DELETE'].includes(verb) || Boolean(idempotencyKey));
     const generation=useAuth?auth?.getLoginGeneration?.():undefined;
     const assertCurrent=()=>{
-      if(useAuth&&auth?.getLoginGeneration?.()!==generation)throw new CloudError('sync_cancelled');
+      if(useAuth&&auth?.getLoginGeneration?.()!==generation){
+        // A concurrent request may already have terminated this exact login.
+        // Preserve the established expiry/revocation contract, but never
+        // retry or return data under a different login.
+        const state=auth.publicState?.();
+        const code=state?.reason?.code;
+        if(auth.getLoginGeneration()===generation+1&&state?.signedIn===false&&
+           ['session_expired','session_revoked'].includes(code))throw new CloudError(code,{status:401});
+        throw new CloudError('sync_cancelled');
+      }
     };
     let retries = 0, refreshed = false;
     for (;;) {
