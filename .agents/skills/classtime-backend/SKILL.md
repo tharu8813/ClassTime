@@ -122,3 +122,5 @@ metadata:
 - #201 internal backup closure RPC (`review_capture_backup_closure_source`) reuses `review_capture_backup_learning_source`, traverses `storage_object_dependencies` recursively with cycle/workspace-scope/budget guards, and `verifyReviewBackupClosureSource` verifies all R2 stream bytes and SHA-256 digests before any future archive packaging. Keep backup POST blocked. DEVFLOW_STOP.
 
 - Closure capture edge budget is 20,000, distinct object budget 5,000. These are capture ceilings, not a Worker single-request subrequest allowance. Keep internal-only verification and no archive registration until manifest reconciliation, bounded execution and restore gates pass. DEVFLOW_STOP.
+
+- Student manifest reconciliation is internal-only: exact edge inventory plus verified R2 bytes, no external payload or raw diagnostic keys. Keep backup POST blocked until other formats, restore mapping, and bounded archival copy are verified. DEVFLOW_STOP.
