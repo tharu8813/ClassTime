@@ -233,7 +233,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       } finally { off?.(); }
       if (!res || closed) return;
       if (!res.ok) { state.job = null; renderProgress(); showError(res.error); return; }
-      state.job = { ...(state.job || {}), jobId: res.jobId, phase: res.cancelled ? 'cancelled' : 'done', total: res.total, completed: res.completed, failed: res.failed, skipped: res.skippedLimited?.length || 0 };
+      state.job = { ...(state.job || {}), jobId: res.jobId, phase: res.cancelled ? 'cancelled' : 'done', total: res.total, completed: res.completed, uploaded: res.uploaded, failed: res.failed, skipped: res.skippedLimited?.length || 0 };
       renderProgress();
       const conflicts = new Set(res.revisionConflictIds || []);
       toast(res.cancelled ? '일괄 채점을 취소했습니다.' : `채점 실행 ${res.completed}건 · 결과 저장 ${res.uploaded ?? 0}건 · 실패 ${res.failed}건`, res.failed ? 'warning' : 'success');
