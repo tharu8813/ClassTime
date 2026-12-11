@@ -101,3 +101,5 @@ metadata:
 - Student manifest review: preserve exact registry edges; derive draft/submission roots from learning records, verify classtime.manifest v1 against scope, opaque IDs, hashes, sizes and direct dependency set using verified bytes. Publication/version/grading formats and restore mapping are not validated by this helper. DEVFLOW_STOP.
 
 - Publication v1 review checks exact public/private manifest edges against sealed records. Current producer only pins student dependencies; missing private pins fail closed even if bytes exist in another root. Do not mutate sealed historical manifests. Producer fix, historical treatment and positive DB roundtrip remain gates. DEVFLOW_STOP.
+
+- Private pin review: derive selected private answer/test pins independently under draft/billing locks, match producer IDs, check ready same-scope leaf objects, insert before sealing in the same transaction. Historical sealed objects remain immutable. CI pending; legacy route unchanged. DEVFLOW_STOP.
