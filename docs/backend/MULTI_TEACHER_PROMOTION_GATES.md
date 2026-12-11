@@ -206,3 +206,19 @@ transport to its test caller. Neither the production entrypoint nor
 authorization policy changes. The expected student result remains 403
 with verified JWT, live session and successful upstream response.
 Do not mark the runtime gate passed until CI confirms it.
+
+
+Runtime transport follow-up: #257 at 74ba5c5 again passed three workflows,
+but the diagnostic response reported JWT=verified, Session=error,
+Upstream=fetch-error. This isolates the blocker to outbound transport,
+not JWT validation. The precise underlying transport exception remains
+unconfirmed. The test now uses the reserved HTTPS issuer/origin
+supabase-review.invalid and Wrangler's Node-side outbound fetch hook.
+Only that synthetic origin and REST/RPC path shape are translated to the
+already-validated disposable loopback Supabase origin. Native Node request
+primitives and buffered body avoid cross-runtime Request/stream handling
+differences. No upstream response is fabricated, and no external origin is
+permitted by the hook. The original global fetch is restored in finally
+after closing the harness. The test asserts actual forwarded live-session
+requests occurred. Production issuer, JWT verifier, database clients and
+authorization rules are untouched. CI must confirm the fix.
