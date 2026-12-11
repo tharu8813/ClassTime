@@ -328,17 +328,47 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    .toMatchObject({error:{code:'idempotency_conflict'}});
  expect(sql(`select count(*) from public.grades where submission_id='${submissionId}' and source='manual';`)).toBe('1');
  expect(sql(`select count(*) from private.review_manual_grade_receipts where submission_id='${submissionId}';`)).toBe('1');
- expect(sql("select not has_function_privilege('anon','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text)','EXECUTE') and not has_function_privilege('authenticated','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text)','EXECUTE') and has_function_privilege('service_role','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text)','EXECUTE') and not has_table_privilege('service_role','private.review_manual_grade_receipts','INSERT') and not has_table_privilege('service_role','private.review_manual_grade_receipts','SELECT');")).toBe('t');
+ expect(sql("select not has_function_privilege('anon','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text,bigint)','EXECUTE') and not has_function_privilege('authenticated','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text,bigint)','EXECUTE') and has_function_privilege('service_role','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text,bigint)','EXECUTE') and not has_table_privilege('service_role','private.review_manual_grade_receipts','INSERT') and not has_table_privilege('service_role','private.review_manual_grade_receipts','SELECT');")).toBe('t');
  expect(await (await request(owner,root+'/gradebook',200)).json())
   .toMatchObject({data:{students:[{officialScoreTotal:8}]}});
  const studentDetail=await request(student,'/v1/enrollments/'+enrollmentId+'/submissions/'+submissionId,200);
  expect(await studentDetail.text()).not.toContain('hidden-fixture');
  expect(sql(`select count(*) from public.audit_logs where actor_user_id='${teacher.id}'
   and target_id='${submissionId}' and action='grade.manual_override' and result='success';`)).toBe('1');
+ // F3f-1b: the strict revision RPC is still a review-only DB contract.
+ // Two distinct actors and request IDs race on the same logical grade cell.
+ const gradeScope=(user:User)=>({p_actor_id:user.id,p_session_id:user.sessionId,
+   p_workspace_id:ws.id,p_submission_id:submissionId});
+ const readRevision=async(user:User)=>await rpc('review_read_grade_revision',gradeScope(user)) as {status:string;revision?:string};
+ const priorRevision=await readRevision(owner);
+ expect(priorRevision.status).toBe('ok');
+ expect(priorRevision.revision).toMatch(/^[1-9][0-9]*$/);
+ expect(await readRevision(teacher)).toEqual(priorRevision);
+ expect(await readRevision(student)).toEqual({status:'denied'});
+ expect(await rpc('review_read_grade_revision',{...gradeScope(owner),p_session_id:teacher.sessionId})).toEqual({status:'denied'});
+ const writes=[owner,teacher].map((user,i)=>({...gradeScope(user),p_request_id:crypto.randomUUID(),
+   p_score:6+i,p_passed:true,p_reason:'Synthetic revision race',p_expected_revision:priorRevision.revision}));
+ const raced=await Promise.all(writes.map(args=>rpc('review_record_manual_grade',args))) as Row[];
+ expect(raced.map(r=>r.status).sort()).toEqual(['created','stale']);
+ const winner=raced.findIndex(r=>r.status==='created');
+ const loser=1-winner;
+ const afterRevision=await readRevision(owner);
+ expect(afterRevision.status).toBe('ok');
+ expect(BigInt(afterRevision.revision!)).toBeGreaterThan(BigInt(priorRevision.revision!));
+ expect(raced[loser]).toEqual({status:'stale',revision:afterRevision.revision});
+ expect(await rpc('review_record_manual_grade',writes[winner]!)).toEqual({...raced[winner],status:'replayed'});
+ expect(await rpc('review_record_manual_grade',{...writes[winner],p_expected_revision:afterRevision.revision})).toEqual({status:'conflict'});
+ expect(await rpc('review_record_manual_grade',{...writes[loser],p_request_id:crypto.randomUUID()})).toEqual(raced[loser]);
+ expect(sql(`select count(*) from public.grades where submission_id='${submissionId}' and source='manual';`)).toBe('2');
+ expect(sql(`select count(*) from public.audit_logs where target_id='${submissionId}' and action='grade.manual_override' and result='success';`)).toBe('2');
+ expect(await (await request(owner,root+'/gradebook',200)).json()).toMatchObject({data:{students:[{officialScoreTotal:6+winner}]}});
+ expect(sql("select not has_function_privilege('anon','api.review_read_grade_revision(uuid,uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_read_grade_revision(uuid,uuid,uuid,uuid)','EXECUTE') and has_function_privilege('service_role','api.review_read_grade_revision(uuid,uuid,uuid,uuid)','EXECUTE');")).toBe('t');
  const unrelated=await request(owner,'/v1/workspaces',201,'POST',{title:'Unshared grading workspace'},{'Idempotency-Key':crypto.randomUUID()});
  const otherId=((await unrelated.json()) as {data:{id:string}}).data.id;
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
  await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');
+ expect(await readRevision(teacher)).toEqual({status:'denied'});
+ expect(await rpc('review_record_manual_grade',writes[1]!)).toEqual({status:'denied'});
  await request(teacher,submissionPath,404);
  await request(teacher,runPath,404,'POST',runBody,runKey);
  await request(teacher,manualPath,404,'POST',manualBody,manualKey);
