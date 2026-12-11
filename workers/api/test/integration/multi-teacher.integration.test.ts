@@ -195,15 +195,20 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  }]});
  try{
   await server.listen();
+  const worker=server.getWorker('classtime-workerd-review-local-only');
   async function runtime(token:string,path:string,status:number,method='GET',body?:unknown,extra:Record<string,string>={}){
    const json=body===undefined?undefined:JSON.stringify(body);
-   const response=await server.fetch(path,{method,headers:{Authorization:'Bearer '+token,...extra,...(json===undefined?{}:{'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(json))})},...(json===undefined?{}:{body:json})});
-   expect(response.status,'workerd '+method+' '+path).toBe(status);
+   const response=await worker.fetch(path,{method,headers:{Authorization:'Bearer '+token,...extra,...(json===undefined?{}:{'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(json))})},...(json===undefined?{}:{body:json})});
+   const diagnostics=['X-Review-JWT','X-Review-Session','X-Review-Upstream'].map(name=>name+'='+String(response.headers.get(name))).join(' ');
+   expect(response.status,'workerd '+method+' '+path+' ['+diagnostics+']').toBe(status);
    return response;
   }
   // Real Worker verifies the signature and the real DB session separately.
   await runtime(owner.token,'/v1/workspaces',401);
-  await runtime(studentToken,'/v1/workspaces',403);
+  const studentDenied=await runtime(studentToken,'/v1/workspaces',403);
+  expect(studentDenied.headers.get('X-Review-JWT')).toBe('verified');
+  expect(studentDenied.headers.get('X-Review-Session')).toBe('live');
+  expect(studentDenied.headers.get('X-Review-Upstream')).toBe('http-200');
   const other=((await (await runtime(ownerToken,'/v1/workspaces',201,'POST',{title:'Runtime integration'},{'Idempotency-Key':crypto.randomUUID()})).json()) as {data:{id:string;draftRevision:number}}).data;
   const coursePath='/v1/workspaces/'+other.id;
   await runtime(teacherToken,coursePath,404);
@@ -216,7 +221,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   const runtimeKey=crypto.randomUUID();
   const reservation=((await (await runtime(teacherToken,'/v1/storage/uploads',201,'POST',{...uploadBody,scope:{workspaceId:other.id}},{'Idempotency-Key':runtimeKey})).json()) as {data:{uploadId:string}}).data.uploadId;
   const upload=async(status:number)=>{
-   const r=await server.fetch('/v1/storage/uploads/'+reservation,{method:'PUT',headers:{Authorization:'Bearer '+teacherToken,'Content-Type':'application/octet-stream','Content-Length':String(payload.byteLength)},body:new Uint8Array(payload).buffer});
+   const r=await worker.fetch('/v1/storage/uploads/'+reservation,{method:'PUT',headers:{Authorization:'Bearer '+teacherToken,'Content-Type':'application/octet-stream','Content-Length':String(payload.byteLength)},body:new Uint8Array(payload).buffer});
    expect(r.status,'workerd binary PUT').toBe(status);return r;
   };
   const object=((await (await upload(200)).json()) as {data:{objectId:string;sha256:string}}).data;
