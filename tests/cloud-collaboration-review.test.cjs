@@ -1,0 +1,42 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {createCollaborationReviewClient}=require('../electron/cloud/sync/collaboration-review-client.cjs');
+const w='d1000000-0000-4000-8000-000000000001',t='d1000000-0000-4000-8000-000000000002',i='d1000000-0000-4000-8000-000000000003';
+const invitation={id:i,workspaceId:w,inviterId:t,title:'Synthetic course',createdAt:'2026-12-11T00:00:00Z',expiresAt:'2026-12-12T00:00:00Z'};
+test('review collaboration transport uses fixed routes and narrow payloads',async()=>{
+ const calls=[];const data=[{status:'ok',id:i},{status:'ok',items:[{...invitation,extra:'private'}]},{status:'accepted'},{status:'revoked'}];
+ const client=createCollaborationReviewClient({review:true,api:{request:async(...args)=>{calls.push(args);return {data:data.shift()};}}});
+ assert.deepEqual(await client.invite({workspaceId:w,teacherId:t}),{id:i});
+ assert.deepEqual(await client.inbox(),[invitation]);
+ assert.deepEqual(await client.respond({invitationId:i,decision:'accepted'}),{status:'accepted'});
+ assert.deepEqual(await client.end({invitationId:i}),{status:'revoked'});
+ assert.deepEqual(calls.map(x=>x.slice(0,2)),[['POST','/v1/multi-teacher/courses/'+w+'/invitations'],['GET','/v1/multi-teacher/invitations'],['POST','/v1/multi-teacher/invitations/'+i+'/response'],['DELETE','/v1/multi-teacher/invitations/'+i]]);
+ assert.deepEqual(calls.map(x=>x[2].body),[{teacherId:t},undefined,{decision:'accepted'},undefined]);
+});
+test('disabled client and invalid invitation requests never invoke API',async()=>{
+ let calls=0;const api={request:async()=>{calls++;}};
+ await assert.rejects(createCollaborationReviewClient({api}).inbox(),{code:'feature_disabled'});
+ const client=createCollaborationReviewClient({review:true,api});
+ await assert.rejects(client.invite({workspaceId:'../bad',teacherId:t}),{code:'invalid_request'});
+ await assert.rejects(client.respond({invitationId:i,decision:'admin'}),{code:'invalid_request'});
+ assert.equal(calls,0);
+});
+test('invalid response or duplicate inbox IDs fail closed',async()=>{
+ for(const data of [{status:'ok',items:[invitation,invitation]},{status:'ok',items:[{...invitation,expiresAt:'bad'}]},{status:'ok',items:[{...invitation,inviterId:null}]},null]){
+  const c=createCollaborationReviewClient({review:true,api:{request:async()=>({data})}});
+  await assert.rejects(c.inbox(),{code:'upstream_unavailable'});
+ }
+ const c=createCollaborationReviewClient({review:true,api:{request:async()=>({data:{status:'expired'}})}});
+ assert.deepEqual(await c.respond({invitationId:i,decision:'declined'}),{status:'expired'});
+});
+test('permission display fails closed for missing, contradictory or malformed scope',async()=>{
+ const {collaborationCapabilities:cap,filterCollaborationScope}=await import('../src/shared/cloud-collaboration-review.mjs');
+ const owner={permissions:['owner','edit','grade','clone']},shared={permissions:['edit','grade']};
+ assert.equal(cap(owner).invite,true);assert.equal(cap(owner).remove,true);
+ assert.equal(cap(shared).scope,'shared');assert.equal(cap(shared).grade,true);assert.equal(cap(shared).remove,false);assert.equal(cap(shared).export,false);
+ for(const item of [{},{permissions:['clone','edit']},{permissions:['owner','admin']},{permissions:['owner','owner']},{permissions:'owner'}]){
+  assert.equal(cap(item).scope,'unknown');assert.equal(cap(item).open,false);assert.equal(cap(item).invite,false);
+ }
+ assert.deepEqual(filterCollaborationScope([owner,shared,{}],'shared'),[shared]);
+});
