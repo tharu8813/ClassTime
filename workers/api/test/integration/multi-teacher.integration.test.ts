@@ -483,8 +483,47 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql(`select count(*) from public.grading_runs where submission_id='${submissionId}';`)).toBe('4');
  expect(sql(`select count(*) from private.review_verified_grade_receipts where submission_id='${submissionId}';`)).toBe('4');
  expect(sql(`select count(*) from public.grading_runs where request_id='${staleItem.requestId}';`)).toBe('0');
+ // Review catalog lists metadata only. Seed two existing legacy records at
+ // the same transaction timestamp through the real retention guard.
+ const backupPath=root+'/backups';
+ const emptyCatalog=await (await request(owner,backupPath,200)).json();
+ expect(emptyCatalog).toEqual({data:[],page:{nextCursor:null}});
+ const backupObject=crypto.randomUUID();
+ const backupObjectKey='workspaces/'+ws.id+'/versions/'+backupObject;
+ const backupIds=[crypto.randomUUID(),crypto.randomUUID()].sort().reverse();
+ sql(`do $fixture$
+ declare w uuid:='${ws.id}'; a uuid:='${owner.id}'; rev bigint;
+ begin
+  select draft_revision into strict rev from public.workspaces where id=w;
+  perform api.reserve_storage_object(a,'${backupObject}','workspace_version',10,repeat('c',64),w,null,'${backupObjectKey}');
+  perform api.complete_storage_object(a,'${backupObject}',10,repeat('c',64));
+  insert into public.workspace_backups(id,workspace_id,draft_revision,object_key,kind,retain_until)
+  values('${backupIds[0]}',w,rev,'${backupObjectKey}','manual',now()),
+        ('${backupIds[1]}',w,rev,'${backupObjectKey}','automatic',now());
+ end $fixture$;`);
+ const firstBackupPage=await (await request(owner,backupPath+'?limit=1',200)).json() as {data:Row[];page:{nextCursor:string}};
+ expect(firstBackupPage.data).toHaveLength(1);
+ expect(firstBackupPage.data[0]).toMatchObject({id:backupIds[0],workspaceId:ws.id,kind:'manual',canRestore:false,archiveStatus:'unverified'});
+ expect(firstBackupPage.data[0]?.draftRevision).toMatch(/^[1-9][0-9]*$/);
+ expect(firstBackupPage.page.nextCursor).toBeTruthy();
+ expect(JSON.stringify(firstBackupPage)).not.toContain(backupObject);
+ expect(JSON.stringify(firstBackupPage)).not.toContain(backupObjectKey);
+ const nextBackupPage=await (await request(owner,backupPath+'?limit=1&cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),200)).json();
+ expect(nextBackupPage).toMatchObject({data:[{id:backupIds[1],kind:'automatic',canRestore:false}],page:{nextCursor:null}});
+ await request(owner,backupPath+'?limit=201',400);
+ await request(owner,backupPath+'?cursor=!',400);
+ await request(teacher,backupPath,404);
+ await request(student,backupPath,404);
+ await request(teacher,backupPath,404,'POST',{},newKey());
+ await request(owner,backupPath,409,'POST',{},newKey());
+ expect(sql(`select count(*) from public.workspace_backups where workspace_id='${ws.id}';`)).toBe('2');
+ const backupRpc={p_actor_id:owner.id,p_session_id:owner.sessionId,p_workspace_id:ws.id,p_limit:1,p_cursor_created_at:null,p_cursor_id:null};
+ expect(await rpc('review_list_workspace_backups',{...backupRpc,p_session_id:teacher.sessionId})).toEqual({status:'denied'});
+ expect(await rpc('review_list_workspace_backups',{...backupRpc,p_actor_id:teacher.id,p_session_id:teacher.sessionId})).toEqual({status:'denied'});
+ expect(sql("select not has_function_privilege('anon','api.review_list_workspace_backups(uuid,uuid,uuid,integer,timestamptz,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_list_workspace_backups(uuid,uuid,uuid,integer,timestamptz,uuid)','EXECUTE') and has_function_privilege('service_role','api.review_list_workspace_backups(uuid,uuid,uuid,integer,timestamptz,uuid)','EXECUTE');")).toBe('t');
  const unrelated=await request(owner,'/v1/workspaces',201,'POST',{title:'Unshared grading workspace'},{'Idempotency-Key':crypto.randomUUID()});
  const otherId=((await unrelated.json()) as {data:{id:string}}).data.id;
+ await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
  await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');
  expect(await readRevision(teacher)).toEqual({status:'denied'});
@@ -510,6 +549,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const beforeTrash=await (await request(owner,root+'/gradebook',200)).json();
  const restoreKey={'Idempotency-Key':crypto.randomUUID()};
  await request(owner,root,200,'DELETE');
+ await request(owner,backupPath,404);
  await request(teacher,root+':restore',404,'POST',undefined,restoreKey);
  await request(owner,root+':restore',200,'POST',undefined,restoreKey);
  expect(await (await request(owner,root+'/gradebook',200)).json()).toEqual(beforeTrash);

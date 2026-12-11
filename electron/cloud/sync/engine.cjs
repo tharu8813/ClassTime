@@ -983,10 +983,11 @@ function createCloudWorkspaceSyncEngine({
     requireConfigured();
     requireAccount();
     await requireReviewOwner(cloudWorkspaceId);
+    // Do not upload a metadata stub as if it were a recoverable archive.
+    if (collaborationReview === true) throw new CloudError('state_conflict', { message: '복구 가능한 클라우드 백업 생성은 아직 사용할 수 없습니다.' });
     let manifestObjectId;
     if (filename) {
       const localState = readLocalState(filename);
-      if (collaborationReview === true && (localState.link?.accountIdHash !== accountIdHash(auth.getAccountId()) || localState.link?.cloudWorkspaceId !== cloudWorkspaceId)) throw new CloudError('account_mismatch');
       const manifestBuf = Buffer.from(JSON.stringify({
         format: 'classtime.manifest',
         version: 1,

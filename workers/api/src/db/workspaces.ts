@@ -1,3 +1,4 @@
+import { ApiError } from '../errors.ts';
 import type { DbContext } from './context.ts';
 import { privilegedDb } from './privileged.ts';
 
@@ -45,6 +46,19 @@ export interface WorkspaceVersionRow {
   created_at: string;
   retain_until: string;
   can_restore: boolean;
+}
+
+export async function listReviewWorkspaceBackups(ctx: DbContext, workspaceId: string, limit: number, cursor?: { createdAt: string; id: string }): Promise<unknown[]> {
+  const result = await privilegedDb(ctx).rpc<{status: string; rows?: unknown[]}>(
+    'review_list_workspace_backups',
+    { p_actor_id: ctx.actorId, p_session_id: ctx.sessionId, p_workspace_id: workspaceId,
+      p_limit: limit, p_cursor_created_at: cursor?.createdAt ?? null, p_cursor_id: cursor?.id ?? null },
+    { schema: 'api', readOnly: true },
+  );
+  if (result?.status === 'denied') throw new ApiError('not_found');
+  if (result?.status === 'invalid') throw new ApiError('invalid_request');
+  if (result?.status !== 'ok' || !Array.isArray(result.rows) || result.rows.length > limit + 1) throw new ApiError('upstream_unavailable');
+  return result.rows;
 }
 
 export interface DraftSyncRow {
