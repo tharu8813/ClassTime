@@ -29,12 +29,14 @@ test('review HTTP candidate uses fixed loopback path, existing authorized transp
   assert.equal(calls[1].options.body,'{}');
 });
 test('review HTTP candidate denies remote origins, unexpected URL components and default activation',async()=>{
-  const auth={kind:'live',authorizedFetch:()=>{throw Error('unexpected request');}};
+  let calls=0;
+  const auth={kind:'live',authorizedFetch:()=>{calls++;throw Error('unexpected request');}};
   for(const base of ['https://api-dev.class-time.app','https://localhost.evil.example','http://localhost/path','http://localhost/?query=1','http://localhost/#hash','http://a:b@localhost','file:///tmp','http://127.0.0.2']){
     const api=createTeacherReviewApi({auth,base,review:true});
     assert.deepEqual(await api.request(),{ok:false,code:'unavailable'});
   }
   assert.equal((await createTeacherReviewApi({auth,base:'http://localhost:8787'}).getStatus()).ok,false);
+  assert.equal(calls,0);
 });
 test('HTTP failures, malformed bodies and denied sessions never imply approval',async()=>{
   for(const [status,code] of [[401,'unauthorized'],[403,'forbidden'],[404,'unavailable'],[409,'state_conflict'],[429,'rate_limited'],[500,'unavailable']]){
