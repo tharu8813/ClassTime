@@ -428,3 +428,23 @@ revision 충돌, 권한 철회 후 활성 파일·저장·성적표 차단을 �
 Editor는 무결성을 확인한 ASAR 내 설정을 사용하고 역할·보조 창·세션·캐시를 격리한다.
 이 SQL 후보의 운영 Worker 연결, 업무 RPC 마이그레이션 전체 승격, Pages와 Editor 운영 연결은
 아직 완료되지 않았다.
+
+
+### F3f-1a. Durable manual-grade replay candidate
+
+The review-only grading route now bypasses the best-effort Worker Cache for
+manual grade writes. The disposable SQL candidate
+`supabase/review/multi_teacher_manual_grade_replay.sql` adds a private RLS-enabled
+receipt keyed by actor/workspace/submission/request UUID. A transaction-scoped
+lock serializes identical keys. The current session and scope are checked again
+after waiting; the existing grade RPC performs the original validation and audit
+write. Receipts store the request digest and grade ID, not a copy of the reason
+or response. Identical requests return the original grade (200 after 201), a
+changed body returns 409, and revoked access is denied before replay. The
+existing non-review route and archived migrations remain unchanged. The
+connected CI regression checks two concurrent requests, repeated requests,
+changed payload, a single manual grade and audit entry, receipt ACLs and denied
+replay after revocation. CI must confirm these results; separate keys and two
+teachers still require an explicit grade revision contract and shared write
+serialization with official grading runs. Receipt retention/deletion and
+backup/restore policy must be reviewed during migration promotion. DEVFLOW_STOP.
