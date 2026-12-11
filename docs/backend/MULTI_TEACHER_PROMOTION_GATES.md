@@ -590,3 +590,24 @@ tests pagination, owner/session denial, cursor scope, no key disclosure, blocked
 creation and trashed workspace denial. CI pending. Full archive creation,
 consistent DB/object provenance, restore verification and encrypted/incremental
 handling remain open. DEVFLOW_STOP.
+
+
+### F3f-2a-2a. Internal draft backup source capture
+
+A review-only, service-role RPC captures the current workspace draft DTO and its
+four direct object reference classes (project files, private materials, tests,
+libraries) in one stable MVCC snapshot after current owner/edit/live-session
+checks. It strips the permission array and verifies scope, ready state, purpose,
+reference hash/size and absence of nested manifest dependencies. The source is
+internal, not an HTTP DTO. Limits are 500 objects, 10 MB per object, 50 MB total
+and 5 MB draft JSON; exceeding them fails closed, rather than truncating.
+The internal Worker verifier validates the entire inventory before bucket reads,
+then verifies each canonical key, actual stream length and SHA-256 sequentially
+with bounded per-object allocation. Missing, corrupt or wrong-scope data fails.
+The result is aggregate evidence only, not a persistent archive or proof of
+continued byte availability. No R2 writes, no creation endpoint activation.
+Synthetic CI tests include a referenced real disposable R2 blob, owner/session
+scope and trash denial plus malformed, missing and altered byte cases. CI pending.
+Publication, enrollment, submission, grade, feedback, history and dependency
+closure capture, consistent pin/copy lifecycle, durable archive provenance,
+retention and restore remain open. No production migration. DEVFLOW_STOP.
