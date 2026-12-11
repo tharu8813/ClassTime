@@ -111,3 +111,29 @@ run actual disposable Auth + Worker + reviewed SQL + object storage and
 synthetic delivery, then exercise both browser pages and Electron in that
 environment, including student regression. No production credentials,
 provider sends, linked database, or production proxy are permitted.
+
+
+### Disposable Auth/PostgREST integration candidate (F3c-2a)
+
+The existing Worker DB integration workflow runs historical account and
+singleton classroom tests first. On the same isolated GitHub-hosted runner it
+then resets the local stack (never a linked project), asserts an empty fixture,
+applies the ordered review SQL in one transaction, reloads PostgREST, and runs
+`workers/api/test/integration/multi-teacher.integration.test.ts`.
+The workflow's existing always-run local-stack cleanup remains in place.
+
+The new test requires an explicit integration flag, GitHub Actions, a loopback
+Supabase origin, one local DB container and an empty reviewed fixture.
+Four actual disposable Auth identities (admin, owner applicant, collaborator
+applicant, student) use password login and real PostgREST RPCs. The email
+challenge goes through real permit and provider-binding RPCs with synthetic
+provider metadata, and the code stays in memory; there is no provider request.
+The test verifies approval, invitation, editing, denied replay after
+revocation, gradebook access, ownership continuity and session revocation.
+
+This reuses the existing integration strategy of verifying the local Auth
+token via the actual Auth user endpoint rather than requiring the pinned
+CLI to issue production-compatible asymmetric JWTs. Production JWT policy
+remains unchanged. Actual workerd/local R2, browser and Electron launches
+and production-compatible JWKS integration are separate remaining gates.
+The new CI result must be observed before claiming this connected test passed.
