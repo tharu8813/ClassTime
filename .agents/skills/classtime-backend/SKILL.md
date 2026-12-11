@@ -116,3 +116,5 @@ metadata:
 - #201 review backup list is owner/session scoped, paginated by workspace-bound timestamp/id, with no storage identifiers and explicit unverified/non-restorable state. Review backup creation remains blocked until full archive support. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md). DEVFLOW_STOP.
 
 - #201 review-only backup source capture RPC is internal and service-role only, scoped to the current owner/edit/session. Do not expose source DTO or raw keys through HTTP; verify bytes and build consistent archive provenance before enabling creation. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md). DEVFLOW_STOP.
+
+- #201 internal learning-source RPC uses the existing owner/edit/live-session gate and 17 explicitly scoped relations; no HTTP exposure, account credentials or receipt export. Keep backup POST blocked pending object closure, archive provenance and restore validation. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md). DEVFLOW_STOP.

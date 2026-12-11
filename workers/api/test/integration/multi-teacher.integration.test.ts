@@ -500,6 +500,36 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    expect(await rpc('review_capture_backup_draft_source',{...captureArgs,p_actor_id:u.id,p_session_id:u.sessionId})).toEqual({status:'denied'});
  }
  expect(sql("select not has_function_privilege('anon','api.review_capture_backup_draft_source(uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_capture_backup_draft_source(uuid,uuid,uuid)','EXECUTE') and has_function_privilege('service_role','api.review_capture_backup_draft_source(uuid,uuid,uuid)','EXECUTE');")).toBe('t');
+ // One snapshot of the draft and selected learning-data relations.
+ const learningSource=await rpc('review_capture_backup_learning_source',captureArgs) as Row;
+ expect(learningSource).toMatchObject({status:'ok',format:'classtime.review.learning-source.v1',
+   workspaceId:ws.id,draftRevision:source.draftRevision,draftSource:source});
+ const records=learningSource.records as Record<string,Row[]>;
+ expect(Object.keys(records).sort()).toEqual([
+   'publications','publication_snapshots','publication_snapshot_problems','enrollments','student_progress',
+   'student_code_versions','problem_attempts','submissions','grading_runs','grading_test_results','grades',
+   'student_feedback','resubmission_requests','problem_deadlines','enrollment_problem_visibility',
+   'classroom_announcements','workspace_versions'
+ ].sort());
+ expect(records.publications).toHaveLength(1);
+ expect(records.publication_snapshots).toHaveLength(1);
+ expect(records.publication_snapshot_problems).toHaveLength(1);
+ expect(records.enrollments).toMatchObject([{id:enrollmentId,workspace_id:ws.id,student_id:student.id}]);
+ expect(records.student_progress).toMatchObject([{enrollment_id:enrollmentId,problem_id:problemId}]);
+ expect(records.submissions).toMatchObject([{id:submissionId,workspace_id:ws.id,enrollment_id:enrollmentId}]);
+ expect(records.submissions?.[0]?.submission_order).toMatch(/^[1-9][0-9]*$/);
+ expect(records.grading_runs).toHaveLength(4);
+ expect(records.grades?.length).toBe(Number(sql(`select count(*) from public.grades where submission_id='${submissionId}';`)));
+ expect(records.grades?.some(g=>g.score===9&&g.source==='verified_run')).toBe(true);
+ expect(records.grading_test_results?.some(r=>r.test_ref==='hidden-fixture')).toBe(true);
+ expect(records.grades?.every(g=>typeof g.id==='string')).toBe(true);
+ expect(Object.values(records).flat().every(r=>!Object.hasOwn(r,'request_id'))).toBe(true);
+ expect(learningSource.recordCount).toBe(Object.values(records).reduce((n,rows)=>n+rows.length,0));
+ expect(await rpc('review_capture_backup_learning_source',{...captureArgs,p_session_id:teacher.sessionId})).toEqual({status:'denied'});
+ for(const u of [teacher,student]){
+   expect(await rpc('review_capture_backup_learning_source',{...captureArgs,p_actor_id:u.id,p_session_id:u.sessionId})).toEqual({status:'denied'});
+ }
+ expect(sql("select not has_function_privilege('anon','api.review_capture_backup_learning_source(uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_capture_backup_learning_source(uuid,uuid,uuid)','EXECUTE') and has_function_privilege('service_role','api.review_capture_backup_learning_source(uuid,uuid,uuid)','EXECUTE');")).toBe('t');
  // Review catalog lists metadata only. Seed two existing legacy records at
  // the same transaction timestamp through the real retention guard.
  const backupPath=root+'/backups';
@@ -540,6 +570,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql("select not has_function_privilege('anon','api.review_list_workspace_backups(uuid,uuid,uuid,integer,timestamptz,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_list_workspace_backups(uuid,uuid,uuid,integer,timestamptz,uuid)','EXECUTE') and has_function_privilege('service_role','api.review_list_workspace_backups(uuid,uuid,uuid,integer,timestamptz,uuid)','EXECUTE');")).toBe('t');
  const unrelated=await request(owner,'/v1/workspaces',201,'POST',{title:'Unshared grading workspace'},{'Idempotency-Key':crypto.randomUUID()});
  const otherId=((await unrelated.json()) as {data:{id:string}}).data.id;
+ const emptyLearning=await rpc('review_capture_backup_learning_source',{...captureArgs,p_workspace_id:otherId}) as Row;
+ expect(emptyLearning).toMatchObject({status:'ok',workspaceId:otherId,recordCount:0});
+ expect(Object.values(emptyLearning.records as Record<string,Row[]>).every(rows=>rows.length===0)).toBe(true);
  await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
  await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');
@@ -568,6 +601,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await request(owner,root,200,'DELETE');
  await request(owner,backupPath,404);
  expect(await rpc('review_capture_backup_draft_source',captureArgs)).toEqual({status:'denied'});
+ expect(await rpc('review_capture_backup_learning_source',captureArgs)).toEqual({status:'denied'});
  await request(teacher,root+':restore',404,'POST',undefined,restoreKey);
  await request(owner,root+':restore',200,'POST',undefined,restoreKey);
  expect(await (await request(owner,root+'/gradebook',200)).json()).toEqual(beforeTrash);

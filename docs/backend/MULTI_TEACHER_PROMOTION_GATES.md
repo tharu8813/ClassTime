@@ -611,3 +611,24 @@ scope and trash denial plus malformed, missing and altered byte cases. CI pendin
 Publication, enrollment, submission, grade, feedback, history and dependency
 closure capture, consistent pin/copy lifecycle, durable archive provenance,
 retention and restore remain open. No production migration. DEVFLOW_STOP.
+
+
+### F3f-2a-2b-1. Internal learning records source
+
+The review-only service-role RPC captures the draft source and 17 explicitly
+allowlisted learning-data relations in a single stable MVCC snapshot. It
+inherits the current owner/edit/live-session gate, and joins grading, feedback
+and announcement rows through submissions/publications belonging to that
+workspace. Bigint identities and revisions in learning rows are decimal strings;
+the outer draftRevision string is authoritative for this candidate. Request IDs,
+receipts, join-code digests, sessions, profiles, roles, invitations, billing,
+and unrelated account records are not captured. Historical enrollment and
+publication state is evidence, not restored authorization. A limit of 5000 rows
+per relation, 10000 total and 5 MB learning JSON fails closed without truncation.
+The source includes historical object references but does not yet collect or
+verify their transitive dependency closure. Deleted draft entity content and
+restore identity remapping, additional relation completeness review, actual
+archive encoding/pinning, quota/retention, and authorization-safe restore are
+open. No HTTP exposure or backup creation activation. Disposable integration
+checks row counts, grade identity precision, scope, permission denial and
+cross-workspace isolation. CI pending. DEVFLOW_STOP.
