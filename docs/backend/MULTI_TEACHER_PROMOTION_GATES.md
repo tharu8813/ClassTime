@@ -170,3 +170,110 @@ router still executes in Node using the real disposable PostgREST and
 local Auth verification override. This is not full workerd HTTP/JWKS
 integration and does not exercise hosted R2. The existing workerd unit
 suite remains complementary. Browser and Electron E2E remain gates.
+
+
+### Workerd integration candidate (F3c-2c)
+
+The corrected #255 run passed all four workflows; #256's connected Auth,
+PostgREST and local R2 run passed. Its remaining type check rejected the
+Worker URL type at Node fileURLToPath; the fix passes the URL string.
+
+After the existing Node-driven lifecycle, a separate synthetic course
+is exercised through Wrangler's createTestHarness with a dedicated
+test-only Worker entrypoint/config and local R2 binding. A fresh ES256
+keypair signs short-lived fixture JWTs whose subject and session IDs
+refer to actual disposable Auth rows. Only the public JWK is passed
+to the Worker. The production verifyWithKeySet signature/issuer/audience
+checks and real live-session RPC are used; hosted JWKS retrieval is not
+tested. The fixture rejects non-loopback upstreams and all email
+challenge routes; no production configuration or provider credentials
+are loaded. Real workerd cache replay, binary PUT/GET, conditional
+read, membership revocation and session removal are asserted.
+The harness closes in finally. This is not evidence of passing runtime
+integration until the new CI succeeds; real browser and Electron
+integration remains outstanding.
+
+
+Runtime first-run evidence: #256 at 22103c6 passed all four workflows.
+#257 at 23eed54 passed the three non-integration workflows, but the first
+valid synthetic student request returned 503 instead of 403. The rejected
+untrusted Auth token check preceding it completed. The log does not establish
+whether the valid JWT, live-session RPC or upstream transport failed.
+The runtime test now addresses the named Worker directly (no proxy routing
+needed for this API-only fixture), uses explicit global fetch, and returns
+only fixed diagnostic stage labels for JWT, live-session and upstream
+transport to its test caller. Neither the production entrypoint nor
+authorization policy changes. The expected student result remains 403
+with verified JWT, live session and successful upstream response.
+Do not mark the runtime gate passed until CI confirms it.
+
+
+Runtime transport follow-up: #257 at 74ba5c5 again passed three workflows,
+but the diagnostic response reported JWT=verified, Session=error,
+Upstream=fetch-error. This isolates the blocker to outbound transport,
+not JWT validation. The precise underlying transport exception remains
+unconfirmed. The test now uses the reserved HTTPS issuer/origin
+supabase-review.invalid and Wrangler's Node-side outbound fetch hook.
+Only that synthetic origin and REST/RPC path shape are translated to the
+already-validated disposable loopback Supabase origin. Native Node request
+primitives and buffered body avoid cross-runtime Request/stream handling
+differences. No upstream response is fabricated, and no external origin is
+permitted by the hook. The original global fetch is restored in finally
+after closing the harness. The test asserts actual forwarded live-session
+requests occurred. Production issuer, JWT verifier, database clients and
+authorization rules are untouched. CI must confirm the fix.
+
+
+Runtime transport second follow-up: #257 at 093df60 again passed three
+workflows but failed with verified JWT, session error and fetch-error.
+The synthetic-origin global fetch relay did not resolve the problem.
+Remove that interception entirely and run a standalone local Wrangler
+HTTP development server using the pinned version's unstable_dev API.
+This API is deprecated upstream, but is a deliberately scoped fallback
+to the failing recommended test harness; it is not a product dependency
+change or an instruction to migrate the deployed Worker. Set local and
+forceLocal, disable persistence/dev registry and inspector, use a
+loopback listener with an allocated port, and send native Node HTTP
+requests directly to that listener. The reviewed Worker accepts only
+IPv4 loopback Supabase REST/RPC destinations and refuses redirects.
+Only disposable CI Auth/DB keys are passed; no hosted bindings or provider
+credentials are used. Close the server in finally. Existing Node/DB/R2
+regression and workerd JWT, cache replay, storage and access-denial
+assertions are retained. Require verified JWT and successful actual
+upstream response both before access denial and after session removal.
+This alternative is still unverified until its CI succeeds; do not
+claim that the exact low-level cause of the prior fetch-error is known.
+
+
+Runtime build follow-up: #257 at 1a73cd1 passed Worker API and runtime
+contracts, but the standalone dev server failed to bundle because Wrangler's
+alias plugin could not resolve ../../node_modules/zod. The subsequent
+HTTP timeout is a consequence of the missing bundle; the original
+transport failure has not yet been retested. Move the review-only config
+to workers/api beside wrangler.jsonc, use the existing proven
+./node_modules/zod alias, and point main at test/integration/runtime-review-worker.ts.
+The CI workflow explicitly bundles the review entrypoint with --dry-run
+before the lifecycle; it does not upload or deploy. The server test then
+requires the dedicated readiness marker after fixture guards before
+authenticated requests. Only the bounded read-only readiness probe is
+retried. Keep all prior access, storage and session assertions unchanged.
+Do not claim runtime integration success until the new CI confirms it.
+
+
+Runtime compatibility follow-up: fc523d6 passed the bundle preflight
+and readiness marker but reproduced JWT=verified, Session=error,
+Upstream=fetch-error. Cloudflare's November 28, 2026 changelog and
+compatibility flags documentation establish that redirect:"error"
+requires fetch_redirect_error before compatibility date 2026-12-22;
+without it, fetch rejects before dispatch. The local review configuration
+uses 2026-12-07 without that flag, making this a strong explanation for
+the repeated failures across both harness and standalone server.
+See https://developers.cloudflare.com/changelog/post/2026-11-28-fetch-redirect-error/
+and https://developers.cloudflare.com/workers/configuration/compatibility-flags/.
+Use redirect:"manual" plus explicit rejection of 301, 302, 303, 307,
+308 in a test-only transport helper, never following an upstream redirect.
+Worker unit coverage asserts single dispatch, body cancellation, and
+preservation of non-redirect responses (including 304 and 503).
+No runtime version upgrade, production configuration change, or weaker
+authorization rule is introduced. Actual connected CI must confirm
+whether this resolves the integration failure.
