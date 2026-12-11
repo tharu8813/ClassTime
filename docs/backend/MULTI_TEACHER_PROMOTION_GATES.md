@@ -569,3 +569,24 @@ execution, stale displayed single revision, explicit fresh retry, batch partial
 conflict and exact HTTP official grade response. CI pending. Actual Windows GUI,
 cross-submission and recovery/restore epochs, receipt retention and promotion
 remain open. No hosted SQL or deployment. DEVFLOW_STOP.
+
+
+### F3f-2a-1. Owner-only backup metadata catalog
+
+The reviewed GET /v1/workspaces/:wsId/backups endpoint is now a read-only
+catalog of existing workspace_backups records, not an archive or authorization
+to restore. It checks current owner/session and active workspace in the DB;
+collaborators, students, mismatched sessions and trashed courses are denied.
+Pagination uses workspace-bound (created_at, id) with original microseconds,
+bounded limit, and decimal-string draft revision. The DTO omits object keys,
+object handles and creator identities. Every existing entry explicitly has
+canRestore=false and archiveStatus=unverified; the registry row cannot prove
+that complete, consistent recoverable content exists. POST is deliberately
+blocked with state_conflict, and the review Editor blocks its incomplete
+metadata-stub upload before any storage mutation. No legacy production route,
+archived migration or local offline backup format is changed.
+Disposable integration seeds legacy metadata via the real retention guard and
+tests pagination, owner/session denial, cursor scope, no key disclosure, blocked
+creation and trashed workspace denial. CI pending. Full archive creation,
+consistent DB/object provenance, restore verification and encrypted/incremental
+handling remain open. DEVFLOW_STOP.
