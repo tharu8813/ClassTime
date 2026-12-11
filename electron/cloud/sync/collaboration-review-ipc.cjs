@@ -1,8 +1,10 @@
 'use strict';
 // Candidate registration: caller MUST supply guardTeacherIpc and an immutable
 // session-bound transport (not the mutable global auth client). Not mounted.
+const {randomUUID}=require('node:crypto');
 const {CloudError,messageFor}=require('../errors.cjs');
 const CHANNELS=Object.freeze({
+ session:'cloud:workspace-collaboration-session',
  invite:'cloud:workspace-collaboration-invite',
  inbox:'cloud:workspace-collaboration-inbox',
  roster:'cloud:workspace-collaboration-roster',
@@ -21,17 +23,38 @@ function registerCollaborationReviewHandlers(ipc,{review=false,sessionPort}={}){
  if(review!==true)return false;
  if(typeof sessionPort?.capture!=='function'||typeof sessionPort?.isCurrent!=='function')throw new TypeError('Bound review session port required');
  let busy=false;
+ // One current opaque lease per trusted webContents. Neither an account ID nor
+ // any authentication credential leaves the main process. A new lease replaces
+ // the previous one, even if the same account is still signed in.
+ const leases=new WeakMap();
+ ipc.handle(CHANNELS.session,async(event,payload)=>{
+  try{
+   validate(payload,[]);
+   if(busy)throw new CloudError('busy');
+   leases.delete(event.sender);
+   const session=sessionPort.capture();
+   if(!session?.client||!sessionPort.isCurrent(session))throw new CloudError('unauthorized');
+   const reviewSessionId=randomUUID();
+   leases.set(event.sender,{reviewSessionId,session});
+   return {ok:true,reviewSessionId};
+  }catch(e){
+   const code=e instanceof CloudError?e.code:'internal';
+   return {ok:false,error:{code,message:messageFor(code)}};
+  }
+ });
  function bind(channel,keys,run){
-  ipc.handle(channel,async(_event,payload)=>{
+  ipc.handle(channel,async(event,payload)=>{
    try{
-    const args=validate(payload,keys);
+    const {reviewSessionId,...args}=validate(payload,['reviewSessionId',...keys]);
+    if(!id(reviewSessionId))throw new CloudError('invalid_request');
+    const lease=leases.get(event.sender);
+    if(!lease||lease.reviewSessionId!==reviewSessionId||!sessionPort.isCurrent(lease.session))throw new CloudError('sync_cancelled');
     if(busy)throw new CloudError('busy');
-    const session=sessionPort.capture();
-    if(!session?.client||!sessionPort.isCurrent(session))throw new CloudError('unauthorized');
+    const session=lease.session;
     busy=true;
     try{
       const result=await run(session.client,args);
-      if(!sessionPort.isCurrent(session))throw new CloudError('sync_cancelled');
+      if(leases.get(event.sender)!==lease||!sessionPort.isCurrent(session))throw new CloudError('sync_cancelled');
       return {ok:true,...result};
     }finally{busy=false;}
    }catch(e){
