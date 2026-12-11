@@ -103,3 +103,5 @@ metadata:
 - Publication v1 review checks exact public/private manifest edges against sealed records. Current producer only pins student dependencies; missing private pins fail closed even if bytes exist in another root. Do not mutate sealed historical manifests. Producer fix, historical treatment and positive DB roundtrip remain gates. DEVFLOW_STOP.
 
 - Private pin review: derive selected private answer/test pins independently under draft/billing locks, match producer IDs, check ready same-scope leaf objects, insert before sealing in the same transaction. Historical sealed objects remain immutable. CI pending; legacy route unchanged. DEVFLOW_STOP.
+
+- Retained student history uses the existing student_draft root under the retention trigger, not a student_version object. Reconcile each history record, allow consistent shared immutable roots, reject conflicting scope/snapshot and unsupported purposes. Do not infer restorability of workspace-version stubs or grading detail formats. DEVFLOW_STOP.
