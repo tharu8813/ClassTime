@@ -236,6 +236,7 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
       apiConfigured: Boolean(config?.apiConfigured),
       webConfigured: Boolean(config?.webConfigured),
       signedIn,
+      loginGeneration: epoch,
       email: signedIn ? session.email || '' : '',
       displayName: signedIn ? profile?.displayName || '' : '',
       roles: signedIn ? [...(profile?.roles || [])] : [],
@@ -269,6 +270,7 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
   return { signIn, signOut, refresh, getAccessToken, handleUnauthorized, restore, verifyInBackground, loadProfile, publicState,
     getAccountId: () => session?.userId || null,
     captureReviewSession,
+    getLoginGeneration: () => epoch,
     setApi: client => { apiClient = client; } };
 }
 
