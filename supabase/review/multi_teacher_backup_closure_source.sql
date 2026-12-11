@@ -55,8 +55,9 @@ begin
       from public.student_progress sp
       where sp.workspace_id=p_workspace_id and sp.draft_object_key is not null
     union all
-    select scv.object_key,null::text,null::bigint,'student_version'::text,
-      'student-progress/'||scv.workspace_id::text||'/'||scv.enrollment_id::text||'/'||scv.problem_id::text||'/versions/'
+    -- The retention trigger and upsert_student_progress pin the actual draft object.
+    select scv.object_key,null::text,null::bigint,'student_draft'::text,
+      'student-progress/'||scv.workspace_id::text||'/'||scv.enrollment_id::text||'/'||scv.problem_id::text||'/'
       from public.student_code_versions scv
       where scv.workspace_id=p_workspace_id
     union all

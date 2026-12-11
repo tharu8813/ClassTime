@@ -338,17 +338,26 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    sourceEdits:{},studentProject:{files:[],folders:[]},externalProject:null,quizAnswer:null,
  }));
  const manifestSha=createHash('sha256').update(manifestBytes).digest('hex');
+ const draftManifestId=crypto.randomUUID();
+ const draftManifestKey='student-progress/'+ws.id+'/'+enrollmentId+'/'+problemId+'/'+draftManifestId;
+ const draftManifestBytes=new TextEncoder().encode(JSON.stringify({...JSON.parse(new TextDecoder().decode(manifestBytes)),kind:'student_draft'}));
+ const draftManifestSha=createHash('sha256').update(draftManifestBytes).digest('hex');
+ await bucket.put(draftManifestKey,draftManifestBytes);
  await bucket.put(studentFileKey,studentFileBytes);
  await bucket.put(manifestKey,manifestBytes);
  sql(`do $submission$
  begin
   perform api.reserve_storage_object('${student.id}','${studentFileId}','student_draft',${studentFileBytes.byteLength},'${studentFileSha}','${ws.id}',null,'${studentFileKey}');
   perform api.complete_storage_object('${student.id}','${studentFileId}',${studentFileBytes.byteLength},'${studentFileSha}');
+  perform api.reserve_storage_object('${student.id}','${draftManifestId}','student_draft',${draftManifestBytes.byteLength},'${draftManifestSha}','${ws.id}',null,'${draftManifestKey}');
+  perform api.complete_storage_object('${student.id}','${draftManifestId}',${draftManifestBytes.byteLength},'${draftManifestSha}');
+  perform api.upsert_student_progress('${student.id}','${enrollmentId}','${problemId}','${snapshotId}',null,'in_progress',0,'${draftManifestId}',array['${studentFileId}'::uuid],true);
+  perform api.upsert_student_progress('${student.id}','${enrollmentId}','${problemId}','${snapshotId}',null,'in_progress',1,null,null,true);
   perform api.reserve_storage_object('${student.id}','${manifestId}','submission',${manifestBytes.byteLength},'${manifestSha}','${ws.id}',null,'${manifestKey}');
   perform api.complete_storage_object('${student.id}','${manifestId}',${manifestBytes.byteLength},'${manifestSha}');
   perform api.submit('${student.id}','${enrollmentId}','${problemId}','${snapshotId}',gen_random_uuid(),'${manifestId}','${manifestSha}',${manifestBytes.byteLength},array['${studentFileId}'::uuid]);
  end $submission$;`);
- historicalKeys.push(studentFileKey,manifestKey);
+ historicalKeys.push(studentFileKey,manifestKey,draftManifestKey);
  const submissionPath=root+'/submissions/'+submissionId;
  const runPath=submissionPath+'/grading-runs';
  const runBody={outcome:'completed',score:10,passed:true,engineVersion:'f3e-synthetic',
@@ -567,7 +576,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(records.publication_snapshots).toHaveLength(1);
  expect(records.publication_snapshot_problems).toHaveLength(1);
  expect(records.enrollments).toMatchObject([{id:enrollmentId,workspace_id:ws.id,student_id:student.id}]);
- expect(records.student_progress).toMatchObject([{enrollment_id:enrollmentId,problem_id:problemId}]);
+ expect(records.student_progress).toMatchObject([{enrollment_id:enrollmentId,problem_id:problemId,draft_object_key:draftManifestKey}]);
+ expect(records.student_code_versions).toHaveLength(2);
+ expect(records.student_code_versions).toMatchObject([{object_key:draftManifestKey},{object_key:draftManifestKey}]);
  expect(records.submissions).toMatchObject([{id:submissionId,workspace_id:ws.id,enrollment_id:enrollmentId}]);
  expect(records.submissions?.[0]?.submission_order).toMatch(/^[1-9][0-9]*$/);
  expect(records.grading_runs).toHaveLength(4);
@@ -590,9 +601,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(closureKeys).toContain(closureParentKey);
  expect(closureKeys).toContain(closureChildKey);
  expect(closureKeys.sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey].sort());
- expect(closureSource.dependencyCount).toBe(4);
+ expect(closureSource.dependencyCount).toBe(5);
  expect(closureSource).toMatchObject({dependencies:expect.arrayContaining([{parent:manifestKey,child:studentFileKey}])});
- expect(await verifyReviewBackupStudentManifests(bucket,ws.id,closureSource)).toMatchObject({studentManifestCount:1,studentFileReferenceCount:1,objectCount:closureSource.objectCount});
+ expect(await verifyReviewBackupStudentManifests(bucket,ws.id,closureSource)).toMatchObject({studentManifestCount:2,studentFileReferenceCount:2,studentHistoryRecordCount:2,objectCount:closureSource.objectCount});
  // Historical fixture publication bytes are deliberately not v1 JSON.
  // Valid registry hashes and edges alone must not authorize an archive.
  await expect(verifyReviewBackupPublicationManifests(bucket,ws.id,closureSource)).rejects.toMatchObject({code:'state_conflict'});

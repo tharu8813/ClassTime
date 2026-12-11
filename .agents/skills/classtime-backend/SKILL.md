@@ -128,3 +128,5 @@ metadata:
 - Internal publication verifier checks sealed identity, problem grading revisions, public/private references and edge completeness. Legacy format and missing private pins are rejected; no new route or archival success claim. Review publication producer pin registration separately. DEVFLOW_STOP.
 
 - Isolated publication review calls review_create_publication_snapshot with verified session and separate private IDs. Legacy RPC shape remains unchanged. New RPC checks current edit scope and selected draft revision; all edges and seal succeed or roll back together. No deployment or historical rewrite. DEVFLOW_STOP.
+
+- Student history backup review: preserve each decimal bigint history revision; capture actual draft root, validate history-only manifests and exact dependencies, deduplicate reads for consistent shared roots. Separate workspace-version and grading payload/restore gates remain. CI pending. DEVFLOW_STOP.
