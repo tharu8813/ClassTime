@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import {
   BatchGradingRunCreate,
+  BatchGradingRunItem,
   BatchGradingRunResult,
   GradingRunCreate,
   ManualGradeCreate,
@@ -15,6 +16,7 @@ import {
   createStudentFeedback,
   getWorkspaceGradebook,
   recordGradingRun,
+  recordReviewGradingRun,
   recordManualGrade,
   recordReviewManualGrade,
 } from '../db/grading.ts';
@@ -45,8 +47,11 @@ import type { AppEnv } from '../context.ts';
 
 
 /** Shared routes; review mode is chosen only by isolated app construction. */
-const ReviewManualGradeCreate = ManualGradeCreate.extend({
-  expectedRevision: z.string().regex(/^(0|[1-9][0-9]{0,18})$/).refine(value => value.length < 19 || (value.length === 19 && value <= '9223372036854775807')),
+const GradeRevision = z.string().regex(/^(0|[1-9][0-9]{0,18})$/).refine(value => value.length < 19 || (value.length === 19 && value <= '9223372036854775807'));
+const ReviewManualGradeCreate = ManualGradeCreate.extend({ expectedRevision: GradeRevision });
+const ReviewGradingRunCreate = GradingRunCreate.extend({ expectedRevision: GradeRevision });
+const ReviewBatchGradingRunCreate = BatchGradingRunCreate.extend({
+  items: z.array(BatchGradingRunItem.extend({ expectedRevision: GradeRevision })).min(1).max(25),
 });
 
 export function createGradingRoutes(review = false): Hono<AppEnv> {
@@ -63,6 +68,18 @@ gradingRoutes.post(
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const submissionId = parseUuidParam(c.req.param('submissionId'), 'submissionId');
     const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
+    if (review === true) {
+      const body = await readJsonBody(c, ReviewGradingRunCreate);
+      const res = await recordReviewGradingRun(dbContext(c), {
+        workspaceId, submissionId, requestId: key,
+        outcome: body.outcome, score: body.score, passed: body.passed,
+        engineVersion: body.engineVersion,
+        detailsRequestId: body.detailsObjectId ? opaqueIdToUuid(body.detailsObjectId, 'detailsObjectId') : null,
+        tests: body.tests, recordAsOfficialGrade: body.recordAsOfficialGrade,
+        expectedRevision: body.expectedRevision,
+      });
+      return c.json({ data: toGradingRun(res['gradingRun'] as Record<string, unknown>) }, res['replayed'] === true ? 200 : 201);
+    }
     const body = await readJsonBody(c, GradingRunCreate);
 
     const detailsRequestId = body.detailsObjectId ? opaqueIdToUuid(body.detailsObjectId, 'detailsObjectId') : null;
@@ -108,6 +125,14 @@ gradingRoutes.post(
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
+    if (review === true) {
+      const body = await readJsonBody(c, ReviewBatchGradingRunCreate);
+      // Every item has its own durable request receipt. Do not replay a
+      // cached batch response: current permission and payload must be checked
+      // per item, including successful retries after a partial failure.
+      const results = await recordGradingRunsBatch(dbContext(c), workspaceId, body.items, true);
+      return c.json({ data: BatchGradingRunResult.parse({ results }) }, 200);
+    }
     const body = await readJsonBody(c, BatchGradingRunCreate);
 
     const { status, data } = await withIdempotency(

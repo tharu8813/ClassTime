@@ -37,7 +37,7 @@ export interface ResubmissionRequestRow {
   closed_at: string | null;
 }
 
-export async function recordGradingRun(ctx: DbContext, input: {
+interface GradingRunInput {
     workspaceId: string;
     submissionId: string;
     requestId: string;
@@ -48,8 +48,9 @@ export async function recordGradingRun(ctx: DbContext, input: {
     detailsRequestId: string | null;
     tests: readonly Record<string, unknown>[];
     recordAsOfficialGrade: boolean;
-  },
-): Promise<Record<string, unknown>> {
+}
+
+export async function recordGradingRun(ctx: DbContext, input: GradingRunInput): Promise<Record<string, unknown>> {
   const res = await privilegedDb(ctx).rpc<Record<string, unknown>>(
     'record_grading_run',
     {
@@ -71,6 +72,36 @@ export async function recordGradingRun(ctx: DbContext, input: {
     throw new Error('record_grading_run returned no object');
   }
   return res;
+}
+
+/** Review-only: transactional receipt and revision, without Worker Cache. */
+export async function recordReviewGradingRun(ctx: DbContext, input: GradingRunInput & { expectedRevision: string }): Promise<Record<string, unknown>> {
+  const res = await privilegedDb(ctx).rpc<{ status: string; result?: Record<string, unknown> }>(
+    'review_record_grading_run',
+    {
+      p_actor_id: ctx.actorId,
+      p_session_id: ctx.sessionId,
+      p_workspace_id: input.workspaceId,
+      p_submission_id: input.submissionId,
+      p_request_id: input.requestId,
+      p_outcome: input.outcome,
+      p_score: input.score,
+      p_passed: input.passed,
+      p_engine_version: input.engineVersion,
+      p_details_request_id: input.detailsRequestId,
+      p_tests_json: input.tests,
+      p_record_official_grade: input.recordAsOfficialGrade,
+      p_expected_revision: input.expectedRevision,
+    },
+    { schema: 'api', readOnly: false },
+  );
+  if (res?.status === 'denied') throw new ApiError('not_found');
+  if (res?.status === 'conflict') throw new ApiError('idempotency_conflict');
+  if (res?.status === 'stale') throw new ApiError('revision_conflict');
+  if (res?.status === 'invalid') throw new ApiError('invalid_request');
+  if ((res?.status !== 'created' && res?.status !== 'replayed') || !res.result ||
+    res.result['replayed'] !== (res.status === 'replayed')) throw new ApiError('upstream_unavailable');
+  return res.result;
 }
 
 export async function recordManualGrade(ctx: DbContext, input: {

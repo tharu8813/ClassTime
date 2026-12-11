@@ -300,13 +300,27 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const runPath=submissionPath+'/grading-runs';
  const runBody={outcome:'completed',score:10,passed:true,engineVersion:'f3e-synthetic',
   tests:[{testRef:'hidden-fixture',visibility:'hidden',outcome:'passed',earnedPoints:10,maxPoints:10}],
-  recordAsOfficialGrade:true};
+  recordAsOfficialGrade:true,expectedRevision:'0'};
  const runKey={'Idempotency-Key':crypto.randomUUID()};
  const ungradedDetail=await (await request(teacher,submissionPath,200)).json();
  expect(ungradedDetail).toMatchObject({data:{gradeRevision:'0',gradeCellOfficial:null}});
  await request(student,submissionPath,404);
- const runResponse=await request(teacher,runPath,201,'POST',runBody,runKey);
- const runResult=await runResponse.json();
+ const {expectedRevision:_missingRunRevision,...missingRunRevision}=runBody;
+ const newKey=()=>({'Idempotency-Key':crypto.randomUUID()});
+ await request(teacher,runPath,400,'POST',missingRunRevision,newKey());
+ for(const expectedRevision of [0,'','-1','00','9223372036854775808']){
+   await request(teacher,runPath,400,'POST',{...runBody,expectedRevision},newKey());
+ }
+ const runJson=JSON.stringify(runBody);
+ const concurrentRuns=await Promise.all([0,1].map(()=>app.request(runPath,{
+   method:'POST',headers:{Authorization:'Bearer '+teacher.token,...runKey,
+     'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(runJson))},
+   body:runJson
+ },bindings)));
+ expect(concurrentRuns.map(r=>r.status).sort()).toEqual([200,201]);
+ const initialRuns=await Promise.all(concurrentRuns.map(r=>r.json()));
+ const runResult=initialRuns[0];
+ expect(initialRuns[1]).toEqual(runResult);
  expect(runResult).toMatchObject({data:{graderUserId:teacher.id,submissionId,score:10}});
  expect(await (await request(teacher,runPath,200,'POST',runBody,runKey)).json()).toEqual(runResult);
  const manualPath=submissionPath+'/grades';
@@ -382,7 +396,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(await (await request(owner,root+'/gradebook',200)).json()).toMatchObject({data:{students:[{officialScoreTotal:6+winner}]}});
  expect(sql("select not has_function_privilege('anon','api.review_read_grade_revision(uuid,uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_read_grade_revision(uuid,uuid,uuid,uuid)','EXECUTE') and has_function_privilege('service_role','api.review_read_grade_revision(uuid,uuid,uuid,uuid)','EXECUTE');")).toBe('t');
  // F3f-1b-3a: verify the shared DB lock across manual and verified writes.
- // This RPC is not yet mounted on the existing grading-run HTTP routes.
+ // Keep the direct RPC race as an independent DB contract test.
  const verifiedArgs={...gradeScope(teacher),p_request_id:crypto.randomUUID(),
    p_outcome:'completed',p_score:9,p_passed:true,p_engine_version:'f3f-verified-fixture',
    p_details_request_id:null,p_tests_json:[{testRef:'hidden-fixture',visibility:'hidden',
@@ -428,8 +442,47 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(await readRevision(owner)).toEqual(finalVerifiedRevision);
  expect(await (await request(owner,root+'/gradebook',200)).json()).toMatchObject({data:{students:[{officialScoreTotal:9}]}});
  expect(sql(`select count(*) from public.grading_runs where submission_id='${submissionId}';`)).toBe('3');
- expect(sql(`select count(*) from private.review_verified_grade_receipts where submission_id='${submissionId}';`)).toBe('2');
+ expect(sql(`select count(*) from private.review_verified_grade_receipts where submission_id='${submissionId}';`)).toBe('3');
  expect(sql("select not has_function_privilege('anon','api.review_record_grading_run(uuid,uuid,uuid,uuid,uuid,text,numeric,boolean,text,uuid,jsonb,boolean,bigint)','EXECUTE') and not has_function_privilege('authenticated','api.review_record_grading_run(uuid,uuid,uuid,uuid,uuid,text,numeric,boolean,text,uuid,jsonb,boolean,bigint)','EXECUTE') and has_function_privilege('service_role','api.review_record_grading_run(uuid,uuid,uuid,uuid,uuid,text,numeric,boolean,text,uuid,jsonb,boolean,bigint)','EXECUTE') and not has_table_privilege('service_role','private.review_verified_grade_receipts','SELECT') and not has_table_privilege('service_role','private.review_verified_grade_receipts','INSERT');")).toBe('t');
+ // The reviewed single and batch routes must use the same revision/receipt
+ // contract; never fall back to the legacy grading RPC or a cached response.
+ expect(await (await request(teacher,runPath,200,'POST',runBody,runKey)).json()).toEqual(runResult);
+ expect(await (await request(teacher,runPath,409,'POST',{...runBody,score:9},runKey)).json())
+   .toMatchObject({error:{code:'idempotency_conflict'}});
+ expect(await (await request(owner,runPath,409,'POST',runBody,runKey)).json())
+   .toMatchObject({error:{code:'idempotency_conflict'}});
+ expect(await (await request(teacher,runPath,409,'POST',runBody,newKey())).json())
+   .toMatchObject({error:{code:'revision_conflict'}});
+ const batchPath=root+'/grading-runs:batch';
+ const staleItem={...runBody,submissionId,requestId:crypto.randomUUID()};
+ const replayItem={...runBody,submissionId,requestId:runKey['Idempotency-Key']};
+ const batchKey=newKey();
+ const {expectedRevision:_missingBatchRevision,...missingBatchRevision}=staleItem;
+ await request(teacher,batchPath,400,'POST',{items:[missingBatchRevision]},newKey());
+ await request(teacher,batchPath,400,'POST',{items:[{...staleItem,expectedRevision:'abc'}]},newKey());
+ const staleBatch={items:[staleItem]};
+ expect(await (await request(teacher,batchPath,200,'POST',staleBatch,newKey())).json())
+   .toMatchObject({data:{results:[{submissionId,ok:false,error:{code:'revision_conflict'}}]}});
+ const missingSubmission=crypto.randomUUID();
+ const mixedBatch={items:[replayItem,{...staleItem,submissionId:missingSubmission}]};
+ const mixedBatchResult=await (await request(teacher,batchPath,200,'POST',mixedBatch,batchKey)).json();
+ expect(mixedBatchResult).toMatchObject({data:{results:[
+   {submissionId,ok:true,gradingRun:{score:10},officialGrade:{score:10}},
+   {submissionId:missingSubmission,ok:false,error:{code:'not_found'}}
+ ]}});
+ expect(await (await request(teacher,batchPath,200,'POST',mixedBatch,batchKey)).json()).toEqual(mixedBatchResult);
+ expect(await (await request(teacher,batchPath,200,'POST',{items:[{...replayItem,score:7}]},batchKey)).json())
+   .toMatchObject({data:{results:[{submissionId,ok:false,error:{code:'idempotency_conflict'}}]}});
+ const evidenceItem={...staleItem,requestId:crypto.randomUUID(),recordAsOfficialGrade:false};
+ const evidenceBatch={items:[evidenceItem]};
+ const evidenceResult=await (await request(teacher,batchPath,200,'POST',evidenceBatch,newKey())).json();
+ expect(evidenceResult).toMatchObject({data:{results:[{submissionId,ok:true,officialGrade:null}]}});
+ expect(await (await request(teacher,batchPath,200,'POST',evidenceBatch,newKey())).json()).toEqual(evidenceResult);
+ expect(await readRevision(owner)).toEqual(finalVerifiedRevision);
+ expect(await (await request(owner,root+'/gradebook',200)).json()).toMatchObject({data:{students:[{officialScoreTotal:9}]}});
+ expect(sql(`select count(*) from public.grading_runs where submission_id='${submissionId}';`)).toBe('4');
+ expect(sql(`select count(*) from private.review_verified_grade_receipts where submission_id='${submissionId}';`)).toBe('4');
+ expect(sql(`select count(*) from public.grading_runs where request_id='${staleItem.requestId}';`)).toBe('0');
  const unrelated=await request(owner,'/v1/workspaces',201,'POST',{title:'Unshared grading workspace'},{'Idempotency-Key':crypto.randomUUID()});
  const otherId=((await unrelated.json()) as {data:{id:string}}).data.id;
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
@@ -439,8 +492,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(await rpc('review_record_grading_run',acceptedArgs)).toEqual({status:'denied'});
  await request(teacher,submissionPath,404);
  await request(teacher,runPath,404,'POST',runBody,runKey);
+ await request(teacher,batchPath,404,'POST',mixedBatch,batchKey);
  await request(teacher,manualPath,404,'POST',manualBody,manualKey);
- expect(sql(`select count(*) from public.grading_runs where submission_id='${submissionId}';`)).toBe('3');
+ expect(sql(`select count(*) from public.grading_runs where submission_id='${submissionId}';`)).toBe('4');
  await request(teacher,objectPath,404);
  await request(teacher,objectPath,404,'GET',undefined,etag);
  await request(teacher,'/v1/storage/uploads',404,'POST',uploadBody,{'Idempotency-Key':reservedKey});
