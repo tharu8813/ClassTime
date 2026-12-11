@@ -79,7 +79,7 @@ export function describeBatchProgress(event) {
     case 'started': return `제출 ${total}건 채점을 준비하고 있습니다.`;
     case 'uploading': return `채점 결과를 저장하고 있습니다 (${done}/${total})${tail}`;
     case 'done': return `일괄 채점을 마쳤습니다 (${done}/${total})${tail}`;
-    case 'cancelled': return `일괄 채점을 취소했습니다. 끝난 ${done}건은 저장했습니다.${tail}`;
+    case 'cancelled': return `일괄 채점을 취소했습니다. 채점 실행 ${done}건${Number.isFinite(event.uploaded) ? ` · 결과 저장 ${event.uploaded}건` : ''}${tail}`;
     default: return `공식 채점 중 (${done}/${total})${tail}`;
   }
 }
