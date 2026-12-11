@@ -2,6 +2,8 @@
 import { el, action, clear, labeled, createDialog, closeDialog, confirmAction, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { collaborationCapabilities, filterCollaborationScope } from './cloud-collaboration-review.mjs';
+import { bindCollaborationReview } from './cloud-collaboration-session.mjs';
+import { createCollaborationDialogs } from './cloud-collaboration-dialogs.mjs';
 import {
   createCloudWorkspaceClient,
   computeQuotaSummary,
@@ -487,6 +489,13 @@ export function renderCloudWorkspaceManager(host, {
   let query = '';
   let sortBy = 'updatedDesc';
   const review = collaborationReview?.enabled === true;
+  const boundReview = review && typeof collaborationReview.invoke === 'function';
+  let reviewPort = null, reviewDialogs = null, inboxBtn = null;
+  const dialogs = () => boundReview ? reviewDialogs : collaborationReview;
+  function clearReviewBinding() {
+    reviewDialogs?.dispose();reviewPort?.dispose();reviewDialogs=null;reviewPort=null;
+    if (!boundReview && review) collaborationReview.dispose?.();
+  }
   let scope = 'all';
   let items = [];
   let authState = null;
@@ -503,7 +512,7 @@ export function renderCloudWorkspaceManager(host, {
   function invalidateAccount(next){
     accountGeneration++;loadGeneration++;items=[];entitlements=null;usage=null;busyId=null;
     authState=next;loadError='';loading=false;
-    if(review) collaborationReview.dispose?.();
+    if(review) clearReviewBinding();
     paintQuota();paintList();
   }
 
@@ -583,8 +592,9 @@ export function renderCloudWorkspaceManager(host, {
     scopeSelect.value = scope;
     scopeSelect.addEventListener('change',()=>{scope=scopeSelect.value;paintList();});
     toolbar.append(scopeSelect);
-    if (typeof collaborationReview.onInbox === 'function') {
-      headerActions.append(action('교사 초대함',()=>collaborationReview.onInbox(),'button subtle compact'));
+    if (boundReview || typeof collaborationReview.onInbox === 'function') {
+      inboxBtn=action('교사 초대함',()=>{if(!disposed&&!loading&&authState?.signedIn&&!loadError)dialogs()?.onInbox?.();},'button subtle compact');
+      headerActions.append(inboxBtn);
     }
   }
 
@@ -639,6 +649,7 @@ export function renderCloudWorkspaceManager(host, {
   function paintList() {
     if (disposed) return;
     syncTabButtons();
+    if(inboxBtn)inboxBtn.disabled=loading||!authState?.signedIn||Boolean(loadError)||(boundReview&&!reviewPort?.isCurrent());
     paintBanner();
     clear(listHost);
 
@@ -822,13 +833,14 @@ export function renderCloudWorkspaceManager(host, {
           delBtn.disabled ||= !cap.remove;
         }
         rowActions.append(openBtn, renameBtn, dupBtn, exportBtn, delBtn);
-        if (cap?.invite && typeof collaborationReview.onInvite === 'function') {
-          const inviteBtn = action('교사 초대',()=>runRowAction(item,()=>collaborationReview.onInvite({workspaceId:item.id,title:item.title})),'button subtle compact');
+        const rowDialogs=dialogs();
+        if (cap?.invite && typeof rowDialogs?.onInvite === 'function') {
+          const inviteBtn = action('교사 초대',()=>runRowAction(item,()=>rowDialogs.onInvite({workspaceId:item.id,title:item.title})),'button subtle compact');
           inviteBtn.disabled=rowBusy;
           rowActions.append(inviteBtn);
         }
-        if (cap?.invite && typeof collaborationReview.onRoster === 'function') {
-          const rosterBtn = action('공동 관리 교사',()=>runRowAction(item,()=>collaborationReview.onRoster({workspaceId:item.id,title:item.title})),'button subtle compact');
+        if (cap?.invite && typeof rowDialogs?.onRoster === 'function') {
+          const rosterBtn = action('공동 관리 교사',()=>runRowAction(item,()=>rowDialogs.onRoster({workspaceId:item.id,title:item.title})),'button subtle compact');
           rosterBtn.disabled=rowBusy;
           rowActions.append(rosterBtn);
         }
@@ -858,6 +870,7 @@ export function renderCloudWorkspaceManager(host, {
     loading = true;
     loadError = '';
     if(review) items=[];
+    if(boundReview)clearReviewBinding();
     paintList();
     try {
       const [nextAuth, nextStatus] = await Promise.all([
@@ -867,7 +880,7 @@ export function renderCloudWorkspaceManager(host, {
       if (!current()) return;
       if(authState && accountKey(authState)!==accountKey(nextAuth)){
         accountGeneration++;items=[];entitlements=null;usage=null;busyId=null;
-        if(review) collaborationReview.dispose?.();
+        if(review) clearReviewBinding();
       }
       authState = nextAuth;
       statusState = nextStatus;
@@ -880,12 +893,26 @@ export function renderCloudWorkspaceManager(host, {
         return;
       }
 
+      if(boundReview){
+        if(nextStatus?.connectivity==='offline'){items=[];entitlements=null;usage=null;loadError='공동 관리 권한은 온라인에서 다시 확인해야 합니다.';paintQuota();return;}
+        const loginGeneration=nextAuth.loginGeneration;
+        const port=await bindCollaborationReview({review:true,invoke:collaborationReview.invoke,loginGeneration,isCurrent:()=>current()&&authState?.signedIn===true&&authState.loginGeneration===loginGeneration});
+        if(!current()){port?.dispose();return;}
+        if(!port){items=[];entitlements=null;usage=null;loadError='공동 관리 세션을 확인하지 못했습니다. 새로 고침하거나 다시 로그인하세요.';paintQuota();return;}
+        reviewPort=port;
+        reviewDialogs=createCollaborationDialogs({review:true,invoke:port.invoke,isCurrent:port.isCurrent,onChanged:()=>{
+          if(!port.isCurrent())return;
+          toast('공동 관리 상태가 변경되었습니다. 목록을 갱신합니다.','info');
+          void load();
+        }});
+      }
       const [listRes, entRes, quotaRes] = await Promise.all([
         activeTab === 'trash' ? client.listTrash() : client.listWorkspaces(),
         client.getEntitlements().catch(() => null),
         client.getQuota().catch(() => null)
       ]);
       if (!current()) return;
+      if(boundReview&&!reviewPort?.isCurrent()){items=[];loadError='공동 관리 세션이 변경되었습니다. 다시 확인하세요.';return;}
       if (review && listRes?.cached===true) {items=[];entitlements=null;usage=null;loadError='공동 관리 권한은 온라인에서 다시 확인해야 합니다.';paintQuota();return;}
       if (entRes?.ok !== false) entitlements = entRes?.entitlements || entRes?.data || entRes || null;
       if (quotaRes?.ok !== false) usage = quotaRes?.usage || quotaRes?.data || quotaRes || null;
@@ -902,6 +929,7 @@ export function renderCloudWorkspaceManager(host, {
       if (current()) {items=[];loadError = error?.message || '목록을 불러오지 못했습니다.';}
     } finally {
       if (current()) {
+        if(boundReview&&loadError)clearReviewBinding();
         loading = false;
         paintList();
       }
@@ -918,7 +946,15 @@ export function renderCloudWorkspaceManager(host, {
           if(next.signedIn)void load();
         }else authState=next;
       }
+      const previousConnectivity=statusState?.connectivity;
       if (event.payload?.status) statusState = event.payload.status;
+      if(boundReview&&statusState?.connectivity==='offline'&&previousConnectivity!=='offline'){
+        loadGeneration++;items=[];entitlements=null;usage=null;loading=false;
+        clearReviewBinding();loadError='공동 관리 권한은 온라인에서 다시 확인해야 합니다.';
+        paintList();
+      }else if(boundReview&&previousConnectivity==='offline'&&statusState?.connectivity==='online'&&authState?.signedIn&&!loading){
+        void load();
+      }
       paintQuota();
       paintBanner();
     } else if (event?.type === 'workspace' && !loading) {
@@ -936,7 +972,7 @@ export function renderCloudWorkspaceManager(host, {
     },
     dispose() {
       disposed = true;loadGeneration++;accountGeneration++;
-      if (review) collaborationReview.dispose?.();
+      if (review) clearReviewBinding();
       unsubscribe?.();
     }
   };

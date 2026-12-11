@@ -1288,8 +1288,18 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const welcome = el('main', 'results-page start-page teacher-start-page');
         if (startScreenView === 'cloud' || startScreenView === 'trash') {
           const managerHost = el('section', 'start-card teacher-start-shell view-enter');
-          disposeCloudManager = renderCloudWorkspaceManager(managerHost, {
+          // Wait for the main-process capability, never enable review from a
+          // renderer query, localStorage or a failed capability request.
+          let managerDisposed=false, manager=null;
+          disposeCloudManager=()=>{managerDisposed=true;manager?.dispose();};
+          managerHost.append(el('p','small-muted','클라우드 관리 화면을 준비하는 중…'));
+          void (async()=>{
+            const info=await api.invoke('app:info');
+            if(managerDisposed)return;
+            manager=renderCloudWorkspaceManager(managerHost,{
             client: getCloudClient(),
+            collaborationReview: info?.role==='teacher' && info?.packaged===false && info?.collaborationReview===true
+              ? {enabled:true,invoke:(channel,payload)=>api.invoke(channel,payload)} : null,
             initialTab: startScreenView === 'trash' ? 'trash' : 'active',
             onBack: () => { startScreenView = 'home'; render(); },
             onOpenWorkspace: loaded => withWorkspaceSwitch(async () => {
@@ -1304,7 +1314,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
               client: getCloudClient(),
               onImported: () => { startScreenView = 'cloud'; render(); }
             })
-          }).dispose;
+            });
+          })().catch(()=>{
+            if(managerDisposed)return;
+            clear(managerHost);
+            managerHost.append(el('p','small-muted','클라우드 관리 화면을 시작하지 못했습니다.'),action('다시 시도',render,'button primary'));
+          });
           welcome.append(managerHost);
           ide.editorArea.append(welcome);
           ide.setMenus(baseMenus());
