@@ -116,19 +116,9 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
     }
   }
 
-  async function request(method, path, { body, auth: useAuth = true, idempotencyKey, ifMatch, signal, upload = false, retry = true } = {}) {
-    if (!baseUrl) throw new CloudError('not_configured');
-    const verb = String(method || 'GET').toUpperCase();
-    if (!['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(verb)) throw new TypeError('지원하지 않는 HTTP 메서드입니다.');
-    // Relative /v1 paths only: an absolute URL or a path escape could send the token to another host.
-    if (typeof path !== 'string' || !PATH.test(path) || path.includes('..') || path.includes('//')) throw new TypeError('API 경로가 올바르지 않습니다.');
-    if (idempotencyKey !== undefined && !/^[0-9a-f-]{36}$/i.test(String(idempotencyKey))) throw new TypeError('Idempotency-Key는 UUID여야 합니다.');
-    const url = `${baseUrl}${path}`;
-    const requestId = uuid();
-    // POST/PATCH change state: retried only when the server can recognise the repeat (API_CONTRACT 1.12).
-    const retryable = retry && (['GET', 'PUT', 'DELETE'].includes(verb) || Boolean(idempotencyKey));
+  function captureRequestGuard(useAuth){
     const generation=useAuth?auth?.getLoginGeneration?.():undefined;
-    const assertCurrent=()=>{
+    return ()=>{
       if(useAuth&&auth?.getLoginGeneration?.()!==generation){
         // A concurrent request may already have terminated this exact login.
         // Preserve the established expiry/revocation contract, but never
@@ -140,6 +130,20 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
         throw new CloudError('sync_cancelled');
       }
     };
+  }
+
+  async function request(method, path, { body, auth: useAuth = true, idempotencyKey, ifMatch, signal, upload = false, retry = true } = {}) {
+    if (!baseUrl) throw new CloudError('not_configured');
+    const verb = String(method || 'GET').toUpperCase();
+    if (!['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(verb)) throw new TypeError('지원하지 않는 HTTP 메서드입니다.');
+    // Relative /v1 paths only: an absolute URL or a path escape could send the token to another host.
+    if (typeof path !== 'string' || !PATH.test(path) || path.includes('..') || path.includes('//')) throw new TypeError('API 경로가 올바르지 않습니다.');
+    if (idempotencyKey !== undefined && !/^[0-9a-f-]{36}$/i.test(String(idempotencyKey))) throw new TypeError('Idempotency-Key는 UUID여야 합니다.');
+    const url = `${baseUrl}${path}`;
+    const requestId = uuid();
+    // POST/PATCH change state: retried only when the server can recognise the repeat (API_CONTRACT 1.12).
+    const retryable = retry && (['GET', 'PUT', 'DELETE'].includes(verb) || Boolean(idempotencyKey));
+    const assertCurrent=captureRequestGuard(useAuth);
     let retries = 0, refreshed = false;
     for (;;) {
       assertCurrent();
@@ -200,7 +204,7 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
       throw error;
     }
   }
-  async function readBinaryBody(response, signal, { maxBytes, onProgress }) {
+  async function readBinaryBody(response, signal, { maxBytes, onProgress, assertCurrent }) {
     const declared = Number(response.headers?.get?.('content-length'));
     if (Number.isFinite(declared) && declared > maxBytes) throw new CloudError('payload_too_large', { status: response.status });
     const total = Number.isFinite(declared) && declared >= 0 ? declared : null;
@@ -208,9 +212,11 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
       const reader = response.body.getReader();
       const chunks = [];
       let loaded = 0;
-      for (;;) {
+      try { for (;;) {
+        assertCurrent();
         if (signal?.aborted) { try { await reader.cancel(); } catch {} throw Object.assign(new Error('aborted'), { name: 'AbortError' }); }
         const { done, value } = await reader.read();
+        assertCurrent();
         if (done) break;
         const chunk = Buffer.from(value);
         loaded += chunk.length;
@@ -219,11 +225,14 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
         onProgress?.({ loaded, total });
       }
       return Buffer.concat(chunks);
+      } catch(error) { void reader.cancel().catch(()=>{}); throw error; } finally { reader.releaseLock(); }
     }
     const buf = Buffer.from(await response.arrayBuffer());
+    assertCurrent();
     if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
     if (buf.length > maxBytes) throw new CloudError('payload_too_large', { status: response.status });
     onProgress?.({ loaded: buf.length, total: total ?? buf.length });
+    assertCurrent();
     return buf;
   }
 
@@ -235,23 +244,28 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
     const payload = Buffer.isBuffer(body) ? body : Buffer.from(body);
     const url = `${baseUrl}${path}`;
     const requestId = uuid();
+    const assertCurrent=captureRequestGuard(useAuth);
     let retries = 0, refreshed = false;
     for (;;) {
+      assertCurrent();
       const headers = { Accept: 'application/json', 'Content-Type': contentType, 'Content-Length': String(payload.length), 'X-Request-Id': requestId, 'ClassTime-Client': header };
       if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
       let token = null;
       if (useAuth) {
         if (!auth) throw new CloudError('unauthorized');
         token = await auth.getAccessToken();
+        assertCurrent();
         if (!token) throw new CloudError('unauthorized');
         headers.Authorization = `Bearer ${token}`;
       }
       const started = now();
       onProgress?.({ loaded: 0, total: payload.length });
+      assertCurrent();
       let result;
       try {
         result = await attempt(url, { method: 'PUT', headers, body: payload, signal }, { totalMs: limits.uploadMs });
       } catch (error) {
+        assertCurrent();
         if (!(error instanceof CloudError)) throw error;
         logger(`PUT ${path.split('?')[0]} ${error.code} ${now() - started}ms req=${requestId}`);
         if (['network_unavailable', 'network_timeout'].includes(error.code)) status?.reportOffline?.(error.code);
@@ -261,11 +275,14 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
         error.requestId = error.requestId || requestId;
         throw error;
       }
+      assertCurrent();
       const { response, body: data } = result;
       logger(`PUT ${path.split('?')[0]} ${response.status} ${now() - started}ms req=${requestId}`);
       status?.reportOnline?.();
+      assertCurrent();
       if (response.ok) {
         onProgress?.({ loaded: payload.length, total: payload.length });
+        assertCurrent();
         if (data === undefined) throw new CloudError('invalid_response', { status: response.status, requestId });
         return { status: response.status, requestId: response.headers?.get?.('x-request-id') || requestId,
           data: data && typeof data === 'object' && 'data' in data ? data.data : data,
@@ -275,7 +292,7 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
       if (response.status === 401 && useAuth && auth && !refreshed && ['token_expired', 'unauthorized'].includes(error.code)) {
         refreshed = true;
         const next = await auth.handleUnauthorized(token, error.code);
-        if (next) continue;
+        if (next) { assertCurrent(); continue; }
         throw new CloudError('session_expired', { status: 401, requestId: error.requestId });
       }
       if (response.status === 401 && useAuth && auth && error.code === 'session_revoked') await auth.handleUnauthorized(token, error.code);
@@ -293,13 +310,16 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
     if (typeof path !== 'string' || !PATH.test(path) || path.includes('..') || path.includes('//')) throw new TypeError('API 경로가 올바르지 않습니다.');
     const url = `${baseUrl}${path}`;
     const requestId = uuid();
+    const assertCurrent=captureRequestGuard(useAuth);
     let retries = 0, refreshed = false;
     for (;;) {
+      assertCurrent();
       const headers = { Accept: 'application/octet-stream, application/json', 'X-Request-Id': requestId, 'ClassTime-Client': header };
       let token = null;
       if (useAuth) {
         if (!auth) throw new CloudError('unauthorized');
         token = await auth.getAccessToken();
+        assertCurrent();
         if (!token) throw new CloudError('unauthorized');
         headers.Authorization = `Bearer ${token}`;
       }
@@ -314,10 +334,13 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
       try {
         try { response = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal, redirect: 'error' }); }
         finally { clearTimeout(connectTimer); }
+        assertCurrent();
         if (response.ok) {
-          const buffer = await readBinaryBody(response, controller.signal, { maxBytes, onProgress });
+          const buffer = await readBinaryBody(response, controller.signal, { maxBytes, onProgress, assertCurrent });
+          assertCurrent();
           logger(`GET ${path.split('?')[0]} ${response.status} ${now() - started}ms req=${requestId}`);
           status?.reportOnline?.();
+          assertCurrent();
           return {
             status: response.status,
             requestId: response.headers?.get?.('x-request-id') || requestId,
@@ -327,13 +350,15 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
           };
         }
         const errBody = await readBody(response, controller.signal);
+        assertCurrent();
         logger(`GET ${path.split('?')[0]} ${response.status} ${now() - started}ms req=${requestId}`);
         status?.reportOnline?.();
+        assertCurrent();
         const error = errorFromResponse(response.status, errBody, response.headers, now);
         if (response.status === 401 && useAuth && auth && !refreshed && ['token_expired', 'unauthorized'].includes(error.code)) {
           refreshed = true;
           const next = await auth.handleUnauthorized(token, error.code);
-          if (next) continue;
+          if (next) { assertCurrent(); continue; }
           throw new CloudError('session_expired', { status: 401, requestId: error.requestId });
         }
         if (response.status === 401 && useAuth && auth && error.code === 'session_revoked') await auth.handleUnauthorized(token, error.code);
@@ -344,6 +369,7 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
         }
         throw error;
       } catch (error) {
+        assertCurrent();
         if (error instanceof CloudError) {
           if (['network_unavailable', 'network_timeout'].includes(error.code)) status?.reportOffline?.(error.code);
           if (retry && retries < MAX_RETRIES && ['network_unavailable', 'network_timeout'].includes(error.code)) {
@@ -359,6 +385,7 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
         if (retry && retries < MAX_RETRIES) { await sleep(backoff(retries++)); continue; }
         throw netErr;
       } finally {
+        controller.abort(); // release any unconsumed response after invalidation
         clearTimeout(totalTimer);
         signal?.removeEventListener?.('abort', onExternal);
       }
