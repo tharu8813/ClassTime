@@ -12,7 +12,7 @@ type ReviewEnv=Env & {REVIEW_FIXTURE:string;REVIEW_PUBLIC_JWK:string};
 
 export default {
  async fetch(request:Request,env:ReviewEnv,ctx:ExecutionContext):Promise<Response>{
-  if(env.REVIEW_FIXTURE!=='disposable-ci-only'||!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(env.SUPABASE_URL)||
+  if(env.REVIEW_FIXTURE!=='disposable-ci-only'||env.SUPABASE_URL!=='https://supabase-review.invalid'||
      !env.SUPABASE_SECRET_KEY||!env.SUPABASE_PUBLISHABLE_KEY)return new Response(null,{status:404});
   const jwk=JSON.parse(env.REVIEW_PUBLIC_JWK);
   if(jwk.kty!=='EC'||jwk.crv!=='P-256'||jwk.d!==undefined)return new Response(null,{status:404});
@@ -42,7 +42,8 @@ export default {
      upstreamState=/network connection lost/i.test(message)?'network-lost':
       /private|prohibited|not allowed|disallowed/i.test(message)?'network-denied':
       /refused|ECONNREFUSED/i.test(message)?'connection-refused':
-      error instanceof Error&&['TimeoutError','AbortError'].includes(error.name)?'timeout':'fetch-error';
+      error instanceof Error&&['TimeoutError','AbortError'].includes(error.name)?'timeout':
+      /duplex|Request object|invalid URL|parse URL/i.test(message)?'request-shape-error':'fetch-error';
      throw error;
     }
    }
