@@ -472,3 +472,23 @@ manual writes, handle the 409 in Editor, and serialize/check individual and batc
 verified-run writers on the same cell before promotion. Other submissions,
 recovery and restore epochs, and receipt lifecycle must also be rehearsed.
 No production migration, external data or deployment. DEVFLOW_STOP. CI pending.
+
+
+### F3f-1b-2. Reviewed manual grade revision transport
+
+The review-only detail RPC returns the logical grade revision and the current
+cell official score in the same stable snapshot as the selected submission's
+history. The existing non-review detail and manual-grade contracts are unchanged.
+The reviewed POST /grades requires expectedRevision, a canonical decimal string
+in the nonnegative signed bigint range. The DB RPC also rejects a missing value.
+The durable receipt is checked before stale revision rejection. HTTP maps stale
+writes to 409 revision_conflict. Editor preserves the exact revision in the
+allowlisted DTO, validates it across teacher IPC and forwards the displayed
+revision without fetching a new one before saving. The official cell score is
+shown separately when it belongs to another submission. On conflict the form is
+invalidated and refreshed, without automatic resubmission. Old-server responses
+without review fields retain the existing single-teacher behavior. The current
+review route is not a production activation. Disposable CI must verify the HTTP
+race, unchanged receipt replay, malformed and missing revisions, legacy client
+compatibility and authorization. Actual Windows screen tests and verified-run
+single/batch writes using the shared revision lock remain open. DEVFLOW_STOP.
