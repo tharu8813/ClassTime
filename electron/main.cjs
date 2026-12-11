@@ -35,6 +35,8 @@ const { blockedSwitch } = require('./packaged-guards.cjs');
 const { writeAtomic: writeAtomicFile } = require('../core/atomic-file.cjs');
 if (app.isPackaged && blockedSwitch({ hasSwitch: name => app.commandLine.hasSwitch(name), argv: process.argv })) app.exit(1);
 const ROLE = determineRole({ packaged: app.isPackaged });
+const { allowsLocalCollaborationReview, registerLocalCollaborationReview } = require('./cloud/sync/collaboration-review-bootstrap.cjs');
+let collaborationReviewIsolatedProfile = false, collaborationReviewEnabled = false;
 const APP_TITLE = ROLE === 'teacher' ? 'ClassTime Editor' : 'ClassTime Student';
 const APP_ICON = path.join(__dirname, 'icons', `${ROLE}.png`);
 app.setName(ROLE === 'teacher' ? 'ClassTime Teacher' : 'ClassTime Student');
@@ -58,6 +60,14 @@ if (!app.isPackaged) {
   if (documentsArgument) {
     const directory = path.resolve(documentsArgument.slice('--classtime-documents='.length)); fsSync.mkdirSync(directory, { recursive: true }); app.setPath('documents', directory);
   }
+}
+// A fresh profile prevents review traffic from reusing a real saved session or cache.
+// No automatic deletion: the temporary directory can be inspected after shutdown.
+if (allowsLocalCollaborationReview({packaged:app.isPackaged,role:ROLE,env:process.env,
+    config:require('./cloud/config.cjs').safeResolveCloudConfig({packaged:app.isPackaged})})) {
+  const profile = fsSync.mkdtempSync(path.join(require('node:os').tmpdir(),'classtime-teacher-review-'));
+  app.setPath('userData',profile);
+  collaborationReviewIsolatedProfile = true;
 }
 protocol.registerSchemesAsPrivileged([{
   scheme: 'classtime', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
@@ -365,7 +375,7 @@ async function registerHandlers() {
   else for (const channel of ['toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel', 'toolchain:activate', 'toolchain:verify', 'toolchain:remove']) {
     guardedIpc.handle(channel, () => { throw new Error('실행 환경 저장소를 열지 못했습니다. 앱 설정 > 고급의 오류 로그를 확인하세요.'); });
   }
-  guardedIpc.handle('app:info', () => ({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged }));
+  guardedIpc.handle('app:info', () => ({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged, ...(collaborationReviewEnabled ? { collaborationReview: true } : {}) }));
   guardedIpc.handle('lesson:open', () => chooseOpen('classtime', normalizeLesson));
   guardedIpc.handle('toolchains:select-jdk', async () => {
     const choice = await dialog.showOpenDialog({ properties: ['openDirectory'] });
@@ -523,10 +533,16 @@ async function registerHandlers() {
     } });
   require('./cloud/ipc.cjs').registerCloudHandlers(guardedIpc, { services: cloudServices, shell: require('electron').shell });
   if (ROLE === 'teacher' && workspaceApi) {
+    collaborationReviewEnabled = registerLocalCollaborationReview({
+      ipc:guardedIpc,workspaceApi,services:cloudServices,userData:app.getPath('userData'),
+      fetch:(url,init)=>cloudSession.fetch(url,init),version:app.getVersion(),
+      packaged:app.isPackaged,role:ROLE,env:process.env,isolatedProfile:collaborationReviewIsolatedProfile
+    });
     cloudWorkspaceSync = require('./cloud/sync/engine.cjs').createCloudWorkspaceSyncEngine({
       auth: cloudServices.auth,
       api: cloudServices.api,
       status: cloudServices.status,
+      collaborationReview: collaborationReviewEnabled,
       userData: app.getPath('userData'),
       log: message => settingsService?.log(message),
       onEvent: payload => {
