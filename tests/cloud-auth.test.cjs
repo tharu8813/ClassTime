@@ -327,7 +327,7 @@ test('review collaboration port rejects stale login response and disables 401 re
   await started;
   await ctx.auth.signOut();
   release();
-  await task;
+  await assert.rejects(task,{code:'sync_cancelled'});
   assert.equal(port.isCurrent(session),false);
   await assert.rejects(session.client.inbox(),{code:'sync_cancelled'});
   assert.equal(calls,3);
