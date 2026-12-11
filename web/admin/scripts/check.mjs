@@ -45,8 +45,18 @@ export function runChecks() {
   if (!previewCsp || previewCsp[1] !== expectedPreviewCsp) problems.push('teacher-review: preview must deny all network connections and form submission.');
   if (!/<html lang="ko">/.test(preview) || !/<meta name="referrer" content="no-referrer">/.test(preview) || /\son[a-z]+="/i.test(preview) || /\sstyle="/i.test(preview)) problems.push('teacher-review: invalid static page security markup.');
   if (/<script\b(?![^>]*\ssrc="[^"]+")[^>]*>/i.test(preview)) problems.push('teacher-review: inline script forbidden.');
+  const local = readFileSync(path.join(ROOT, 'teacher-local/index.html'), 'utf8');
+  const localCsp = local.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
+  const expectedLocalCsp = expectedPreviewCsp.replace("connect-src 'none'", "connect-src 'self'");
+  if (!localCsp || localCsp[1] !== expectedLocalCsp || !local.includes('<meta name="referrer" content="no-referrer">')) problems.push('teacher-local: local-only CSP/referrer policy required.');
+  if (/\son[a-z]+="/i.test(local) || /\sstyle="/i.test(local) || /<script\b(?![^>]*\ssrc="[^"]+")[^>]*>/i.test(local)) problems.push('teacher-local: inline code forbidden.');
+  for (const id of ['login-email','login-password','login-button','verify-code','verify-button']) {
+    const tag = local.match(new RegExp('<(?:input|button)\\b[^>]*id="'+id+'"[^>]*>'))?.[0];
+    if (!tag || !/\bdisabled\b/.test(tag)) problems.push('teacher-local: initial disabled state required for '+id);
+  }
   const cfg = readFileSync(path.join(ROOT, 'assets/config.js'), 'utf8');
   if (!/apiBaseUrl:\s*''/.test(cfg)) problems.push('assets/config.js: apiBaseUrl은 빈 문자열이어야 합니다.');
+  if (!/teacherReview:\s*'disabled'/.test(cfg)||!/authBaseUrl:\s*''/.test(cfg)||!/publishableKey:\s*''/.test(cfg)) problems.push('assets/config.js: local teacher review must be disabled with empty auth settings.');
 
   for (const file of listFiles()) {
     const rel = path.relative(ROOT, file).split(path.sep).join('/');
