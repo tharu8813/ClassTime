@@ -114,3 +114,5 @@ metadata:
 - #201 reviewed single grading-run response adds the exact officialGrade (or null) for the returned run, preserving the existing non-review response. The Editor verifies grade/run identity and captures the revision before execution; see [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md).
 
 - #201 review backup list is owner/session scoped, paginated by workspace-bound timestamp/id, with no storage identifiers and explicit unverified/non-restorable state. Review backup creation remains blocked until full archive support. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md). DEVFLOW_STOP.
+
+- #201 review-only backup source capture RPC is internal and service-role only, scoped to the current owner/edit/session. Do not expose source DTO or raw keys through HTTP; verify bytes and build consistent archive provenance before enabling creation. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md). DEVFLOW_STOP.

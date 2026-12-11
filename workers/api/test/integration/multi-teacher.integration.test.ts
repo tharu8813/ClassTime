@@ -12,6 +12,7 @@ import { ApiError } from '../../src/errors.ts';
 import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
 import { createSubmissionRoutes } from '../../src/routes/submissions.ts';
 import { createGradingRoutes } from '../../src/routes/grading.ts';
+import { verifyReviewBackupDraftSource } from '../../src/services/backup-draft-source.ts';
 import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 
 // The existing pinned CLI uses a disposable Auth stack that may issue HS256
@@ -483,6 +484,22 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql(`select count(*) from public.grading_runs where submission_id='${submissionId}';`)).toBe('4');
  expect(sql(`select count(*) from private.review_verified_grade_receipts where submission_id='${submissionId}';`)).toBe('4');
  expect(sql(`select count(*) from public.grading_runs where request_id='${staleItem.requestId}';`)).toBe('0');
+ // Capture the actual draft and one referenced, real disposable R2 blob.
+ sql(`insert into public.problem_private_materials(problem_id,workspace_id,teacher_notes,answer_object_key,answer_sha256)
+ values('${problemId}','${ws.id}','Synthetic answer note','${objectKey}','${sha}')
+ on conflict(problem_id) do update set answer_object_key=excluded.answer_object_key,answer_sha256=excluded.answer_sha256;`);
+ const captureArgs={p_actor_id:owner.id,p_session_id:owner.sessionId,p_workspace_id:ws.id};
+ const source=await rpc('review_capture_backup_draft_source',captureArgs) as Row;
+ expect(source).toMatchObject({status:'ok',format:'classtime.review.draft-source.v1',workspaceId:ws.id,
+   objectCount:1,totalBytes:payload.byteLength,objects:[{key:objectKey,objectRequestId:reservedKey,sha256:sha,sizeBytes:payload.byteLength,purpose:'private_material'}],
+   draft:{workspace:{id:ws.id},privateMaterials:[{problemId,answerObjectRequestId:reservedKey,answerSha256:sha}]}});
+ expect((source.draft as {workspace:Row}).workspace).not.toHaveProperty('permissions');
+ expect(await verifyReviewBackupDraftSource(bucket,ws.id,source)).toEqual({draftRevision:source.draftRevision,objectCount:1,totalBytes:payload.byteLength});
+ expect(await rpc('review_capture_backup_draft_source',{...captureArgs,p_session_id:teacher.sessionId})).toEqual({status:'denied'});
+ for(const u of [teacher,student]){
+   expect(await rpc('review_capture_backup_draft_source',{...captureArgs,p_actor_id:u.id,p_session_id:u.sessionId})).toEqual({status:'denied'});
+ }
+ expect(sql("select not has_function_privilege('anon','api.review_capture_backup_draft_source(uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_capture_backup_draft_source(uuid,uuid,uuid)','EXECUTE') and has_function_privilege('service_role','api.review_capture_backup_draft_source(uuid,uuid,uuid)','EXECUTE');")).toBe('t');
  // Review catalog lists metadata only. Seed two existing legacy records at
  // the same transaction timestamp through the real retention guard.
  const backupPath=root+'/backups';
@@ -550,6 +567,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const restoreKey={'Idempotency-Key':crypto.randomUUID()};
  await request(owner,root,200,'DELETE');
  await request(owner,backupPath,404);
+ expect(await rpc('review_capture_backup_draft_source',captureArgs)).toEqual({status:'denied'});
  await request(teacher,root+':restore',404,'POST',undefined,restoreKey);
  await request(owner,root+':restore',200,'POST',undefined,restoreKey);
  expect(await (await request(owner,root+'/gradebook',200)).json()).toEqual(beforeTrash);

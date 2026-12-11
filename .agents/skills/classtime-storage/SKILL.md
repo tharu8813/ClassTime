@@ -89,3 +89,5 @@ metadata:
 - `../classtime-architecture/assets/survey.json`
 
 - F3f-2a-1 review-only backup catalog: list existing metadata for the current owner of an active course after live-session validation; no object keys/handles. Every legacy row is unverified and cannot be restored. Block new metadata-stub backup creation in Editor and API until a complete archive/provenance contract exists. Do not alter deployed routes, archived migrations or offline backup formats. DEVFLOW_STOP.
+
+- F3f-2a-2a: internal review draft capture checks owner/edit/live session and captures draft and direct file inventory in one stable DB snapshot. Validate exact canonical keys and actual streamed size/SHA-256 before treating source as valid. Bounded limits fail closed. No persistent copy, archive registration, HTTP creation, publication/student/grade/history capture or restore is implemented by this stage. DEVFLOW_STOP.
