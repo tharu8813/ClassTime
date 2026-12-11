@@ -543,3 +543,29 @@ never relax the API to restore compatibility. Capture the revision before
 execution, preserve it and the item ID through buffering, and handle conflicts
 without automatic fresh-revision resubmission. Actual Windows UI and
 cross-submission/restore validation remain open. DEVFLOW_STOP.
+
+
+### F3f-1b-3c. Editor verified grading revision transport
+
+The reviewed detail DTO's decimal gradeRevision is captured before each
+submission's download and execution and retained through the grading run and
+batch upload buffer. A single grading action from an open detail passes the
+displayed revision through teacher-only IPC; if it no longer matches the fresh
+detail, execution is rejected before grading. Limited-isolation confirmation
+for the single action retains the same revision. Batch captures per-item
+revisions at each item's start, not an atomic snapshot of all selected rows;
+limited-isolation items explicitly confirmed in a later batch are new actions.
+No revision is fetched at upload time and stale official results are never
+automatically retried. Batch returns the full conflict ID list separately from
+the capped generic error list; the UI reports execution versus saved counts,
+warns on conflict, refreshes and selects matching visible conflicted rows.
+Single conflict invalidates and refreshes the detail; the teacher must act
+again. Reviewed single API returns the actual official grade attached to that
+run rather than querying the newest grade afterward; legacy fallback only
+matches the recorded run ID. Legacy server responses without revision retain
+the old request shape. Existing role gates and local isolation remain intact.
+Regression coverage includes IPC with a synthetic intervening grade during
+execution, stale displayed single revision, explicit fresh retry, batch partial
+conflict and exact HTTP official grade response. CI pending. Actual Windows GUI,
+cross-submission and recovery/restore epochs, receipt retention and promotion
+remain open. No hosted SQL or deployment. DEVFLOW_STOP.
