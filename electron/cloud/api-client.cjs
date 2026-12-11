@@ -385,6 +385,7 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
         if (retry && retries < MAX_RETRIES) { await sleep(backoff(retries++)); continue; }
         throw netErr;
       } finally {
+        controller.abort(); // release any unconsumed response after invalidation
         clearTimeout(totalTimer);
         signal?.removeEventListener?.('abort', onExternal);
       }
