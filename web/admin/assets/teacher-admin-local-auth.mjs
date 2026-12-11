@@ -18,6 +18,8 @@ export function createAdminLocalAuth({config,documentOrigin,fetchImpl=globalThis
  });
  return Object.freeze({
   kind:'live',
+  isExpired:()=>token!==null&&expires<=now(),
+  clear,
   async signInWithPassword({email,password}={}){
    if(signing||token)return failed('busy');
    if(typeof email!=='string'||email.length>254||!email.includes('@')||typeof password!=='string'||!password||password.length>1024)return failed('invalid_request');
@@ -44,7 +46,7 @@ export function createAdminLocalAuth({config,documentOrigin,fetchImpl=globalThis
   async authorizedFetch(url,options={}){
    const u=new URL(url);
    if(u.origin!==base||u.username||u.password||u.search||u.hash||
-      !/^\/v1\/multi-teacher\/admin\/(?:email\/(?:issue|verify)|applications(?:\/[0-9a-f-]{36}\/decision)?|teachers\/[0-9a-f-]{36}\/status)$/.test(u.pathname))throw Error('invalid review endpoint');
+      !/^\/v1\/multi-teacher\/admin\/(?:email\/(?:issue|verify|status)|applications(?:\/[0-9a-f-]{36}\/decision)?|teachers\/(?:list|[0-9a-f-]{36}(?:\/status)?))$/.test(u.pathname))throw Error('invalid review endpoint');
    if(!token||expires<=now()){clear();return unauth();}
    const generation=epoch;const headers=new Headers(options.headers);
    headers.set('Authorization','Bearer '+token);

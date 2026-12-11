@@ -103,3 +103,5 @@ metadata:
 - 비공개 수강 join의 멱등성 캐시는 이전 응답을 권한으로 사용하지 않는다. 동일 본문 replay 시 기존 actor-scoped list RPC로 현재 상태를 다시 조회하며 blocked는 403, withdrawn/rejected는 현재 상태만 반환한다. 재가입 mutation 없음. 읽기 실패/탐색 상한 초과 시 stale 성공 금지. API_CONTRACT 1.11 참고.
 
 - 수강 취소 멱등성 replay도 현재 actor-scoped 수강 상태를 재조회한다. withdrawn만 현재 200; 재참여 등 상태 변경은 409, blocked 403, missing 404. 캐시 hit에서 재취소 mutation 없음. 새 의도는 새 키. 캐시 miss/만료는 기존 DB 정책으로 별도 영구 멱등성 보장 없음.
+
+- F3e 관리자 교사 명단·상세·이메일 증명 만료 조회는 `createMultiTeacherReviewRoutes`의 루프백 검토 계약이다. 기존 단일 운영자, 현재 Auth 세션, DB 추가 인증 검사를 모두 적용한다. 공개 API 마운트와 운영 OpenAPI 승격은 별도 검토를 거친다.

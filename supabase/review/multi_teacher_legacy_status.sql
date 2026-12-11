@@ -1,5 +1,91 @@
 -- REVIEW ONLY: apply after explicit legacy owner bootstrap schema.
 -- Retain the existing function identity and ACL; never expose the decision reference.
+-- Invoked only behind the bridge's current administrator session and proof check.
+create function private.review_admin_teacher_directory(op text, cursor_id uuid, target uuid, filters text)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare query_text text; status_filter text; result jsonb;
+begin
+  if op='admin_roster' then
+    begin
+      query_text:=coalesce(filters::jsonb->>'query','');
+      status_filter:=filters::jsonb->>'status';
+    exception when invalid_text_representation then
+      return jsonb_build_object('status','invalid');
+    end;
+    if char_length(query_text)>80 or query_text ~ '[[:cntrl:]@]'
+      or (status_filter is not null and status_filter not in
+        ('pending','active','rejected','suspended','revoked','awaiting_review','withdrawn')) then
+      return jsonb_build_object('status','invalid');
+    end if;
+  elsif op<>'admin_detail' or target is null then
+    return jsonb_build_object('status','invalid');
+  end if;
+
+  with accounts as (
+    select p.id,
+      case when char_length(p.display_name) between 1 and 100 and p.display_name !~ '[[:cntrl:]@]'
+        then p.display_name else '교사 계정' end as display_name,
+      case when private.is_classroom_owner(p.id) then
+        case when private.review_legacy_owner_is_approved(p.id) then 'active'
+             when exists(select 1 from private.review_legacy_owner_approval l
+               where l.user_id=p.id and l.revoked_at is not null) then 'revoked'
+             else 'awaiting_review' end
+        else coalesce(t.status,x.status,'awaiting_review') end as status,
+      x.id as application_id, x.requested_at, x.decided_at, t.status_changed_at,
+      (private.is_classroom_owner(p.id) or private.is_service_admin(p.id)) as protected,
+      r.user_id is not null as has_role
+    from public.profiles p
+    left join private.approved_teachers t on t.user_id=p.id
+    left join public.user_roles r on r.user_id=p.id and r.role='teacher'
+    left join lateral (
+      select app.id,app.status,app.requested_at,app.decided_at
+      from private.teacher_applications app where app.applicant_id=p.id
+      order by (app.status='pending') desc,app.requested_at desc,app.id desc limit 1
+    ) x on true
+    where (op='admin_detail' and p.id=target
+      or op='admin_roster' and (cursor_id is null or p.id>cursor_id))
+      and (x.id is not null or t.user_id is not null or r.user_id is not null or private.is_classroom_owner(p.id))
+  ), page as (
+    select id, display_name, status, application_id, requested_at, decided_at, status_changed_at,
+      case when protected then array[]::text[]
+           when status='pending' then array['approved','rejected']
+           when status='active' then array['suspended','revoked']
+           when status='suspended' and has_role then array['active','revoked']
+           when status='suspended' then array['revoked']
+           else array[]::text[] end as actions
+    from accounts where (status_filter is null or status=status_filter)
+      and (query_text is null or strpos(lower(display_name),lower(query_text))>0)
+    order by id limit 21
+  )
+  select case when op='admin_roster' then
+    jsonb_build_object('status','ok','items',coalesce((
+      select jsonb_agg(jsonb_build_object('id',q.id,'displayName',q.display_name,'status',q.status) order by q.id)
+      from (select * from page order by id limit 20) q
+    ),'[]'::jsonb),'nextCursor',case when (select count(*) from page)>20 then
+      (select id from page order by id offset 19 limit 1) end)
+  else coalesce((
+    select jsonb_build_object('status','ok','teacher',jsonb_build_object(
+      'id',q.id,'displayName',q.display_name,'status',q.status,'applicationId',q.application_id,
+      'requestedAt',q.requested_at,'decidedAt',q.decided_at,'statusChangedAt',q.status_changed_at,'actions',q.actions),
+      'audit',coalesce((select jsonb_agg(jsonb_build_object('action',e.action,'at',e.created_at)
+        order by e.created_at desc,e.id desc) from (
+          select l.id,l.action,l.created_at from public.audit_logs l
+          where l.actor_kind='admin' and l.result='success' and (
+            (l.target_type='teacher' and l.target_id=q.id::text and l.action in (
+              'teacher.status.active.suspended','teacher.status.active.revoked',
+              'teacher.status.suspended.active','teacher.status.suspended.revoked'))
+            or (l.target_type='teacher_application' and l.action in ('teacher.application.approved','teacher.application.rejected')
+              and exists(select 1 from private.teacher_applications app
+                where app.applicant_id=q.id and app.id::text=l.target_id)))
+          order by l.created_at desc,l.id desc limit 50
+        ) e),'[]'::jsonb)) from page q
+  ),jsonb_build_object('status','unavailable')) end into result;
+  return result;
+end $$;
+
+revoke all on function private.review_admin_teacher_directory(text,uuid,uuid,text)
+  from public,anon,authenticated,service_role;
+
 create or replace function private.review_teacher_bridge(a uuid,s uuid,op text,entity uuid,target uuid,value text)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare result jsonb; id_new uuid; outcome text;
@@ -7,14 +93,21 @@ begin
   if private.review_confirmed_identity(a,s) is distinct from true then
     return jsonb_build_object('status','denied');
   end if;
-  if op in ('applications','decide','teacher_status') then
+  if op in ('applications','decide','teacher_status','admin_roster','admin_detail','admin_proof') then
     -- Serialize with identity invalidation, and verify proof again after lock.
     perform 1 from auth.users where id=a for update;
     if private.review_admin_verified(a,s) is distinct from true then
       return jsonb_build_object('status','denied');
     end if;
   end if;
-  if op='request' then
+  if op='admin_proof' then
+    return jsonb_build_object('status','ok','expiresAtMs',(
+      select floor(extract(epoch from expires_at)*1000)::bigint
+      from private.review_admin_email_proofs where session_id=s and user_id=a
+    ));
+  elsif op in ('admin_roster','admin_detail') then
+    return private.review_admin_teacher_directory(op,entity,target,value);
+  elsif op='request' then
     id_new:=private.review_request_teacher(a,s);
     return jsonb_build_object('status','pending','id',id_new);
   elsif op='my_status' then

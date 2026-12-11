@@ -2,6 +2,7 @@ name: Web account pages
 # ClassTime web account pages (web/account): static checks and Mock Auth unit tests.
 # No Supabase, Resend or hosting credentials are used. Deploying is a separate, user-approved step.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:

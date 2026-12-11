@@ -739,14 +739,19 @@ function updateSyncStatusBar() {
 async function openConflictResolution() {
   if (!state) return;
   const wsId = cloudMeta?.workspaceId || state.workspace.id;
+  const opened = generation, reviewAccess = activeReviewAccess?.id;
+  const isCurrent = () => opened === generation && reviewAccess === activeReviewAccess?.id;
   let detail = conflictInfo;
   if (!detail?.local || !detail?.cloud) {
     const res = await getCloudClient().getConflictDetail({ workspaceId: wsId });
+    if (!isCurrent()) return;
     if (res?.ok === false) { toast(res.error?.message || '충돌 정보를 불러오지 못했습니다.', 'error'); return; }
     detail = res?.conflict || res?.data || res || detail || { workspaceId: wsId };
   }
   await openSyncConflictDialog({ ...detail, workspaceId: wsId }, {
     client: getCloudClient(),
+    canSaveCopy: !reviewAccess,
+    isCurrent,
     onResolved: ({ result }) => {
       if (result?.workspace) { setOpenedWorkspace(result); rerenderWorkspace(); }
       else { conflictInfo = null; syncState = 'saved'; pendingSyncCount = 0; updateSyncStatusBar(); }

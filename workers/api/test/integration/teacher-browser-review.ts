@@ -44,8 +44,9 @@ async function launchBrowser(options:Options, denied?: Credentials[]){
     method==='GET'&&url.pathname==='/auth/v1/user'&&!url.search;
    const applicationPath=url.pathname==='/v1/multi-teacher/application'&&!url.search&&['GET','POST'].includes(method);
    const adminPath=denied&&!url.search&&(
-    method==='GET'&&url.pathname==='/v1/multi-teacher/admin/applications'||
-    method==='POST'&&/^\/v1\/multi-teacher\/admin\/(?:email\/(?:issue|verify)|applications\/[0-9a-f-]{36}\/decision)$/.test(url.pathname));
+    method==='GET'&&/^\/v1\/multi-teacher\/admin\/(?:applications|email\/status|teachers\/[0-9a-f-]{36})$/.test(url.pathname)||
+    method==='POST'&&/^\/v1\/multi-teacher\/admin\/(?:email\/(?:issue|verify)|applications\/[0-9a-f-]{36}\/decision|teachers\/list)$/.test(url.pathname)||
+    method==='PATCH'&&/^\/v1\/multi-teacher\/admin\/teachers\/[0-9a-f-]{36}\/status$/.test(url.pathname));
    if(authPath||(!denied&&applicationPath)||adminPath){
     const headers=new Headers();
     for(const name of ['authorization','content-type','accept','apikey']){
@@ -55,8 +56,9 @@ async function launchBrowser(options:Options, denied?: Credentials[]){
     const chunks:Buffer[]=[];let length=0;
     for await(const part of req){const bytes=Buffer.from(part);length+=bytes.length;if(length>32768){res.writeHead(413).end();return;}chunks.push(bytes);}
     const body=Buffer.concat(chunks).toString('utf8');
-    if(method==='POST')headers.set('Content-Length',String(Buffer.byteLength(body)));
-    const init:RequestInit={method,headers,...(method==='POST'?{body}: {})};
+    const hasBody=method==='POST'||method==='PATCH';
+    if(hasBody)headers.set('Content-Length',String(Buffer.byteLength(body)));
+    const init:RequestInit={method,headers,...(hasBody?{body}: {})};
     let response:Response;
     if(authPath){
      authRequests++;
@@ -111,13 +113,13 @@ async function launchBrowser(options:Options, denied?: Credentials[]){
    for(let i=0;i<300;i++){
     if(output.split(/\r?\n/).includes(marker))return;
     if(exited||output.includes('REVIEW_FAILED')){
-     const stages=[...output.matchAll(/^REVIEW_STAGE (load|login|apply|approval|logout|admin-load|admin-denial|admin-proof|admin-decisions|admin-logout)$/gm)];
-     const stage=output.match(/^REVIEW_FAILED (setup|load|login|apply|approval|logout|admin-load|admin-denial|admin-proof|admin-decisions|admin-logout|cleanup)$/m)?.[1]??stages.at(-1)?.[1]??(output.includes('REVIEW_READY')?'setup':output.includes('REVIEW_STARTED')?'ready':'startup');
+     const stages=[...output.matchAll(/^REVIEW_STAGE (load|login|apply|approval|logout|admin-load|admin-denial(?:-login|-issue|-logout)?|admin-proof|admin-pagination|admin-decisions|admin-logout)$/gm)];
+     const stage=output.match(/^REVIEW_FAILED (setup|load|login|apply|approval|logout|admin-load|admin-denial(?:-login|-issue|-logout)?|admin-proof|admin-pagination|admin-decisions|admin-logout|cleanup)$/m)?.[1]??stages.at(-1)?.[1]??(output.includes('REVIEW_READY')?'setup':output.includes('REVIEW_STARTED')?'ready':'startup');
      throw Error('Browser review failed at '+stage+' (exit '+String(exitCode)+')');
     }
     await delay(100);
    }
-   const stages=[...output.matchAll(/^REVIEW_STAGE (load|login|apply|approval|logout|admin-load|admin-denial|admin-proof|admin-decisions|admin-logout)$/gm)];
+   const stages=[...output.matchAll(/^REVIEW_STAGE (load|login|apply|approval|logout|admin-load|admin-denial(?:-login|-issue|-logout)?|admin-proof|admin-pagination|admin-decisions|admin-logout)$/gm)];
    throw Error('Browser review milestone timeout: '+marker+' at '+(stages.at(-1)?.[1]??'startup'));
   }
   return {

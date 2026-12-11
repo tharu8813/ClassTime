@@ -80,3 +80,6 @@ metadata:
 - `references/grading-pipeline.md`
 - `core/runtime/problem-execution.cjs`, `core/runtime/judge.cjs`, `core/runtime/grading-rules.cjs`, `core/learning.cjs`, `core/gradebook.cjs`, `core/official-security.cjs`
 - `docs/backend/DATABASE_SCHEMA.md` (3.7), `docs/backend/DATABASE_FUNCTIONS.md`
+
+
+- Editor 공식 채점은 작업을 시작한 계정과 로그인 세대를 기억한다. 전환 시 단건·일괄 실행을 취소하고 이전 결과의 추가 업로드와 IPC 반환을 차단한다. 이미 전송된 작업의 권한은 Worker와 DB에서 확인한다.
