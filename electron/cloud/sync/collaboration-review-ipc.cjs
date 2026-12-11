@@ -1,6 +1,6 @@
 'use strict';
 // Candidate registration: caller MUST supply guardTeacherIpc and an immutable
-// session-bound transport (not the mutable global auth client). Not mounted.
+// session-bound transport (not the mutable global auth client). Local bootstrap only.
 const {randomUUID}=require('node:crypto');
 const {CloudError,messageFor}=require('../errors.cjs');
 const CHANNELS=Object.freeze({
@@ -29,10 +29,10 @@ function registerCollaborationReviewHandlers(ipc,{review=false,sessionPort}={}){
  const leases=new WeakMap();
  ipc.handle(CHANNELS.session,async(event,payload)=>{
   try{
-   validate(payload,[]);
+   const {loginGeneration}=validate(payload,['loginGeneration']);
+   if(!Number.isSafeInteger(loginGeneration)||loginGeneration<0)throw new CloudError('invalid_request');
    if(busy)throw new CloudError('busy');
-   leases.delete(event.sender);
-   const session=sessionPort.capture();
+   const session=sessionPort.capture(loginGeneration);
    if(!session?.client||!sessionPort.isCurrent(session))throw new CloudError('unauthorized');
    const reviewSessionId=randomUUID();
    leases.set(event.sender,{reviewSessionId,session});

@@ -24,3 +24,24 @@ Remaining blocking work before actual multi-teacher activation:
 DEVFLOW_STOP remains in effect. No real credentials, remote DB mutation, email, merge or
 deployment is part of this change. Passing CI for this candidate does not indicate production
 readiness.
+
+
+### Electron local registration candidate
+
+The main/preload bootstrap now permits seven collaboration channels only when
+`CLASSTIME_MULTI_TEACHER_REVIEW=1`, the process is an unpackaged teacher build,
+and the configured Auth and API endpoints are root loopback origins (optional
+account web origin must also be loopback). A new OS temporary userData profile
+is allocated before services initialize, overriding any development data path
+for this review run. It is not automatically deleted. No real account or
+production-forwarding proxy may be used. The existing default and packaged
+registration remain disabled. The teacher caller guard and preview denial
+remain mandatory. Lease acquisition carries the expected non-secret login
+generation. The capability is announced in app:info only when registration
+succeeds.
+
+This is not permission to mount a production route or deploy. The teacher
+workspace manager still needs a lifecycle-bound lease adapter and dialog
+registration, authoritative list DTO validation, active-editor invalidation
+and local end-to-end testing with disposable Auth/Worker/database and fake email.
+Backup/recovery/clone and in-flight IPC dialog boundaries remain review gates.

@@ -4,10 +4,10 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const validId=v=>typeof v==='string'&&UUID.test(v)&&v!=='00000000-0000-0000-0000-000000000000';
 const channels=new Set(['invite','inbox','roster','search','respond','end'].map(x=>'cloud:workspace-collaboration-'+x));
 const canceled=()=>({ok:false,error:{code:'sync_cancelled'}});
-export async function bindCollaborationReview({review=false,invoke,isCurrent}={}){
- if(review!==true||typeof invoke!=='function'||typeof isCurrent!=='function'||!isCurrent())return null;
+export async function bindCollaborationReview({review=false,invoke,isCurrent,loginGeneration}={}){
+ if(review!==true||!Number.isSafeInteger(loginGeneration)||loginGeneration<0||typeof invoke!=='function'||typeof isCurrent!=='function'||!isCurrent())return null;
  let r;
- try{r=await invoke('cloud:workspace-collaboration-session',{});}catch{return null;}
+ try{r=await invoke('cloud:workspace-collaboration-session',{loginGeneration});}catch{return null;}
  if(!isCurrent()||r?.ok!==true||!validId(r.reviewSessionId))return null;
  const reviewSessionId=r.reviewSessionId;
  let disposed=false;

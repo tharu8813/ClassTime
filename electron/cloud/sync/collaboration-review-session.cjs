@@ -17,7 +17,8 @@ function createCollaborationReviewSessionPort({review=false,config,auth,fetch,ve
     typeof auth?.captureReviewSession!=='function'||typeof fetch!=='function')return null;
  const bindings=new WeakMap();
  return Object.freeze({
-  capture(){
+  capture(expectedGeneration){
+   if(expectedGeneration!==undefined&&auth.getLoginGeneration?.()!==expectedGeneration)return null;
    const binding=auth.captureReviewSession();
    if(!binding||!binding.isCurrent())return null;
    const api=createApiClient({baseUrl:base,auth:binding,fetch,role:'teacher',version,now});

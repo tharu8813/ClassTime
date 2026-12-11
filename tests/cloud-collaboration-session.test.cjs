@@ -10,7 +10,7 @@ test('renderer binding never reissues an identity after account change or dispos
   return channel.endsWith('-session')?{ok:true,reviewSessionId:lease}:{ok:true,items:[]};
  };
  assert.equal(await bindCollaborationReview({invoke,isCurrent:()=>true}),null);
- const port=await bindCollaborationReview({review:true,invoke,isCurrent:()=>current});
+ const port=await bindCollaborationReview({review:true,loginGeneration:1,invoke,isCurrent:()=>current});
  assert.ok(port.isCurrent());
  assert.deepEqual(await port.invoke('cloud:workspace-collaboration-inbox',{}),{ok:true,items:[]});
  assert.deepEqual(calls[1][1],{reviewSessionId:lease});
@@ -24,12 +24,12 @@ test('renderer rejects stale lease acquisition and delayed operation results',as
  const {bindCollaborationReview}=await import('../src/shared/cloud-collaboration-session.mjs');
  let resolve;let current=true;
  const pending=new Promise(r=>{resolve=r;});
- const creating=bindCollaborationReview({review:true,isCurrent:()=>current,invoke:()=>pending});
+ const creating=bindCollaborationReview({review:true,loginGeneration:1,isCurrent:()=>current,invoke:()=>pending});
  current=false;resolve({ok:true,reviewSessionId:lease});
  assert.equal(await creating,null);
  current=true;let release;
  const wait=new Promise(r=>{release=r;});
- const port=await bindCollaborationReview({review:true,isCurrent:()=>current,invoke:channel=>channel.endsWith('-session')?Promise.resolve({ok:true,reviewSessionId:lease}):wait});
+ const port=await bindCollaborationReview({review:true,loginGeneration:1,isCurrent:()=>current,invoke:channel=>channel.endsWith('-session')?Promise.resolve({ok:true,reviewSessionId:lease}):wait});
  const request=port.invoke('cloud:workspace-collaboration-inbox');
  port.dispose();release({ok:true,items:[{title:'Private previous course'}]});
  const result=await request;
