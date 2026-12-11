@@ -516,3 +516,30 @@ revision before starting a single grade or batch item, never at upload; do not
 automatically retry a stale official write. Legacy production routes and archived
 migrations are unchanged. Restore epochs, receipt retention and actual Windows
 UI remain open. DEVFLOW_STOP.
+
+
+### F3f-1b-3b. Reviewed verified grading HTTP transport
+
+The reviewed single grading-runs POST and every grading-runs:batch item now
+require a canonical decimal expectedRevision in the nonnegative signed bigint
+range. Both invoke review_record_grading_run with current actor/session, not
+the legacy write RPC. A single stale official write returns HTTP 409
+revision_conflict; batch returns HTTP 200 with a per-item revision_conflict
+and continues independent items. Exact successful receipts replay before
+revision comparison, with a 200 single response; changing the payload or actor
+for the same run request UUID conflicts. The review batch envelope still
+requires a valid Idempotency-Key, but durable identity is per item requestId;
+there is deliberately no whole-batch cache replay or claim that the envelope
+key binds the entire batch. Do not regenerate item IDs on a retry of the same
+payload. Current authorization is evaluated again for each RPC. A non-official
+run may preserve evidence without changing the grade. Legacy single-teacher
+route schemas, caching and response shapes are unchanged.
+Connected CI covers concurrent identical single requests, missing/malformed
+revisions, changed request/actor, stale single and batch writes, partial batch
+success, exact item replay, non-official evidence, counts and revoked access.
+CI pending. Until F3f-1b-3c, the existing Electron verified-run caller does not
+send the required revision and review-only official grading fails closed;
+never relax the API to restore compatibility. Capture the revision before
+execution, preserve it and the item ID through buffering, and handle conflicts
+without automatic fresh-revision resubmission. Actual Windows UI and
+cross-submission/restore validation remain open. DEVFLOW_STOP.
