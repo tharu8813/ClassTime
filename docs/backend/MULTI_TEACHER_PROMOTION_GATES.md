@@ -277,3 +277,34 @@ preservation of non-redirect responses (including 304 and 503).
 No runtime version upgrade, production configuration change, or weaker
 authorization rule is introduced. Actual connected CI must confirm
 whether this resolves the integration failure.
+
+
+### Browser application candidate (F3c-2d-1)
+
+#257 at 40dc0be passed all four workflows, including connected workerd,
+local PostgREST, R2, cache replay and session-revocation checks. The manual
+redirect transport fix resolved the observed repeated 503 failure.
+
+The next candidate adds an extra disposable applicant to the existing
+Node Auth/PostgREST lifecycle without replacing its API assertions.
+The actual teacher account HTML, modules and SRI-pinned Supabase SDK
+are served on an ephemeral loopback origin. A separate Chromium
+BrowserWindow uses the already locked Electron package, an in-memory
+partition and a disposable userData directory. No ClassTime main
+process, preload or desktop IPC is launched. The child receives no DB
+secret; external browser requests are canceled (the pinned SDK request
+is redirected to locally verified bytes). The parent HTTP adapter only
+serves account files and the fixed login/logout/user/application paths.
+SDK preparation occurs before disposable keys are exported.
+
+The browser drives real password login, request application, pending
+status, then observes approval made by the existing real admin API
+scenario and logs out. It checks preview controls are hidden, password
+field is cleared, no persisted auth-token storage, and exactly one
+application write reached the server. The extra applicant is separate
+from the owner/collaborator/student fixtures. The browser phase is
+explicitly enabled in disposable CI; no production endpoints or real
+email sends. New CI results are not yet known. Admin browser proof and
+approval controls, desktop Editor launch/IPC and connected GUI
+collaboration remain separate gates; this is not a full browser-to-workerd
+or Electron product end-to-end pass.
