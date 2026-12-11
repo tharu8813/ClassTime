@@ -29,10 +29,11 @@ function registerCollaborationReviewHandlers(ipc,{review=false,sessionPort}={}){
  const leases=new WeakMap();
  ipc.handle(CHANNELS.session,async(event,payload)=>{
   try{
-   validate(payload,[]);
+   const {loginGeneration}=validate(payload,['loginGeneration']);
+   if(!Number.isSafeInteger(loginGeneration)||loginGeneration<0)throw new CloudError('invalid_request');
    if(busy)throw new CloudError('busy');
    leases.delete(event.sender);
-   const session=sessionPort.capture();
+   const session=sessionPort.capture(loginGeneration);
    if(!session?.client||!sessionPort.isCurrent(session))throw new CloudError('unauthorized');
    const reviewSessionId=randomUUID();
    leases.set(event.sender,{reviewSessionId,session});
