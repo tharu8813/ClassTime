@@ -61,6 +61,9 @@ jobs:
           } >> "$GITHUB_ENV"
           rm -f "$RUNNER_TEMP/stack.env"
       - run: npm ci --prefix workers/api
+      - name: Check local runtime review bundle (dry-run only)
+        working-directory: workers/api
+        run: npm exec -- wrangler deploy --dry-run --config wrangler.runtime-review.jsonc --outdir "$RUNNER_TEMP/classtime-review-bundle"
       - name: Historical account API regression
         env:
           CLASSTIME_INTEGRATION: '1'
