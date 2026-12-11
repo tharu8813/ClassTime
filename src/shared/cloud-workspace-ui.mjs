@@ -894,6 +894,7 @@ export function renderCloudWorkspaceManager(host, {
       }
 
       if(boundReview){
+        if(nextStatus?.connectivity==='offline'){items=[];entitlements=null;usage=null;loadError='공동 관리 권한은 온라인에서 다시 확인해야 합니다.';paintQuota();return;}
         const loginGeneration=nextAuth.loginGeneration;
         const port=await bindCollaborationReview({review:true,invoke:collaborationReview.invoke,loginGeneration,isCurrent:()=>current()&&authState?.signedIn===true&&authState.loginGeneration===loginGeneration});
         if(!current()){port?.dispose();return;}
@@ -945,7 +946,15 @@ export function renderCloudWorkspaceManager(host, {
           if(next.signedIn)void load();
         }else authState=next;
       }
+      const previousConnectivity=statusState?.connectivity;
       if (event.payload?.status) statusState = event.payload.status;
+      if(boundReview&&statusState?.connectivity==='offline'&&previousConnectivity!=='offline'){
+        loadGeneration++;items=[];entitlements=null;usage=null;loading=false;
+        clearReviewBinding();loadError='공동 관리 권한은 온라인에서 다시 확인해야 합니다.';
+        paintList();
+      }else if(boundReview&&previousConnectivity==='offline'&&statusState?.connectivity==='online'&&authState?.signedIn&&!loading){
+        void load();
+      }
       paintQuota();
       paintBanner();
     } else if (event?.type === 'workspace' && !loading) {
