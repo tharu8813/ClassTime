@@ -541,3 +541,25 @@ test('review cloud manager separates owner/shared courses and disables owner-onl
   assert.equal(host.find(n=>n.dataset?.workspaceId==='owner'),undefined);
   manager.dispose();
 });
+
+test('review invitation dialogs validate target, submit narrow payload, and discard closed-account results', async t => {
+  const dom=installDom(t,async()=>({ok:true}));
+  const {createCollaborationDialogs}=await import('../src/shared/cloud-collaboration-dialogs.mjs');
+  const id='d1000000-0000-4000-8000-000000000001';
+  const teacher='d1000000-0000-4000-8000-000000000002';
+  const calls=[];let current=true;let changed=0;let resolve;
+  const dialogs=createCollaborationDialogs({review:true,isCurrent:()=>current,onChanged:()=>changed++,
+    invoke:async(channel,payload)=>{calls.push([channel,payload]);return new Promise(r=>{resolve=r;});}});
+  assert.equal(createCollaborationDialogs({invoke:async()=>{},isCurrent:()=>true}),null);
+  dialogs.onInvite({workspaceId:id,title:'Synthetic course'});
+  const button=dom.body.find(n=>n.tag==='button'&&n.textContent==='초대 보내기');
+  const input=dom.body.find(n=>n.tag==='input');
+  input.value='bad';button.dispatchEvent(new Event('click'));await flush();
+  assert.equal(calls.length,0);
+  input.value=teacher;button.dispatchEvent(new Event('click'));await flush();
+  assert.deepEqual(calls,[['cloud:workspace-collaboration-invite',{workspaceId:id,teacherId:teacher}]]);
+  current=false;resolve({ok:true});await flush();
+  assert.equal(changed,0);
+  assert.equal(dom.body.find(n=>n.tag==='dialog'),undefined);
+  dialogs.dispose();
+});
