@@ -25,6 +25,7 @@ import {
   getWorkspace,
   getWorkspaceDraft,
   listWorkspaceTrash,
+  listReviewWorkspaceBackups,
   listWorkspaceVersions,
   listWorkspaces,
   restoreWorkspace,
@@ -64,6 +65,15 @@ import type { AppEnv } from '../context.ts';
 const WorkspaceListCursor = z.strictObject({ updatedAt: z.string(), id: Uuid });
 const TrashListCursor = z.strictObject({ deletedAt: z.string(), id: Uuid });
 const VersionListCursor = z.strictObject({ revision: z.int().min(1) });
+// Preserve the DB timestamp's microseconds in the cursor, not JS Date rounding.
+const BackupTimestamp = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/).refine(value => Number.isFinite(Date.parse(value)));
+const BackupListCursor = z.strictObject({ workspaceId: Uuid, createdAt: BackupTimestamp, id: Uuid });
+const BackupCatalogRow = z.object({
+  id: Uuid, workspace_id: Uuid,
+  draft_revision: z.string().regex(/^[1-9][0-9]{0,18}$/),
+  kind: z.enum(['automatic','pre_restore','manual']),
+  created_at: BackupTimestamp, retain_until: BackupTimestamp,
+});
 
 function toWorkspaceDto(row: WorkspaceRow): Workspace {
   return Workspace.parse({
@@ -457,6 +467,35 @@ workspaceRoutes.post('/v1/workspaces/:wsId/versions', requireAuth({ liveSession:
   );
   return c.json({ data: result.data }, 201, result.replayed ? { 'Idempotent-Replayed': 'true' } : {});
 });
+
+// Isolated candidate only. Existing records are metadata, not proof that a
+// recoverable archive exists. Do not expose raw object keys or download handles.
+if (review === true) {
+  workspaceRoutes.get('/v1/workspaces/:wsId/backups', requireAuth({ liveSession: true }), userRateLimit, gate('owner'), async c => {
+    const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
+    const limit = parsePageLimit(c.req.query('limit'));
+    const rawCursor = c.req.query('cursor');
+    const cursor = rawCursor ? decodeCursor(rawCursor, BackupListCursor) : undefined;
+    if (cursor && cursor.workspaceId !== wsId) throw new ApiError('invalid_request');
+    const raw = await listReviewWorkspaceBackups(dbContext(c), wsId, limit, cursor);
+    const parsed = z.array(BackupCatalogRow).safeParse(raw);
+    if (!parsed.success || parsed.data.some(row => row.workspace_id !== wsId)) throw new ApiError('upstream_unavailable');
+    const rows = parsed.data.slice(0, limit);
+    const last = rows.at(-1);
+    const nextCursor = parsed.data.length > limit && last
+      ? encodeCursor({workspaceId: wsId, createdAt: last.created_at, id: last.id}) : null;
+    return c.json({ data: rows.map(row => ({
+      id: row.id, workspaceId: row.workspace_id, draftRevision: row.draft_revision,
+      kind: row.kind, createdAt: isoTimestamp(row.created_at), retainUntil: isoTimestamp(row.retain_until),
+      canRestore: false, archiveStatus: 'unverified',
+    })), page: {nextCursor} });
+  });
+  workspaceRoutes.post('/v1/workspaces/:wsId/backups', requireAuth({ liveSession: true }), userRateLimit, gate('owner'), async c => {
+    const wsId = parseUuidParam(c.req.param('wsId'), 'wsId');
+    await currentOwnedWorkspace(dbContext(c), wsId);
+    throw new ApiError('state_conflict', {message:'복구 가능한 클라우드 백업 생성은 아직 사용할 수 없습니다.'});
+  });
+}
 
 return workspaceRoutes;
 }
