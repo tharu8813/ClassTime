@@ -739,3 +739,26 @@ test('review cloud copy paths require ownership and preserve linked source on re
  assert.equal((await engine.duplicateCloudWorkspace({cloudWorkspaceId:id})).workspace.id,'d1000000-0000-4000-8000-000000000014');
  assert.equal(calls.filter(([method,url])=>method==='POST'&&url.endsWith(':clone')).length,1);
 });
+
+
+test('review export file dialog cannot resume under a different login',async()=>{
+ const {registerCloudWorkspaceHandlers}=require('../electron/cloud/sync/ipc.cjs');
+ const handlers=new Map();
+ let generation=1,release,entered,exports=0;
+ const ready=new Promise(r=>{entered=r;});
+ registerCloudWorkspaceHandlers({handle:(name,fn)=>handlers.set(name,fn)},{
+  engine:{exportWorkspace:async()=>{exports++;return {};}},
+  workspaceApi:{},
+  reviewAuth:{getAccountId:()=>TEACHER_USER.id,getLoginGeneration:()=>generation},
+  dialog:{showSaveDialog:async()=>{entered();return new Promise(r=>{release=r;});}}
+ });
+ const pending=handlers.get('cloud:workspace-export-local')({},{
+  workspaceId:'d1000000-0000-4000-8000-000000000015'
+ });
+ await ready;generation++;
+ release({canceled:false,filePath:'synthetic.classworkspace'});
+ const result=await pending;
+ assert.equal(result.ok,false);
+ assert.equal(result.error.code,'sync_cancelled');
+ assert.equal(exports,0);
+});
