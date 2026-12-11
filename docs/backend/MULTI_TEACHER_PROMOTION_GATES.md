@@ -756,3 +756,22 @@ can leave unreferenced reserved/ready objects for normal retention cleanup.
 No distributed DB/R2 transaction or permanent archive is claimed. Positive
 synthetic HTTP/DB/R2 test, stale/denied/legacy cases, unit verification and
 Editor mock regression added; CI pending. DEVFLOW_STOP.
+
+### F3f-2a-2b-3c-3 grading detail reconciliation (review only)
+
+Baseline #278 at 3421a25 passed all five triggered workflows. The existing
+Editor records normalized grading run/test rows with detailsObjectId=null;
+DB-only runs are legitimate and require no fabricated detail artifact. The
+internal verifier checks submission/run/test identities, canonical private
+object keys, registry hash, leaf-only scope and verified R2 bytes. Optional
+classtime.review.grading-detail.v1 JSON is a new review contract, not a legacy
+format: exact outcome, score, passed, engine version and test results (including
+visibility and decimal-string duration) must match captured DB records.
+Unknown payloads, unexpected fields, duplicate tests, unclaimed objects and
+mismatched rows fail closed. No raw output, source, expected answers or local
+paths in the new contract. A synthetic nonofficial run exercises existing
+review grading RPC and disposable R2, corruption and student access denial.
+The Editor producer remains unchanged; no detail upload feature or restoration
+is claimed. Historical unknown files need explicit handling before promotion.
+CI pending. Deleted draft entities, referential closure/ID remapping, unified
+bounded validation, durable archive and restore remain gates. DEVFLOW_STOP.
