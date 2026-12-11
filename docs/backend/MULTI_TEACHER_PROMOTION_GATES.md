@@ -304,7 +304,30 @@ field is cleared, no persisted auth-token storage, and exactly one
 application write reached the server. The extra applicant is separate
 from the owner/collaborator/student fixtures. The browser phase is
 explicitly enabled in disposable CI; no production endpoints or real
-email sends. New CI results are not yet known. Admin browser proof and
+email sends. PR #258 passed all four workflows at 7657c6d. Admin browser proof and
 approval controls, desktop Editor launch/IPC and connected GUI
 collaboration remain separate gates; this is not a full browser-to-workerd
 or Electron product end-to-end pass.
+
+### Administrator browser candidate (F3c-2d-2)
+
+PR #258 at `7657c6d` passed Runtime contracts, Worker API, Worker DB
+integration and ClassTime CI. The browser approval check remains part of
+the disposable integration job.
+
+The same isolated Chromium harness serves the administrator review page
+and its real modules on a separate loopback origin. A synthetic student
+and an approved teacher sign in, but the server denies both access to an
+administrator challenge. The designated administrator receives synthetic
+codes through the test's in-memory mail adapter. The browser verifies
+expired and incorrect code rejection, successful additional authentication,
+listing, approval, rejection and logout. The approved applicant's open
+teacher page refreshes and observes the change. The harness checks storage
+and form cleanup and passes only the public key to the browser.
+
+The integration additionally checks consumed-code replay, suspension and
+revocation through the existing API, persisted rows, audit records,
+expired proof and denied access after logout. The current local admin
+page exposes pending applications and decisions. Teacher status management
+is covered at the API/DB boundary pending a teacher roster and status UI.
+Connected CI is required for this gate. DEVFLOW_STOP remains in effect.

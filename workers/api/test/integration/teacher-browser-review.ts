@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { resolve,extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+type Credentials={email:string;password:string};
 type Options={
  base:string;publishable:string;email:string;password:string;
  dispatch:(path:string,init:RequestInit)=>Promise<Response>;
@@ -15,12 +16,12 @@ const root=fileURLToPath(new URL('../../../../',import.meta.url).href);
 const mime:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml'};
 const delay=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 
-export async function launchTeacherBrowser(options:Options){
+async function launchBrowser(options:Options, denied?: Credentials[]){
  if(process.env.GITHUB_ACTIONS!=='true'||process.env.CLASSTIME_BROWSER_REVIEW!=='1'||!/^http:\/\/127\.0\.0\.1:\d+$/.test(options.base)||!options.email.endsWith('@example.invalid'))throw Error('Not a disposable browser fixture');
  const sdkPath=process.env.CLASSTIME_REVIEW_SDK_PATH;
- if(!sdkPath)throw Error('Pinned browser SDK missing');
- const sdk=await readFile(sdkPath);
- if(createHash('sha384').update(sdk).digest('base64')!=='52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV')throw Error('Browser SDK integrity mismatch');
+ if(!denied&&!sdkPath)throw Error('Pinned browser SDK missing');
+ const sdk=denied?undefined:await readFile(sdkPath!);
+ if(sdk&&createHash('sha384').update(sdk).digest('base64')!=='52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV')throw Error('Browser SDK integrity mismatch');
  const profile=await mkdtemp(resolve(tmpdir(),'classtime-browser-review-'));
  let origin='';
  let authRequests=0,applicationWrites=0;
@@ -30,15 +31,22 @@ export async function launchTeacherBrowser(options:Options){
    if(url.origin!==origin||url.username||url.password){res.writeHead(404).end();return;}
    const method=req.method??'GET';
    res.setHeader('Cache-Control','no-store');
-   if(method==='GET'&&url.pathname==='/__review/sdk.js'&&!url.search){res.writeHead(200,{'Content-Type':mime['.js']!,'Access-Control-Allow-Origin':'*'}).end(sdk);return;}
+   if(sdk&&method==='GET'&&url.pathname==='/__review/sdk.js'&&!url.search){res.writeHead(200,{'Content-Type':mime['.js']!,'Access-Control-Allow-Origin':'*'}).end(sdk);return;}
    if(method==='GET'&&url.pathname==='/account/assets/config.js'&&!url.search){
     const config={mode:'live',supabaseUrl:origin,supabasePublishableKey:options.publishable,apiUrl:origin,siteUrl:origin+'/account',features:{teacherReview:'local',accountDeletion:'disabled'}};
     res.writeHead(200,{'Content-Type':mime['.js']!}).end('window.CLASSTIME_ACCOUNT_CONFIG = '+JSON.stringify(config)+';');return;
    }
+   if(denied&&method==='GET'&&url.pathname==='/admin/assets/config.js'&&!url.search){
+    const config={teacherReview:'local',authBaseUrl:origin,apiBaseUrl:origin,publishableKey:options.publishable};
+    res.writeHead(200,{'Content-Type':mime['.js']!}).end('window.CLASSTIME_ADMIN_CONFIG = '+JSON.stringify(config)+';');return;
+   }
    const authPath=method==='POST'&&((url.pathname==='/auth/v1/token'&&url.search==='?grant_type=password')||(url.pathname==='/auth/v1/logout'&&url.search==='?scope=local'))||
     method==='GET'&&url.pathname==='/auth/v1/user'&&!url.search;
    const applicationPath=url.pathname==='/v1/multi-teacher/application'&&!url.search&&['GET','POST'].includes(method);
-   if(authPath||applicationPath){
+   const adminPath=denied&&!url.search&&(
+    method==='GET'&&url.pathname==='/v1/multi-teacher/admin/applications'||
+    method==='POST'&&/^\/v1\/multi-teacher\/admin\/(?:email\/(?:issue|verify)|applications\/[0-9a-f-]{36}\/decision)$/.test(url.pathname));
+   if(authPath||(!denied&&applicationPath)||adminPath){
     const headers=new Headers();
     for(const name of ['authorization','content-type','accept','apikey']){
      const value=req.headers[name];if(typeof value==='string')headers.set(name,value);
@@ -61,7 +69,8 @@ export async function launchTeacherBrowser(options:Options){
     if(type)res.setHeader('Content-Type',type);
     res.writeHead(response.status).end(Buffer.from(await response.arrayBuffer()));return;
    }
-   if(method!=='GET'||url.search||!/^\/account\/[A-Za-z0-9_./-]+$/.test(url.pathname)||url.pathname.includes('..')){res.writeHead(404).end();return;}
+   const staticPath=denied?/^\/admin\/(?:teacher-local\/|assets\/[A-Za-z0-9_.-]+)$/:/^\/account\/[A-Za-z0-9_./-]+$/;
+   if(method!=='GET'||url.search||!staticPath.test(url.pathname)||url.pathname.includes('..')){res.writeHead(404).end();return;}
    const relative=url.pathname.endsWith('/')?url.pathname+'index.html':url.pathname;
    const type=mime[extname(relative)];
    if(!type){res.writeHead(404).end();return;}
@@ -97,31 +106,52 @@ export async function launchTeacherBrowser(options:Options){
   // close occurs after stdio drains, unlike exit.
   launched.on('close',code=>{exited=true;exitCode=code;});
   launched.stdin?.on('error',()=>{});
-  launched.stdin?.write(JSON.stringify({origin,email:options.email,password:options.password})+'\n');
+  launched.stdin?.write(JSON.stringify({origin,email:options.email,password:options.password,...(denied?{kind:'admin',denied}:{})})+'\n');
   async function wait(marker:string){
    for(let i=0;i<300;i++){
     if(output.split(/\r?\n/).includes(marker))return;
     if(exited||output.includes('REVIEW_FAILED')){
-     const stages=[...output.matchAll(/^REVIEW_STAGE (load|login|apply|approval|logout)$/gm)];
-     const stage=output.match(/^REVIEW_FAILED (setup|load|login|apply|approval|logout|cleanup)$/m)?.[1]??stages.at(-1)?.[1]??(output.includes('REVIEW_READY')?'setup':output.includes('REVIEW_STARTED')?'ready':'startup');
+     const stages=[...output.matchAll(/^REVIEW_STAGE (load|login|apply|approval|logout|admin-load|admin-denial|admin-proof|admin-decisions|admin-logout)$/gm)];
+     const stage=output.match(/^REVIEW_FAILED (setup|load|login|apply|approval|logout|admin-load|admin-denial|admin-proof|admin-decisions|admin-logout|cleanup)$/m)?.[1]??stages.at(-1)?.[1]??(output.includes('REVIEW_READY')?'setup':output.includes('REVIEW_STARTED')?'ready':'startup');
      throw Error('Browser review failed at '+stage+' (exit '+String(exitCode)+')');
     }
     await delay(100);
    }
-   const stages=[...output.matchAll(/^REVIEW_STAGE (load|login|apply|approval|logout)$/gm)];
+   const stages=[...output.matchAll(/^REVIEW_STAGE (load|login|apply|approval|logout|admin-load|admin-denial|admin-proof|admin-decisions|admin-logout)$/gm)];
    throw Error('Browser review milestone timeout: '+marker+' at '+(stages.at(-1)?.[1]??'startup'));
   }
-  await wait('REVIEW_PENDING');
-  if(authRequests<1||applicationWrites!==1)throw Error('Browser did not perform real login and one application');
   return {
-   async approveObserved(){
-    child?.stdin?.write('approved\n');
+   wait,
+   send(value:string){ child?.stdin?.write(value+'\n'); },
+   async complete(){
     await wait('REVIEW_COMPLETE');
     for(let i=0;i<100&&!exited;i++)await delay(100);
     if(!exited||exitCode!==0)throw Error('Browser driver did not finish cleanly');
-    if(authRequests<2||applicationWrites!==1)throw Error('Browser login/logout or duplicate application check failed');
    },
+   counts:()=>({authRequests,applicationWrites}),
    dispose
   };
  }catch(error){await dispose();throw error;}
+}
+
+export async function launchTeacherBrowser(options:Options){
+ const browser=await launchBrowser(options);
+ try{
+  await browser.wait('REVIEW_PENDING');
+  const {authRequests,applicationWrites}=browser.counts();
+  if(authRequests<1||applicationWrites!==1)throw Error('Browser did not perform real login and one application');
+  return {
+   async approveObserved(){
+    browser.send('approved');
+    await browser.complete();
+    const {authRequests,applicationWrites}=browser.counts();
+    if(authRequests<2||applicationWrites!==1)throw Error('Browser login/logout or duplicate application check failed');
+   },
+   dispose:browser.dispose
+  };
+ }catch(error){await browser.dispose();throw error;}
+}
+
+export function launchAdminBrowser(options:Options, denied:Credentials[]){
+ return launchBrowser(options,denied.map(({email,password})=>({email,password})));
 }
