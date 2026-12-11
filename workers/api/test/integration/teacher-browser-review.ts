@@ -108,6 +108,8 @@ export async function launchTeacherBrowser(options:Options){
    async approveObserved(){
     child?.stdin?.write('approved\n');
     await wait('REVIEW_COMPLETE');
+    for(let i=0;i<100&&!exited;i++)await delay(100);
+    if(!exited||exitCode!==0)throw Error('Browser driver did not finish cleanly');
     if(authRequests<2||applicationWrites!==1)throw Error('Browser login/logout or duplicate application check failed');
    },
    dispose
