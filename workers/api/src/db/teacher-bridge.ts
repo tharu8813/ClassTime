@@ -39,7 +39,7 @@ export async function teacherBridge(ctx: DbContext, op: Operation): Promise<Reco
       if(!isRow(r)||!isId(r.id)||!isId(r.invitee_id)||r.invitee_id===ctx.actorId||seen.has(r.invitee_id)||
         (last!==null&&r.id<=last)||typeof r.display_name!=='string'||[...r.display_name].length<1||
         [...r.display_name].length>100||/[\u0000-\u001f\u007f@]/.test(r.display_name)||
-        !['pending','accepted'].includes(String(r.status))||typeof r.eligible!=='boolean'||
+        (r.status!=='pending'&&r.status!=='accepted')||typeof r.eligible!=='boolean'||
         typeof r.created_at!=='string'||typeof r.expires_at!=='string'||
         !Number.isFinite(Date.parse(r.created_at))||!(Date.parse(r.expires_at)>Date.parse(r.created_at))||
         (r.status==='pending'?r.responded_at!==null:typeof r.responded_at!=='string'||!(Date.parse(r.responded_at)>=Date.parse(r.created_at)&&Date.parse(r.responded_at)<Date.parse(r.expires_at)))) throw invalid();
