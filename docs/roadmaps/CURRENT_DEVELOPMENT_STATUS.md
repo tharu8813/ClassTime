@@ -72,7 +72,7 @@
 | F3c-2c | [#257](https://github.com/tharu8813/ClassTime/pull/257) | `40dc0be` CI 4/4. 일회용 workerd, Auth/DB, R2, 캐시 및 세션 철회 검증 |
 | F3c-2d-1 | [#258](https://github.com/tharu8813/ClassTime/pull/258) | `7657c6d` CI 4/4. 실제 교사 웹 신청·승인 반영·로그아웃 |
 | F3c-2d-2 | [#259](https://github.com/tharu8813/ClassTime/pull/259) | `c385992` CI 4/4. 관리자 검토 페이지의 OTP·승인·거절과 API/DB의 정지·철회·감사 검증 |
-| F3c-2d-3 | [#260](https://github.com/tharu8813/ClassTime/pull/260) | 실제 Editor 두 프로필과 Student의 연결 검증 후보. 최신 CI와 남은 시나리오는 PR에서 확인 |
+| F3c-2d-3 | [#260](https://github.com/tharu8813/ClassTime/pull/260) | 실제 Editor 두 프로필과 Student 연결 테스트 통과 (f87b9d8, Worker DB integration). 클릭 흐름·채점 변경·복구 및 Windows 설치본은 별도 검증 |
 
 [#201](https://github.com/tharu8813/ClassTime/issues/201)의 검토 스택은 #202에서 시작해 각 선행 PR을 base로 이어진다. #255의 `b0a9090`과 #256의 `acffd18`은 동일 동작을 검증한다. `22103c6`과 `b0a9090`의 로컬 merge-tree는 충돌 없이 `22103c6`의 tree와 일치했다. #185와 #200은 별도로 추적한다.
 
