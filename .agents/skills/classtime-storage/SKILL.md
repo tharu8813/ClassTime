@@ -113,3 +113,5 @@ metadata:
 - Backup learning capture preserves all draft lesson/problem rows and deletion markers separately from the ordinary draft DTO. Validate historical parent identities and retain child object refs; do not revive deleted ancestors or infer restore readiness. Existing capture budgets apply. DEVFLOW_STOP.
 
 - Learning relation preflight checks captured parent and composite identities, historical snapshot scores, grading/feedback/resubmission references and exact decimal order. External account IDs are evidence only. No target IDs or archive/restore writes yet. DEVFLOW_STOP.
+
+- Review restore ID plan allocates typed fresh UUIDs, canonical target keys and opaque IDs for captured registry objects; rekeys dependency edges without copying bytes. Source hash/size are evidence only; manifests need rewriting and rehashing. Historical embedded IDs, target uniqueness and durable plan persistence remain open. DEVFLOW_STOP.
