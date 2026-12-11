@@ -885,7 +885,10 @@ export function renderCloudWorkspaceManager(host, {
   const unsubscribe = client.subscribe(event => {
     if (disposed) return;
     if (event?.type === 'cloud') {
-      if (event.payload?.account) authState = event.payload.account;
+      if (event.payload?.account) {
+        authState = event.payload.account;
+        if (review) collaborationReview.dispose?.();
+      }
       if (event.payload?.status) statusState = event.payload.status;
       paintQuota();
       paintBanner();
@@ -904,6 +907,7 @@ export function renderCloudWorkspaceManager(host, {
     },
     dispose() {
       disposed = true;
+      if (review) collaborationReview.dispose?.();
       unsubscribe?.();
     }
   };
