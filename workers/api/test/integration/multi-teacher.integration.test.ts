@@ -264,35 +264,38 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const pending=((await (await request(teacher,'/v1/storage/uploads',201,'POST',pendingBody,{'Idempotency-Key':pendingKey})).json()) as {data:{uploadId:string}}).data.uploadId;
  const pendingObjectKey='workspaces/'+ws.id+'/private/materials/'+pendingKey;
  expect(await bucket.head(pendingObjectKey)).toBeNull();
- const submissionId=crypto.randomUUID(),enrollmentId=crypto.randomUUID(),problemId=crypto.randomUUID();
+ const submissionId=crypto.randomUUID(),problemId=crypto.randomUUID();
  sql(`do $fixture$
  declare w uuid:='${ws.id}'; teacher uuid:='${owner.id}'; student uuid:='${student.id}';
-  l uuid:=gen_random_uuid(); p uuid:='${problemId}'; snap uuid; pub uuid;
-  e uuid:='${enrollmentId}'; sub uuid:='${submissionId}';
+  l uuid:=gen_random_uuid(); p uuid:='${problemId}'; snap uuid:=gen_random_uuid(); rev bigint;
+  e uuid; sub uuid:='${submissionId}';
   a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); c uuid:=gen_random_uuid();
-  sha text:=repeat('a',64); student_key text; private_key text;
+  sha text:=repeat('a',64); student_key text; private_key text; join_digest text:=repeat('b',64);
  begin
-  insert into public.lessons(id,workspace_id,title,sort_order) values(l,w,'Synthetic grading lesson',9);
-  insert into public.problems(id,workspace_id,lesson_id,title,kind,language,points,sort_order)
-    values(p,w,l,'Synthetic grading problem','code','python',10,1);
-  select id into snap from api.create_publication_snapshot(teacher,w,null);
+  insert into public.lessons(id,workspace_id,title,position) values(l,w,'Synthetic grading lesson',9);
+  insert into public.problems(id,workspace_id,lesson_id,title,problem_type,language,points,position)
+    values(p,w,l,'Synthetic grading problem','console','python',10,1);
+  select draft_revision into strict rev from public.workspaces where id=w;
   student_key:='published/'||w||'/'||snap||'/student/'||a;
   private_key:='published/'||w||'/'||snap||'/private/'||b;
   perform api.reserve_storage_object(teacher,a,'publication_student',10,sha,w,null,student_key);
   perform api.complete_storage_object(teacher,a,10,sha);
   perform api.reserve_storage_object(teacher,b,'publication_private',10,sha,w,null,private_key);
   perform api.complete_storage_object(teacher,b,10,sha);
-  update public.publication_snapshots set student_manifest_key=student_key,private_manifest_key=private_key,sealed_at=now() where id=snap;
-  insert into public.publications(workspace_id,snapshot_id,is_live,join_enabled,approval_required)
-    values(w,snap,true,true,false) returning id into pub;
-  insert into public.enrollments(id,workspace_id,publication_id,student_id,status)
-    values(e,w,pub,student,'active');
+  perform * from api.create_publication_snapshot(teacher,w,rev,student_key,sha,private_key,sha,
+    jsonb_build_array(jsonb_build_object('problemId',p,'gradingVersion',1)),array[]::text[]);
+  perform * from api.set_publication_state(teacher,w,'publish',snap,false,true,null,null,null);
+  perform * from api.issue_join_code(teacher,w,join_digest,null,true);
+  e:=(api.join_publication(student,join_digest)->'enrollment'->>'id')::uuid;
+  perform * from api.update_enrollment_status(teacher,w,e,'active');
   perform api.upsert_student_progress(student,e,p,snap,0,'in_progress',0,null,null,false);
   perform api.reserve_storage_object(student,c,'submission',10,sha,w,null,
     'submissions/'||w||'/'||e||'/'||p||'/'||sub||'/'||c);
   perform api.complete_storage_object(student,c,10,sha);
   perform api.submit(student,e,p,snap,gen_random_uuid(),c,sha,10,null);
  end $fixture$;`);
+ const enrollmentId=sql(`select id from public.enrollments where workspace_id='${ws.id}' and student_id='${student.id}';`);
+ expect(uuid.test(enrollmentId)).toBe(true);
  const submissionPath=root+'/submissions/'+submissionId;
  const runPath=submissionPath+'/grading-runs';
  const runBody={outcome:'completed',score:10,passed:true,engineVersion:'f3e-synthetic',
@@ -336,6 +339,16 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await request(teacher,root,404);
  await request(teacher,root+'/gradebook',404);
  await request(teacher,root+'/draft',404,'PATCH',draft,headers);
+ const beforeTrash=await (await request(owner,root+'/gradebook',200)).json();
+ const restoreKey={'Idempotency-Key':crypto.randomUUID()};
+ await request(owner,root,200,'DELETE');
+ await request(teacher,root+':restore',404,'POST',undefined,restoreKey);
+ await request(owner,root+':restore',200,'POST',undefined,restoreKey);
+ expect(await (await request(owner,root+'/gradebook',200)).json()).toEqual(beforeTrash);
+ const restoredBytes=Buffer.from(await (await request(owner,objectPath,200)).arrayBuffer());
+ expect(createHash('sha256').update(restoredBytes).digest('hex')).toBe(sha);
+ expect(sql(`select status from private.classroom_teacher_invitations where id='${invitation}';`)).toBe('revoked');
+ await request(teacher,root+'/gradebook',404);
  await request(owner,root,200);
  if(process.env.CLASSTIME_EDITOR_REVIEW==='1'){
   expect(await (await request(student,'/v1/me',200)).json()).toMatchObject({data:{roles:['student']}});

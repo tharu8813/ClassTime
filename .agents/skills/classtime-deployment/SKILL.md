@@ -107,3 +107,6 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 ### 다중 교사 F3d Windows 배포 후보
 
 [Windows 후보 보고서](../../../docs/roadmaps/MULTI_TEACHER_F3D_WINDOWS_QA.md)에서 소스 커밋, 역할별 설치 파일의 SHA-256 및 설치 검증 범위를 확인한다. 기존 AppId의 파일 연결과 제거 등록을 보존하려면 실제 설치 테스트에 별도 Windows 계정이나 VM을 사용한다. 패키지 보안 검사와 설치 후 실제 실행을 각각 기록한다. DEVFLOW_STOP 유지.
+
+
+- F3e `Windows installer review`는 GitHub 호스팅 Windows에서 오프라인 설치본의 빌드·검사·업그레이드·제거를 리허설한다. CI 산출물과 Release 발행을 구분하며 창 핸들과 실제 화면 상호작용의 근거를 구분한다.
