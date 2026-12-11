@@ -44,6 +44,17 @@ function query(params = {}) {
 const STATUS_FROM_API = Object.freeze({ unsubmitted: 'not_submitted', submitted: 'submitted', pending_grading: 'pending', graded: 'graded' });
 const STATUS_TO_API = Object.freeze({ not_submitted: 'unsubmitted', submitted: 'submitted', pending: 'pending_grading', graded: 'graded' });
 const gradeId = value => (Number.isInteger(value) && value > 0 ? value : null);
+const gradeRevision = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,18})$/.test(value) && BigInt(value) <= 9223372036854775807n;
+function reviewGradeSnapshot(raw) {
+  if (raw.gradeRevision === undefined && raw.gradeCellOfficial === undefined) return {};
+  if (!gradeRevision(raw.gradeRevision)) throw new CloudError('invalid_response');
+  const g = raw.gradeCellOfficial;
+  if (g !== null && (!g || !uuidOrNull(g.submissionId) || typeof g.score !== 'number' || !Number.isFinite(g.score) || g.score < 0 ||
+    typeof g.maxPoints !== 'number' || !Number.isFinite(g.maxPoints) || g.maxPoints < 0 || typeof g.passed !== 'boolean')) throw new CloudError('invalid_response');
+  return { gradeRevision: raw.gradeRevision, gradeCellOfficial: g === null ? null : {
+    submissionId: g.submissionId, score: g.score, maxPoints: g.maxPoints, passed: g.passed
+  } };
+}
 
 function sanitizeResubmission(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -156,6 +167,7 @@ function sanitizeDetail(raw) {
   const latest = [...gradingRuns].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
   return {
     submission: row,
+    ...reviewGradeSnapshot(raw),
     snapshotId: uuidOrNull(raw.snapshotId),
     gradingVersion: int(raw.gradingVersion),
     dueAt: iso(raw.dueAt),
@@ -287,8 +299,10 @@ function createGradingClient({ api, uuid = randomUUID } = {}) {
     return { results };
   }
 
-  async function recordManualGrade({ workspaceId, submissionId, score, passed, reason, idempotencyKey = uuid(), signal } = {}) {
-    const res = await api.request('POST', `${sub(workspaceId, submissionId)}/grades`, { body: { score, passed, reason }, idempotencyKey, signal });
+  async function recordManualGrade({ workspaceId, submissionId, score, passed, reason, expectedRevision, idempotencyKey = uuid(), signal } = {}) {
+    if (expectedRevision !== undefined && !gradeRevision(expectedRevision)) throw new CloudError('invalid_request');
+    const body = { score, passed, reason, ...(expectedRevision === undefined ? {} : { expectedRevision }) };
+    const res = await api.request('POST', `${sub(workspaceId, submissionId)}/grades`, { body, idempotencyKey, signal });
     return { officialGrade: sanitizeGrade(res.data) };
   }
 
