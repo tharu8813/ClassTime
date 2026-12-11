@@ -13,36 +13,73 @@ create table private.review_manual_grade_receipts (
 alter table private.review_manual_grade_receipts enable row level security;
 revoke all on private.review_manual_grade_receipts from public,anon,authenticated,service_role;
 
+-- A grade cell is an enrollment/problem, not just one submitted file.
+-- Lock before grade ID allocation; compare revisions in the same transaction.
+create function private.review_grade_cell_revision(w uuid,e uuid,p uuid)
+returns bigint language sql security invoker set search_path='' as $$
+  select coalesce(max(g.id),0) from public.submissions s
+  join public.grades g on g.submission_id=s.id
+  where s.workspace_id=w and s.enrollment_id=e and s.problem_id=p
+$$;
+revoke all on function private.review_grade_cell_revision(uuid,uuid,uuid)
+  from public,anon,authenticated,service_role;
+
+create function api.review_read_grade_revision(
+  p_actor_id uuid,p_session_id uuid,p_workspace_id uuid,p_submission_id uuid
+) returns jsonb language plpgsql security definer set search_path='' as $$
+declare target public.submissions%rowtype;
+begin
+  if not private.review_worker_staff_access(p_actor_id,p_session_id,p_workspace_id,'grade') then
+    return jsonb_build_object('status','denied');
+  end if;
+  select s.* into target from public.submissions s
+    where s.workspace_id=p_workspace_id and s.id=p_submission_id;
+  if not found then return jsonb_build_object('status','denied'); end if;
+  return jsonb_build_object('status','ok','revision',
+    private.review_grade_cell_revision(p_workspace_id,target.enrollment_id,target.problem_id)::text);
+end $$;
+revoke all on function api.review_read_grade_revision(uuid,uuid,uuid,uuid)
+  from public,anon,authenticated,service_role;
+grant execute on function api.review_read_grade_revision(uuid,uuid,uuid,uuid)
+  to service_role;
+
 create function api.review_record_manual_grade(
   p_actor_id uuid,p_session_id uuid,p_workspace_id uuid,p_submission_id uuid,
-  p_request_id uuid,p_score numeric,p_passed boolean,p_reason text
+  p_request_id uuid,p_score numeric,p_passed boolean,p_reason text,
+  p_expected_revision bigint default null
 ) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare
   receipt private.review_manual_grade_receipts%rowtype;
   body_hash bytea;
   result_row jsonb;
+  target public.submissions%rowtype;
+  current_revision bigint;
 begin
   if p_request_id is null or p_score is null or p_passed is null or
-     length(btrim(coalesce(p_reason,'')))=0 then
+     length(btrim(coalesce(p_reason,'')))=0 or p_expected_revision<0 then
     return jsonb_build_object('status','invalid');
   end if;
   if not private.review_worker_staff_access(p_actor_id,p_session_id,p_workspace_id,'grade') then
     return jsonb_build_object('status','denied');
   end if;
 
-  -- Serialize the same actor + resource + key across Worker instances.
-  -- Hash collisions only serialize unrelated requests; the full tuple is
-  -- still compared by the receipt primary key.
+  select s.* into target from public.submissions s
+    where s.workspace_id=p_workspace_id and s.id=p_submission_id;
+  if not found then return jsonb_build_object('status','denied'); end if;
+  -- Every reviewed manual writer takes the same logical-cell lock, even
+  -- callers on the transitional route without an expected revision.
+  -- Separate actors/keys and submissions of the same problem cannot race.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
-    'review-manual-grade:'||p_actor_id::text||':'||p_workspace_id::text||':'||
-    p_submission_id::text||':'||p_request_id::text,0));
-  -- Check current permission again after any lock wait, even on replay.
+    'review-grade-cell:'||p_workspace_id::text||':'||target.enrollment_id::text||':'||target.problem_id::text,0));
+  -- Recheck current permission and target identity after any lock wait.
   if not private.review_worker_staff_access(p_actor_id,p_session_id,p_workspace_id,'grade') or
-     not exists(select 1 from public.submissions s where s.id=p_submission_id and s.workspace_id=p_workspace_id) then
+     not exists(select 1 from public.submissions s where s.id=p_submission_id and s.workspace_id=p_workspace_id
+       and s.enrollment_id=target.enrollment_id and s.problem_id=target.problem_id) then
     return jsonb_build_object('status','denied');
   end if;
-  body_hash:=pg_catalog.sha256(pg_catalog.convert_to(jsonb_build_array(p_score,p_passed,p_reason)::text,'UTF8'));
+  body_hash:=pg_catalog.sha256(pg_catalog.convert_to(jsonb_build_array(
+    p_score,p_passed,p_reason,p_expected_revision)::text,'UTF8'));
   select r.* into receipt from private.review_manual_grade_receipts r
     where r.actor_id=p_actor_id and r.workspace_id=p_workspace_id
       and r.submission_id=p_submission_id and r.request_id=p_request_id;
@@ -60,6 +97,14 @@ begin
     if result_row is null then raise exception 'Submission missing'; end if;
     return jsonb_build_object('status','replayed','grade',result_row);
   end if;
+  -- A successful retry is resolved before comparing a newer revision.
+  -- Null preserves the previous review route only until client wiring;
+  -- promotion must require a revision on every official write path.
+  current_revision:=private.review_grade_cell_revision(
+    p_workspace_id,target.enrollment_id,target.problem_id);
+  if p_expected_revision is not null and current_revision<>p_expected_revision then
+    return jsonb_build_object('status','stale','revision',current_revision::text);
+  end if;
   -- Existing business RPC enforces grade bounds and writes the audit event.
   -- Both the grade and its receipt commit or roll back together.
   select to_jsonb(g) into strict result_row from api.record_manual_grade(
@@ -68,7 +113,7 @@ begin
     values(p_actor_id,p_workspace_id,p_submission_id,p_request_id,body_hash,(result_row->>'id')::bigint);
   return jsonb_build_object('status','created','grade',result_row);
 end $$;
-revoke all on function api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text)
+revoke all on function api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text,bigint)
   from public,anon,authenticated,service_role;
-grant execute on function api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text)
+grant execute on function api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text,bigint)
   to service_role;

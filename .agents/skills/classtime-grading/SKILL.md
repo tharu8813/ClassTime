@@ -86,3 +86,5 @@ metadata:
 
 
 - F3f review-only candidate (#201): manual grade replay uses a private transactional receipt with current session/scope checks and an actor/workspace/submission/request key; do not rely on Worker Cache for write deduplication. The production route is unchanged. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md) for CI evidence and the still-open revision/concurrent distinct-key gate.
+
+- F3f-1b DB candidate: the logical revision spans all submissions for a workspace/enrollment/problem, not just the selected file; the review manual write compares it under a transaction lock. Decimal-string revision 0 means ungraded. The transitional review HTTP caller is not yet strict; do not claim full concurrency protection until the displayed-snapshot client contract and individual/batch verified grading writers share the same lock and revision check. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md).
