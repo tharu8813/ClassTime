@@ -1,6 +1,6 @@
 // Review-only dialog factory. The caller supplies an account-bound IPC port;
 // no default transport, no new production channel exposure.
-import {el,action,labeled,createDialog,closeDialog} from './dom.mjs';
+import {el,action,labeled,createDialog,closeDialog,confirmAction} from './dom.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const validId=v=>typeof v==='string'&&UUID.test(v)&&v!=='00000000-0000-0000-0000-000000000000';
 export function createCollaborationDialogs({review=false,invoke,isCurrent,onChanged=()=>{},now=Date.now}={}){
@@ -87,5 +87,50 @@ export function createCollaborationDialogs({review=false,invoke,isCurrent,onChan
   }
   void d.run(load);
  }
- return Object.freeze({enabled:true,onInvite:invite,onInbox:inbox,dispose(){active?.();}});
+ function roster({workspaceId,title}={}){
+  if(!validId(workspaceId))return;
+  const d=open('공동 관리 교사');if(!d)return;
+  let cursor=null;
+  const list=el('div','cloud-workspace-list');
+  const refresh=action('새로 고침',()=>d.run(current=>load(current,null)),'button subtle');
+  const next=action('다음 페이지',()=>d.run(current=>load(current,cursor)),'button subtle');
+  next.disabled=true;
+  d.body.append(el('p','',title||'강의'),refresh,list,next);
+  async function load(current,pageCursor){
+   list.replaceChildren();cursor=null;next.disabled=true;refresh.disabled=true;
+   try{
+    const r=await invoke('cloud:workspace-collaboration-roster',{workspaceId,cursor:pageCursor});
+    if(!current())return false;
+    if(r?.ok!==true||!Array.isArray(r.items)||r.items.length>50||
+      (r.nextCursor!==null&&!validId(r.nextCursor))){d.status.textContent='공동 관리 목록을 불러오지 못했습니다.';return false;}
+    cursor=r.nextCursor;next.disabled=cursor===null;
+    d.status.textContent=r.items.length?'현재 페이지 '+r.items.length+'명':'표시할 공동 관리 교사가 없습니다.';
+    for(const item of r.items){
+     if(!validId(item.id)||!['pending','accepted'].includes(item.status))continue;
+     const row=el('div','cloud-workspace-row');
+     const main=el('div','cloud-workspace-row-main');
+     main.append(el('strong','',item.displayName),el('p','small-muted',item.status==='pending'?'수락 대기 중':item.eligible?'공동 관리 중':'계정 이용 제한'));
+     if(item.status==='pending')main.append(el('p','small-muted','초대 만료: '+new Date(item.expiresAt).toLocaleString('ko-KR')));
+     row.append(main);
+     const label=item.status==='pending'?'초대 취소':'권한 철회';
+     const end=action(label,()=>d.run(async current=>{
+      if(!await confirmAction('이 교사의 초대 또는 공동 관리 권한을 종료할까요?',label,{warning:true,detail:'상대가 이미 초대를 수락했다면 공동 관리 권한을 철회합니다. 이미 내려받은 로컬 파일은 삭제하지 않습니다.'})||!current())return;
+      list.replaceChildren();next.disabled=true;cursor=null;
+      const result=await invoke('cloud:workspace-collaboration-end',{invitationId:item.id});
+      if(!current())return;
+      if(result?.ok!==true||!['canceled','revoked'].includes(result.status)){d.status.textContent='처리하지 못했습니다. 목록을 새로 고침하세요.';return;}
+      const refreshed=await load(current,null);
+      if(current()){
+       d.status.textContent=(result.status==='revoked'?'공동 관리 권한을 철회했습니다.':'초대를 취소했습니다.')+(refreshed?'':' 목록을 다시 확인하세요.');
+       onChanged();
+      }
+     }),'button danger compact');
+     row.append(end);list.append(row);
+    }
+    return true;
+   }finally{if(current())refresh.disabled=false;}
+  }
+  void d.run(current=>load(current,null));
+ }
+ return Object.freeze({enabled:true,onInvite:invite,onInbox:inbox,onRoster:roster,dispose(){active?.();}});
 }
