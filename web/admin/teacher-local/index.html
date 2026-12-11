@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>교사 승인 로컬 검증 | ClassTime</title>
+  <link rel="stylesheet" href="../assets/admin.css">
+  <script src="../assets/config.js"></script>
+  <script type="module" src="../assets/teacher-admin-local-page.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="ops-header"><div class="ops-header-inner"><strong>ClassTime 운영자 콘솔</strong><span class="ops-badge">로컬 검증 전용</span></div></header>
+  <main id="main" class="ops-main">
+    <section class="ops-card">
+      <h1>교사 승인 관리</h1>
+      <p>폐기 가능한 로컬 인증 서버와 가상 이메일 전달 환경에서만 사용하세요. 실제 계정과 운영 서버를 사용하지 않습니다.</p>
+      <p id="disabled-status" role="status">로컬 검증 설정이 필요합니다.</p>
+      <form id="login-form" method="post" hidden>
+        <div class="ops-field"><label for="login-email">테스트 이메일</label><input id="login-email" type="email" autocomplete="off" required disabled></div>
+        <div class="ops-field"><label for="login-password">비밀번호</label><input id="login-password" type="password" autocomplete="off" required disabled></div>
+        <button id="login-button" type="submit" class="ops-btn primary" disabled>로그인</button>
+      </form>
+      <button id="logout-button" type="button" class="ops-btn" hidden disabled>로그아웃</button>
+      <p id="auth-status" role="status"></p>
+    </section>
+    <section id="proof-panel" class="ops-card" hidden>
+      <h2>관리자 추가 이메일 인증</h2>
+      <p>가상 이메일 전달 장치에서 인증 코드를 확인하세요. 운영 메일 발송 기능은 연결하지 않습니다.</p>
+      <button id="issue-code" type="button" class="ops-btn" disabled>인증 코드 요청</button>
+      <p id="challenge-info" role="status"></p>
+      <form id="verify-form" method="post" hidden>
+        <div class="ops-field"><label for="verify-code">인증 코드</label><input id="verify-code" type="text" inputmode="numeric" autocomplete="off" maxlength="6" required disabled></div>
+        <button id="verify-button" type="submit" class="ops-btn primary" disabled>확인</button>
+      </form>
+    </section>
+    <section id="applications-panel" class="ops-card" hidden>
+      <h2>승인 대기 신청</h2>
+      <button id="refresh-button" type="button" class="ops-btn" disabled>새로 고침</button>
+      <div id="applications-list" class="ops-stack"></div>
+      <p>승인된 교사의 전체 목록 및 권한 관리 화면은 아직 연결되지 않았습니다.</p>
+    </section>
+    <p id="action-status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>
