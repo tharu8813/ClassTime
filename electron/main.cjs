@@ -524,6 +524,7 @@ async function registerHandlers() {
     userData: app.getPath('userData'), safeStorage, fetch: (url, init) => cloudSession.fetch(url, init), isOnline: () => net.isOnline(),
     log: message => settingsService?.log(message),
     notify: payload => {
+      if(collaborationReviewEnabled)workspaceApi?.checkActiveCloudAccess?.({offline:payload?.status?.connectivity==='offline'});
       cloudWorkspaceSync?.handleAccountChange?.(cloudServices.auth.getAccountId?.() || null);
       cloudWorkspaceSync?.handleConnectivityChange?.(payload?.status?.connectivity);
       cloudEnrollment?.service?.handleAccountChange?.();
@@ -552,6 +553,16 @@ async function registerHandlers() {
         }
       }
     });
+    if(collaborationReviewEnabled){
+      workspaceApi.setOnReviewInvalidated(payload=>{
+        if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('cloud:workspace-changed',{reviewAccessInvalidated:payload});
+      });
+      // Short-lived permission checks are local-review only. No overlapping
+      // revalidation for the same open file and no background production traffic.
+      const reviewCheck=setInterval(()=>{void workspaceApi.revalidateActiveCloudAccess().catch(()=>{});},5000);
+      reviewCheck.unref?.();
+      app.once('before-quit',()=>clearInterval(reviewCheck));
+    }
     cloudWorkspaceSync.recoverOnStartup();
     cloudServices.status.setQueueProvider(() => cloudWorkspaceSync.getQueueSummary());
     workspaceApi.setOnSaved(saved => cloudWorkspaceSync.notifyLocalSave(saved));
