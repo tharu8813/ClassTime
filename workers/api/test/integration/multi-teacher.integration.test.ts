@@ -588,11 +588,13 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    workspaceId:ws.id,draftRevision:source.draftRevision,draftSource:source});
  const records=learningSource.records as Record<string,Row[]>;
  expect(Object.keys(records).sort()).toEqual([
-   'publications','publication_snapshots','publication_snapshot_problems','enrollments','student_progress',
+   'draft_lessons','draft_problems','publications','publication_snapshots','publication_snapshot_problems','enrollments','student_progress',
    'student_code_versions','problem_attempts','submissions','grading_runs','grading_test_results','grades',
    'student_feedback','resubmission_requests','problem_deadlines','enrollment_problem_visibility',
    'classroom_announcements','workspace_versions'
  ].sort());
+ expect(records.draft_lessons?.some(l=>l.deleted_at===null)).toBe(true);
+ expect(records.draft_problems).toEqual(expect.arrayContaining([expect.objectContaining({id:problemId,workspace_id:ws.id,deleted_at:null,grading_version:expect.any(String)})]));
  expect(records.publications).toHaveLength(1);
  expect(records.publication_snapshots).toHaveLength(1);
  expect(records.publication_snapshot_problems).toHaveLength(1);
@@ -794,6 +796,26 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(listed).toMatchObject({data:[{id:version.data.id,canRestore:false}]});
  expect(await rpc('review_capture_workspace_version_source',{...captureArgs,p_workspace_id:otherId,p_session_id:teacher.sessionId})).toEqual({status:'denied'});
  expect(sql("select not has_function_privilege('anon','api.review_capture_workspace_version_source(uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_seal_workspace_version(uuid,uuid,uuid,bigint,uuid,text,text)','EXECUTE') and has_function_privilege('service_role','api.review_seal_workspace_version(uuid,uuid,uuid,bigint,uuid,text,text)','EXECUTE');")).toBe('t');
+ // A published problem may outlive its draft lesson or be soft-deleted itself.
+ // Preserve explicit deletion markers without modifying the ordinary draft DTO.
+ const deletedAt='2026-12-01T00:00:00+00:00';
+ sql(`update public.lessons set deleted_at='${deletedAt}' where id='${pinLesson}';`);
+ const ancestorDeleted=await rpc('review_capture_backup_learning_source',{...captureArgs,p_workspace_id:otherId}) as Row;
+ const ancestorRecords=ancestorDeleted.records as Record<string,Row[]>;
+ expect(ancestorRecords.draft_lessons).toEqual([expect.objectContaining({id:pinLesson,workspace_id:otherId,deleted_at:expect.any(String)})]);
+ expect(ancestorRecords.draft_problems).toEqual([expect.objectContaining({id:pinProblem,lesson_id:pinLesson,deleted_at:null})]);
+ sql(`update public.problems set deleted_at='${deletedAt}' where id='${pinProblem}';`);
+ const deletedSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId}) as Row;
+ expect(deletedSource).toMatchObject({status:'ok',learningSource:{
+   draftSource:{draft:{lessons:[],problems:[]}},
+   records:{
+     draft_lessons:[{id:pinLesson,workspace_id:otherId,deleted_at:expect.any(String)}],
+     draft_problems:[{id:pinProblem,workspace_id:otherId,lesson_id:pinLesson,deleted_at:expect.any(String),grading_version:expect.any(String)}],
+     publication_snapshot_problems:[{problem_id:pinProblem,snapshot_id:pinSnapshot}],
+   }
+ }});
+ expect((deletedSource.objects as Row[]).map(o=>o.key)).toEqual(expect.arrayContaining([pinAnswerKey,pinTestKey,versionKey]));
+ expect(await verifyReviewBackupWorkspaceVersions(bucket,otherId,deletedSource)).toMatchObject({workspaceVersionCount:1,versionFileReferenceCount:2});
  historicalKeys.push(pinAnswerKey,pinTestKey,...pinRoots,versionKey);
  await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
