@@ -632,3 +632,21 @@ archive encoding/pinning, quota/retention, and authorization-safe restore are
 open. No HTTP exposure or backup creation activation. Disposable integration
 checks row counts, grade identity precision, scope, permission denial and
 cross-workspace isolation. CI pending. DEVFLOW_STOP.
+
+
+### F3f-2a-2b-2. Transitive backup dependency closure
+
+The review-only service-role RPC `api.review_capture_backup_closure_source`
+reuses `api.review_capture_backup_learning_source` in a single stable MVCC
+snapshot, collects object roots across the draft, publication snapshots,
+student progress, student code versions, submissions, grading runs, and
+workspace versions, and recursively traverses `storage_object_dependencies`.
+Every root and transitive child must belong to the target workspace, have
+`ready` status, an allowlisted backup purpose, a 64-char SHA-256 hex digest,
+and non-null byte size. Cycles and cross-workspace references fail closed as
+`invalid_source`; depth >= 32, > 5000 objects, > 10 MB per object, or > 250 MB
+total fail closed as `too_large` without truncation. The Worker verifier
+validates the full inventory and canonical workspace-scoped keys before reading
+R2, then streams and checks every object's size and SHA-256 sequentially.
+Deleted draft entities, restore ID remapping, durable archive packaging, and
+actual restore remain open. Backup POST stays blocked. DEVFLOW_STOP.
