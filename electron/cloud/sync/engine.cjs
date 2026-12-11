@@ -450,6 +450,8 @@ function createCloudWorkspaceSyncEngine({
     const localState = readLocalState(filename);
     if (!localState.link) throw new CloudError('workspace_not_linked');
     if (localState.link.accountIdHash !== accHash) throw new CloudError('account_mismatch');
+    const existingConflict=conflicts.get(filename);
+    if(existingConflict && (existingConflict.link?.accountIdHash!==accHash || existingConflict.loginGeneration!==auth.getLoginGeneration?.())) conflicts.delete(filename);
     if (conflicts.has(filename) && !force) {
       return { status: 'conflict', conflict: conflicts.get(filename).conflict };
     }
@@ -638,6 +640,7 @@ function createCloudWorkspaceSyncEngine({
     const entry = conflicts.get(filename);
     if (!entry || entry.link?.accountIdHash !== accHash || entry.loginGeneration !== auth.getLoginGeneration?.()) throw new CloudError('not_found', { message: '해결할 충돌 정보가 없습니다.' });
     const cloudWorkspaceId = entry.link.cloudWorkspaceId;
+    if (collaborationReview === true) { requireConfigured(); await workspaces.getWorkspace({workspaceId:cloudWorkspaceId}); checkOperation(); }
 
     if (strategy === 'force_push_local_over_remote') {
       requireConfigured();
@@ -674,7 +677,6 @@ function createCloudWorkspaceSyncEngine({
       } finally { finishTransfer(transferId); }
     }
 
-    if (collaborationReview === true) { requireConfigured(); await workspaces.getWorkspace({workspaceId:cloudWorkspaceId}); checkOperation(); }
     const localRes = resolveConflictLocally({
       strategy,
       filename,
@@ -929,6 +931,7 @@ function createCloudWorkspaceSyncEngine({
     let ifMatch;
     if (filename) {
       const localState = readLocalState(filename);
+      if (collaborationReview === true && (localState.link?.accountIdHash !== accountIdHash(auth.getAccountId()) || localState.link?.cloudWorkspaceId !== cloudWorkspaceId)) throw new CloudError('account_mismatch');
       ifMatch = localState.link?.lastSyncedRevision;
       const manifestBuf = Buffer.from(JSON.stringify({
         format: 'classtime.manifest',
@@ -938,7 +941,8 @@ function createCloudWorkspaceSyncEngine({
         revision: localState.revision,
         createdAt: new Date(now()).toISOString()
       }));
-      const stored = await storage.uploadBlob({ purpose: 'workspace_version', buffer: manifestBuf, scope: { workspaceId: cloudWorkspaceId } });
+      const stored = await storage.uploadBlob({ purpose: 'workspace_version', buffer: manifestBuf, scope: { workspaceId: cloudWorkspaceId }, skipDedup: collaborationReview === true });
+      checkOperation();
       manifestObjectId = stored.objectId;
     }
     if (!ifMatch) {
@@ -959,6 +963,7 @@ function createCloudWorkspaceSyncEngine({
     let manifestObjectId;
     if (filename) {
       const localState = readLocalState(filename);
+      if (collaborationReview === true && (localState.link?.accountIdHash !== accountIdHash(auth.getAccountId()) || localState.link?.cloudWorkspaceId !== cloudWorkspaceId)) throw new CloudError('account_mismatch');
       const manifestBuf = Buffer.from(JSON.stringify({
         format: 'classtime.manifest',
         version: 1,
@@ -967,7 +972,8 @@ function createCloudWorkspaceSyncEngine({
         revision: localState.revision,
         createdAt: new Date(now()).toISOString()
       }));
-      const stored = await storage.uploadBlob({ purpose: 'backup', buffer: manifestBuf, scope: { workspaceId: cloudWorkspaceId } });
+      const stored = await storage.uploadBlob({ purpose: 'backup', buffer: manifestBuf, scope: { workspaceId: cloudWorkspaceId }, skipDedup: collaborationReview === true });
+      checkOperation();
       manifestObjectId = stored.objectId;
     }
     return workspaces.createBackup({ workspaceId: cloudWorkspaceId, manifestObjectId });
@@ -1017,7 +1023,7 @@ function createCloudWorkspaceSyncEngine({
   }
 
   function notifyLocalSave({ filename, reason } = {}) {
-    if (closed || !autoSync.enabled || !filename || reason === 'cloud-pull' || reason === 'cloud-download') return;
+    if (!operationCurrent() || !autoSync.enabled || !filename || reason === 'cloud-pull' || reason === 'cloud-download') return;
     const accountId = auth.getAccountId?.();
     if (!accountId) return;
     let localState;
@@ -1042,7 +1048,7 @@ function createCloudWorkspaceSyncEngine({
   }
 
   async function flushQueue() {
-    if (closed || flushing || !api || !workspaces) return { processed: 0 };
+    if (!operationCurrent() || flushing || !api || !workspaces) return { processed: 0 };
     const accountId = auth.getAccountId?.();
     if (!accountId || status?.systemOffline?.()) return { processed: 0 };
     const accHash = accountIdHash(accountId);
@@ -1142,7 +1148,7 @@ function createCloudWorkspaceSyncEngine({
   }
 
   function handleConnectivityChange(connectivity) {
-    if (connectivity === 'online' && auth.getAccountId?.()) {
+    if (operationCurrent() && connectivity === 'online' && auth.getAccountId?.()) {
       void flushQueue();
     }
   }
