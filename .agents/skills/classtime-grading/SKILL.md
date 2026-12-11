@@ -83,3 +83,6 @@ metadata:
 
 
 - Editor 공식 채점은 작업을 시작한 계정과 로그인 세대를 기억한다. 전환 시 단건·일괄 실행을 취소하고 이전 결과의 추가 업로드와 IPC 반환을 차단한다. 이미 전송된 작업의 권한은 Worker와 DB에서 확인한다.
+
+
+- F3f review-only candidate (#201): manual grade replay uses a private transactional receipt with current session/scope checks and an actor/workspace/submission/request key; do not rely on Worker Cache for write deduplication. The production route is unchanged. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md) for CI evidence and the still-open revision/concurrent distinct-key gate.
