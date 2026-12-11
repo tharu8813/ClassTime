@@ -127,8 +127,13 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
     const requestId = uuid();
     // POST/PATCH change state: retried only when the server can recognise the repeat (API_CONTRACT 1.12).
     const retryable = retry && (['GET', 'PUT', 'DELETE'].includes(verb) || Boolean(idempotencyKey));
+    const generation=useAuth?auth?.getLoginGeneration?.():undefined;
+    const assertCurrent=()=>{
+      if(useAuth&&auth?.getLoginGeneration?.()!==generation)throw new CloudError('sync_cancelled');
+    };
     let retries = 0, refreshed = false;
     for (;;) {
+      assertCurrent();
       const headers = { Accept: 'application/json', 'X-Request-Id': requestId, 'ClassTime-Client': header };
       if (body !== undefined) headers['Content-Type'] = 'application/json; charset=utf-8';
       if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
@@ -137,6 +142,7 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
       if (useAuth) {
         if (!auth) throw new CloudError('unauthorized');
         token = await auth.getAccessToken();
+        assertCurrent();
         if (!token) throw new CloudError('unauthorized');
         headers.Authorization = `Bearer ${token}`;
       }
@@ -146,6 +152,7 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
         result = await attempt(url, { method: verb, headers, body: body === undefined ? undefined : JSON.stringify(body), signal },
           { totalMs: upload ? limits.uploadMs : limits.totalMs });
       } catch (error) {
+        assertCurrent();
         if (!(error instanceof CloudError)) throw error;
         logger(`${verb} ${path.split('?')[0]} ${error.code} ${now() - started}ms req=${requestId}`);
         if (['network_unavailable', 'network_timeout'].includes(error.code)) status?.reportOffline?.(error.code);
@@ -155,9 +162,11 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
         error.requestId = error.requestId || requestId;
         throw error;
       }
+      assertCurrent();
       const { response, body: data } = result;
       logger(`${verb} ${path.split('?')[0]} ${response.status} ${now() - started}ms req=${requestId}`);
       status?.reportOnline?.();
+      assertCurrent();
       if (response.ok) {
         if (data === undefined) throw new CloudError('invalid_response', { status: response.status, requestId });
         return { status: response.status, requestId: response.headers?.get?.('x-request-id') || requestId,
@@ -170,7 +179,7 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
       if (response.status === 401 && useAuth && auth && !refreshed && ['token_expired', 'unauthorized'].includes(error.code)) {
         refreshed = true;
         const next = await auth.handleUnauthorized(token, error.code);
-        if (next) continue;
+        if (next) { assertCurrent(); continue; }
         throw new CloudError('session_expired', { status: 401, requestId: error.requestId });
       }
       if (response.status === 401 && useAuth && auth && error.code === 'session_revoked') await auth.handleUnauthorized(token, error.code);
