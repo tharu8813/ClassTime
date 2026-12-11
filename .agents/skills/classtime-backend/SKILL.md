@@ -105,3 +105,6 @@ metadata:
 - 수강 취소 멱등성 replay도 현재 actor-scoped 수강 상태를 재조회한다. withdrawn만 현재 200; 재참여 등 상태 변경은 409, blocked 403, missing 404. 캐시 hit에서 재취소 mutation 없음. 새 의도는 새 키. 캐시 miss/만료는 기존 DB 정책으로 별도 영구 멱등성 보장 없음.
 
 - F3e 관리자 교사 명단·상세·이메일 증명 만료 조회는 `createMultiTeacherReviewRoutes`의 루프백 검토 계약이다. 기존 단일 운영자, 현재 Auth 세션, DB 추가 인증 검사를 모두 적용한다. 공개 API 마운트와 운영 OpenAPI 승격은 별도 검토를 거친다.
+
+
+- #201 review-only grading contract: the reviewed teacher submission detail includes gradeRevision and gradeCellOfficial from a single DB snapshot; reviewed manual grade POST requires expectedRevision as a decimal bigint string and maps stale writes to revision_conflict. Keep the existing deployed API unchanged until separately approved promotion. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md).
