@@ -66,10 +66,16 @@ function failure(error) {
   return { ok: false, error: toPublicError(error) };
 }
 
-function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = null } = {}) {
+function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = null, reviewAuth = null } = {}) {
   if (!engine || !workspaceApi) throw new TypeError('engine and workspaceApi are required');
 
   const openFilename = () => workspaceApi.hasOpenWorkspace() ? workspaceApi.getFilename() : null;
+  function captureDialogLogin(){
+    if(!reviewAuth)return ()=>{};
+    const id=reviewAuth.getAccountId(),generation=reviewAuth.getLoginGeneration();
+    if(!id)throw new CloudError('unauthorized');
+    return ()=>{if(reviewAuth.getAccountId()!==id||reviewAuth.getLoginGeneration()!==generation)throw new CloudError('sync_cancelled');};
+  }
 
   async function chooseTargetPath(defaultName = 'ClassTime') {
     if (!dialog) throw new CloudError('invalid_request', { message: '저장 경로가 필요합니다.' });
@@ -183,7 +189,9 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
     try {
       assertKeys(payload, ['cloudWorkspaceId', 'targetPath', 'title', 'transferId']);
       const cloudWorkspaceId = assertUuid(payload?.cloudWorkspaceId);
+      const current=captureDialogLogin();
       const targetPath = typeof payload?.targetPath === 'string' && payload.targetPath ? path.resolve(payload.targetPath) : await chooseTargetPath(payload?.title);
+      current();
       if (!targetPath) return { ok: true, canceled: true };
       return { ok: true, ...(await engine.downloadWorkspace({ cloudWorkspaceId, targetPath, linkToCloud: true, transferId: payload?.transferId })) };
     } catch (error) { return failure(error); }
@@ -193,7 +201,9 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
     try {
       assertKeys(payload, ['cloudWorkspaceId', 'workspaceId', 'targetPath', 'title', 'transferId']);
       const cloudWorkspaceId = assertUuid(payload?.cloudWorkspaceId || payload?.workspaceId);
+      const current=captureDialogLogin();
       const targetPath = typeof payload?.targetPath === 'string' && payload.targetPath ? path.resolve(payload.targetPath) : await chooseTargetPath(payload?.title);
+      current();
       if (!targetPath) return { ok: true, canceled: true };
       const res = await engine.exportWorkspace({ cloudWorkspaceId, targetPath, transferId: payload?.transferId });
       return { ok: true, path: res.targetPath, ...res };
@@ -204,7 +214,9 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
     try {
       assertKeys(payload, ['cloudWorkspaceId', 'workspaceId', 'targetPath', 'title', 'transferId']);
       const cloudWorkspaceId = assertUuid(payload?.cloudWorkspaceId || payload?.workspaceId);
+      const current=captureDialogLogin();
       const targetPath = typeof payload?.targetPath === 'string' && payload.targetPath ? path.resolve(payload.targetPath) : await chooseTargetPath(payload?.title);
+      current();
       if (!targetPath) return { ok: true, canceled: true };
       const res = await engine.exportWorkspace({ cloudWorkspaceId, targetPath, transferId: payload?.transferId });
       return { ok: true, path: res.targetPath, ...res };
@@ -214,6 +226,7 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
   ipc.handle('cloud:workspace-import-local', async (_e, payload) => {
     try {
       assertKeys(payload, ['step', 'path', 'filePath', 'title', 'organizationId', 'duplicateMode']);
+      const current=captureDialogLogin();
       if (payload?.step === 'pick') {
         if (!dialog?.showOpenDialog) throw new CloudError('invalid_request', { message: '파일 선택 창을 열 수 없습니다.' });
         const picked = await dialog.showOpenDialog({
@@ -221,8 +234,9 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
           filters: [{ name: 'ClassTime 교사 워크스페이스', extensions: ['classworkspace'] }],
           properties: ['openFile']
         });
+        current();
         if (picked.canceled || !picked.filePaths?.length) return { ok: true, canceled: true };
-        const filePath = picked.filePaths[0];
+        const filePath = reviewAuth ? workspaceApi.assertStandaloneSource(picked.filePaths[0]) : picked.filePaths[0];
         const { WorkspaceStore } = require('../../../core/workspace-store.cjs');
         const store = new WorkspaceStore(filePath, { readOnly: true });
         try {
@@ -258,11 +272,14 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
       const strategy = CONFLICT_STRATEGY_ALIASES[payload?.strategy] || payload?.strategy;
       if (!CONFLICT_STRATEGIES.includes(strategy)) throw new CloudError('invalid_request');
       const filename = workspaceApi.getFilename();
+      const current=captureDialogLogin();
       let copyTargetPath = typeof payload?.copyTargetPath === 'string' && payload.copyTargetPath ? path.resolve(payload.copyTargetPath) : null;
       if (['keep_local_save_remote_copy', 'save_local_copy_and_pull'].includes(strategy) && !copyTargetPath) {
         copyTargetPath = await chooseTargetPath(`${path.basename(filename, '.classworkspace')}_copy`);
         if (!copyTargetPath) return { ok: true, canceled: true };
       }
+      current();
+      if(workspaceApi.getFilename()!==filename)throw new CloudError('sync_cancelled');
       return { ok: true, ...(await engine.resolveConflict({ filename, strategy, copyTargetPath, transferId: payload?.transferId })) };
     } catch (error) { return failure(error); }
   });
