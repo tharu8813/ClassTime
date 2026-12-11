@@ -82,15 +82,19 @@ export async function launchTeacherBrowser(options:Options){
   const address=server.address();
   if(!address||typeof address==='string')throw Error('Browser fixture listener missing');
   origin='http://127.0.0.1:'+address.port;
-  child=spawn('xvfb-run',['-a',resolve(root,'node_modules/electron/dist/electron'),'--no-sandbox',resolve(root,'scripts/review-browser-teacher.cjs')],{
-   cwd:root,detached:true,stdio:['pipe','pipe','pipe'],env:{PATH:process.env.PATH,HOME:profile,TMPDIR:profile,LANG:'C.UTF-8',GITHUB_ACTIONS:'true',CLASSTIME_BROWSER_REVIEW:'1',CLASSTIME_REVIEW_PROFILE:profile}
+  // Wrangler augments ProcessEnv with required Worker bindings. The child must
+  // receive only this explicit allowlist, not the parent's Worker credentials.
+  const browserEnv={PATH:process.env.PATH,HOME:profile,TMPDIR:profile,LANG:'C.UTF-8',GITHUB_ACTIONS:'true',CLASSTIME_BROWSER_REVIEW:'1',CLASSTIME_REVIEW_PROFILE:profile} as NodeJS.ProcessEnv;
+  const launched=spawn('xvfb-run',['-a',resolve(root,'node_modules/electron/dist/electron'),'--no-sandbox',resolve(root,'scripts/review-browser-teacher.cjs')],{
+   cwd:root,detached:true,stdio:['pipe','pipe','pipe'],env:browserEnv
   });
-  child.stdout?.on('data',chunk=>{output=(output+String(chunk)).slice(-8192);});
-  child.stderr?.resume();
-  child.on('error',()=>{exited=true;exitCode=1;});
-  child.on('exit',code=>{exited=true;exitCode=code;});
-  child.stdin?.on('error',()=>{});
-  child.stdin?.write(JSON.stringify({origin,email:options.email,password:options.password})+'\n');
+  child=launched;
+  launched.stdout?.on('data',chunk=>{output=(output+String(chunk)).slice(-8192);});
+  launched.stderr?.resume();
+  launched.on('error',()=>{exited=true;exitCode=1;});
+  launched.on('exit',code=>{exited=true;exitCode=code;});
+  launched.stdin?.on('error',()=>{});
+  launched.stdin?.write(JSON.stringify({origin,email:options.email,password:options.password})+'\n');
   async function wait(marker:string){
    for(let i=0;i<300;i++){
     if(output.split(/\r?\n/).includes(marker))return;
