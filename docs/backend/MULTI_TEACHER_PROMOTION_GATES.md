@@ -258,3 +258,22 @@ requires the dedicated readiness marker after fixture guards before
 authenticated requests. Only the bounded read-only readiness probe is
 retried. Keep all prior access, storage and session assertions unchanged.
 Do not claim runtime integration success until the new CI confirms it.
+
+
+Runtime compatibility follow-up: fc523d6 passed the bundle preflight
+and readiness marker but reproduced JWT=verified, Session=error,
+Upstream=fetch-error. Cloudflare's November 28, 2026 changelog and
+compatibility flags documentation establish that redirect:"error"
+requires fetch_redirect_error before compatibility date 2026-12-22;
+without it, fetch rejects before dispatch. The local review configuration
+uses 2026-12-07 without that flag, making this a strong explanation for
+the repeated failures across both harness and standalone server.
+See https://developers.cloudflare.com/changelog/post/2026-11-28-fetch-redirect-error/
+and https://developers.cloudflare.com/workers/configuration/compatibility-flags/.
+Use redirect:"manual" plus explicit rejection of 301, 302, 303, 307,
+308 in a test-only transport helper, never following an upstream redirect.
+Worker unit coverage asserts single dispatch, body cancellation, and
+preservation of non-redirect responses (including 304 and 503).
+No runtime version upgrade, production configuration change, or weaker
+authorization rule is introduced. Actual connected CI must confirm
+whether this resolves the integration failure.
