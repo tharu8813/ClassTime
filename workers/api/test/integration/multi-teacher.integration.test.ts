@@ -1,5 +1,5 @@
 import { expect,it } from 'vitest';
-import { launchTeacherBrowser } from './teacher-browser-review.ts';
+import { launchAdminBrowser, launchTeacherBrowser } from './teacher-browser-review.ts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { getPlatformProxy,unstable_dev } from 'wrangler';
@@ -67,9 +67,10 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   persist:false,remoteBindings:false
  });
  let browser:Awaited<ReturnType<typeof launchTeacherBrowser>>|undefined;
+ let adminBrowser:Awaited<ReturnType<typeof launchAdminBrowser>>|undefined;
  try {
  const bucket=platform.env.CLASSTIME_STORAGE;
- let code='',mailCount=0;
+ let code='',mailCount=0,lastChallengeId='';
  const app=createApp({
   rateLimit:async()=>true,fetch:localFetch,
   async verifyAccessToken(token){
@@ -86,10 +87,12 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   },
  },createWorkspaceRoutes(true),{grading:createGradingRoutes(true),storage:createStorageRoutes(true)});
  app.route('/',createMultiTeacherReviewRoutes({enabled:true,secretHex:'01'.repeat(32),send:async input=>{
-  expect(input.recipient).toBe(admin.email);
-  expect(await rpc('review_email_send_permit',{p_kind:'admin',p_entity_id:input.challengeId,p_attempt:1,p_actor_id:admin.id,p_session_id:admin.sessionId,p_recipient_hash:createHash('sha256').update(input.recipient).digest('hex'),p_cap:85})).toBe('allowed');
-  expect(await rpc('review_bind_admin_provider',{p_actor_id:admin.id,p_session_id:admin.sessionId,p_challenge_id:input.challengeId,p_provider_message_id:'fixture-'+crypto.randomUUID()})).toBe(true);
-  code=input.code;mailCount++;return true;
+  if(input.recipient!==admin.email||!uuid.test(input.challengeId))throw Error('Unexpected local mail fixture');
+  const sessionId=sql(`select session_id from private.review_admin_email_challenges where id='${input.challengeId}' and user_id='${admin.id}';`);
+  if(!uuid.test(sessionId))throw Error('Missing local challenge session');
+  expect(await rpc('review_email_send_permit',{p_kind:'admin',p_entity_id:input.challengeId,p_attempt:1,p_actor_id:admin.id,p_session_id:sessionId,p_recipient_hash:createHash('sha256').update(input.recipient).digest('hex'),p_cap:85})).toBe('allowed');
+  expect(await rpc('review_bind_admin_provider',{p_actor_id:admin.id,p_session_id:sessionId,p_challenge_id:input.challengeId,p_provider_message_id:'fixture-'+crypto.randomUUID()})).toBe(true);
+  code=input.code;lastChallengeId=input.challengeId;mailCount++;return true;
  }}));
  const bindings={CLASSTIME_STORAGE:bucket,SUPABASE_URL:base,SUPABASE_PUBLISHABLE_KEY:publishable,SUPABASE_SECRET_KEY:secret,PRIVATE_CLASSROOM_OWNER_ID:admin.id,API_VERSION:'1.0',BUILD_COMMIT:'integration',MIN_CLIENT_VERSION:'2.0.0',RECOMMENDED_CLIENT_VERSION:'2.0.1',MAINTENANCE_MODE:'false'} as unknown as Env;
  async function request(user:User,path:string,status:number,method='GET',body?:unknown,extra:Record<string,string>={}){
@@ -100,7 +103,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  }
  const appId=async(user:User)=>((await (await request(user,prefix+'/application',200,'POST',{})).json()) as {data:{id:string}}).data.id;
  const a=await appId(owner),b=await appId(teacher);
- const applications=[a,b];
+ let browserApplicant:{user:User;applicationId:string}|undefined;
  if(process.env.CLASSTIME_BROWSER_REVIEW==='1'){
   const applicant=await createUser('browser');
   browser=await launchTeacherBrowser({base,publishable,email:applicant.email,password:applicant.password,
@@ -108,7 +111,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   const pending=await (await request(applicant,prefix+'/application',200)).json() as {data:{status:string;id:string}};
   expect(pending.data.status).toBe('pending');
   expect(uuid.test(pending.data.id)).toBe(true);
-  applications.push(pending.data.id);
+  browserApplicant={user:applicant,applicationId:pending.data.id};
  }
  await request(owner,'/v1/workspaces',403);
  await request(admin,prefix+'/admin/applications/'+a+'/decision',403,'POST',{decision:'approved'});
@@ -118,8 +121,81 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const wrong=code==='000000'?'000001':'000000';
  expect(await (await request(admin,prefix+'/admin/email/verify',200,'POST',{challengeId,code:wrong})).json()).toEqual({data:{verified:false}});
  expect(await (await request(admin,prefix+'/admin/email/verify',200,'POST',{challengeId,code})).json()).toEqual({data:{verified:true}});
- for(const id of applications)await request(admin,prefix+'/admin/applications/'+id+'/decision',200,'POST',{decision:'approved'});
- if(browser){await browser.approveObserved();await browser.dispose();browser=undefined;}
+ for(const id of [a,b])await request(admin,prefix+'/admin/applications/'+id+'/decision',200,'POST',{decision:'approved'});
+ if(browser&&browserApplicant){
+  const {user:applicant,applicationId}=browserApplicant;
+  const rejected=await createUser('browser-rejection');
+  const rejectedId=await appId(rejected);
+  sql(`update public.profiles set display_name='Synthetic browser approval' where id='${applicant.id}';
+       update public.profiles set display_name='Synthetic browser rejection' where id='${rejected.id}';`);
+  // Move only this disposable fixture's first challenge past the real cooldown.
+  const ageChallenge=(id:string)=>{
+   if(!uuid.test(id))throw Error('Invalid disposable challenge ID');
+   expect(sql(`with aged as (update private.review_admin_email_challenges
+    set issued_at_ms=issued_at_ms-360000,expires_at_ms=expires_at_ms-360000
+    where id='${id}' and user_id='${admin.id}' returning id) select id from aged;`)).toBe(id);
+  };
+  ageChallenge(challengeId);
+
+  let browserAdmin:User|undefined;
+  let adminDenials=0;
+  adminBrowser=await launchAdminBrowser({base,publishable,email:admin.email,password:admin.password,
+   dispatch:async(path,init)=>{
+    const response=await app.request(path,init,bindings);
+    if(path===prefix+'/admin/email/issue'){
+     if(response.status===403)adminDenials++;
+     if(response.status===200){
+      const token=new Headers(init.headers).get('Authorization')?.slice(7);
+      if(!token)throw Error('Missing browser session');
+      const {sub,session_id}=claims(token);
+      if(sub!==admin.id||typeof session_id!=='string'||!uuid.test(session_id)||session_id===admin.sessionId)
+       throw Error('Unexpected local browser session');
+      browserAdmin={...admin,token,sessionId:session_id};
+      if(mailCount===3)adminBrowser?.send(code);
+     }
+    }
+    return response;
+   }},[student,teacher]);
+  await adminBrowser.wait('REVIEW_ADMIN_EXPIRE_CODE');
+  expect(adminDenials).toBe(2);
+  expect(mailCount).toBe(2);
+  ageChallenge(lastChallengeId);
+  adminBrowser.send(code);
+  await adminBrowser.wait('REVIEW_ADMIN_CODE_REJECTED');
+  await adminBrowser.wait('REVIEW_ADMIN_DECISIONS');
+  if(!browserAdmin)throw Error('Missing verified browser identity');
+  expect(mailCount).toBe(3);
+
+  const replay=await request(browserAdmin,prefix+'/admin/email/verify',200,'POST',{challengeId:lastChallengeId,code});
+  expect(await replay.json()).toEqual({data:{verified:false}});
+  code='';
+  expect(sql(`select count(*) from private.teacher_applications where decided_by='${admin.id}' and
+    ((id='${applicationId}' and status='approved') or (id='${rejectedId}' and status='rejected'));`)).toBe('2');
+  await browser.approveObserved();
+  await browser.dispose();
+  browser=undefined;
+
+  const statusPath=prefix+'/admin/teachers/'+applicant.id+'/status';
+  for(const status of ['suspended','revoked']){
+   expect(await (await request(browserAdmin,statusPath,200,'PATCH',{status})).json()).toMatchObject({data:{status}});
+   expect(sql(`select status from private.approved_teachers where user_id='${applicant.id}';`)).toBe(status);
+   await request(applicant,'/v1/workspaces',403);
+  }
+  expect(sql(`select action from public.audit_logs where actor_kind='admin' and actor_user_id='${admin.id}'
+    and result='success' and target_id in ('${applicationId}','${rejectedId}','${applicant.id}') order by action;`)).toBe([
+     'teacher.application.approved','teacher.application.rejected','teacher.status.active.suspended','teacher.status.suspended.revoked'
+    ].join('\n'));
+  const browserSession=browserAdmin.sessionId;
+  expect(sql(`with aged as (update private.review_admin_email_proofs
+    set verified_at=clock_timestamp()-interval '2 hours',expires_at=clock_timestamp()-interval '1 hour'
+    where session_id='${browserSession}' and user_id='${admin.id}' returning session_id) select session_id from aged;`)).toBe(browserSession);
+  await request(browserAdmin,statusPath,403,'PATCH',{status:'active'});
+  adminBrowser.send('expired-proof');
+  await adminBrowser.complete();
+  await request(browserAdmin,prefix+'/admin/applications',401);
+  await adminBrowser.dispose();
+  adminBrowser=undefined;
+ }
  const created=await request(owner,'/v1/workspaces',201,'POST',{title:'Lifecycle integration'},{'Idempotency-Key':crypto.randomUUID()});
  const ws=((await created.json()) as {data:{id:string;draftRevision:number}}).data;
  expect(uuid.test(ws.id)).toBe(true);
@@ -281,6 +357,10 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   await request(teacher,'/v1/workspaces',401);
  }finally{await worker.stop();}
 
- expect(mailCount).toBe(1);
- } finally { try{await browser?.dispose();}finally{await platform.dispose();} }
+ expect(mailCount).toBe(browserApplicant?3:1);
+ } finally {
+  try{await adminBrowser?.dispose();}finally{
+   try{await browser?.dispose();}finally{await platform.dispose();}
+  }
+ }
 },120000);

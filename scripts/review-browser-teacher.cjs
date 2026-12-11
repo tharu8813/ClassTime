@@ -42,6 +42,14 @@ async function run(){
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  win.webContents.on('will-navigate',(event,url)=>{if(new URL(url).origin!==origin.origin)event.preventDefault();});
  try{
+  if (input.kind === 'admin') {
+   await require('./review-browser-admin.cjs')({
+    win, origin: origin.origin, input, lines, until, mark,
+    setStage: value => {stage=value;mark('REVIEW_STAGE '+value);}
+   });
+   mark('REVIEW_COMPLETE');
+   return;
+  }
   stage='load';
   mark('REVIEW_STAGE load');
   await win.loadURL(origin.origin+'/account/teacher/');
