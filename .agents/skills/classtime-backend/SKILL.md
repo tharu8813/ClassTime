@@ -112,3 +112,5 @@ metadata:
 - #201 review-only verified grading single/batch endpoints use the session-scoped revision RPC and durable per-item request identities, not Worker Cache. Review schemas require decimal expectedRevision; stale single requests return revision_conflict and stale batch items return per-item failures. The batch envelope key is validated but not a durable whole-batch receipt. Deployed legacy contracts remain unchanged. DEVFLOW_STOP.
 
 - #201 reviewed single grading-run response adds the exact officialGrade (or null) for the returned run, preserving the existing non-review response. The Editor verifies grade/run identity and captures the revision before execution; see [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md).
+
+- #201 review backup list is owner/session scoped, paginated by workspace-bound timestamp/id, with no storage identifiers and explicit unverified/non-restorable state. Review backup creation remains blocked until full archive support. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md). DEVFLOW_STOP.
