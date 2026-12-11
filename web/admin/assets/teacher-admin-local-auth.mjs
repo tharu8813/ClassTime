@@ -21,7 +21,7 @@ export function createAdminLocalAuth({config,documentOrigin,fetchImpl=globalThis
   async signInWithPassword({email,password}={}){
    if(signing||token)return failed('busy');
    if(typeof email!=='string'||email.length>254||!email.includes('@')||typeof password!=='string'||!password||password.length>1024)return failed('invalid_request');
-   clear();const generation=epoch;signing=true;
+   clear();const generation=epoch;const started=now();signing=true;
    try{
     const r=await authPost('token?grant_type=password',{email:email.trim(),password});
     if(!r.ok)return failed(r.status===429?'rate_limited':'unauthorized');
@@ -29,7 +29,8 @@ export function createAdminLocalAuth({config,documentOrigin,fetchImpl=globalThis
     if(generation!==epoch)return failed('unauthorized');
     if(typeof v?.access_token!=='string'||!v.access_token||v.access_token.length>16384||
       !Number.isFinite(v.expires_in)||v.expires_in<=0||v.expires_in>86400)return failed('invalid_response');
-    token=v.access_token;expires=now()+v.expires_in*1000;
+    if(started+v.expires_in*1000<=now())return failed('unauthorized');
+    token=v.access_token;expires=started+v.expires_in*1000;
     return {ok:true};
    }catch{return failed('unavailable');}
    finally{signing=false;}
