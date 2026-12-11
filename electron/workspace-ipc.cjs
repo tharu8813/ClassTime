@@ -83,7 +83,7 @@ function publicationIssues(workspace) {
 function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runProblem, judge }, externalIde = null, dbService = null, shell = null, keyring = null, promptPassword = null) {
   let filename = null, lastBackup = 0, opening = false, changingPassword = false, onSavedHook = null;
   const editLocks = new WorkspaceEditLocks();
-  let cloudReviewPolicy = null, activeCloudAccess = null;
+  let cloudReviewPolicy = null, activeCloudAccess = null, reviewInvalidated = null, reviewChecking = null;
   const recentFile = userData ? require('node:path').join(userData, 'recent-workspaces.json') : null;
   let recent = [];
   if (recentFile) {
@@ -198,7 +198,9 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       lastBackup = 0;
       const remembered = await remember(saved);
       access?.assertCurrent();
-      return remembered;
+      access?.assertUsable?.();
+      if(access?.reviewAccess && activeCloudAccess!==access)throw new Error('워크스페이스 접근 권한이 변경되었습니다.');
+      return access?.reviewAccess ? {...remembered, reviewAccess:access.reviewAccess} : remembered;
     } catch (error) {
       if (acquired?.fresh) editLocks.release(acquired.target);
       if (activeCloudAccess && acquired?.target === filename) {
@@ -208,7 +210,42 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     } finally { opening = false; }
   }
   ipcMain.handle('workspace:open', () => chooseWorkspace());
-  const requireFile = () => { if (!filename) throw new Error('워크스페이스를 먼저 열어 주세요.'); activeCloudAccess?.assertCurrent(); return editLocks.assertOwned(filename); };
+  function invalidateCloudAccess(access,code='sync_cancelled'){
+    if(!access?.reviewAccess||activeCloudAccess!==access)return false;
+    const target=filename;
+    filename=null;activeCloudAccess=null;
+    if(target)editLocks.release(target);
+    execution?.abort();
+    if(runs?.running)void Promise.resolve(runs.stopAll()).catch(()=>{});
+    try{reviewInvalidated?.({reviewAccessId:access.reviewAccess.id,code});}catch{}
+    return true;
+  }
+  function checkActiveCloudAccess({offline=false}={}){
+    const access=activeCloudAccess;
+    if(!access?.reviewAccess)return true;
+    try{
+      if(offline)throw Object.assign(new Error('offline'),{code:'network_unavailable'});
+      access.assertUsable();return true;
+    }catch(error){invalidateCloudAccess(access,error?.code);return false;}
+  }
+  async function revalidateActiveCloudAccess(){
+    const access=activeCloudAccess;
+    if(!access?.reviewAccess)return true;
+    if(reviewChecking?.access===access)return reviewChecking.task;
+    if(!checkActiveCloudAccess())return false;
+    const task=(async()=>{
+      try{await access.verify();return activeCloudAccess===access&&checkActiveCloudAccess();}
+      catch(error){invalidateCloudAccess(access,error?.code||'sync_cancelled');return false;}
+    })();
+    const check={access,task};reviewChecking=check;
+    try{return await task;}finally{if(reviewChecking===check)reviewChecking=null;}
+  }
+  const requireFile = () => {
+    if (!filename) throw new Error('워크스페이스를 먼저 열어 주세요.');
+    if (!checkActiveCloudAccess())throw Object.assign(new Error('워크스페이스 접근 권한이 변경되었습니다.'),{code:'sync_cancelled'});
+    activeCloudAccess?.assertCurrent();
+    return editLocks.assertOwned(filename);
+  };
   ipcMain.handle('workspace:password-status', () => ({ enabled: !!passwordRecord(requireFile()) }));
   ipcMain.handle('workspace:password-change', async (_event, payload) => {
     if (changingPassword || opening) throw new Error('비밀번호 또는 워크스페이스 열기 작업이 진행 중입니다.');
@@ -224,6 +261,8 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   const clientSaveReason = value => ['manual', 'autosave', 'ai-checkpoint', 'ai-change'].includes(value) ? value : 'save';
   ipcMain.handle('workspace:save', (_event, p) => {
     const target = requireFile();
+    if(cloudReviewPolicy && (p?.reviewAccessId??null)!==(activeCloudAccess?.reviewAccess?.id??null))throw Object.assign(new Error('이전 편집 세션의 저장 요청입니다.'),{code:'sync_cancelled'});
+    if(activeCloudAccess?.reviewAccess && openWorkspace(target).workspace.id!==p?.workspace?.id)throw new Error('저장할 워크스페이스가 변경되었습니다.');
     const reason = clientSaveReason(p?.reason);
     const saved = maintain(updateWorkspace(target, store => store.save(p?.workspace, p?.revision, reason)), { force: p?.reason === 'manual' });
     if (onSavedHook) { try { onSavedHook({ filename: target, workspace: saved.workspace, revision: saved.revision, reason }); } catch {} }
@@ -679,8 +718,10 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       if (cloudReviewPolicy || filename || opening || typeof policy?.authorize !== 'function' || typeof policy?.recentVisible !== 'function') throw new Error('검토 정책을 초기화할 수 없습니다.');
       cloudReviewPolicy = policy;
     },
+    checkActiveCloudAccess, revalidateActiveCloudAccess,
+    setOnReviewInvalidated: fn => { reviewInvalidated=typeof fn==='function'?fn:null; },
     setOnSaved: fn => { onSavedHook = typeof fn === 'function' ? fn : null; },
     busyReason: () => portableBusy ? '백업·복원·복제 작업이 진행 중입니다.' : changingPassword ? '교사 비밀번호 변경이 진행 중입니다.' : opening ? '워크스페이스 열기·생성이 진행 중입니다.' : null,
-    assertOwned: target => editLocks.assertOwned(target), close: () => { editLocks.close(); filename = null; activeCloudAccess = null; } };
+    assertOwned: target => { if(target===filename)return requireFile(); return editLocks.assertOwned(target); }, close: () => { editLocks.close(); filename = null; activeCloudAccess = null; } };
 }
 module.exports = { registerWorkspaceHandlers };
