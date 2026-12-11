@@ -21,7 +21,7 @@ async function fixture(body:unknown=manifest,mode:'submission'|'student_draft'='
   const key=mode==='submission'?rootKey:buildStorageObjectKey({...scope,purpose:'student_draft',objectUuid:manifestId});
   const data=typeof body==='string'?body:JSON.stringify(body);
   const bytes=new TextEncoder().encode(data);
-  const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes.buffer))].map(b=>b.toString(16).padStart(2,'0')).join('');
+  const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(b=>b.toString(16).padStart(2,'0')).join('');
   const root={key,objectRequestId:manifestId,purpose:mode,sha256:hash,sizeBytes:bytes.byteLength};
   const child={key:childKey,objectRequestId:childId,purpose:'student_draft',sha256:shaAbc,sizeBytes:3};
   const row={workspace_id:workspaceId,enrollment_id:enrollmentId,problem_id:problemId,snapshot_id:snapshotId};
