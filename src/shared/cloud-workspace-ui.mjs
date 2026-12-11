@@ -815,6 +815,11 @@ export function renderCloudWorkspaceManager(host, {
           inviteBtn.disabled=rowBusy;
           rowActions.append(inviteBtn);
         }
+        if (cap?.invite && typeof collaborationReview.onRoster === 'function') {
+          const rosterBtn = action('공동 관리 교사',()=>runRowAction(item.id,()=>collaborationReview.onRoster({workspaceId:item.id,title:item.title})),'button subtle compact');
+          rosterBtn.disabled=rowBusy;
+          rowActions.append(rosterBtn);
+        }
       } else {
         const restoreBtn = action('복구', () => runRowAction(item.id, async () => {
           if (review && item.canRestore !== true) return;
