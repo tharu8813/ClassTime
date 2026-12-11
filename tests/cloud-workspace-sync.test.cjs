@@ -762,3 +762,30 @@ test('review export file dialog cannot resume under a different login',async()=>
  assert.equal(result.error.code,'sync_cancelled');
  assert.equal(exports,0);
 });
+
+
+test('review version requests server capture without uploading a local metadata stub',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-review-version-'));
+ const id='d1000000-0000-4000-8000-000000000016';
+ const auth={getAccountId:()=>TEACHER_USER.id,getLoginGeneration:()=>1};
+ let permissions=['owner','edit','grade'],revision=7;
+ const posts=[];
+ const api={request:async(method,url,options)=>{
+   if(method==='GET'&&url==='/v1/workspaces/'+id)return {data:{id,permissions,deletedAt:null,draftRevision:revision}};
+   if(method==='POST'&&url==='/v1/workspaces/'+id+'/versions'){
+     posts.push(options);
+     return {data:{id:'d1000000-0000-4000-8000-000000000017',canRestore:false}};
+   }
+   assert.fail('Unexpected request '+method+' '+url);
+ }};
+ const engine=createCloudWorkspaceSyncEngine({auth,api,userData:dir,collaborationReview:true});
+ t.after(()=>{engine.close();fs.rmSync(dir,{recursive:true,force:true});});
+ assert.equal((await engine.createVersion({cloudWorkspaceId:id,label:'version'})).canRestore,false);
+ assert.deepEqual(posts[0].body,{label:'version'});
+ assert.equal(posts[0].ifMatch,'7');
+ permissions=['edit','grade'];
+ await assert.rejects(engine.createVersion({cloudWorkspaceId:id,label:'denied'}),{code:'forbidden'});
+ permissions=['owner','edit','grade'];revision=Number.MAX_SAFE_INTEGER+1;
+ await assert.rejects(engine.createVersion({cloudWorkspaceId:id,label:'invalid'}),{code:'state_conflict'});
+ assert.equal(posts.length,1);
+});
