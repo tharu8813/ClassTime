@@ -303,7 +303,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   recordAsOfficialGrade:true};
  const runKey={'Idempotency-Key':crypto.randomUUID()};
  await request(teacher,submissionPath,200);
- await request(student,submissionPath,403);
+ await request(student,submissionPath,404);
  const runResponse=await request(teacher,runPath,201,'POST',runBody,runKey);
  const runResult=await runResponse.json();
  expect(runResult).toMatchObject({data:{graderUserId:teacher.id,submissionId,score:10}});
