@@ -3,6 +3,7 @@
 import { createLocalJWKSet } from 'jose';
 import { createApp } from '../../src/app.ts';
 import { issuerFor,verifyWithKeySet } from '../../src/auth/jwt.ts';
+import { supabaseLiveSessionVerifier } from '../../src/db/live-session.ts';
 import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
 import { createStorageRoutes } from '../../src/routes/storage.ts';
 import { createGradingRoutes } from '../../src/routes/grading.ts';
@@ -16,19 +17,45 @@ export default {
   const jwk=JSON.parse(env.REVIEW_PUBLIC_JWK);
   if(jwk.kty!=='EC'||jwk.crv!=='P-256'||jwk.d!==undefined)return new Response(null,{status:404});
   const keySet=createLocalJWKSet({keys:[jwk]});
+  // Per-request diagnostic states only: no credentials, URLs, upstream
+  // response bodies, account IDs or error messages enter the test output.
+  let jwtState='not-run',sessionState='not-run',upstreamState='not-run';
   const app=createApp({
-   async verifyAccessToken(token,bindings){return verifyWithKeySet(token,keySet,issuerFor(bindings.SUPABASE_URL));},
+   async verifyAccessToken(token,bindings){
+    try{const verified=await verifyWithKeySet(token,keySet,issuerFor(bindings.SUPABASE_URL));jwtState='verified';return verified;}
+    catch(error){jwtState='rejected';throw error;}
+   },
+   liveSession:{async isLive(input){
+    try{const live=await supabaseLiveSessionVerifier.isLive(input);sessionState=live?'live':'revoked';return live;}
+    catch(error){sessionState='error';throw error;}
+   }},
    rateLimit:async()=>true,
-   fetch(input,init){
+   async fetch(input,init){
     const u=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
-    if(u.origin!==env.SUPABASE_URL||u.username||u.password)throw Error('Non-local fixture upstream denied');
-    return fetch(input,{...init,redirect:'error'});
+    if(u.origin!==env.SUPABASE_URL||u.username||u.password){upstreamState='origin-denied';throw Error('Non-local fixture upstream denied');}
+    try{
+     const response=await globalThis.fetch(u.href,{...init,redirect:'error'});
+     upstreamState='http-'+response.status;
+     return response;
+    }catch(error){
+     const message=error instanceof Error?error.message:'';
+     upstreamState=/network connection lost/i.test(message)?'network-lost':
+      /private|prohibited|not allowed|disallowed/i.test(message)?'network-denied':
+      /refused|ECONNREFUSED/i.test(message)?'connection-refused':
+      error instanceof Error&&['TimeoutError','AbortError'].includes(error.name)?'timeout':'fetch-error';
+     throw error;
+    }
    }
   },createWorkspaceRoutes(true),{storage:createStorageRoutes(true),grading:createGradingRoutes(true)});
   // Approval/challenge flow was already exercised against real local Auth.
   // The runtime phase has no mail capability at all.
   app.route('/',createMultiTeacherReviewRoutes({enabled:true,secretHex:'01'.repeat(32),send:async()=>false}));
   if(new URL(request.url).pathname.startsWith('/v1/multi-teacher/admin/email/'))return new Response(null,{status:404});
-  return app.fetch(request,env,ctx);
+  const response=await app.fetch(request,env,ctx);
+  const headers=new Headers(response.headers);
+  headers.set('X-Review-JWT',jwtState);
+  headers.set('X-Review-Session',sessionState);
+  headers.set('X-Review-Upstream',upstreamState);
+  return new Response(response.body,{status:response.status,headers});
  }
 };
