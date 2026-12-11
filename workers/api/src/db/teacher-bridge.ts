@@ -6,6 +6,7 @@ type Operation =
   | { action: 'request'|'my_status'|'applications'|'inbox' }
   | { action: 'decide'; entityId: string; value: 'approved'|'rejected' }
   | { action: 'teacher_status'; targetId: string; value: 'active'|'suspended'|'revoked' }
+  | { action: 'search_teachers'; entityId: string; value: string }
   | { action: 'invite'; entityId: string; targetId: string }
   | { action: 'respond'; entityId: string; value: 'accepted'|'declined' }
   | { action: 'end'; entityId: string };
@@ -24,12 +25,23 @@ export async function teacherBridge(ctx: DbContext, op: Operation): Promise<Reco
   const row=await privilegedDb(ctx).rpc<unknown>('review_teacher_bridge',{
     p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_action:op.action,p_entity_id:entity,p_target_id:target,
     p_value:'value' in op?op.value:null,
-  },{schema:'api',readOnly:['my_status','inbox'].includes(op.action)});
+  },{schema:'api',readOnly:['my_status','inbox','search_teachers'].includes(op.action)});
   if (!isRow(row)||typeof row.status!=='string') throw invalid();
   if (row.status==='denied') throw new ApiError('forbidden');
   if (row.status==='unavailable') throw new ApiError('not_found');
   if (row.status==='invalid') throw new ApiError('invalid_request');
   if (row.status==='conflict') throw new ApiError('state_conflict');
+  if(op.action==='search_teachers'){
+    if(row.status!=='ok'||!Array.isArray(row.items)||row.items.length>20) throw invalid();
+    const seen=new Set<string>();
+    const items=row.items.map((r:unknown)=>{
+      if(!isRow(r)||!isId(r.id)||r.id===ctx.actorId||seen.has(r.id)||typeof r.display_name!=='string'||
+        [...r.display_name].length<1||[...r.display_name].length>100||r.display_name.includes('@')) throw invalid();
+      seen.add(r.id);
+      return {id:r.id,displayName:r.display_name};
+    });
+    return {status:'ok',items};
+  }
   if (op.action==='applications'||op.action==='inbox') {
     if(row.status!=='ok'||!Array.isArray(row.items)||row.items.length>100) throw invalid();
     const items=row.items.map((r:unknown)=>{

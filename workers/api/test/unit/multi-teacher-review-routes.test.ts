@@ -138,4 +138,22 @@ describe('multi-teacher candidate HTTP routes (disposable test app only)',()=>{
     f.reply({status:'unavailable'});
     expect((await f.request('/invitations/'+id+'/response','POST',{decision:'accepted'})).status).toBe(404);
   });
+  it('teacher discovery requires narrow query and returns only bounded public identity fields',async()=>{
+    const f=await fixture(); const path='/courses/'+id+'/teachers/search';
+    for(const body of [{query:'x'},{query:'a@b'},{query:'x'.repeat(81)},{query:'Review',actorId:other}])
+      expect((await f.request(path,'POST',body)).status).toBe(400);
+    expect(f.calls).toHaveLength(0);
+    f.reply({status:'ok',items:[{id:other,display_name:'Review Teacher',email:'hidden@example.invalid'}]});
+    const r=await f.request(path,'POST',{query:' Review '});
+    expect(r.status).toBe(200);
+    expect(r.headers.get('Cache-Control')).toBe('no-store');
+    expect(await r.json()).toEqual({data:{status:'ok',items:[{id:other,displayName:'Review Teacher'}]}});
+    expect(f.calls[0]).toMatchObject({p_action:'search_teachers',p_entity_id:id,p_target_id:null,p_value:'Review'});
+    f.reply({status:'denied'});
+    expect((await f.request(path,'POST',{query:'Review'})).status).toBe(403);
+    for(const items of [[{id:TEST_USER_ID,display_name:'Self'}],[{id:other,display_name:'hidden@example.invalid'}],Array(21).fill({id:other,display_name:'Review'}),[{id:other,display_name:'Review'},{id:other,display_name:'Review'}]]){
+      f.reply({status:'ok',items});expect((await f.request(path,'POST',{query:'Review'})).status).toBe(502);
+    }
+  });
+
 });

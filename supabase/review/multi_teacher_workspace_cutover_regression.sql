@@ -17,6 +17,7 @@ begin
  req:=private.review_request_teacher(c,sc);
  outcome:=private.review_decide_teacher(a,sa,req,'approved');
  if outcome is distinct from 'approved' then raise exception 'Collaborator approval failed'; end if;
+ update public.profiles set display_name='Review Candidate' where id in (a,b,c,d);
  insert into cutover_fixture values(a,b,c,d,sa,sb,sc,sd);
  if has_function_privilege('anon','private.review_staff_scope(uuid,uuid,text)','execute')
  or has_function_privilege('authenticated','private.review_staff_scope(uuid,uuid,text)','execute')
@@ -43,6 +44,15 @@ begin
  or (select count(*) from api.list_workspaces(f.c))<>1
  or exists(select 1 from api.get_workspace(f.c,w))
  or exists(select 1 from api.get_workspace(f.b,w2)) then raise exception 'Initial listing isolation'; end if;
+ -- Literal prefix discovery only returns eligible active teachers.
+ j:=api.review_teacher_bridge(f.b,f.sb,'search_teachers',w,null,'review');
+ if j is distinct from jsonb_build_object('status','ok','items',jsonb_build_array(jsonb_build_object('id',f.c,'display_name','Review Candidate'))) then raise exception 'Teacher discovery mismatch'; end if;
+ if api.review_teacher_bridge(f.b,f.sb,'search_teachers',w,null,'%_')->'items' is distinct from '[]'::jsonb then raise exception 'Wildcard interpreted'; end if;
+ if api.review_teacher_bridge(f.b,f.sb,'search_teachers',w,null,'R')->>'status' is distinct from 'invalid'
+ or api.review_teacher_bridge(f.b,f.sb,'search_teachers',w,null,'a@b')->>'status' is distinct from 'invalid'
+ or api.review_teacher_bridge(f.b,gen_random_uuid(),'search_teachers',w,null,'Review')->>'status' is distinct from 'denied'
+ or api.review_teacher_bridge(f.c,f.sc,'search_teachers',w,null,'Review')->>'status' is distinct from 'denied'
+ or api.review_teacher_bridge(f.d,f.sd,'search_teachers',w,null,'Review')->>'status' is distinct from 'denied' then raise exception 'Teacher discovery authorization mismatch'; end if;
  -- A pre-existing clone share is not an approved collaboration.
  insert into public.workspace_shares(workspace_id,grantee_user_id,granted_by,permission) values(w,f.c,f.b,'clone');
  if exists(select 1 from api.get_workspace(f.c,w)) then raise exception 'Legacy share auto-activated'; end if;
@@ -50,8 +60,10 @@ begin
  inv:=(j->>'id')::uuid;
  if j->>'status' is distinct from 'ok' or inv is null then raise exception 'Invitation failed'; end if;
  if exists(select 1 from api.get_workspace(f.c,w)) then raise exception 'Pending invite granted access'; end if;
+ if api.review_teacher_bridge(f.b,f.sb,'search_teachers',w,null,'Review')->'items' is distinct from '[]'::jsonb then raise exception 'Pending invite remained discoverable'; end if;
  j:=api.review_teacher_bridge(f.c,f.sc,'respond',inv,null,'accepted');
  if j->>'status' is distinct from 'accepted' then raise exception 'Acceptance failed'; end if;
+ if api.review_teacher_bridge(f.c,f.sc,'search_teachers',w,null,'Review')->>'status' is distinct from 'denied' or api.review_teacher_bridge(f.b,f.sb,'search_teachers',w,null,'Review')->'items' is distinct from '[]'::jsonb then raise exception 'Accepted collaboration discovery mismatch'; end if;
  select x.draft_revision,x.permissions into strict rev,perms from api.get_workspace(f.c,w) x;
  if perms is distinct from array['edit','grade']::text[]
  or (select count(*) from api.list_workspaces(f.c))<>2
@@ -78,6 +90,7 @@ begin
  select id into strict w from public.workspaces where created_by=f.b;
  outcome:=private.review_change_teacher_status(f.a,f.sa,f.b,'suspended');
  if outcome is distinct from 'suspended' then raise exception 'Suspension failed'; end if;
+ if api.review_teacher_bridge(f.c,f.sc,'search_teachers',(select id from public.workspaces where created_by=f.c),null,'Review')->'items' is distinct from '[]'::jsonb then raise exception 'Suspended teacher remained discoverable'; end if;
  if private.can_read_workspace(w,f.b) or private.can_edit_workspace(w,f.b) or private.is_workspace_owner(w,f.b)
  then raise exception 'Suspended owner access survived'; end if;
 end $$;

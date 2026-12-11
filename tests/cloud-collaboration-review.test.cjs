@@ -40,3 +40,13 @@ test('permission display fails closed for missing, contradictory or malformed sc
  }
  assert.deepEqual(filterCollaborationScope([owner,shared,{}],'shared'),[shared]);
 });
+
+test('teacher search accepts a narrow name prefix and strips extra fields',async()=>{
+ const calls=[];
+ const client=createCollaborationReviewClient({review:true,api:{request:async(...args)=>{calls.push(args);return {data:{status:'ok',items:[{id:t,displayName:'가상 교사',email:'hidden@example.invalid'}]}};}}});
+ assert.deepEqual(await client.searchTeachers({workspaceId:w,query:' 가상 '}),[{id:t,displayName:'가상 교사'}]);
+ assert.deepEqual(calls[0].slice(0,2),['POST','/v1/multi-teacher/courses/'+w+'/teachers/search']);
+ assert.deepEqual(calls[0][2].body,{query:'가상'});
+ for(const query of ['x','a@b','x'.repeat(81)])await assert.rejects(client.searchTeachers({workspaceId:w,query}),{code:'invalid_request'});
+ assert.equal(calls.length,1);
+});

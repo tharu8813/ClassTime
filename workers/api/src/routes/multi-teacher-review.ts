@@ -29,6 +29,7 @@ export function createMultiTeacherReviewRoutes(options: ReviewRouteOptions): Hon
   const empty = z.strictObject({});
   const decision = z.strictObject({decision:z.enum(['approved','rejected'])});
   const teacherStatus = z.strictObject({status:z.enum(['active','suspended','revoked'])});
+  const search = z.strictObject({query:z.string().trim().min(2).max(80).refine(v=>!/[\u0000-\u001f\u007f@]/.test(v))});
   const invite = z.strictObject({teacherId:z.string().uuid().transform(v=>v.toLowerCase())});
   const respond = z.strictObject({decision:z.enum(['accepted','declined'])});
   // Incorrect strings (within the body limit) reach the durable attempt counter.
@@ -73,6 +74,12 @@ export function createMultiTeacherReviewRoutes(options: ReviewRouteOptions): Hon
     const targetId=parseUuidParam(c.req.param('teacherId'),'teacherId');
     const body=await readJsonBody(c,teacherStatus,1024);
     return c.json({data:await teacherBridge(dbContext(c),{action:'teacher_status',targetId,value:body.status})},200);
+  });
+  // POST keeps the search string out of URL and access logs.
+  router.post(prefix+'/courses/:courseId/teachers/search',async c=>{
+    const entityId=parseUuidParam(c.req.param('courseId'),'courseId');
+    const body=await readJsonBody(c,search,1024);
+    return c.json({data:await teacherBridge(dbContext(c),{action:'search_teachers',entityId,value:body.query})},200);
   });
   router.post(prefix+'/courses/:courseId/invitations',async c=>{
     const entityId=parseUuidParam(c.req.param('courseId'),'courseId');
