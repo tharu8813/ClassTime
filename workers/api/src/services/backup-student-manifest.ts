@@ -92,7 +92,7 @@ export async function verifyReviewBackupStudentManifests(
     const claim = roots.get(object.key);
     if (!claim) continue;
     let json: unknown;
-    try { json = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)); }
+    try { json = JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)); }
     catch { return invalidBackupSource(); }
     const result = Manifest.safeParse(json);
     if (!result.success) return invalidBackupSource();
