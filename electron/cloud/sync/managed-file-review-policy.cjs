@@ -7,12 +7,15 @@ const {WorkspaceStore}=require('../../../core/workspace-store.cjs');
 const {accountIdHash}=require('./cache.cjs');
 const {createWorkspaceClient}=require('./workspace-client.cjs');
 const {CloudError}=require('../errors.cjs');
+const {randomUUID}=require('node:crypto');
+const {performance}=require('node:perf_hooks');
+const ACTIVE_ACCESS_MAX_AGE_MS=20000;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function inside(root,target){
  const relative=path.relative(root,target);
  return relative===''||(!path.isAbsolute(relative)&&relative!=='..'&&!relative.startsWith('..'+path.sep));
 }
-function createManagedFileReviewPolicy({review=false,userData,auth,api}={}){
+function createManagedFileReviewPolicy({review=false,userData,auth,api,now=()=>performance.now()}={}){
  if(review!==true)return null;
  if(!userData||typeof auth?.getAccountId!=='function'||typeof auth?.getLoginGeneration!=='function'||!api)throw new TypeError('Review account guard required');
  const root=path.resolve(userData,'cloud-workspaces');
@@ -52,14 +55,28 @@ function createManagedFileReviewPolicy({review=false,userData,auth,api}={}){
    if(next.target!==info.target||next.identity!==info.identity||next.link?.accountIdHash!==hash||
       next.link?.cloudWorkspaceId!==info.link.cloudWorkspaceId)throw new CloudError('sync_cancelled');
   };
+  let verifiedAt=-Infinity;
   const verify=async()=>{
    checkFile();
+   const started=now();
    const remote=await workspaceClient.getWorkspace({workspaceId:info.link.cloudWorkspaceId});
    checkFile();
    if(remote.workspace?.id!==info.link.cloudWorkspaceId||remote.workspace.deletedAt)throw new CloudError('not_found');
+   const p=remote.workspace.permissions;
+   // The Editor is writable; a grade-only or unknown grant is not enough.
+   if(!Array.isArray(p)||new Set(p).size!==p.length||p.some(x=>!['owner','edit','grade','clone'].includes(x))||
+      !p.includes('edit')||(p.includes('clone')&&!p.includes('owner')))throw new CloudError('forbidden');
+   if(now()-started>=ACTIVE_ACCESS_MAX_AGE_MS)throw new CloudError('network_timeout');
+   verifiedAt=started;
+  };
+  const assertUsable=()=>{
+   assertCurrent();
+   const age=now()-verifiedAt;
+   if(age<0||age>=ACTIVE_ACCESS_MAX_AGE_MS)throw new CloudError('sync_cancelled');
   };
   await verify();
-  return Object.freeze({assertCurrent,checkFile,verify});
+  return Object.freeze({assertCurrent,assertUsable,checkFile,verify,
+   reviewAccess:Object.freeze({id:randomUUID(),workspaceId:info.link.cloudWorkspaceId,loginGeneration:generation})});
  }
  return Object.freeze({recentVisible,authorize});
 }
