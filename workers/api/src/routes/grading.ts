@@ -46,7 +46,7 @@ import type { AppEnv } from '../context.ts';
 
 /** Shared routes; review mode is chosen only by isolated app construction. */
 const ReviewManualGradeCreate = ManualGradeCreate.extend({
-  expectedRevision: z.string().regex(/^(0|[1-9][0-9]{0,18})$/).refine(value => BigInt(value) <= 9223372036854775807n),
+  expectedRevision: z.string().regex(/^(0|[1-9][0-9]{0,18})$/).refine(value => value.length < 19 || (value.length === 19 && value <= '9223372036854775807')),
 });
 
 export function createGradingRoutes(review = false): Hono<AppEnv> {
