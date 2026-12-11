@@ -40,6 +40,28 @@ begin
     outcome:=private.review_decide_teacher(a,s,entity,value);
   elsif op='teacher_status' then
     outcome:=private.review_change_teacher_status(a,s,target,value);
+  elsif op='search_teachers' then
+    -- Only an active owner with invite permission may discover eligible teachers.
+    -- Literal prefix, bounded results, no email search or Auth records.
+    if private.review_course_permission(entity,a,s,'invite') is distinct from true then
+      return jsonb_build_object('status','denied');
+    end if;
+    if value is null or char_length(btrim(value)) not between 2 and 80 or value ~ '[[:cntrl:]@]' then
+      return jsonb_build_object('status','invalid');
+    end if;
+    select jsonb_build_object('status','ok','items',coalesce(jsonb_agg(to_jsonb(q) order by q.display_name,q.id),'[]'::jsonb))
+      into result from (
+        select p.id,p.display_name from public.user_roles r join public.profiles p on p.id=r.user_id
+        where r.role='teacher' and p.id<>a
+          and char_length(p.display_name) between 1 and 100 and position('@' in p.display_name)=0
+          and strpos(lower(p.display_name),lower(btrim(value)))=1
+          and private.review_teacher_active(p.id)
+          and not exists(select 1 from private.classroom_teacher_invitations i
+            where i.workspace_id=entity and i.invitee_id=p.id
+              and (i.status='accepted' or (i.status='pending' and i.expires_at>clock_timestamp())))
+        order by p.display_name,p.id limit 20
+      ) q;
+    return result;
   elsif op='invite' then
     id_new:=private.review_invite_teacher(entity,a,s,target);
     return jsonb_build_object('status','ok','id',id_new);
