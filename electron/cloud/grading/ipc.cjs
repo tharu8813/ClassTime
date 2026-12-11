@@ -119,12 +119,14 @@ function registerCloudGradingHandlers(ipc, { service = null, onEvent = () => {},
 
   handle('cloud:grading-cancel-batch', ['jobId'], p => svc.cancelBatch({ jobId: uuid(p.jobId) }));
 
-  handle('cloud:grading-record-manual-grade', ['cloudWorkspaceId', 'submissionId', 'score', 'passed', 'reason'], p => {
+  handle('cloud:grading-record-manual-grade', ['cloudWorkspaceId', 'submissionId', 'score', 'passed', 'reason', 'expectedRevision'], p => {
+    if (p.expectedRevision !== undefined && (typeof p.expectedRevision !== 'string' || !/^(0|[1-9][0-9]{0,18})$/.test(p.expectedRevision) || BigInt(p.expectedRevision) > 9223372036854775807n)) throw new CloudError('invalid_request');
     if (typeof p.score !== 'number' || !Number.isFinite(p.score) || p.score < 0 || p.score > 100_000) throw new CloudError('invalid_request', { message: '점수가 올바르지 않습니다.' });
     if (typeof p.passed !== 'boolean') throw new CloudError('invalid_request');
     return svc.recordManualGrade({
       cloudWorkspaceId: uuid(p.cloudWorkspaceId), submissionId: uuid(p.submissionId),
-      score: Math.round(p.score * 100) / 100, passed: p.passed, reason: requiredText(p.reason, 500, '성적을 수정하는 사유를 입력하세요.')
+      score: Math.round(p.score * 100) / 100, passed: p.passed, reason: requiredText(p.reason, 500, '성적을 수정하는 사유를 입력하세요.'),
+      ...(p.expectedRevision === undefined ? {} : { expectedRevision: p.expectedRevision })
     });
   });
 
