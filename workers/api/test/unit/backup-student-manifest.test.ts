@@ -90,6 +90,18 @@ describe('student backup manifest reconciliation',()=>{
       snapshot_id:snapshotId,draft_revision:'2',object_key:f.key};
     f.source.learningSource.records.student_code_versions=[row,{...row,id:submissionId}];
     await expect(verifyReviewBackupStudentManifests(f.bucket,workspaceId,f.source)).rejects.toMatchObject({code:'state_conflict'});
+    const unsupported=await fixture({...manifest,kind:'student_draft'},'student_draft');
+    const versionKey=buildStorageObjectKey({...scope,purpose:'student_version',objectUuid:manifestId});
+    const original=unsupported.source.objects[0]!;
+    const payload={...unsupported.source,objects:[{...original,purpose:'student_version',key:versionKey},unsupported.source.objects[1]!],
+      dependencies:[{parent:versionKey,child:childKey}],
+      learningSource:{...unsupported.source.learningSource,records:{
+        ...unsupported.source.learningSource.records,student_progress:[],
+        student_code_versions:[{...row,object_key:versionKey}],
+      }}};
+    await expect(verifyReviewBackupStudentManifests(unsupported.bucket,workspaceId,payload)).rejects.toMatchObject({code:'state_conflict'});
+    expect(unsupported.reads).toEqual([]);
+
   });
   it('rejects malformed or mismatched manifests even when their registry hash matches',async()=>{
     for(const body of [
