@@ -323,6 +323,8 @@ function createCloudGradingService({
       const recorded = await grading.recordGradingRun({ workspaceId: cloudWorkspaceId, submissionId, run: result.run, idempotencyKey: uuid() });
       assertCurrent();
       let officialGrade = recorded.officialGrade;
+      if (result.run.expectedRevision !== undefined && result.run.recordAsOfficialGrade &&
+          (!officialGrade || officialGrade.gradingRunId !== recorded.gradingRun?.id)) throw new CloudError('invalid_response');
       if (result.run.expectedRevision === undefined && result.run.recordAsOfficialGrade && !officialGrade) {
         try {
           const refreshed = await grading.getSubmissionDetail({ workspaceId: cloudWorkspaceId, submissionId });
@@ -377,7 +379,7 @@ function createCloudGradingService({
     };
     const skippedLimited = [], limitedProblems = new Map(), buffer = [];
     const progress = (phase, extra = {}) => emit('batch_progress', {
-      cloudWorkspaceId, jobId, phase, total: ids.length, completed: counters.completed, failed: counters.failed,
+      cloudWorkspaceId, jobId, phase, total: ids.length, completed: counters.completed, uploaded: counters.uploaded, failed: counters.failed,
       skipped: skippedLimited.length, ...extra
     });
     try {
