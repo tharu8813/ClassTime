@@ -43,6 +43,7 @@ const ClosureSource = z.strictObject({
   objectCount: z.int().min(0).max(MAX_CLOSURE_OBJECTS),
   totalBytes: z.int().min(0).max(MAX_CLOSURE_TOTAL_BYTES),
   dependencyCount: z.int().min(0).max(20_000),
+  dependencies: z.array(z.strictObject({parent:z.string().max(1024),child:z.string().max(1024)})).max(20_000),
 });
 
 function hasValidClosureKeyScope(
@@ -102,11 +103,7 @@ function hasValidClosureKeyScope(
  * Validates the entire transitive closure inventory before performing any bucket read,
  * then streams and verifies every object's size and SHA-256 sequentially.
  */
-export async function verifyReviewBackupClosureSource(
-  bucket: Pick<R2Bucket, 'get'>,
-  workspaceId: string,
-  raw: unknown,
-) {
+export function parseReviewBackupClosureSource(workspaceId: string, raw: unknown) {
   const parsed = ClosureSource.safeParse(raw);
   if (!parsed.success) return invalidBackupSource();
   const source = parsed.data;
@@ -115,6 +112,7 @@ export async function verifyReviewBackupClosureSource(
     source.learningSource.workspaceId !== workspaceId ||
     source.learningSource.draftRevision !== source.draftRevision ||
     source.objectCount !== source.objects.length ||
+    source.dependencyCount !== source.dependencies.length ||
     source.totalBytes !== source.objects.reduce((sum, o) => sum + o.sizeBytes, 0)
   ) {
     return invalidBackupSource();
@@ -134,10 +132,25 @@ export async function verifyReviewBackupClosureSource(
     seenKeys.add(object.key);
   }
 
+  const edges = new Set<string>();
+  for (const edge of source.dependencies) {
+    const pair = JSON.stringify([edge.parent, edge.child]);
+    if (!seenKeys.has(edge.parent) || !seenKeys.has(edge.child) ||
+        edge.parent === edge.child || edges.has(pair)) return invalidBackupSource();
+    edges.add(pair);
+  }
+  return source;
+}
+
+export async function verifyReviewBackupClosureSource(
+  bucket: Pick<R2Bucket, 'get'>,
+  workspaceId: string,
+  raw: unknown,
+) {
+  const source = parseReviewBackupClosureSource(workspaceId, raw);
   for (const object of source.objects) {
     await verifyR2ObjectBytes(bucket, object);
   }
-
   return {
     draftRevision: source.draftRevision,
     objectCount: source.objectCount,
