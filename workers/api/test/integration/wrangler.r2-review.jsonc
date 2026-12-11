@@ -1,0 +1,12 @@
+{
+  "name": "classtime-r2-review-local-only",
+  "compatibility_date": "2026-12-07",
+  "workers_dev": false,
+  "r2_buckets": [
+    {
+      "binding": "CLASSTIME_STORAGE",
+      "bucket_name": "classtime-review-synthetic-only",
+      "remote": false
+    }
+  ]
+}
