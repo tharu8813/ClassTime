@@ -1,4 +1,5 @@
 import { expect,it } from 'vitest';
+import { exerciseDesktopReview } from './desktop-editor-review.ts';
 import { launchAdminBrowser, launchTeacherBrowser } from './teacher-browser-review.ts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -268,6 +269,11 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await request(teacher,root+'/gradebook',404);
  await request(teacher,root+'/draft',404,'PATCH',draft,headers);
  await request(owner,root,200);
+ if(process.env.CLASSTIME_EDITOR_REVIEW==='1'){
+  expect(await (await request(student,'/v1/me',200)).json()).toMatchObject({data:{roles:['student']}});
+  await exerciseDesktopReview({base,publishable,owner,teacher,unapproved:student,
+   dispatch:async(path,init)=>app.request(path,init,bindings)});
+ }
  // Use a separate course and runtime bucket; preserve the preceding
  // real-Auth/Node + R2 test exactly as a complementary boundary.
  const runtimeIssuer=base;
@@ -363,4 +369,4 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    try{await browser?.dispose();}finally{await platform.dispose();}
   }
  }
-},120000);
+},180000);

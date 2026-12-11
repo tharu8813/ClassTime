@@ -331,3 +331,24 @@ expired proof and denied access after logout. The current local admin
 page exposes pending applications and decisions. Teacher status management
 is covered at the API/DB boundary pending a teacher roster and status UI.
 Connected CI is required for this gate. DEVFLOW_STOP remains in effect.
+
+### Desktop application candidate (F3c-2d-3)
+
+The administrator browser and persisted approval checks passed in the
+disposable Worker DB integration workflow for PR #259 at `c385992`.
+
+This candidate builds the actual Editor and Student renderers and opens
+them through ClassTime main, preload and guarded IPC. Two isolated Editor
+profiles and a Student profile connect to the disposable Auth/Worker/DB
+fixture through a bounded loopback relay. It exercises account switching,
+invitation decline and acceptance, collaboration access, dual-editor
+revision conflict, lost connection and recovery, and invalidation of an
+open workspace when collaboration is revoked.
+
+The test automation invokes the application's normal preload handlers
+from the actual renderer. It checks that both role-specific pages render,
+that Student cannot call teacher workspace IPC, and that a revoked Editor
+cannot reopen the workspace, read its gradebook or autosave. Connected CI
+must verify these assertions. Interactive GUI flows, a packaged Windows
+installer run and full grading and backup/restore scenarios are separate
+remaining checks. DEVFLOW_STOP remains in effect.
