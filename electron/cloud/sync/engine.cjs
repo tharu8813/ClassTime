@@ -31,6 +31,7 @@ function createCloudWorkspaceSyncEngine({
   now = Date.now,
   uuid = randomUUID,
   backoffOptions,
+  collaborationReview = false,
   autoSyncDefault = false,
   debounceMsDefault = 2000,
   onEvent = () => {},
@@ -50,6 +51,7 @@ function createCloudWorkspaceSyncEngine({
   const debounceTimers = new Map(); // filename -> Timeout
   let autoSync = { enabled: Boolean(autoSyncDefault), debounceMs: debounceMsDefault };
   let lastAccountId = auth.getAccountId?.() || null;
+  let accountGeneration = 0;
   let flushing = false;
   let closed = false;
 
@@ -301,15 +303,30 @@ function createCloudWorkspaceSyncEngine({
     };
   }
 
+  function captureListAccount(){
+    const { accountId } = requireAccount();
+    const generation = accountGeneration, loginGeneration = auth.getLoginGeneration?.();
+    const assertCurrent = () => {
+      if (closed || accountGeneration !== generation || auth.getAccountId?.() !== accountId ||
+          auth.getLoginGeneration?.() !== loginGeneration) throw new CloudError('sync_cancelled');
+    };
+    return { accountId, assertCurrent };
+  }
+
   async function listCloudWorkspaces({ cursor, limit } = {}) {
     requireConfigured();
-    const { accountId } = requireAccount();
+    const { accountId, assertCurrent } = captureListAccount();
     try {
       const res = await workspaces.listWorkspaces({ cursor, limit });
-      if (!cursor) await cache.saveWorkspaceList(accountId, res.items);
+      assertCurrent();
+      // Review collaboration lists must be authoritative. Never persist or
+      // replay stale membership/title/permissions from an offline cache.
+      if (collaborationReview !== true && !cursor) await cache.saveWorkspaceList(accountId, res.items);
+      assertCurrent();
       return { ...res, cached: false };
     } catch (error) {
-      if (['network_unavailable', 'network_timeout'].includes(error?.code)) {
+      assertCurrent();
+      if (collaborationReview !== true && ['network_unavailable', 'network_timeout'].includes(error?.code)) {
         const cached = cache.loadWorkspaceList(accountId);
         if (cached) return { items: cached.items, page: { nextCursor: null }, cached: true, updatedAt: cached.updatedAt };
       }
@@ -644,8 +661,12 @@ function createCloudWorkspaceSyncEngine({
 
   async function listCloudTrash({ cursor, limit } = {}) {
     requireConfigured();
-    requireAccount();
-    return workspaces.listTrash({ cursor, limit });
+    const { assertCurrent } = captureListAccount();
+    try {
+      const result = await workspaces.listTrash({ cursor, limit });
+      assertCurrent();
+      return result;
+    } catch (error) { assertCurrent(); throw error; }
   }
 
   function managedWorkspacePath(accHash, cloudWorkspaceId) {
@@ -1033,6 +1054,7 @@ function createCloudWorkspaceSyncEngine({
   }
 
   function handleAccountChange(nextAccountId) {
+    if (lastAccountId !== (nextAccountId || null)) accountGeneration++;
     if (lastAccountId && lastAccountId !== nextAccountId) {
       queue.pauseAccountForAuth(accountIdHash(lastAccountId));
       conflicts.clear();
