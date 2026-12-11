@@ -83,20 +83,23 @@ function publicationIssues(workspace) {
 function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runProblem, judge }, externalIde = null, dbService = null, shell = null, keyring = null, promptPassword = null) {
   let filename = null, lastBackup = 0, opening = false, changingPassword = false, onSavedHook = null;
   const editLocks = new WorkspaceEditLocks();
+  let cloudReviewPolicy = null, activeCloudAccess = null;
   const recentFile = userData ? require('node:path').join(userData, 'recent-workspaces.json') : null;
   let recent = [];
   if (recentFile) {
     try { const loaded = JSON.parse(require('node:fs').readFileSync(recentFile, 'utf8')); if (Array.isArray(loaded)) recent = loaded.filter(r => typeof r.path === 'string' && typeof r.title === 'string' && typeof r.id === 'string').slice(0, 20); } catch {}
   }
   async function remember(saved) {
+    if (cloudReviewPolicy && !cloudReviewPolicy.recentVisible({path:filename})) return saved;
     const record = { id: require('node:crypto').createHash('sha256').update(filename).digest('hex'), title: saved.workspace.title, path: filename };
     recent = [record, ...recent.filter(r => r.id !== record.id)].slice(0, 20);
     if (recentFile) { try { await writeAtomic(recentFile, JSON.stringify(recent)); } catch { return { ...saved, warning: '작업은 열었으나 최근 파일 목록을 저장하지 못했습니다.' }; } }
     return saved;
   }
-  ipcMain.handle('workspace:recent', () => recent);
+  const visibleRecent = () => cloudReviewPolicy ? recent.filter(record => cloudReviewPolicy.recentVisible(record)) : recent;
+  ipcMain.handle('workspace:recent', () => visibleRecent());
   ipcMain.handle('workspace:open-recent', async (_e, p) => {
-    const record = recent.find(r => r.id === p?.id); if (!record) throw new Error('최근 작업 기록이 없습니다.');
+    const record = visibleRecent().find(r => r.id === p?.id); if (!record) throw new Error('최근 작업 기록이 없습니다.');
     return openPath(record.path);
   });
   function maintain(saved, { force = false, source = filename } = {}) {
@@ -145,6 +148,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       });
       if (draft != null && creationPath === selection) creationPath = null;
       filename = created.target;
+      activeCloudAccess = null;
       lastBackup = 0; return remember(maintain(created.value));
     } finally { opening = false; }
   });
@@ -161,7 +165,11 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     let acquired;
     try {
       acquired = editLocks.acquire(target);
+      // Authorize the canonical file before reading its contents into the renderer.
+      const access = cloudReviewPolicy ? await cloudReviewPolicy.authorize(acquired.target) : null;
+      access?.checkFile?.();
       let saved = await openTeacherWorkspace(acquired.target);
+      access?.checkFile?.();
       const record = passwordRecord(acquired.target);
       if (record) {
         if (!promptPassword) throw new Error('교사 비밀번호 확인 기능을 사용할 수 없습니다.');
@@ -169,7 +177,9 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
         if (password === null) { if (acquired.fresh) editLocks.release(acquired.target); return null; }
         if (!await verifyPassword(record, password)) throw new Error('교사 비밀번호가 맞지 않습니다. 파일을 다시 선택하세요.');
         if (passwordRecord(acquired.target) !== record) throw new Error('비밀번호 보호 설정이 변경되었습니다. 다시 열어 주세요.');
+        if (access?.verify) await access.verify();
       }
+      access?.checkFile?.();
       editLocks.assertOwned(acquired.target);
       const checked = openWorkspace(acquired.target);
       if (checked.workspace.id !== saved.workspace.id || checked.revision !== saved.revision || passwordRecord(acquired.target) !== record) throw new Error('열기 도중 워크스페이스가 변경되었습니다. 다시 열어 주세요.');
@@ -180,17 +190,25 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       try { migrate = read.needsMigration(); } finally { read.close(); }
       if (migrate) updateWorkspace(acquired.target, () => {});
       saved = openWorkspace(acquired.target);
+      access?.checkFile?.();
       filename = acquired.target;
+      activeCloudAccess = access;
       // A legacy recovery key is upgraded when the OS protected store is available.
       if (keyring) { try { updateWorkspace(filename, store => store.protectRecoveryKey(), { keyring }); } catch {} }
-      lastBackup = 0; return remember(saved);
+      lastBackup = 0;
+      const remembered = await remember(saved);
+      access?.assertCurrent();
+      return remembered;
     } catch (error) {
       if (acquired?.fresh) editLocks.release(acquired.target);
+      if (activeCloudAccess && acquired?.target === filename) {
+        try { activeCloudAccess.assertCurrent(); } catch { filename = null; activeCloudAccess = null; }
+      }
       throw error;
     } finally { opening = false; }
   }
   ipcMain.handle('workspace:open', () => chooseWorkspace());
-  const requireFile = () => { if (!filename) throw new Error('워크스페이스를 먼저 열어 주세요.'); return editLocks.assertOwned(filename); };
+  const requireFile = () => { if (!filename) throw new Error('워크스페이스를 먼저 열어 주세요.'); activeCloudAccess?.assertCurrent(); return editLocks.assertOwned(filename); };
   ipcMain.handle('workspace:password-status', () => ({ enabled: !!passwordRecord(requireFile()) }));
   ipcMain.handle('workspace:password-change', async (_event, payload) => {
     if (changingPassword || opening) throw new Error('비밀번호 또는 워크스페이스 열기 작업이 진행 중입니다.');
@@ -657,8 +675,12 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     });
   });
   return { getFilename: requireFile, hasOpenWorkspace: () => !!filename, chooseWorkspace, openPath,
+    setCloudReviewPolicy(policy) {
+      if (cloudReviewPolicy || filename || opening || typeof policy?.authorize !== 'function' || typeof policy?.recentVisible !== 'function') throw new Error('검토 정책을 초기화할 수 없습니다.');
+      cloudReviewPolicy = policy;
+    },
     setOnSaved: fn => { onSavedHook = typeof fn === 'function' ? fn : null; },
     busyReason: () => portableBusy ? '백업·복원·복제 작업이 진행 중입니다.' : changingPassword ? '교사 비밀번호 변경이 진행 중입니다.' : opening ? '워크스페이스 열기·생성이 진행 중입니다.' : null,
-    assertOwned: target => editLocks.assertOwned(target), close: () => { editLocks.close(); filename = null; } };
+    assertOwned: target => editLocks.assertOwned(target), close: () => { editLocks.close(); filename = null; activeCloudAccess = null; } };
 }
 module.exports = { registerWorkspaceHandlers };
