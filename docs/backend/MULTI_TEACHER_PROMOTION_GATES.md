@@ -492,3 +492,27 @@ review route is not a production activation. Disposable CI must verify the HTTP
 race, unchanged receipt replay, malformed and missing revisions, legacy client
 compatibility and authorization. Actual Windows screen tests and verified-run
 single/batch writes using the shared revision lock remain open. DEVFLOW_STOP.
+
+
+### F3f-1b-3a. Verified grading DB candidate
+
+The review-only verified-run RPC uses the same workspace/enrollment/problem
+transaction lock as the strict manual writer. Before taking that lock it
+serializes the globally unique grading request UUID. It rechecks live scope
+after waiting. A private RLS-enabled receipt binds actor, workspace, submission,
+full canonical request digest (including test results, details object, official
+flag and expected revision) and run ID. No response or test payload is duplicated
+in the receipt. Exact replay precedes stale checking; changed requests and
+unowned or pre-receipt legacy keys conflict. A stale completed official write
+creates no run, grade or receipt. Non-official or failed runs do not change the
+official grade and can preserve evidence without requiring a current revision
+(a valid revision field is still mandatory). Existing RPC validation and storage
+scope remain in force. The disposable integration tests race a manual and a
+verified write, verify the winning grade, stale rejection, exact replay, payload
+and actor mismatch, non-official results, ACLs and revocation. CI pending. The
+existing review HTTP verified-run single and batch routes are NOT yet wired to
+this RPC; they remain a bypass until the next gate. Capture the displayed
+revision before starting a single grade or batch item, never at upload; do not
+automatically retry a stale official write. Legacy production routes and archived
+migrations are unchanged. Restore epochs, receipt retention and actual Windows
+UI remain open. DEVFLOW_STOP.

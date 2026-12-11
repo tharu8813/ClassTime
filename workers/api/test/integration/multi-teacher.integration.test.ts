@@ -381,16 +381,66 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql(`select count(*) from public.audit_logs where target_id='${submissionId}' and action='grade.manual_override' and result='success';`)).toBe('2');
  expect(await (await request(owner,root+'/gradebook',200)).json()).toMatchObject({data:{students:[{officialScoreTotal:6+winner}]}});
  expect(sql("select not has_function_privilege('anon','api.review_read_grade_revision(uuid,uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_read_grade_revision(uuid,uuid,uuid,uuid)','EXECUTE') and has_function_privilege('service_role','api.review_read_grade_revision(uuid,uuid,uuid,uuid)','EXECUTE');")).toBe('t');
+ // F3f-1b-3a: verify the shared DB lock across manual and verified writes.
+ // This RPC is not yet mounted on the existing grading-run HTTP routes.
+ const verifiedArgs={...gradeScope(teacher),p_request_id:crypto.randomUUID(),
+   p_outcome:'completed',p_score:9,p_passed:true,p_engine_version:'f3f-verified-fixture',
+   p_details_request_id:null,p_tests_json:[{testRef:'hidden-fixture',visibility:'hidden',
+     outcome:'passed',earnedPoints:9,maxPoints:10}],p_record_official_grade:true,
+   p_expected_revision:afterRevision.revision};
+ const manualRace={...gradeScope(owner),p_request_id:crypto.randomUUID(),p_score:5,
+   p_passed:true,p_reason:'Synthetic mixed grade race',p_expected_revision:afterRevision.revision};
+ const mixed=await Promise.all([
+   rpc('review_record_grading_run',verifiedArgs),
+   rpc('review_record_manual_grade',manualRace)
+ ]) as Row[];
+ expect(mixed.map(r=>r.status).sort()).toEqual(['created','stale']);
+ const mixedRevision=await readRevision(owner);
+ expect(BigInt(mixedRevision.revision!)).toBeGreaterThan(BigInt(afterRevision.revision!));
+ expect(mixed.find(r=>r.status==='stale')).toEqual({status:'stale',revision:mixedRevision.revision});
+ const verifiedWon=mixed[0]!.status==='created';
+ expect(await (await request(owner,root+'/gradebook',200)).json())
+   .toMatchObject({data:{students:[{officialScoreTotal:verifiedWon?9:5}]}});
+ expect(sql(`select count(*) from public.grades where submission_id='${submissionId}';`)).toBe('4');
+ // A stale official write must not persist any run/test/receipt. A teacher can
+ // deliberately run again against the newly displayed revision and a new key.
+ const acceptedArgs=verifiedWon?verifiedArgs:{...verifiedArgs,p_request_id:crypto.randomUUID(),
+   p_expected_revision:mixedRevision.revision};
+ if(!verifiedWon){
+   expect(sql(`select count(*) from public.grading_runs where request_id='${verifiedArgs.p_request_id}';`)).toBe('0');
+   expect(await rpc('review_record_grading_run',acceptedArgs)).toMatchObject({status:'created',
+     result:{replayed:false,gradingRun:{score:9},officialGrade:{score:9}}});
+ }
+ const replayedVerified=await rpc('review_record_grading_run',acceptedArgs);
+ expect(replayedVerified).toMatchObject({status:'replayed',
+   result:{replayed:true,gradingRun:{graderUserId:teacher.id,score:9},officialGrade:{score:9}}});
+ for(const change of [{p_score:8},{p_record_official_grade:false},{p_tests_json:[]},
+   {p_expected_revision:'0'},{...gradeScope(owner)}]){
+   expect(await rpc('review_record_grading_run',{...acceptedArgs,...change})).toEqual({status:'conflict'});
+ }
+ expect(await rpc('review_record_grading_run',{...acceptedArgs,...gradeScope(student)})).toEqual({status:'denied'});
+ const finalVerifiedRevision=await readRevision(owner);
+ expect(await rpc('review_record_grading_run',{...acceptedArgs,p_request_id:crypto.randomUUID(),
+   p_expected_revision:afterRevision.revision})).toEqual({status:'stale',revision:finalVerifiedRevision.revision});
+ // Non-official runs retain evidence without changing the official score/revision.
+ const nonOfficial={...acceptedArgs,p_request_id:crypto.randomUUID(),p_record_official_grade:false,p_expected_revision:'0'};
+ expect(await rpc('review_record_grading_run',nonOfficial)).toMatchObject({status:'created',result:{officialGrade:null}});
+ expect(await readRevision(owner)).toEqual(finalVerifiedRevision);
+ expect(await (await request(owner,root+'/gradebook',200)).json()).toMatchObject({data:{students:[{officialScoreTotal:9}]}});
+ expect(sql(`select count(*) from public.grading_runs where submission_id='${submissionId}';`)).toBe('3');
+ expect(sql(`select count(*) from private.review_verified_grade_receipts where submission_id='${submissionId}';`)).toBe('2');
+ expect(sql("select not has_function_privilege('anon','api.review_record_grading_run(uuid,uuid,uuid,uuid,uuid,text,numeric,boolean,text,uuid,jsonb,boolean,bigint)','EXECUTE') and not has_function_privilege('authenticated','api.review_record_grading_run(uuid,uuid,uuid,uuid,uuid,text,numeric,boolean,text,uuid,jsonb,boolean,bigint)','EXECUTE') and has_function_privilege('service_role','api.review_record_grading_run(uuid,uuid,uuid,uuid,uuid,text,numeric,boolean,text,uuid,jsonb,boolean,bigint)','EXECUTE') and not has_table_privilege('service_role','private.review_verified_grade_receipts','SELECT') and not has_table_privilege('service_role','private.review_verified_grade_receipts','INSERT');")).toBe('t');
  const unrelated=await request(owner,'/v1/workspaces',201,'POST',{title:'Unshared grading workspace'},{'Idempotency-Key':crypto.randomUUID()});
  const otherId=((await unrelated.json()) as {data:{id:string}}).data.id;
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
  await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');
  expect(await readRevision(teacher)).toEqual({status:'denied'});
  expect(await rpc('review_record_manual_grade',writes[1]!)).toEqual({status:'denied'});
+ expect(await rpc('review_record_grading_run',acceptedArgs)).toEqual({status:'denied'});
  await request(teacher,submissionPath,404);
  await request(teacher,runPath,404,'POST',runBody,runKey);
  await request(teacher,manualPath,404,'POST',manualBody,manualKey);
- expect(sql(`select count(*) from public.grading_runs where submission_id='${submissionId}';`)).toBe('1');
+ expect(sql(`select count(*) from public.grading_runs where submission_id='${submissionId}';`)).toBe('3');
  await request(teacher,objectPath,404);
  await request(teacher,objectPath,404,'GET',undefined,etag);
  await request(teacher,'/v1/storage/uploads',404,'POST',uploadBody,{'Idempotency-Key':reservedKey});
