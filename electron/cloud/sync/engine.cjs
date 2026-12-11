@@ -12,6 +12,7 @@ const { CloudError } = require('../errors.cjs');
 const { createCloudLogger } = require('../api-client.cjs');
 const { createStorageClient, sha256Hex } = require('./storage-client.cjs');
 const { createWorkspaceClient } = require('./workspace-client.cjs');
+const { assertStandaloneWorkspace } = require('./managed-file-review-policy.cjs');
 const {
   buildEntitySnapshot,
   computeDraftDiff,
@@ -586,6 +587,15 @@ function createCloudWorkspaceSyncEngine({
     }
   }
 
+  async function requireReviewOwner(cloudWorkspaceId,{clone=false,signal}={}){
+    if(collaborationReview!==true)return;
+    const remote=await workspaces.getWorkspace({workspaceId:cloudWorkspaceId,signal});
+    checkOperation();
+    const row=remote.workspace,p=row?.permissions;
+    if(row?.id!==cloudWorkspaceId||row.deletedAt||!Array.isArray(p)||new Set(p).size!==p.length||
+      p.some(x=>!['owner','edit','grade','clone'].includes(x))||!p.includes('owner')||
+      !p.includes('edit')||(clone&&!p.includes('clone')))throw new CloudError('forbidden');
+  }
   async function downloadWorkspace({ cloudWorkspaceId, targetPath, linkToCloud = true, transferId: externalTransferId } = {}) {
     requireConfigured();
     const { accountId, accHash } = requireAccount();
@@ -594,11 +604,15 @@ function createCloudWorkspaceSyncEngine({
 
     const { transferId, signal } = startTransfer('download', cloudWorkspaceId, externalTransferId);
     try {
+      const internal=linkToCloud&&path.resolve(targetPath)===path.resolve(userData,'cloud-workspaces',accHash,cloudWorkspaceId+'.classworkspace');
+      if(!internal)await requireReviewOwner(cloudWorkspaceId,{signal});
       const remoteRes = await workspaces.getDraft({ workspaceId: cloudWorkspaceId, signal });
       const resolveBlob = makeBlobResolver(accountId);
       const remoteWorkspace = await reconstructWorkspaceFromDraft(remoteRes.draft, {
         resolveBlob: args => resolveBlob({ ...args, signal })
       });
+      throwIfAborted(signal);
+      if(!internal)await requireReviewOwner(cloudWorkspaceId,{signal});
       throwIfAborted(signal);
       const remoteRevision = remoteRes.draft?.workspace?.draftRevision || 1;
       const store = new WorkspaceStore(targetPath, { create: true });
@@ -640,7 +654,11 @@ function createCloudWorkspaceSyncEngine({
     const entry = conflicts.get(filename);
     if (!entry || entry.link?.accountIdHash !== accHash || entry.loginGeneration !== auth.getLoginGeneration?.()) throw new CloudError('not_found', { message: '해결할 충돌 정보가 없습니다.' });
     const cloudWorkspaceId = entry.link.cloudWorkspaceId;
-    if (collaborationReview === true) { requireConfigured(); await workspaces.getWorkspace({workspaceId:cloudWorkspaceId}); checkOperation(); }
+    if (collaborationReview === true) {
+      requireConfigured();
+      if(!['force_push_local_over_remote','replace_local_with_remote'].includes(strategy))throw new CloudError('forbidden');
+      await workspaces.getWorkspace({workspaceId:cloudWorkspaceId}); checkOperation();
+    }
 
     if (strategy === 'force_push_local_over_remote') {
       requireConfigured();
@@ -706,6 +724,7 @@ function createCloudWorkspaceSyncEngine({
 
   function unlinkWorkspace({ filename } = {}) {
     if (!filename) throw new CloudError('invalid_request');
+    if(collaborationReview===true)throw new CloudError('forbidden');
     const store = new WorkspaceStore(filename, { readOnly: false });
     try {
       const removed = store.clearCloudLink();
@@ -830,6 +849,7 @@ function createCloudWorkspaceSyncEngine({
   async function duplicateCloudWorkspace({ cloudWorkspaceId, title } = {}) {
     requireConfigured();
     requireAccount();
+    await requireReviewOwner(cloudWorkspaceId,{clone:true});
     const res = await workspaces.cloneWorkspace({ workspaceId: cloudWorkspaceId, title });
     emit('duplicated', { sourceWorkspaceId: cloudWorkspaceId, cloudWorkspaceId: res.workspace?.id });
     return res;
@@ -841,6 +861,7 @@ function createCloudWorkspaceSyncEngine({
     if (!sourcePath || typeof sourcePath !== 'string' || !fs.existsSync(sourcePath)) {
       throw new CloudError('invalid_request', { message: '가져올 .classworkspace 파일을 찾을 수 없습니다.' });
     }
+    if(collaborationReview===true)sourcePath=assertStandaloneWorkspace(sourcePath,userData);
     const importDir = path.join(userData, 'cloud-workspaces', accHash, 'imports');
     fs.mkdirSync(importDir, { recursive: true });
     const stagedPath = path.join(importDir, `${uuid()}.classworkspace`);
@@ -954,12 +975,14 @@ function createCloudWorkspaceSyncEngine({
 
   async function listBackups({ cloudWorkspaceId, cursor, limit } = {}) {
     requireConfigured(); requireAccount();
+    await requireReviewOwner(cloudWorkspaceId);
     return workspaces.listBackups({ workspaceId: cloudWorkspaceId, cursor, limit });
   }
 
   async function createBackup({ cloudWorkspaceId, filename } = {}) {
     requireConfigured();
     requireAccount();
+    await requireReviewOwner(cloudWorkspaceId);
     let manifestObjectId;
     if (filename) {
       const localState = readLocalState(filename);
@@ -976,6 +999,7 @@ function createCloudWorkspaceSyncEngine({
       checkOperation();
       manifestObjectId = stored.objectId;
     }
+    await requireReviewOwner(cloudWorkspaceId);
     return workspaces.createBackup({ workspaceId: cloudWorkspaceId, manifestObjectId });
   }
 

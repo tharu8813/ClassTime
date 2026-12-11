@@ -65,3 +65,27 @@ Already dispatched writes and externally copied files cannot be undone.
 Backup/recovery/clone, other async editor commands and secondary windows,
 ordinary row IPC boundaries, full server revocation and E2E rehearsal remain
 promotion gates.
+
+
+### Portable file review
+
+In the isolated local review profile, linked and managed files cannot use
+local backup, clone, history restore, locked-file recovery or import as
+standalone workspaces. Automatic backup creation is skipped by the workspace
+save handler for linked files; prior files are retained. Local recovery lists
+exclude linked entries. Unlink and conflict-copy strategies are disabled.
+Cloud export and downloads outside the canonical managed destination require
+fresh explicit owner/edit permission before reconstruction and before output;
+cloud clone additionally requires clone permission. Cloud backup list/create
+requires owner/edit. Portable cloud file dialogs capture login generation
+before selecting a file and reject stale continuations.
+
+Encrypted/incremental archive inspection and restoration and scratch browsing
+are temporarily unavailable in the entire isolated review profile because the
+source's cloud provenance cannot yet be safely established before disclosure
+or output. Normal non-review behavior is unchanged. Standalone local file
+backup and clone are still available in review. This is application-level
+protection only: previously copied/exported files and OS-level access are not
+retroactively controlled. Remaining work: provenance-aware opaque archive
+restore, UI capability consistency, publication and other async IPC commands,
+secondary windows, and actual local server end-to-end verification.

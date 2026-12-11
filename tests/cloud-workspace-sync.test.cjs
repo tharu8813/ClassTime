@@ -702,3 +702,63 @@ test('same-account relogin cancels old queue claim without completing or corrupt
   await engine.flushQueue();
   assert.equal(engine.getQueueState().items.some(row=>row.id===item.id),false);
 });
+
+
+test('review cloud copy paths require ownership and preserve linked source on rejection',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-review-portable-'));
+ const id='d1000000-0000-4000-8000-000000000013';
+ const target=path.join(dir,'export.classworkspace');
+ let permissions=['edit','grade'];
+ const calls=[];
+ const auth={getAccountId:()=>TEACHER_USER.id,getLoginGeneration:()=>1};
+ const api={request:async(method,url)=>{
+  calls.push([method,url]);
+  if(method==='POST'&&url==='/v1/workspaces')return {data:{id,draftRevision:1}};
+  if(method==='GET'&&url==='/v1/workspaces/'+id)return {data:{id,permissions,deletedAt:null,draftRevision:1}};
+  if(method==='POST'&&url==='/v1/workspaces/'+id+':clone')return {data:{id:'d1000000-0000-4000-8000-000000000014'}};
+  assert.fail('Unexpected request '+method+' '+url);
+ }};
+ const engine=createCloudWorkspaceSyncEngine({auth,api,userData:dir,collaborationReview:true});
+ t.after(()=>{engine.close();fs.rmSync(dir,{recursive:true,force:true});});
+ const created=await engine.createCloudWorkspace({title:'Protected course'});
+ const before=fs.readFileSync(created.targetPath);
+ await assert.rejects(engine.exportWorkspace({cloudWorkspaceId:id,targetPath:target}),{code:'forbidden'});
+ await assert.rejects(engine.downloadWorkspace({cloudWorkspaceId:id,targetPath:target}),{code:'forbidden'});
+ await assert.rejects(engine.duplicateCloudWorkspace({cloudWorkspaceId:id}),{code:'forbidden'});
+ await assert.rejects(engine.createBackup({cloudWorkspaceId:id,filename:created.targetPath}),{code:'forbidden'});
+ await assert.rejects(engine.listBackups({cloudWorkspaceId:id}),{code:'forbidden'});
+ const count=calls.length;
+ await assert.rejects(engine.importLocalFile({sourcePath:created.targetPath}),{code:'forbidden'});
+ assert.throws(()=>engine.unlinkWorkspace({filename:created.targetPath}),{code:'forbidden'});
+ assert.equal(calls.length,count);
+ assert.equal(fs.existsSync(target),false);
+ assert.deepEqual(fs.readFileSync(created.targetPath),before);
+ permissions=['owner','edit','grade'];
+ await assert.rejects(engine.duplicateCloudWorkspace({cloudWorkspaceId:id}),{code:'forbidden'});
+ permissions.push('clone');
+ assert.equal((await engine.duplicateCloudWorkspace({cloudWorkspaceId:id})).workspace.id,'d1000000-0000-4000-8000-000000000014');
+ assert.equal(calls.filter(([method,url])=>method==='POST'&&url.endsWith(':clone')).length,1);
+});
+
+
+test('review export file dialog cannot resume under a different login',async()=>{
+ const {registerCloudWorkspaceHandlers}=require('../electron/cloud/sync/ipc.cjs');
+ const handlers=new Map();
+ let generation=1,release,entered,exports=0;
+ const ready=new Promise(r=>{entered=r;});
+ registerCloudWorkspaceHandlers({handle:(name,fn)=>handlers.set(name,fn)},{
+  engine:{exportWorkspace:async()=>{exports++;return {};}},
+  workspaceApi:{},
+  reviewAuth:{getAccountId:()=>TEACHER_USER.id,getLoginGeneration:()=>generation},
+  dialog:{showSaveDialog:async()=>{entered();return new Promise(r=>{release=r;});}}
+ });
+ const pending=handlers.get('cloud:workspace-export-local')({},{
+  workspaceId:'d1000000-0000-4000-8000-000000000015'
+ });
+ await ready;generation++;
+ release({canceled:false,filePath:'synthetic.classworkspace'});
+ const result=await pending;
+ assert.equal(result.ok,false);
+ assert.equal(result.error.code,'sync_cancelled');
+ assert.equal(exports,0);
+});

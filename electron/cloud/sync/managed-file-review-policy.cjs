@@ -15,12 +15,8 @@ function inside(root,target){
  const relative=path.relative(root,target);
  return relative===''||(!path.isAbsolute(relative)&&relative!=='..'&&!relative.startsWith('..'+path.sep));
 }
-function createManagedFileReviewPolicy({review=false,userData,auth,api,now=()=>performance.now()}={}){
- if(review!==true)return null;
- if(!userData||typeof auth?.getAccountId!=='function'||typeof auth?.getLoginGeneration!=='function'||!api)throw new TypeError('Review account guard required');
- const root=path.resolve(userData,'cloud-workspaces');
- const workspaceClient=createWorkspaceClient({api});
- function inspect(filename){
+function inspectWorkspaceFile(filename,userData){
+  const root=path.resolve(userData,'cloud-workspaces');
   const target=fs.realpathSync.native(path.resolve(filename));
   const stat=fs.statSync(target,{bigint:true});
   if(!stat.isFile()||stat.nlink>1n)throw new CloudError('invalid_request');
@@ -32,6 +28,16 @@ function createManagedFileReviewPolicy({review=false,userData,auth,api,now=()=>p
   try{link=store.getCloudLink();}finally{store.close();}
   return {target,managed,canonicalRoot,link,identity:[stat.dev,stat.ino,stat.birthtimeNs].join(':')};
  }
+function assertStandaloneWorkspace(filename,userData){
+ const info=inspectWorkspaceFile(filename,userData);
+ if(info.managed||info.link)throw new CloudError('forbidden',{message:'클라우드 연결 파일은 로컬 복제·복구·가져오기를 사용할 수 없습니다.'});
+ return info.target;
+}
+function createManagedFileReviewPolicy({review=false,userData,auth,api,now=()=>performance.now()}={}){
+ if(review!==true)return null;
+ if(!userData||typeof auth?.getAccountId!=='function'||typeof auth?.getLoginGeneration!=='function'||!api)throw new TypeError('Review account guard required');
+ const workspaceClient=createWorkspaceClient({api});
+ const inspect=filename=>inspectWorkspaceFile(filename,userData);
  // Do not expose cloud titles/paths via a global recent list, even for the
  // current account. Its authoritative cloud list is the navigation surface.
  function recentVisible(record){
@@ -78,6 +84,6 @@ function createManagedFileReviewPolicy({review=false,userData,auth,api,now=()=>p
   return Object.freeze({assertCurrent,assertUsable,checkFile,verify,
    reviewAccess:Object.freeze({id:randomUUID(),workspaceId:info.link.cloudWorkspaceId,loginGeneration:generation})});
  }
- return Object.freeze({recentVisible,authorize});
+ return Object.freeze({recentVisible,authorize,assertStandalone:filename=>assertStandaloneWorkspace(filename,userData)});
 }
-module.exports={createManagedFileReviewPolicy};
+module.exports={createManagedFileReviewPolicy,assertStandaloneWorkspace};
