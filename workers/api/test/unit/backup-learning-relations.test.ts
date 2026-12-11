@@ -2,6 +2,12 @@ import { describe,expect,it } from 'vitest';
 import { verifyReviewBackupLearningRelations } from '../../src/services/backup-learning-relations.ts';
 import { buildReviewRestoreIdPlan } from '../../src/services/backup-restore-id-plan.ts';
 
+import { prepareReviewStudentManifestRewrites } from '../../src/services/backup-student-rewrite.ts';
+import { buildSnapshotManifests } from '../../src/services/publications.ts';
+import { buildStorageObjectKey } from '../../src/storage/keys.ts';
+import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
+import type { WorkspaceDraft } from '../../../../packages/api-contract/src/index.ts';
+
 const id=(n:number)=>'11111111-1111-4111-8111-'+String(n).padStart(12,'0');
 const ws=id(1),lesson=id(2),problem=id(3),oldSnap=id(4),newSnap=id(5),publication=id(6),
   enrollment=id(7),student=id(8),teacher=id(9),submission=id(10),run=id(11),later=id(12);
@@ -129,5 +135,113 @@ describe('review restore identity allocation plan',()=>{
     const duplicate=closure();
     duplicate.learningSource.draftSource.draft.projectNodes.push(duplicate.learningSource.draftSource.draft.projectNodes[0]!);
     expect(()=>buildReviewRestoreIdPlan(ws,duplicate,allocator())).toThrow();
+  });
+});
+
+
+describe('bounded student manifest rewrite',()=>{
+  const hash='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+  const nodeId=id(40),legacyNode=id(41),starterBlob=id(42),studentBlob=id(43);
+  async function rewriteFixture(mutate:(m:Record<string,unknown>)=>void=()=>{}) {
+    const f=fixture(),scope={workspaceId:ws,enrollmentId:enrollment,problemId:problem};
+    const contents=new Map<string,Uint8Array>();
+    const objects:Array<{key:string;objectRequestId:string;purpose:Parameters<typeof buildStorageObjectKey>[0]['purpose'];sha256:string;sizeBytes:number}>=[];
+    const dependencies:Array<{parent:string;child:string}>=[];
+    async function add(purpose:Parameters<typeof buildStorageObjectKey>[0]['purpose'],n:number,bytes:Uint8Array,extra:Record<string,string>={}) {
+      const objectRequestId=id(n),key=buildStorageObjectKey({...scope,...extra,purpose,objectUuid:objectRequestId});
+      const sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(bytes)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+      const o={key,objectRequestId,purpose,sha256,sizeBytes:bytes.byteLength};
+      objects.push(o);contents.set(key,bytes);return o;
+    }
+    const starter=await add('workspace_file',42,new TextEncoder().encode('abc'));
+    const leaf=await add('student_draft',43,new TextEncoder().encode('abc'));
+    const nodes=[
+      {id:nodeId,problemId:problem,nodeType:'file',path:'Main.java',legacyId:null,objectRequestId:starterBlob,sha256:hash,sizeBytes:3},
+      {id:legacyNode,problemId:problem,nodeType:'file',path:'Helper.java',legacyId:'local-helper',objectRequestId:starterBlob,sha256:hash,sizeBytes:3},
+    ];
+    const snapshots=[];
+    for(const [i,s] of f.records.publication_snapshots.entries()) {
+      const draft={workspace:{id:ws,title:'Synthetic',description:'',settings:{},sourceSchemaVersion:3,draftRevision:i+1},
+        lessons:[{id:lesson}],problems:[{id:problem,lessonId:lesson,gradingVersion:2,assessmentMode:'learning'}],
+        projectNodes:nodes,libraries:[],tests:[],privateMaterials:[],problemLibraries:[]} as unknown as WorkspaceDraft;
+      const built=await buildSnapshotManifests(draft,s.id);
+      const a=await add('publication_student',50+i*2,built.studentBytes,{snapshotId:s.id});
+      const b=await add('publication_private',51+i*2,built.privateBytes,{snapshotId:s.id});
+      dependencies.push({parent:a.key,child:starter.key});
+      snapshots.push({...s,student_manifest_key:a.key,student_manifest_sha256:a.sha256,
+        private_manifest_key:b.key,private_manifest_sha256:b.sha256,sealed_at:'2026-12-01T00:00:00Z'});
+    }
+    const m={format:'classtime.manifest',version:1,kind:'submission',...scope,snapshotId:oldSnap,
+      gradingVersion:1,createdAt:'2026-12-01T00:00:00Z',
+      files:nodes.map(n=>({fileId:n.legacyId??n.id,path:n.path,origin:'starter',objectId:uuidToOpaqueId(studentBlob),
+        sha256:hash,sizeBytes:3,encoding:'utf-8'})),
+      sourceEdits:{},studentProject:{files:[],folders:[]},externalProject:null,quizAnswer:null};
+    mutate(m);
+    const root=await add('submission',60,new TextEncoder().encode(JSON.stringify(m)),{submissionId:submission});
+    const draftRoot=await add('student_draft',61,new TextEncoder().encode(JSON.stringify({...m,kind:'student_draft'})));
+    dependencies.push({parent:root.key,child:leaf.key},{parent:draftRoot.key,child:leaf.key});
+    const records={...f.records,publication_snapshots:snapshots,
+      publication_snapshot_problems:f.records.publication_snapshot_problems.map(x=>({...x,grading_version:'2'})),
+      student_progress:[{...f.records.student_progress[0]!,snapshot_id:oldSnap,draft_object_key:draftRoot.key,
+        draft_sha256:draftRoot.sha256,draft_size_bytes:String(draftRoot.sizeBytes)}],
+      student_code_versions:[{...f.records.student_code_versions[0]!,object_key:draftRoot.key}],
+      submissions:[{...f.records.submissions[0]!,manifest_object_key:root.key,manifest_sha256:root.sha256,size_bytes:String(root.sizeBytes)}],
+      resubmission_requests:[],workspace_versions:[]};
+    const learningSource={...f,records,recordCount:Object.values(records).reduce((n,rows)=>n+rows.length,0),
+      draftSource:{...f.draftSource,draft:{...f.draftSource.draft,projectNodes:nodes,libraries:[]}}};
+    const raw={status:'ok',format:'classtime.review.backup-closure-source.v1',workspaceId:ws,draftRevision:'2',
+      learningSource,objects,objectCount:objects.length,totalBytes:objects.reduce((n,o)=>n+o.sizeBytes,0),
+      dependencies,dependencyCount:dependencies.length};
+    const reads:string[]=[];
+    const bucket={async get(key:string){reads.push(key);const bytes=contents.get(key);if(!bytes)return null;
+      return {size:bytes.byteLength,body:new Response(new Uint8Array(bytes)).body} as unknown as R2ObjectBody;
+    }} as Pick<R2Bucket,'get'>;
+    return {raw,bucket,contents,reads,root,draftRoot,leaf};
+  }
+  it('rewrites both roots, preserves legacy file IDs and shared raw file hash, rehashes new bytes',async()=>{
+    const f=await rewriteFixture(),before=structuredClone(f.raw);
+    let next=1000;
+    const out=await prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw,()=>id(++next));
+    expect(f.raw).toEqual(before);
+    expect(out.canRestore).toBe(false);
+    expect(out.rewritten).toHaveLength(2);
+    const mapped=(kind:string,sourceId:string)=>out.plan.ids.find(x=>x.kind===kind&&x.sourceId===sourceId)!.targetId;
+    const child=out.plan.objects.find(x=>x.sourceKey===f.leaf.key)!;
+    for(const rewrite of out.rewritten) {
+      const parsed=JSON.parse(new TextDecoder().decode(rewrite.bytes));
+      expect(parsed).toMatchObject({workspaceId:out.plan.targetWorkspaceId,enrollmentId:mapped('enrollment',enrollment),
+        problemId:mapped('problem',problem),snapshotId:mapped('snapshot',oldSnap),
+        files:[{fileId:mapped('projectNode',nodeId),objectId:child.targetOpaqueId,sha256:hash},
+          {fileId:'local-helper',objectId:child.targetOpaqueId,sha256:hash}]});
+      expect(rewrite.sizeBytes).toBe(rewrite.bytes.byteLength);
+      expect(rewrite.sha256).toBe([...new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(rewrite.bytes)))].map(x=>x.toString(16).padStart(2,'0')).join(''));
+      expect(rewrite.sha256).not.toBe(out.plan.objects.find(x=>x.sourceKey===rewrite.sourceKey)!.sourceSha256);
+    }
+    expect(out.unchangedStudentFiles).toEqual([{sourceKey:f.leaf.key,targetKey:child.targetKey,sha256:hash,sizeBytes:3}]);
+    expect(f.reads).toHaveLength(f.raw.objectCount*2);
+  });
+  it('fails closed for unverified local IDs, edits, unsafe paths and unsupported nested state',async()=>{
+    for(const mutate of [
+      (m:Record<string,unknown>)=>{(m.files as Array<Record<string,unknown>>)[0]!.fileId='unknown';},
+      (m:Record<string,unknown>)=>{(m.files as Array<Record<string,unknown>>)[0]!.path='../Main.java';},
+      (m:Record<string,unknown>)=>{m.sourceEdits={x:{deleted:true}};},
+      (m:Record<string,unknown>)=>{m.quizAnswer={values:['x']};},
+      (m:Record<string,unknown>)=>{m.externalProject={path:'local'};},
+      (m:Record<string,unknown>)=>{m.unrecognized={objectId:'x'};},
+    ]){
+      const f=await rewriteFixture(mutate);
+      await expect(prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
+    }
+    const corrupt=await rewriteFixture();corrupt.contents.set(corrupt.leaf.key,new TextEncoder().encode('abd'));
+    await expect(prepareReviewStudentManifestRewrites(corrupt.bucket,ws,corrupt.raw)).rejects.toMatchObject({code:'state_conflict'});
+  });
+  it('rejects oversized inventory before bucket reads',async()=>{
+    const f=await rewriteFixture();
+    for(let n=100;n<122;n++){
+      f.raw.objects.push({purpose:'workspace_file',objectRequestId:id(n),key:buildStorageObjectKey({purpose:'workspace_file',workspaceId:ws,objectUuid:id(n)}),sha256:hash,sizeBytes:3});
+    }
+    f.raw.objectCount=f.raw.objects.length;f.raw.totalBytes=f.raw.objects.reduce((n,o)=>n+o.sizeBytes,0);
+    await expect(prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'payload_too_large'});
+    expect(f.reads).toEqual([]);
   });
 });
