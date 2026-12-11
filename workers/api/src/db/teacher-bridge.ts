@@ -45,6 +45,10 @@ export async function teacherBridge(ctx: DbContext, op: Operation): Promise<Reco
   }
   if(op.action==='my_status'){
     if(row.status==='none') return {status:'none'};
+    if(row.status==='legacy_owner'){
+      if(row.id!==undefined||typeof row.teacherStatus!=='string'||!['active','awaiting_review','revoked'].includes(row.teacherStatus)) throw invalid();
+      return {status:'legacy_owner',teacherStatus:row.teacherStatus};
+    }
     if(!['pending','approved','rejected','withdrawn'].includes(row.status)||!isId(row.id)
       ||(row.teacherStatus!==null&&!['active','suspended','revoked'].includes(String(row.teacherStatus)))) throw invalid();
     return {status:row.status,id:row.id,teacherStatus:row.teacherStatus};
