@@ -99,3 +99,5 @@ metadata:
 - Closure handoff: traverse unique vertices with a 20,000-edge budget and bounded topological cycle/depth check; verify billing scope, historical key identities and student manifest edge policy. Registry closure does not prove manifest contents are complete; reconcile actual manifests, support explicit formats and design bounded multi-request copy before activation. DEVFLOW_STOP.
 
 - Student manifest review: preserve exact registry edges; derive draft/submission roots from learning records, verify classtime.manifest v1 against scope, opaque IDs, hashes, sizes and direct dependency set using verified bytes. Publication/version/grading formats and restore mapping are not validated by this helper. DEVFLOW_STOP.
+
+- Publication v1 review checks exact public/private manifest edges against sealed records. Current producer only pins student dependencies; missing private pins fail closed even if bytes exist in another root. Do not mutate sealed historical manifests. Producer fix, historical treatment and positive DB roundtrip remain gates. DEVFLOW_STOP.
