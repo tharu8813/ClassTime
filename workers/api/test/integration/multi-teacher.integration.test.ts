@@ -21,6 +21,7 @@ import { verifyReviewBackupWorkspaceVersions } from '../../src/services/workspac
 import { verifyReviewBackupGradingDetails } from '../../src/services/backup-grading-details.ts';
 import { verifyReviewBackupDraftIdentities } from '../../src/services/backup-draft-identities.ts';
 import { verifyReviewBackupLearningRelations } from '../../src/services/backup-learning-relations.ts';
+import { buildReviewRestoreIdPlan } from '../../src/services/backup-restore-id-plan.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
 import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 
@@ -634,6 +635,15 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(closureKeys).toContain(closureChildKey);
  expect(closureKeys.sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey].sort());
  expect(closureSource.dependencyCount).toBe(5);
+ const restorePlan=buildReviewRestoreIdPlan(ws.id,closureSource);
+ expect(restorePlan).toMatchObject({sourceWorkspaceId:ws.id,canRestore:false});
+ expect(restorePlan.targetWorkspaceId).not.toBe(ws.id);
+ expect(restorePlan.objects).toHaveLength(closureSource.objectCount);
+ expect(restorePlan.dependencies).toHaveLength(closureSource.dependencyCount);
+ expect(restorePlan.ids.filter(x=>x.kind==='submission')).toEqual([{kind:'submission',sourceId:submissionId,targetId:expect.any(String)}]);
+ expect(restorePlan.ids.some(x=>x.sourceId===student.id||x.sourceId===teacher.id||x.sourceId===owner.id)).toBe(false);
+ expect(restorePlan.objects.every(x=>x.sourceKey!==x.targetKey)).toBe(true);
+ for(const object of restorePlan.objects)expect(await bucket.head(object.targetKey)).toBeNull();
  expect(await verifyReviewBackupGradingDetails(bucket,ws.id,closureSource)).toMatchObject({gradingRunCount:4,gradingDetailCount:1,detailTestCount:1});
  await bucket.put(detailKey,new Uint8Array(detailBytes.byteLength));
  try { await expect(verifyReviewBackupGradingDetails(bucket,ws.id,closureSource)).rejects.toMatchObject({code:'state_conflict'}); }
@@ -827,6 +837,12 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect((deletedSource.objects as Row[]).map(o=>o.key)).toEqual(expect.arrayContaining([pinAnswerKey,pinTestKey,versionKey]));
  expect(verifyReviewBackupDraftIdentities(otherId,deletedSource.learningSource)).toMatchObject({lessonCount:1,problemCount:1,deletedLessonCount:1,deletedProblemCount:1,deletedAncestorProblemCount:0});
  expect(verifyReviewBackupLearningRelations(otherId,deletedSource.learningSource)).toMatchObject({deletedLessonCount:1,deletedProblemCount:1,submissionCount:0,gradingRunCount:0});
+ const deletedPlan=buildReviewRestoreIdPlan(otherId,deletedSource);
+ expect(deletedPlan.ids).toEqual(expect.arrayContaining([
+   {kind:'lesson',sourceId:pinLesson,targetId:expect.any(String)},
+   {kind:'problem',sourceId:pinProblem,targetId:expect.any(String)},
+ ]));
+ expect(deletedPlan.canRestore).toBe(false);
  expect(await verifyReviewBackupWorkspaceVersions(bucket,otherId,deletedSource)).toMatchObject({workspaceVersionCount:1,versionFileReferenceCount:2});
  historicalKeys.push(pinAnswerKey,pinTestKey,...pinRoots,versionKey);
  await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
