@@ -140,3 +140,28 @@ test('disconnect and same-account relogin immediately invalidate active editor, 
  assert.equal(f.workspace.checkActiveCloudAccess({offline:true}),true);
  assert.equal(f.workspace.hasOpenWorkspace(),true);
 });
+
+
+test('review local portable actions reject linked sources before opening dialogs or creating copies',async t=>{
+ const f=fixture(t);
+ const opened=await f.workspace.openPath(f.managed);
+ const before=fs.readFileSync(f.managed);
+ for(const channel of ['workspace:backup','workspace:backup-incremental','workspace:backup-encrypted','workspace:clone']){
+  await assert.rejects(f.invoke(channel,{workspaceId:opened.workspace.id,revision:opened.revision}),{code:'forbidden'});
+ }
+ assert.throws(()=>f.invoke('workspace:restore',{workspaceId:opened.workspace.id,targetRevision:1,revision:opened.revision}),{code:'forbidden'});
+ assert.throws(()=>f.workspace.assertStandaloneSource(f.copied),{code:'forbidden'});
+ assert.equal(f.workspace.assertStandaloneSource(f.local),fs.realpathSync.native(f.local));
+ assert.deepEqual(fs.readFileSync(f.managed),before);
+ await f.workspace.openPath(f.local);
+ for(const channel of ['workspace:incremental-list','workspace:restore-incremental','workspace:inspect-encrypted','workspace:restore-encrypted','workspace:scratch-list','workspace:scratch-open']){
+  await assert.rejects(f.invoke(channel,{}),{code:'feature_disabled'});
+ }
+});
+
+test('review locked-file recovery refuses cloud-linked source before inspecting or copying it',async t=>{
+ const f=fixture(t);
+ f.select(f.copied);
+ await assert.rejects(f.invoke('workspace:recover-locked'),{code:'forbidden'});
+ assert.equal(f.workspace.hasOpenWorkspace(),false);
+});
