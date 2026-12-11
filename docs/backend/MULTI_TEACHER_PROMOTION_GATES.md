@@ -45,3 +45,23 @@ workspace manager still needs a lifecycle-bound lease adapter and dialog
 registration, authoritative list DTO validation, active-editor invalidation
 and local end-to-end testing with disposable Auth/Worker/database and fake email.
 Backup/recovery/clone and in-flight IPC dialog boundaries remain review gates.
+
+
+### Active Editor permission review
+
+The disposable local teacher profile now requires an explicit edit permission
+to open a managed/linked workspace. Active permission is rechecked every five
+seconds, without concurrent checks of the same access, and expires twenty
+seconds after the start of the last successful check (monotonic clock).
+Account changes and offline notifications invalidate the current access
+immediately. Failed verification invalidates it, releases the current edit
+lock, requests cancellation of active local execution, and sends a non-secret
+open-access identifier to the Editor. The renderer discards that session and
+queued autosaves; saves carry the same open-access identifier and cannot
+target a different open workspace. Previously saved files are retained.
+Unsaved in-memory edits may be lost; no automatic export or unauthorized write
+is attempted. This is bounded polling, not a push-based revocation guarantee.
+Already dispatched writes and externally copied files cannot be undone.
+Backup/recovery/clone, other async editor commands and secondary windows,
+ordinary row IPC boundaries, full server revocation and E2E rehearsal remain
+promotion gates.
