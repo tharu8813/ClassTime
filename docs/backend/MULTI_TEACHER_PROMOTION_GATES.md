@@ -137,3 +137,28 @@ CLI to issue production-compatible asymmetric JWTs. Production JWT policy
 remains unchanged. Actual workerd/local R2, browser and Electron launches
 and production-compatible JWKS integration are separate remaining gates.
 The new CI result must be observed before claiming this connected test passed.
+
+
+### Disposable R2 binding integration (F3c-2b, candidate)
+
+PR #255's first connected run applied all review SQL but failed at the
+first application request with PostgREST PGRST002 (503). A bounded
+read-only probe of the reviewed staff-access RPC now gates the test after
+the reset and schema reload. It verifies a nil identity returns false;
+no write or application request is retried. Readiness is a hypothesis
+until the rerun succeeds.
+
+The connected integration test now uses the existing Wrangler-locked
+Miniflare version as an explicit development dependency, creating a
+fresh in-memory local R2 binding with no Wrangler config, remote
+binding, or persistent storage. It disposes the simulator in finally.
+The collaborator reserves and uploads private bytes, checks checksum,
+conditional reads and student denial, then loses membership. Reads,
+conditional GET, reservation replay, completed upload replay and a
+previously reserved unfinished PUT must fail. The actual local bucket
+must contain only the original object, which the owner can still read.
+Object storage executes in the local emulator; the Worker application
+router still executes in Node using the real disposable PostgREST and
+local Auth verification override. This is not full workerd HTTP/JWKS
+integration and does not exercise hosted R2. The existing workerd unit
+suite remains complementary. Browser and Electron E2E remain gates.
