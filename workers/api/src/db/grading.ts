@@ -1,3 +1,4 @@
+import { ApiError } from '../errors.ts';
 import type { DbContext } from './context.ts';
 import { privilegedDb } from './privileged.ts';
 
@@ -96,6 +97,39 @@ export async function recordManualGrade(ctx: DbContext, input: {
     throw new Error('record_manual_grade returned no row');
   }
   return rows[0]!;
+}
+
+/** Review-only: authoritative DB receipt, never a Worker Cache replay. */
+export async function recordReviewManualGrade(ctx: DbContext, input: {
+    workspaceId: string;
+    submissionId: string;
+    requestId: string;
+    score: number;
+    passed: boolean;
+    reason: string;
+  },
+): Promise<{ row: ManualGradeRow; replayed: boolean }> {
+  const result = await privilegedDb(ctx).rpc<{ status: string; grade?: ManualGradeRow }>(
+    'review_record_manual_grade',
+    {
+      p_actor_id: ctx.actorId,
+      p_session_id: ctx.sessionId,
+      p_workspace_id: input.workspaceId,
+      p_submission_id: input.submissionId,
+      p_request_id: input.requestId,
+      p_score: input.score,
+      p_passed: input.passed,
+      p_reason: input.reason,
+    },
+    { schema: 'api', readOnly: false },
+  );
+  if (result?.status === 'denied') throw new ApiError('not_found');
+  if (result?.status === 'conflict') throw new ApiError('idempotency_conflict');
+  if (result?.status === 'invalid') throw new ApiError('invalid_request');
+  if ((result?.status !== 'created' && result?.status !== 'replayed') || !result.grade) {
+    throw new ApiError('upstream_unavailable');
+  }
+  return { row: result.grade, replayed: result.status === 'replayed' };
 }
 
 export async function createStudentFeedback(ctx: DbContext, input: {
