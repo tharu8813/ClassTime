@@ -326,3 +326,27 @@ export async function createWorkspaceVersion(ctx: DbContext, workspaceId: string
   }
   return rows[0]!;
 }
+
+/** Internal owner-only capture; the SQL text must reach R2 unchanged. */
+export async function captureReviewWorkspaceVersionSource(ctx:DbContext,workspaceId:string):Promise<unknown> {
+  return privilegedDb(ctx).rpc<unknown>('review_capture_workspace_version_source',{
+    p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_workspace_id:workspaceId,
+  },{schema:'api',readOnly:true});
+}
+
+export async function sealReviewWorkspaceVersion(ctx:DbContext,workspaceId:string,revision:number,input:{
+  objectRequestId:string;sha256:string;label:string;
+}):Promise<WorkspaceVersionRow> {
+  const result=await privilegedDb(ctx).rpc<{status:string;row?:WorkspaceVersionRow}>('review_seal_workspace_version',{
+    p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_workspace_id:workspaceId,p_expected_revision:revision,
+    p_object_request_id:input.objectRequestId,p_manifest_sha256:input.sha256,p_label:input.label,
+  },{schema:'api',readOnly:false});
+  if(result?.status==='denied') throw new ApiError('not_found');
+  if(result?.status==='stale') throw new ApiError('revision_conflict');
+  if(result?.status==='too_large') throw new ApiError('payload_too_large');
+  if(result?.status==='invalid_source'||result?.status==='already_exists') throw new ApiError('state_conflict');
+  if(result?.status!=='ok'||!result.row||result.row.workspace_id!==workspaceId||
+    Number(result.row.draft_revision)!==revision||result.row.object_request_id!==input.objectRequestId||
+    result.row.can_restore!==false) throw new ApiError('upstream_unavailable');
+  return result.row;
+}
