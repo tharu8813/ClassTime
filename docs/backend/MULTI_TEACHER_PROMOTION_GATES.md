@@ -680,3 +680,22 @@ exercise the contract. No HTTP exposure or archive creation. Publication,
 workspace versions, student code versions, grading/legacy formats, path/restore
 semantics and bounded multi-request archive copy remain separate promotion gates.
 CI pending for this change. DEVFLOW_STOP.
+
+### F3f-2a-2b-3b sealed publication reconciliation (review only)
+
+Baseline #274 at 9a3b594 passed five workflows. Validate the current flat
+publication v1 pair against sealed snapshot records and captured problem IDs /
+grading revisions, workspace/snapshot/revision metadata, public lesson/file and
+library relationships, public/hidden test visibility and exact registered direct
+object edges. Private material UUID/hash and hidden test UUID/hash/size must
+resolve to matching leaf registry objects. Reject unsupported legacy formats,
+unsafe numeric revision, missing/extra edges and private keys in public data.
+Existing producer buildSnapshotManifests/createPublicationSnapshot registers
+student dependencies only. Private references lacking pins MUST fail even when
+bytes are present elsewhere. A reviewed producer/transaction change and historical
+repair or explicit non-restorable handling are still required; do not rewrite
+sealed manifests or add live dependencies outside approved procedures. Unit
+fixtures use actual builder output with synthetic complete pins; disposable DB
+fixture exercises rejection of legacy/non-JSON publication bytes. Full positive
+DB publication roundtrip, other manifest formats, restore ID mapping, semantic
+payload/path validation and bounded copy remain gates. CI pending. DEVFLOW_STOP.
