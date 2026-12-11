@@ -108,3 +108,5 @@ metadata:
 
 
 - #201 review-only grading contract: the reviewed teacher submission detail includes gradeRevision and gradeCellOfficial from a single DB snapshot; reviewed manual grade POST requires expectedRevision as a decimal bigint string and maps stale writes to revision_conflict. Keep the existing deployed API unchanged until separately approved promotion. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md).
+
+- #201 review-only verified grading single/batch endpoints use the session-scoped revision RPC and durable per-item request identities, not Worker Cache. Review schemas require decimal expectedRevision; stale single requests return revision_conflict and stale batch items return per-item failures. The batch envelope key is validated but not a durable whole-batch receipt. Deployed legacy contracts remain unchanged. DEVFLOW_STOP.
