@@ -3,7 +3,7 @@
 // electron/ipc-security.cjs keeps these channels to the Editor's trusted main window; payloads are validated here.
 const { CloudError, toPublicError } = require('../errors.cjs');
 const { createCloudGradingService, extractIssue } = require('./service.cjs');
-const { SUBMISSION_STATUSES, SUBMISSION_SORTS } = require('./client.cjs');
+const { SUBMISSION_STATUSES, SUBMISSION_SORTS, gradeRevision } = require('./client.cjs');
 
 const GRADING_CLOUD_CHANNELS = Object.freeze([
   'cloud:grading-list-submissions',
@@ -103,11 +103,14 @@ function registerCloudGradingHandlers(ipc, { service = null, onEvent = () => {},
   handle('cloud:grading-load-submission-code', ['cloudWorkspaceId', 'submissionId'], p =>
     svc.loadSubmissionCode({ cloudWorkspaceId: uuid(p.cloudWorkspaceId), submissionId: uuid(p.submissionId) }));
 
-  handle('cloud:grading-grade-submission', ['cloudWorkspaceId', 'submissionId', 'recordAsOfficialGrade', 'confirmLimitedExternal'], p =>
-    svc.gradeSubmission({
+  handle('cloud:grading-grade-submission', ['cloudWorkspaceId', 'submissionId', 'recordAsOfficialGrade', 'confirmLimitedExternal', 'expectedRevision'], p => {
+    if (p.expectedRevision !== undefined && !gradeRevision(p.expectedRevision)) throw new CloudError('invalid_request');
+    return svc.gradeSubmission({
       cloudWorkspaceId: uuid(p.cloudWorkspaceId), submissionId: uuid(p.submissionId),
-      recordAsOfficialGrade: optionalBool(p.recordAsOfficialGrade, true), confirmLimitedExternal: optionalBool(p.confirmLimitedExternal, false)
-    }));
+      recordAsOfficialGrade: optionalBool(p.recordAsOfficialGrade, true), confirmLimitedExternal: optionalBool(p.confirmLimitedExternal, false),
+      ...(p.expectedRevision === undefined ? {} : { expectedRevision: p.expectedRevision })
+    });
+  });
 
   handle('cloud:grading-grade-batch', ['cloudWorkspaceId', 'submissionIds', 'recordAsOfficialGrade', 'confirmLimitedExternal'], p => {
     if (!Array.isArray(p.submissionIds) || !p.submissionIds.length || p.submissionIds.length > 1000) throw new CloudError('invalid_request');
@@ -120,7 +123,7 @@ function registerCloudGradingHandlers(ipc, { service = null, onEvent = () => {},
   handle('cloud:grading-cancel-batch', ['jobId'], p => svc.cancelBatch({ jobId: uuid(p.jobId) }));
 
   handle('cloud:grading-record-manual-grade', ['cloudWorkspaceId', 'submissionId', 'score', 'passed', 'reason', 'expectedRevision'], p => {
-    if (p.expectedRevision !== undefined && (typeof p.expectedRevision !== 'string' || !/^(0|[1-9][0-9]{0,18})$/.test(p.expectedRevision) || BigInt(p.expectedRevision) > 9223372036854775807n)) throw new CloudError('invalid_request');
+    if (p.expectedRevision !== undefined && !gradeRevision(p.expectedRevision)) throw new CloudError('invalid_request');
     if (typeof p.score !== 'number' || !Number.isFinite(p.score) || p.score < 0 || p.score > 100_000) throw new CloudError('invalid_request', { message: '점수가 올바르지 않습니다.' });
     if (typeof p.passed !== 'boolean') throw new CloudError('invalid_request');
     return svc.recordManualGrade({

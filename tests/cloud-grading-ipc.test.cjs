@@ -328,6 +328,82 @@ test('일괄 재채점은 AbortSignal로 취소되고 이미 끝난 결과만 �
   assert.deepEqual(await h.invoke('cloud:grading-cancel-batch', { jobId: res.jobId }), { ok: true, cancelled: false });
 });
 
+test('review 단건 채점은 표시된 리비전을 실행 전에 확인하고 실행 중 수정된 성적을 덮어쓰지 않는다', async t => {
+  let h, sub, calls = 0, changeDuringGrade = true;
+  const runner = { grade: async () => {
+    calls++;
+    if (changeDuringGrade) {
+      const manual = await h.invoke('cloud:grading-record-manual-grade', {
+        cloudWorkspaceId: h.ws.id, submissionId: sub.id, score: 3, passed: false, reason: 'Synthetic concurrent grade', expectedRevision: '0'
+      });
+      assert.equal(manual.ok, true);
+    }
+    return { status: 'verified', score: 5, problems: [{ state: 'correct', maxScore: 5, score: 5 }] };
+  } };
+  h = await harness(t, { runner });
+  h.fake.state.reviewGrades = true;
+  await h.signIn();
+  sub = h.fake.addSubmission(h.ws, { enrollment: h.fake.addEnrollment(h.ws, 'Synthetic student'), problem: h.problem('short1'), quizAnswer: { values: ['println'] } });
+  const base = { cloudWorkspaceId: h.ws.id, submissionId: sub.id };
+  const shown = await h.invoke('cloud:grading-get-submission-detail', base);
+  assert.equal(shown.gradeRevision, '0');
+  const invalid = await h.invoke('cloud:grading-grade-submission', { ...base, expectedRevision: 0 });
+  assert.equal(invalid.error.code, 'invalid_request');
+  const stale = await h.invoke('cloud:grading-grade-submission', { ...base, expectedRevision: shown.gradeRevision });
+  assert.equal(stale.error?.code, 'revision_conflict');
+  assert.equal(calls, 1);
+  assert.equal(h.fake.state.grades.length, 1);
+  assert.equal(h.fake.state.grades[0].score, 3);
+  assert.equal(h.fake.state.gradingRuns.length, 0);
+  const writes = () => h.fake.state.calls.filter(c => c.method === 'POST' && c.path.endsWith('/grading-runs'));
+  assert.equal(writes().length, 1);
+  assert.equal(writes()[0].body.expectedRevision, '0');
+  const staleAgain = await h.invoke('cloud:grading-grade-submission', { ...base, expectedRevision: '0' });
+  assert.equal(staleAgain.error?.code, 'revision_conflict');
+  assert.equal(calls, 1);
+  assert.equal(writes().length, 1);
+  changeDuringGrade = false;
+  const refreshed = await h.invoke('cloud:grading-get-submission-detail', base);
+  assert.equal(refreshed.gradeRevision, '1');
+  const success = await h.invoke('cloud:grading-grade-submission', { ...base, expectedRevision: refreshed.gradeRevision });
+  assert.equal(success.ok, true, JSON.stringify(success));
+  assert.equal(success.officialGrade.score, 5);
+  assert.equal(success.officialGrade.gradingRunId, success.gradingRun.id);
+  assert.equal(writes()[1].body.expectedRevision, '1');
+});
+
+test('review 일괄 채점은 항목 실행 전 리비전을 보존하고 충돌 항목만 실패 처리한다', async t => {
+  let h, first, calls = 0;
+  const runner = { grade: async () => {
+    calls++;
+    if (calls === 1) {
+      const manual = await h.invoke('cloud:grading-record-manual-grade', {
+        cloudWorkspaceId: h.ws.id, submissionId: first.id, score: 2, passed: false, reason: 'Synthetic concurrent grade', expectedRevision: '0'
+      });
+      assert.equal(manual.ok, true);
+    }
+    return { status: 'verified', score: 5, problems: [{ state: 'correct', maxScore: 5, score: 5 }] };
+  } };
+  h = await harness(t, { runner });
+  h.fake.state.reviewGrades = true;
+  await h.signIn();
+  const make = () => h.fake.addSubmission(h.ws, { enrollment: h.fake.addEnrollment(h.ws, 'Synthetic student'), problem: h.problem('short1'), quizAnswer: { values: ['println'] } });
+  first = make();
+  const second = make();
+  const result = await h.invoke('cloud:grading-grade-batch', { cloudWorkspaceId: h.ws.id, submissionIds: [first.id, second.id] });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.completed, 2);
+  assert.equal(result.uploaded, 1);
+  assert.equal(result.failed, 1);
+  assert.deepEqual(result.revisionConflictIds, [first.id]);
+  assert.deepEqual(result.errors, [{ submissionId: first.id, code: 'revision_conflict' }]);
+  assert.deepEqual(h.fake.state.batches[0].items.map(i => i.expectedRevision), ['0', '0']);
+  assert.equal(h.fake.state.batches.length, 1);
+  assert.equal(h.fake.state.gradingRuns.length, 1);
+  assert.equal(h.fake.state.gradingRuns[0].submissionId, second.id);
+  assert.equal(h.fake.state.grades.find(g => g.submissionId === first.id).score, 2);
+});
+
 test('수동 성적은 사유가 필수이고 피드백·재제출 요청 생성/종료가 검증된 값으로 전달된다', async t => {
   const h = await harness(t);
   await h.signIn();

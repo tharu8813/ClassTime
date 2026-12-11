@@ -321,7 +321,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const initialRuns=await Promise.all(concurrentRuns.map(r=>r.json()));
  const runResult=initialRuns[0];
  expect(initialRuns[1]).toEqual(runResult);
- expect(runResult).toMatchObject({data:{graderUserId:teacher.id,submissionId,score:10}});
+ expect(runResult).toMatchObject({data:{graderUserId:teacher.id,submissionId,score:10,officialGrade:{submissionId,recordedBy:teacher.id,score:10}}});
  expect(await (await request(teacher,runPath,200,'POST',runBody,runKey)).json()).toEqual(runResult);
  const manualPath=submissionPath+'/grades';
  const detailAfterRun=await (await request(teacher,submissionPath,200)).json() as {data:{gradeRevision:string}};

@@ -219,6 +219,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
     }
 
     async function gradeBatch(ids, confirmLimitedExternal = false) {
+      if (closed || state.busy) return;
       if (!ids.length) { toast('채점할 제출을 선택하세요.', 'info'); return; }
       const limitedEvent = { problems: [] };
       const off = client.subscribe(event => {
@@ -230,17 +231,23 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       try {
         res = await run(() => client.gradeBatch({ cloudWorkspaceId, submissionIds: ids, recordAsOfficialGrade: true, confirmLimitedExternal }));
       } finally { off?.(); }
-      if (!res) return;
+      if (!res || closed) return;
       if (!res.ok) { state.job = null; renderProgress(); showError(res.error); return; }
-      state.job = { ...(state.job || {}), jobId: res.jobId, phase: res.cancelled ? 'cancelled' : 'done', total: res.total, completed: res.completed, failed: res.failed, skipped: res.skippedLimited?.length || 0 };
+      state.job = { ...(state.job || {}), jobId: res.jobId, phase: res.cancelled ? 'cancelled' : 'done', total: res.total, completed: res.completed, uploaded: res.uploaded, failed: res.failed, skipped: res.skippedLimited?.length || 0 };
       renderProgress();
-      toast(res.cancelled ? '일괄 채점을 취소했습니다.' : `공식 채점 ${res.completed}건을 마쳤습니다.`, res.failed ? 'warning' : 'success');
+      const conflicts = new Set(res.revisionConflictIds || []);
+      toast(res.cancelled ? '일괄 채점을 취소했습니다.' : `채점 실행 ${res.completed}건 · 결과 저장 ${res.uploaded ?? 0}건 · 실패 ${res.failed}건`, res.failed ? 'warning' : 'success');
+      if (conflicts.size) toast(`성적 변경 충돌 ${conflicts.size}건은 저장하지 않았습니다. 최신 성적을 확인한 후 다시 채점하세요.`, 'warning');
       if (res.hasLocalChanges) toast('워크스페이스에 아직 동기화하지 않은 변경이 있습니다. 채점 기준이 학생 게시본과 다를 수 있습니다.', 'warning');
       if (!res.cancelled && res.skippedLimited?.length && !confirmLimitedExternal) {
         if (await confirmLimited(limitedEvent.problems)) await gradeBatch(res.skippedLimited, true);
         else toast(`제한 격리가 필요한 제출 ${res.skippedLimited.length}건은 채점 대기로 두었습니다.`, 'info');
       }
       await loadSubmissions();
+      if (!closed && conflicts.size) {
+        for (const row of state.rows) if (conflicts.has(row.id)) state.selected.add(row.id);
+        if (state.tab === 'submissions' && !state.detailId) renderBody();
+      }
       if (state.gradebook) void loadGradebook();
     }
 
@@ -334,14 +341,24 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       return false;
     }
 
-    async function gradeCurrent(confirmLimitedExternal = false) {
-      const submissionId = state.detailId;
-      const res = await run(() => client.gradeSubmission({ cloudWorkspaceId, submissionId, recordAsOfficialGrade: true, confirmLimitedExternal }));
-      if (!res) return;
-      if (!res.ok) { showError(res.error); return; }
+    async function gradeCurrent(confirmLimitedExternal = false, detail = state.detail, expectedRevision = detail?.gradeRevision) {
+      const submissionId = detail?.submission?.id;
+      if (closed || !submissionId || state.detailId !== submissionId || state.detail !== detail) return;
+      const res = await run(() => client.gradeSubmission({ cloudWorkspaceId, submissionId, recordAsOfficialGrade: true, confirmLimitedExternal,
+        ...(expectedRevision === undefined ? {} : { expectedRevision }) }));
+      if (!res || closed || state.detailId !== submissionId || state.detail !== detail) return;
+      if (!res.ok) {
+        if (res.error?.code === 'revision_conflict') {
+          state.detail = null;
+          renderBody();
+          if (await refreshDetail()) toast('다른 교사가 성적을 변경했습니다. 최신 점수를 확인하고 다시 채점하세요.', 'warning');
+          else toast('성적이 변경되었습니다. 제출 목록에서 다시 열어 주세요.', 'warning');
+        } else showError(res.error);
+        return;
+      }
       if (res.requiresLimitedConfirm) {
         const problem = { title: state.detail?.submission?.problemTitle || '문제' };
-        if (await confirmLimited([problem])) await gradeCurrent(true);
+        if (await confirmLimited([problem])) await gradeCurrent(true, detail, expectedRevision ?? res.gradeRevision);
         else toast('채점 대기로 두었습니다.', 'info');
         return;
       }
@@ -416,7 +433,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       }
       section.append(el('p', '', current ? `${hasRevision ? '이 제출물의 최근 점수' : '현재 공식 점수'} ${formatScore(current.score, current.maxPoints ?? detail.submission.maxPoints)} · ${current.source === 'manual' ? '수동 수정' : '교사 PC 채점'} · ${formatDateTime(current.createdAt)}` : (hasRevision ? '이 제출물에는 성적 이력이 없습니다.' : '아직 공식 성적이 없습니다.')));
       const buttons = el('div', 'row-buttons');
-      buttons.append(action('공식 채점 실행', () => gradeCurrent(false), 'button primary compact', 'play'));
+      buttons.append(action('공식 채점 실행', () => gradeCurrent(false, detail), 'button primary compact', 'play'));
       section.append(buttons);
 
       const score = el('input', 'field-input'); score.type = 'number'; score.min = '0'; score.step = '0.5';
