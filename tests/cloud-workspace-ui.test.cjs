@@ -496,3 +496,48 @@ test('start screen, offline UX, session expiry preservation, and status bar sync
   dom.emitWorkspace({ workspaceId: 'ws-cloud-1', syncState: 'conflict', conflict: { local: { revision: 2 }, cloud: { revision: 3 } } });
   assert.equal(ide.getStatus('sync').text, '충돌 발생');
 });
+
+test('review cloud manager separates owner/shared courses and disables owner-only actions', async t => {
+  const calls=[];
+  installDom(t, async (channel,payload)=>{
+    calls.push([channel,payload]);
+    if(channel==='cloud:auth-state')return {configured:true,signedIn:true};
+    if(channel==='cloud:status')return {connectivity:'online'};
+    if(channel==='cloud:workspace-list')return {ok:true,items:[
+      {id:'owner',title:'내 자바 강의',permissions:['owner','edit','grade','clone']},
+      {id:'shared',title:'공동 파이썬 강의',permissions:['edit','grade']},
+      {id:'unknown',title:'권한 미확인 강의'}
+    ]};
+    return {ok:true};
+  });
+  const {renderCloudWorkspaceManager}=await import('../src/shared/cloud-workspace-ui.mjs');
+  const host=new Element('div');const invites=[];let inbox=0;
+  const manager=renderCloudWorkspaceManager(host,{collaborationReview:{enabled:true,onInvite:x=>invites.push(x),onInbox:()=>inbox++}});
+  await flush();
+  const owner=host.find(n=>n.dataset?.workspaceId==='owner');
+  const shared=host.find(n=>n.dataset?.workspaceId==='shared');
+  const unknown=host.find(n=>n.dataset?.workspaceId==='unknown');
+  const btn=(root,text)=>root.find(n=>n.tag==='button'&&n.textContent===text);
+  assert.ok(owner.text().includes('내 강의'));
+  assert.ok(shared.text().includes('공동 관리 강의'));
+  assert.ok(unknown.text().includes('권한 확인 필요'));
+  assert.equal(btn(owner,'교사 초대').disabled,false);
+  assert.equal(btn(shared,'교사 초대'),undefined);
+  for(const label of ['복제','로컬 내보내기','삭제'])assert.equal(btn(shared,label).disabled,true);
+  assert.equal(btn(shared,'이름 변경').disabled,false);
+  assert.equal(btn(unknown,'열기').disabled,true);
+  btn(shared,'삭제').dispatchEvent(new Event('click'));await flush();
+  assert.ok(!calls.some(([ch])=>ch==='cloud:workspace-delete'));
+  const currentOwner=host.find(n=>n.dataset?.workspaceId==='owner');
+  btn(currentOwner,'교사 초대').dispatchEvent(new Event('click'));await flush();
+  assert.deepEqual(invites,[{workspaceId:'owner',title:'내 자바 강의'}]);
+  btn(host,'교사 초대함').dispatchEvent(new Event('click'));
+  // action() intentionally dispatches handlers in a Promise microtask.
+  await flush();
+  assert.equal(inbox,1);
+  const select=host.find(n=>n.tag==='select'&&n.getAttribute('aria-label')==='강의 소유 구분');
+  select.value='shared';select.dispatchEvent(new Event('change'));
+  assert.ok(host.find(n=>n.dataset?.workspaceId==='shared'));
+  assert.equal(host.find(n=>n.dataset?.workspaceId==='owner'),undefined);
+  manager.dispose();
+});
