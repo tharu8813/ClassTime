@@ -71,6 +71,7 @@ function unique(ids:string[]) {
  * must fail, even when the referenced file exists elsewhere in the inventory. */
 export async function verifyReviewBackupPublicationManifests(
   bucket:Pick<R2Bucket,'get'>,workspaceId:string,raw:unknown,
+  visitPublic?: (snapshotId:string,manifest:unknown)=>void,
 ) {
   const source=parseReviewBackupClosureSource(workspaceId,raw);
   const parsed=Records.safeParse(source.learningSource.records);
@@ -185,6 +186,7 @@ export async function verifyReviewBackupPublicationManifests(
     }
     const registered=children.get(object.key)??new Set<string>();
     if(actual.size!==registered.size||[...actual].some(key=>!registered.has(key))) return invalidBackupSource();
+    if(claim.kind==='publication_student') visitPublic?.(claim.snapshot.id,json);
   }
   return {draftRevision:source.draftRevision,objectCount:source.objectCount,
     publicationManifestCount:roots.size,publicationFileReferenceCount};
