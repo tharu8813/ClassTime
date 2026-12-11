@@ -50,17 +50,20 @@ test('local auth, proof session and approval controller compose without provider
  if(url.endsWith('/email/issue'))return json({data:{challengeId:id,expiresAtMs:now()+300000}});
  if(url.endsWith('/email/verify')){proof=JSON.parse(opts.body).code==='123456';return json({data:{verified:proof}});}
  if(!proof)return json({},403);
+ if(url.endsWith('/email/status'))return json({data:{status:'ok',expiresAtMs:now()+1800000}});
+ if(url.endsWith('/teachers/'+id))return json({data:{status:'ok',teacher:{id,displayName:'Synthetic',status:'pending',applicationId:id,requestedAt:'2026-12-11T00:00:00Z',decidedAt:null,statusChangedAt:null,actions:['approved','rejected']},audit:[]}});
  if(url.endsWith('/decision')){approved=true;return json({data:{status:'approved'}});}
- return json({data:{status:'ok',items:approved?[]:[{id,applicantId:'d1000000-0000-4000-8000-000000000002',displayName:'Synthetic',requestedAt:'2026-12-11T00:00:00Z'}]}});
+ return json({data:{status:'ok',nextCursor:null,items:approved?[]:[{id,displayName:'Synthetic',status:'pending'}]}});
  }});
  const api=createAdminTeacherReviewApi({auth,base,review:true,now});
  const session=createAdminTeacherReviewSession({auth,api,now});
  assert.equal(await session.signIn(creds.email,creds.password),true);
- assert.equal(await session.decide(id,'approved'),false);
+ assert.equal(await session.apply('approved'),false);
  assert.equal(await session.issue(),true);
  assert.equal(await session.verify('000000'),false);
  assert.equal(await session.verify('123456'),true);
  assert.equal(session.snapshot().items.length,1);
- assert.equal(await session.decide(id,'approved'),true);
+ assert.equal(await session.open(id),true);
+ assert.equal(await session.apply('approved'),true);
  assert.equal(session.snapshot().items.length,0);
 });

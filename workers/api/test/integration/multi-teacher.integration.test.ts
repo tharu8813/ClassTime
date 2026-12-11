@@ -129,6 +129,14 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   const rejectedId=await appId(rejected);
   sql(`update public.profiles set display_name='Synthetic browser approval' where id='${applicant.id}';
        update public.profiles set display_name='Synthetic browser rejection' where id='${rejected.id}';`);
+  sql(`begin;
+    create temporary table admin_page_fixture on commit drop as
+    select gen_random_uuid() id from generate_series(1,21);
+    insert into auth.users(id,email,email_confirmed_at)
+    select id,id::text||'@example.invalid',now() from admin_page_fixture;
+    update public.profiles set display_name='Synthetic browser page' where id in (select id from admin_page_fixture);
+    insert into private.teacher_applications(applicant_id) select id from admin_page_fixture;
+    commit;`);
   // Move only this disposable fixture's first challenge past the real cooldown.
   const ageChallenge=(id:string)=>{
    if(!uuid.test(id))throw Error('Invalid disposable challenge ID');
@@ -163,6 +171,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   ageChallenge(lastChallengeId);
   adminBrowser.send(code);
   await adminBrowser.wait('REVIEW_ADMIN_CODE_REJECTED');
+  await adminBrowser.wait('REVIEW_ADMIN_APPROVED');
+  await browser.approveObserved();
+  adminBrowser.send('approval-observed');
   await adminBrowser.wait('REVIEW_ADMIN_DECISIONS');
   if(!browserAdmin)throw Error('Missing verified browser identity');
   expect(mailCount).toBe(3);
@@ -172,19 +183,16 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   code='';
   expect(sql(`select count(*) from private.teacher_applications where decided_by='${admin.id}' and
     ((id='${applicationId}' and status='approved') or (id='${rejectedId}' and status='rejected'));`)).toBe('2');
-  await browser.approveObserved();
   await browser.dispose();
   browser=undefined;
 
   const statusPath=prefix+'/admin/teachers/'+applicant.id+'/status';
-  for(const status of ['suspended','revoked']){
-   expect(await (await request(browserAdmin,statusPath,200,'PATCH',{status})).json()).toMatchObject({data:{status}});
-   expect(sql(`select status from private.approved_teachers where user_id='${applicant.id}';`)).toBe(status);
-   await request(applicant,'/v1/workspaces',403);
-  }
+  expect(sql(`select status from private.approved_teachers where user_id='${applicant.id}';`)).toBe('revoked');
+  await request(applicant,'/v1/workspaces',403);
+  await request(browserAdmin,statusPath,409,'PATCH',{status:'active'});
   expect(sql(`select action from public.audit_logs where actor_kind='admin' and actor_user_id='${admin.id}'
     and result='success' and target_id in ('${applicationId}','${rejectedId}','${applicant.id}') order by action;`)).toBe([
-     'teacher.application.approved','teacher.application.rejected','teacher.status.active.suspended','teacher.status.suspended.revoked'
+     'teacher.application.approved','teacher.application.rejected','teacher.status.active.revoked','teacher.status.active.suspended','teacher.status.suspended.active'
     ].join('\n'));
   const browserSession=browserAdmin.sessionId;
   expect(sql(`with aged as (update private.review_admin_email_proofs

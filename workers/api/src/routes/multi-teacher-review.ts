@@ -71,6 +71,22 @@ export function createMultiTeacherReviewRoutes(options: ReviewRouteOptions): Hon
     const body=await readJsonBody(c,decision,1024);
     return c.json({data:await teacherBridge(dbContext(c),{action:'decide',entityId,value:body.decision})},200);
   });
+  router.get(prefix+'/admin/email/status',async c=>
+    c.json({data:await teacherBridge(dbContext(c),{action:'admin_proof'})},200));
+  router.post(prefix+'/admin/teachers/list',async c=>{
+    const body=await readJsonBody(c,z.strictObject({
+      cursor:z.string().uuid().transform(v=>v.toLowerCase()).optional(),
+      status:z.enum(['pending','active','rejected','suspended','revoked','awaiting_review','withdrawn']).optional(),
+      query:z.string().trim().max(80).refine(v=>!/[\u0000-\u001f\u007f@]/.test(v)),
+    }),2048);
+    return c.json({data:await teacherBridge(dbContext(c),{
+      action:'admin_roster',entityId:body.cursor??null,value:JSON.stringify({query:body.query,status:body.status}),
+    })},200);
+  });
+  router.get(prefix+'/admin/teachers/:teacherId',async c=>{
+    const targetId=parseUuidParam(c.req.param('teacherId'),'teacherId');
+    return c.json({data:await teacherBridge(dbContext(c),{action:'admin_detail',targetId})},200);
+  });
   router.patch(prefix+'/admin/teachers/:teacherId/status',async c=>{
     const targetId=parseUuidParam(c.req.param('teacherId'),'teacherId');
     const body=await readJsonBody(c,teacherStatus,1024);
