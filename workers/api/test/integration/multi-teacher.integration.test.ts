@@ -1266,6 +1266,23 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    'usage',(select to_jsonb(u) from public.storage_usage u where billing_account_id='${targetBillingId}'),
    'registry',(select count(*) from public.storage_objects));`);
  const identityBefore=identityState();
+ // Whole-database aggregate remains DB-owner-only; no environment-scoped
+ // API is allowed to read global registry data.
+ const capacity=()=>JSON.parse(sql(`select jsonb_build_object(
+   'ready',ready_bytes::text,'reserved',reserved_bytes::text,'pending',delete_pending_bytes::text,
+   'held',restore_held_bytes::text,'expiredHeld',expired_restore_held_bytes::text,
+   'backupPending',backup_cleanup_pending_bytes::text,'registry',registry_charged_bytes::text,
+   'accounted',accounted_bytes::text) from private.review_storage_capacity_accounting;`)) as Record<string,string>;
+ const capacityInitial=capacity();
+ expect(BigInt(capacityInitial.held!)).toBeGreaterThanOrEqual(BigInt(held.reservedBytes));
+ expect(BigInt(capacityInitial.accounted!)).toBe(BigInt(capacityInitial.registry!)+BigInt(capacityInitial.held!));
+ expect(BigInt(capacityInitial.expiredHeld!)).toBeLessThanOrEqual(BigInt(capacityInitial.held!));
+ expect(sql(`select bool_and(not has_table_privilege(rolname,'private.review_storage_capacity_accounting','SELECT')
+   and not has_table_privilege(rolname,'private.review_storage_capacity_accounting','INSERT')
+   and not has_table_privilege(rolname,'private.review_storage_capacity_accounting','UPDATE')
+   and not has_table_privilege(rolname,'private.review_storage_capacity_accounting','DELETE'))
+   from pg_roles where rolname in ('service_role','anon','authenticated');`)).toBe('t');
+
  // No browser-selected environment, actor or session. Even service_role cannot read the view.
  const restoreDetailPath=restorePath+'/'+holdJob.jobId;
  for(const user of [student,teacher,owner]){
@@ -4708,6 +4725,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(finalSourceArchive).not.toBeNull();
  expect(createHash('sha256').update(new Uint8Array(await finalSourceArchive!.arrayBuffer())).digest('hex')).toBe(faultCipherHash);
 
+ const capacityBeforeCleanupFixtures=capacity();
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
  const cleanupFixtures=['owned','foreign','absent','outage','lost-delete'].map(kind=>({
@@ -4724,6 +4742,10 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  values('${f.jobId}','${environmentId}','${otherId}','${owner.id}','${targetBillingId}','${f.requestId}','${f.key}','${f.writeToken}','{}');`
  ).join('\n')}
  commit; select pg_sleep(1.1);`);
+ const capacitySeeded=capacity();
+ expect(BigInt(capacitySeeded.reserved!)-BigInt(capacityBeforeCleanupFixtures.reserved!)).toBe(500n);
+ expect(BigInt(capacitySeeded.accounted!)-BigInt(capacityBeforeCleanupFixtures.accounted!)).toBe(500n);
+
  expect(await bucket.put(ownedCleanup.key,new Uint8Array([4]),{
    onlyIf:new Headers({'If-None-Match':'*'}),customMetadata:{backupWriteToken:ownedCleanup.writeToken},
  })).not.toBeNull();
@@ -4756,6 +4778,12 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      join public.storage_objects o on o.object_key=j.object_key where j.id='${fault.jobId}';`)).toBe('cleanup_pending:delete_pending');
    expect(await bucket.head(fault.key)!==null).toBe(fault.kind==='outage');
  }
+ // Two uncertain deletes remain charged once, not once for each diagnostic.
+ const capacityUncertain=capacity();
+ expect(BigInt(capacityUncertain.reserved!)).toBe(BigInt(capacitySeeded.reserved!)-200n);
+ expect(BigInt(capacityUncertain.pending!)).toBe(BigInt(capacitySeeded.pending!)+200n);
+ expect(BigInt(capacityUncertain.backupPending!)).toBe(BigInt(capacitySeeded.backupPending!)+200n);
+ expect(capacityUncertain.accounted).toBe(capacitySeeded.accounted);
  expect(await bucket.head(ownedCleanup.key)).not.toBeNull();
  expect(await compensate(ownedCleanup.jobId)).toEqual({status:'removed'});
  expect(await compensate(ownedCleanup.jobId)).toEqual({status:'removed'});
@@ -4767,6 +4795,10 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(await bucket.head(foreignCleanup.key)).not.toBeNull();
  expect(sql(`select count(*) from public.storage_objects
    where object_key in (${cleanupFixtures.map(f=>`'${f.key}'`).join(',')}) and status='deleted';`)).toBe('3');
+ const capacityAfterCleanupFixtures=capacity();
+ expect(capacityAfterCleanupFixtures.reserved).toBe(capacityBeforeCleanupFixtures.reserved);
+ expect(BigInt(capacityAfterCleanupFixtures.accounted!)).toBe(BigInt(capacityBeforeCleanupFixtures.accounted!)+200n);
+ expect(capacityAfterCleanupFixtures.backupPending).toBe(capacityUncertain.backupPending);
  await expect(storeReviewBackupArchive(evidenceContext,{workspaceId:otherId,jobId:ownedCleanup.jobId},storageDeps))
    .rejects.toMatchObject({code:'state_conflict'});
  expect(sql("select not has_function_privilege('anon','api.review_backup_archive_cleanup(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','api.review_backup_archive_cleanup(uuid,uuid,text)','EXECUTE');")).toBe('t');
