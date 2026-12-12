@@ -2122,6 +2122,90 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    }finally{sql(scenario.revert);}
    expect(await readReviewArchiveRestoreReceipt(evidenceContext,receiptJob),scenario.name).toBeNull();
  }
+ // Observe the real row-lock fence in two independent PostgreSQL
+ // sessions. No mocked lock outcomes or changes to hosted policies.
+ function openPolicyFixtureSession(){
+   const label='restore-policy-'+crypto.randomUUID();
+   const child=spawn('docker',['exec','-i',containers[0]!,'psql','-X','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1','-At'],{
+     stdio:['pipe','ignore','pipe'],
+   });
+   child.stderr.resume();
+   child.stdin.on('error',()=>undefined);
+   const closed=new Promise<number|null>((resolve,reject)=>{
+     child.once('error',reject);child.once('close',resolve);
+   });
+   void closed.catch(()=>undefined);
+   return {
+     label,
+     start(statement:string){
+       child.stdin.write(`set application_name='${label}'; set idle_in_transaction_session_timeout='12s'; begin;\n${statement}\n`);
+     },
+     async finish(commit=false){
+       child.stdin.end(commit?'commit;\n':'rollback;\n');
+       expect(await closed).toBe(0);
+     },
+   };
+ }
+ const policyReader=openPolicyFixtureSession();
+ try{
+   policyReader.start(`select private.review_validate_restore_final_authority(${committedArgs}${committedPlan},${committedObjects});`);
+   await observeSql(`select exists(select 1 from pg_stat_activity where application_name='${policyReader.label}'
+     and state='idle in transaction' and query like 'select private.review_validate_restore_final_authority(%');`,3000);
+   // NOWAIT on the competing UPDATE-strength lock must fail on BOTH rows.
+   // Each nested exception releases only the contender's attempted lock.
+   sql(`do $policy_fence$
+   begin
+     begin
+       perform 1 from public.service_feature_flags where code='free_launch_mode' for update nowait;
+       raise exception 'Free launch flag not fenced';
+     exception when lock_not_available then null;
+     end;
+     begin
+       perform 1 from public.service_launch_policies where code='free_open_launch' for update nowait;
+       raise exception 'Free launch quota policy not fenced';
+     exception when lock_not_available then null;
+     end;
+   end $policy_fence$;`);
+ }finally{await policyReader.finish();}
+ // Opposite ordering: a real policy writer has the quota row locked
+ // first. The actual execution RPC must wait for that writer, then
+ // reject using the newly committed limit rather than its old snapshot.
+ const policyWriter=openPolicyFixtureSession();
+ let writerFinished=false;
+ let policyWaitExecution:Promise<unknown>|undefined;
+ let policyWaitCalls=0;
+ try{
+   policyWriter.start(`update public.service_launch_policies set storage_bytes=${chargedAtBoundary} where code='free_open_launch';`);
+   await observeSql(`select exists(select 1 from pg_stat_activity where application_name='${policyWriter.label}'
+     and state='idle in transaction' and query like 'update public.service_launch_policies set storage_bytes=%');`,3000);
+   expect(sql("select storage_bytes::text from public.service_launch_policies where code='free_open_launch';")).toBe(policySnapshot.storageBytes);
+   const waitingPolicyCtx={...finalCtx,deps:{...finalCtx.deps,fetch:(async(input,init)=>{
+     const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+     if(url.pathname.endsWith('/rpc/review_execute_archive_restore'))policyWaitCalls++;
+     return localFetch(input,init);
+   }) as typeof fetch}};
+   policyWaitExecution=executeReviewArchiveRestore(waitingPolicyCtx,receiptJob,executionEvidence);
+   void policyWaitExecution.catch(()=>undefined);
+   await observeSql(`select exists(select 1 from pg_stat_activity waiting join pg_stat_activity holder
+     on holder.pid=any(pg_blocking_pids(waiting.pid))
+     where holder.application_name='${policyWriter.label}' and waiting.wait_event_type='Lock');`,2500);
+   writerFinished=true;
+   await policyWriter.finish(true);
+   await expect(policyWaitExecution).rejects.toMatchObject({code:'quota_exceeded'});
+   expect(policyWaitCalls).toBe(1);
+   expect(sql(`select not exists(select 1 from public.workspaces where id='${committedHold.targetWorkspaceId}')
+     and not exists(select 1 from public.storage_objects where workspace_id='${committedHold.targetWorkspaceId}')
+     and not exists(select 1 from private.review_archive_restore_receipts where job_id='${committedJob.jobId}')
+     and exists(select 1 from private.review_archive_restore_holds where id='${committedJob.jobId}' and released_at is null and cleanup_token is null);`)).toBe('t');
+   expect(sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`)).toBe(authorityUsedBefore);
+   for(const key of expectedFinalKeys)expect(await bucket.head(key)).not.toBeNull();
+ }finally{
+   if(!writerFinished)await policyWriter.finish();
+   // Drain the real RPC before restoring test policy even on assertion failure.
+   if(policyWaitExecution)await policyWaitExecution.catch(()=>undefined);
+   sql(`update public.service_launch_policies set storage_bytes=${policySnapshot.storageBytes} where code='free_open_launch';`);
+ }
+ expect(await readReviewArchiveRestoreReceipt(evidenceContext,receiptJob)).toBeNull();
  // The original prepared allocation remains unchanged. The existing
  // successful finalization below proves the test-only policies were restored.
  expect(finalExecutions).toBe(0);

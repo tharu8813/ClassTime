@@ -1722,6 +1722,20 @@ begin
     or id=(select billing_account_id from public.workspaces where id=h.source_workspace_id)
     order by id for update;
   select * into strict h from private.review_archive_restore_holds where id=p_job_id for update;
+
+  -- REVIEW ONLY: the effective free-launch quota and storage guards read
+  -- these two seeded rows. Billing-account locks alone do not serialize
+  -- direct policy updates. Pin both rows (even if currently disabled)
+  -- until the final transaction ends; FOR SHARE conflicts with UPDATE
+  -- and DELETE, including changes to non-key columns. Missing policy
+  -- configuration is not a safe fallback for historical restore.
+  -- This is the free-launch fence, not a proof of all paid-plan/add-on
+  -- or external-writer lock orders; those remain promotion gates.
+  perform 1 from public.service_feature_flags where code='free_launch_mode' for share;
+  if not found then raise exception 'Restore final authority conflict'; end if;
+  perform 1 from public.service_launch_policies where code='free_open_launch' for share;
+  if not found then raise exception 'Restore final authority conflict'; end if;
+
   if (h.actor_id,h.environment_id,h.write_token)
     is distinct from (p_actor_id,p_environment_id,p_write_token)
     or private.review_worker_staff_access(p_actor_id,p_session_id,h.source_workspace_id,'owner') is distinct from true
