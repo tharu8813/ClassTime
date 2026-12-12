@@ -14,7 +14,7 @@ create table private.review_backup_archive_seals (
   archive_bytes integer not null check (archive_bytes between 100 and 24000100),
   metadata_sha256 text not null check (metadata_sha256 ~ '^[a-f0-9]{64}$'),
   archive_internal_sha256 text not null check (archive_internal_sha256 ~ '^[a-f0-9]{64}$'),
-  stored_bytes integer not null check (stored_bytes > archive_bytes and stored_bytes <= 25000000),
+  stored_bytes integer not null check (stored_bytes = archive_bytes + 40 and stored_bytes <= 25000000),
   stored_sha256 text not null check (stored_sha256 ~ '^[a-f0-9]{64}$'),
   encryption_format text not null check (encryption_format = 'CTBE0001'),
   key_version integer not null check (key_version > 0),

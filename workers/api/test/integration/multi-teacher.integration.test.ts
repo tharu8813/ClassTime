@@ -11,6 +11,7 @@ import { createEnrollmentRoutes } from '../../src/routes/enrollments.ts';
 import { createApp } from '../../src/app.ts';
 import { defaultDeps } from '../../src/deps.ts';
 import { createReviewBackupArchive } from '../../src/services/backup-archive.ts';
+import { encryptReviewBackupArchive, importReviewBackupMasterKey } from '../../src/services/backup-archive-encryption.ts';
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
@@ -860,10 +861,18 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const {backupId}=archiveRequest;
  const captureId=crypto.randomUUID(),environmentId=crypto.randomUUID(),storageRequestId=crypto.randomUUID();
  const storedKey=`workspaces/${otherId}/backups/${storageRequestId}`;
- // Seed a registry and seal fixture through the disposable DB owner. The byte
- // callback below supplies the inspected archive in memory until CTBE exists.
- const storedSize=archive.bytes.byteLength+40;
- const storedSha=createHash('sha256').update('opaque storage fixture').digest('hex');
+ const archiveKey=await importReviewBackupMasterKey(crypto.getRandomValues(new Uint8Array(32)));
+ const keyring={environmentId,keys:new Map([[1,archiveKey]])};
+ const encrypted=await encryptReviewBackupArchive(archive.bytes,{
+   backupId,sourceWorkspaceId:otherId,ownerId:owner.id,billingAccountId:targetBillingId,
+ },keyring,1);
+ const storedSize=encrypted.bytes.byteLength,storedSha=encrypted.storedSha256;
+ expect(storedSize).toBe(archive.bytes.byteLength+40);
+ expect(storedSha).toBe(createHash('sha256').update(encrypted.bytes).digest('hex'));
+ expect(storedSha).not.toBe(archive.archiveSha256);
+ // The fixture seeds the registry and seal through the disposable DB owner.
+ expect(await bucket.put(storedKey,encrypted.bytes,{onlyIf:new Headers({'If-None-Match':'*'})})).not.toBeNull();
+ expect(await bucket.put(storedKey,new Uint8Array([1]),{onlyIf:new Headers({'If-None-Match':'*'})})).toBeNull();
  const sealArgs={p_actor_id:owner.id,p_session_id:owner.sessionId,p_workspace_id:otherId,
    p_backup_id:backupId,p_environment_id:environmentId};
  expect(await rpc('review_read_backup_archive_seal',sealArgs)).toEqual({status:'denied'});
@@ -905,23 +914,30 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  ])expect(sql(`begin; ${mutation}; select ${sealCall}; rollback;`).split('\n')).toContain('denied');
  let archiveReads=0;
  const restoreDependencies:Parameters<typeof prepareCatalogReviewArchiveRestorePreflight>[2]={
-   environmentId,
-   async readArchive(seal,byteLength){
-     archiveReads++;
-     expect(seal).toMatchObject({objectKey:storedKey,storageRequestId,storedBytes:storedSize,
-       storedSha256:storedSha,billingAccountId:targetBillingId,creatorId:owner.id,keyVersion:1});
-     expect(byteLength).toBe(archive.bytes.byteLength);
-     return archive.bytes;
+   keyring,
+   bucket:{
+     get:(async (key:string)=>{archiveReads++;return bucket.get(key);}) as R2Bucket['get'],
+     head:bucket.head.bind(bucket),
    },
-   targetBucket:bucket,
  };
  await expect(prepareCatalogReviewArchiveRestorePreflight(evidenceContext,archiveRequest,{
-   ...restoreDependencies,environmentId:crypto.randomUUID(),
+   ...restoreDependencies,keyring:{...keyring,environmentId:crypto.randomUUID()},
  })).rejects.toMatchObject({code:'state_conflict'});
  expect(archiveReads).toBe(0);
  const storageReview=await prepareCatalogReviewArchiveRestorePreflight(evidenceContext,archiveRequest,restoreDependencies,allocateRestore);
  expect(storageReview.provenance).toEqual({backupId,captureId,archiveSha256:archive.archiveSha256});
  expect(storageReview.canRestore).toBe(false);
+ expect(archiveReads).toBe(1);
+ const backupDownloadPath='/v1/storage/objects/'+uuidToOpaqueId(storageRequestId);
+ for(const actor of [owner,teacher,student])await request(actor,backupDownloadPath,404);
+ // Replace the isolated fixture with ciphertext of the same length.
+ const replaced=encrypted.bytes.slice();
+ replaced[replaced.length-1]=replaced[replaced.length-1]!^1;
+ await bucket.put(storedKey,replaced);
+ try {
+   await expect(prepareCatalogReviewArchiveRestorePreflight(evidenceContext,archiveRequest,restoreDependencies))
+     .rejects.toMatchObject({code:'state_conflict'});
+ } finally { await bucket.put(storedKey,encrypted.bytes); }
  expect(storageReview.bucketPreflight.checkedTargetKeyCount).toBe(4);
  expect(storageReview.storageQuota.requiredBytes).toBe(String(pinAnswerBytes.byteLength+pinTestBytes.byteLength+
    storageReview.publicationRewrites.reduce((sum,x)=>sum+x.bytes.byteLength,0)));
@@ -1142,7 +1158,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await put(teacher,uploadId,404);
  await put(teacher,pending,404,pendingBytes);
  expect(await bucket.head(pendingObjectKey)).toBeNull();
- expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey].sort());
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey].sort());
  expect(new Uint8Array(await (await request(owner,objectPath,200)).arrayBuffer())).toEqual(payload);
  expect(await (await request(teacher,'/v1/workspaces',200)).json()).toMatchObject({data:[]});
  await request(teacher,root,404);
