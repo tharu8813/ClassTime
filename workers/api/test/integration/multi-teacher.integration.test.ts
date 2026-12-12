@@ -1279,6 +1279,44 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  rollback;`);
  expect(identityState()).toBe(identityBefore);
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ // Transaction-wide snapshots are not a supported namespace fence.
+ // Reject both stronger isolation levels even for an otherwise fresh UUID.
+ for(const isolation of ['repeatable read','serializable']){
+   sql(`begin isolation level ${isolation};
+   do $isolation_fence$
+   begin
+     begin
+       perform api.reserve_storage_object('${owner.id}','${identityProbe}','workspace_file',1,repeat('b',64),
+         '${otherId}',null,'workspaces/${otherId}/student/files/${identityProbe}');
+       raise exception 'Unsupported isolation allowed registry reservation';
+     exception when raise_exception then
+       if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+     end;
+     begin
+       insert into public.lessons(id,workspace_id,title,position)
+         values('${identityProbe}','${otherId}','Synthetic isolation probe',100);
+       raise exception 'Unsupported isolation allowed lesson creation';
+     exception when raise_exception then
+       if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+     end;
+     begin
+       perform api.create_workspace('${teacher.id}','Synthetic isolation probe');
+       raise exception 'Unsupported isolation allowed workspace creation';
+     exception when raise_exception then
+       if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+     end;
+     if api.review_reserve_archive_restore('${owner.id}','${owner.sessionId}','${environmentId}',
+       '${holdJob.jobId}','${backupJobId}','${otherId}','${targetBillingId}','{}'::jsonb)->>'status' is distinct from 'conflict'
+       then raise exception 'Unsupported isolation allowed restore reservation'; end if;
+     if api.review_claim_archive_restore_write('${owner.id}','${owner.sessionId}','${environmentId}',
+       '${holdJob.jobId}','${backupJobId}','${otherId}','${targetBillingId}',
+       repeat('0',64),repeat('0',64))->>'status' is distinct from 'conflict'
+       then raise exception 'Unsupported isolation allowed restore claim'; end if;
+   end $isolation_fence$;
+   rollback;`);
+   expect(identityState()).toBe(identityBefore);
+   expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ }
  // Cross-account fixture is transaction-local: no persistent course or
  // account changes. Use the actual approved teacher and canonical upload RPC.
  sql(`begin;
