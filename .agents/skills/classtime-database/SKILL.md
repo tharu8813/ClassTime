@@ -115,3 +115,5 @@ metadata:
 - #349 passed 5/5. Publication/snapshot/enrollment identity fence candidate reuses shared try guard on INSERT and changed-ID UPDATE; own restore hold released first. Existing immutability guards retained. CI pending.
 
 - #350 passed 5/5. Learning identity fence candidate reuses shared try guard on student_code_versions, problem_attempts, submissions INSERT and changed-ID UPDATE. Restore after own hold release; request_id not covered. CI pending.
+
+- #351 corrected head passed 5/5. Grading/feedback/resubmission ID guard candidate reuses shared try namespace fence after own hold release. Use explicit INSERT columns for generated identity tables; do not copy submission_order. CI pending.
