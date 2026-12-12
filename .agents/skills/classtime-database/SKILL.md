@@ -107,3 +107,5 @@ metadata:
 - #346 shared lock correction passed 5/5. Registry-first race candidate observes actual restore allocation waiting behind ordinary reservation, then commit conflict / rollback success. Test-only, CI pending; no hosted changes.
 
 - Draft identity fence candidate protects lessons/problems INSERT and changed-ID UPDATE against all unreleased restore UUIDs with shared try advisory lock. No-op ID updates and normal content edits unaffected. Workspace insertion precedes hold release and is excluded. CI pending; DEVFLOW_STOP.
+
+- When editing SQL remotely through JavaScript, use slicing or a replacement callback rather than a replacement string for dollar-quoted bodies. #348 first CI failed due to `$$` collapsing to `$`; explicit tagged quote correction requires new CI. Keep OLD access inside UPDATE branch.
