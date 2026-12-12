@@ -110,3 +110,6 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 
 
 - F3e `Windows installer review`는 GitHub 호스팅 Windows에서 오프라인 설치본의 빌드·검사·업그레이드·제거를 리허설한다. CI 산출물과 Release 발행을 구분하며 창 핸들과 실제 화면 상호작용의 근거를 구분한다.
+
+
+- STEP 16 오프라인 증거 점검 후보: scripts/check-step16-evidence.cjs는 정확한 커밋·환경과 필수 증거 항목의 구조·기한을 검토한다. 모든 증거가 완전해도 배포 권한과 canRestore는 false다. 실제 증거 진위·승인·외부 권한 검증을 대체하거나 배포 경로에 연결하지 않는다. #362 CI 5/5 통과, 신규 CI 미확인.
