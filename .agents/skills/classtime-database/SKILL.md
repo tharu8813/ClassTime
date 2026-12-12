@@ -111,3 +111,5 @@ metadata:
 - When editing SQL remotely through JavaScript, use slicing or a replacement callback rather than a replacement string for dollar-quoted bodies. #348 first CI failed due to `$$` collapsing to `$`; explicit tagged quote correction requires new CI. Keep OLD access inside UPDATE branch.
 
 - #348 corrected head passed 5/5 after Docker retry. Review draft UUID guard extension candidate attaches to project nodes, tests and libraries; INSERT/changed-ID UPDATE only, restore after hold release. CI pending; workspace excluded.
+
+- #349 passed 5/5. Publication/snapshot/enrollment identity fence candidate reuses shared try guard on INSERT and changed-ID UPDATE; own restore hold released first. Existing immutability guards retained. CI pending.
