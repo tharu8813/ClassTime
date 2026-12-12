@@ -117,3 +117,5 @@ metadata:
 - #350 passed 5/5. Learning identity fence candidate reuses shared try guard on student_code_versions, problem_attempts, submissions INSERT and changed-ID UPDATE. Restore after own hold release; request_id not covered. CI pending.
 
 - #351 corrected head passed 5/5. Grading/feedback/resubmission ID guard candidate reuses shared try namespace fence after own hold release. Use explicit INSERT columns for generated identity tables; do not copy submission_order. CI pending.
+
+- #352 passed 5/5. Classroom announcement/workspace version UUID guard candidate reuses shared try fence after own hold release. Workspace insert precedes release and remains excluded. CI pending.
