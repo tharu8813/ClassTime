@@ -26,8 +26,13 @@
 - 업로드 성공 이후 의심스러운 응답은 동일 작업으로 읽어 봉인을 재시도할 수 있다. R2 생성 전 중단으로 바이트가 없으면 만료 시 해당 작업을 종료한다. 이후 백업을 다시 만들 때 새 작업 UUID를 사용한다. 최대 25개의 만료 작업을 찾는 내부 보상 진입점을 제공한다. 호스팅 환경 실행 시간 상한과 지연 PUT·정리 경합 검증은 남아 있다. 사용자 API와 예약 자동화에 연결하지 않았다.
 ## STEP 16-5 · 관계 행 재작성
 
-- 브랜치 `codex/feat-backup-restore-relations`의 최신 커밋과 CI는 [비교 페이지](https://github.com/tharu8813/ClassTime/compare/codex/feat-backup-archive-cleanup...codex/feat-backup-restore-relations)에서 확인한다.
+- 브랜치 `codex/feat-backup-restore-relations`, 커밋 `f5b34f36`, [Draft PR #302](https://github.com/tharu8813/ClassTime/pull/302). [격리 Worker DB 통합](https://github.com/tharu8813/ClassTime/actions/runs/48936383468)과 [Worker API](https://github.com/tharu8813/ClassTime/actions/runs/48936384011) 통과.
 - `backup-restore-relations.ts`는 검증된 원본 행, 신규 UUID, 현재 계정 확인 및 매니페스트 변경을 동일한 대상 관계 계획으로 결합한다. 보존된 삭제 시각과 bigint 문자열, 재작성된 매니페스트 해시와 크기, 기존 학생·교사 계정 참조를 명시적으로 처리한다. 캡처 외 필드와 관계가 나타나면 검증을 종료한다.
 - 게시와 입장은 비활성 상태로 계획한다. 활성 수강 등록은 검토 대기로 전환하고 원래 수강 상태와 승인 시각은 이력에 남긴다. 원본의 제출 및 성적 일련번호는 이력에 두고, 대상 DB가 새 일련번호를 생성할 삽입 순서에 사용한다.
-- 다음 시작점은 STEP 16-6에서 이 행 계획, 객체 예약 및 조건부 생성 결과를 하나의 검토 DB 트랜잭션으로 확정하는 작업이다. 캡처가 의도적으로 제외한 운영 권한, 비밀 및 공유는 행 계획에 포함하지 않는다. 실제 삽입과 전체 관계 왕복은 남아 있다.
+## STEP 16-6 · 빈 워크스페이스 복구 트랜잭션
+
+- 브랜치 `codex/feat-backup-restore-transaction`의 최신 커밋과 CI는 [비교 페이지](https://github.com/tharu8813/ClassTime/compare/codex/feat-backup-restore-relations...codex/feat-backup-restore-transaction)에서 확인한다.
+- `multi_teacher_restore_empty_archive.sql`과 Worker 내부 저장소·서비스는 대상 행이 워크스페이스 하나뿐인 경우 현재 권한·카탈로그·대상 ID를 트랜잭션 안에서 확인하고, 기존 소유권·용량 트리거를 유지하면서 새 워크스페이스와 멱등성 영수증을 함께 저장한다.
+- 일회용 통합은 빈 워크스페이스의 캡처·암호화 저장·봉인·복호화·실제 삽입을 연결한다. 같은 작업의 동시 요청, 학생 거부, 원본 동일성, 공개와 수강 행 미생성, 객체가 있는 백업의 거부를 검증한다.
+- 다음 시작점은 실제 객체를 가진 복구 계획의 계정 용량 예약이다. 기존 저장 객체 FK는 대상 워크스페이스를 요구하므로, 테이블을 미리 공개하지 않고도 일반 업로드와 같은 한도를 원자적으로 공유하는 방식이 필요하다. 이어서 R2 보상 경로와 역사적 게시·수강·성적·버전 삽입 시 기존 무결성 가드를 재사용하는 경로를 검증한다. STEP 16-7 전체 데이터 왕복 및 STEP 16-8 집중 검증, STEP 17~18은 남아 있다.
 - `DEVFLOW_STOP`, `canRestore=false`. 검토용 SQL만 일회용 CI에 적용한다. 운영 및 원격 개발 서비스 변경, 실제 키 설정과 배포는 별도 승인 사항이다.

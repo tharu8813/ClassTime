@@ -16,6 +16,7 @@ import { compensateExpiredReviewBackups, compensateReviewBackupArchive } from '.
 import { encryptReviewBackupArchive, importReviewBackupMasterKey } from '../../src/services/backup-archive-encryption.ts';
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { buildReviewRestoreRelations } from '../../src/services/backup-restore-relations.ts';
+import { restoreReviewEmptyArchive } from '../../src/services/backup-restore-transaction.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
@@ -1409,6 +1410,61 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   expect(revoked.headers.get('X-Review-Upstream')).toBe('http-200');
   await request(teacher,'/v1/workspaces',401);
  }finally{await worker.stop();}
+
+ // End-to-end execution for an empty archive. Two simultaneous calls share
+ // a receipt and the ordinary permission paths still see no student course.
+ const emptySource=((await (await request(owner,'/v1/workspaces',201,'POST',{
+   title:'Synthetic empty backup',description:'Synthetic transaction fixture',
+ },{'Idempotency-Key':crypto.randomUUID()})).json()) as {data:{id:string}}).data.id;
+ const blankBackup=await storeReviewBackupArchive(evidenceContext,{workspaceId:emptySource,jobId:crypto.randomUUID()},storageDeps);
+ const emptyJob={sourceWorkspaceId:emptySource,backupId:blankBackup.backupId,targetBillingAccountId:targetBillingId,
+   jobId:crypto.randomUUID()};
+ const sourceBefore=sql(`select row_to_json(w)::text from public.workspaces w where id='${emptySource}';`);
+ const [restoredEmpty,replayedEmpty]=await Promise.all([
+   restoreReviewEmptyArchive(evidenceContext,emptyJob,storageDeps),
+   restoreReviewEmptyArchive(evidenceContext,emptyJob,storageDeps),
+ ]);
+ expect(restoredEmpty).toEqual(replayedEmpty);
+ expect(restoredEmpty.canRestore).toBe(false);
+ expect(restoredEmpty.workspaceId).not.toBe(emptySource);
+ expect(await restoreReviewEmptyArchive(evidenceContext,emptyJob,storageDeps)).toEqual(restoredEmpty);
+ expect(sql(`select count(*) from private.review_empty_archive_restores where id='${emptyJob.jobId}';`)).toBe('1');
+ expect(sql(`select row_to_json(w)::text from public.workspaces w where id='${emptySource}';`)).toBe(sourceBefore);
+ expect(sql(`select exists(select 1 from public.workspaces where id='${restoredEmpty.workspaceId}'
+   and created_by='${owner.id}' and title='Synthetic empty backup')
+   and not exists(select 1 from public.publications where workspace_id='${restoredEmpty.workspaceId}')
+   and not exists(select 1 from public.enrollments where workspace_id='${restoredEmpty.workspaceId}')
+   and not exists(select 1 from public.storage_objects where workspace_id='${restoredEmpty.workspaceId}');`)).toBe('t');
+ // Revoke the synthetic session after preflight at the actual final RPC.
+ const revokedRestoreJob={...emptyJob,jobId:crypto.randomUUID()};
+ let candidateTarget='';
+ const revokeBeforeCommit:typeof fetch=(url,init)=>{
+   const endpoint=new URL(typeof url==='string'?url:url instanceof URL?url.href:url.url);
+   if(endpoint.pathname==='/rest/v1/rpc/review_restore_empty_archive'&&typeof init?.body==='string'){
+     const body=JSON.parse(init.body) as {p_workspace:{id:string}|null};
+     if(body.p_workspace){
+       candidateTarget=body.p_workspace.id;
+       expect(candidateTarget).toMatch(uuid);
+       sql(`update auth.sessions set not_after=now()-interval '1 day' where id='${owner.sessionId}';`);
+     }
+   }
+   return localFetch(url,init);
+ };
+ try {
+   await expect(restoreReviewEmptyArchive({ ...evidenceContext,deps:{...defaultDeps,fetch:revokeBeforeCommit} },
+     revokedRestoreJob,storageDeps)).rejects.toMatchObject({code:'not_found'});
+ } finally {
+   sql(`update auth.sessions set not_after=null where id='${owner.sessionId}';`);
+ }
+ expect(candidateTarget).toMatch(uuid);
+ expect(sql(`select not exists(select 1 from public.workspaces where id='${candidateTarget}')
+   and not exists(select 1 from private.review_empty_archive_restores where id='${revokedRestoreJob.jobId}');`)).toBe('t');
+ const studentContext={...evidenceContext,actorId:student.id,sessionId:student.sessionId,accessToken:student.token};
+ await expect(restoreReviewEmptyArchive(studentContext,emptyJob,storageDeps)).rejects.toMatchObject({code:'not_found'});
+ const rejectedJob={...emptyJob,jobId:crypto.randomUUID(),sourceWorkspaceId:otherId,backupId:backupJobId};
+ await expect(restoreReviewEmptyArchive(evidenceContext,rejectedJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
+ expect(sql(`select count(*) from private.review_empty_archive_restores where id='${rejectedJob.jobId}';`)).toBe('0');
+ expect(sql("select not has_function_privilege('anon','api.review_restore_empty_archive(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('authenticated','api.review_restore_empty_archive(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE');")).toBe('t');
 
  expect(mailCount).toBe(browserApplicant?3:1);
  } finally {
