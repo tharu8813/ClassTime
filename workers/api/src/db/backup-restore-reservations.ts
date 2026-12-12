@@ -48,6 +48,10 @@ export async function reserveReviewArchiveRestore(ctx: DbContext, job: ReviewRes
     p_billing_account_id: job.targetBillingAccountId,
     p_plan: plan ?? null,
   }, { schema: 'api', readOnly: plan === undefined });
+  return parseHeldRestore(ctx,job,raw,plan===undefined);
+}
+
+function parseHeldRestore(ctx:DbContext,job:ReviewRestoreJob,raw:unknown,allowMissing:boolean) {
   const held = Held.safeParse(raw);
   if (held.success) {
     const h = held.data;
@@ -66,11 +70,24 @@ export async function reserveReviewArchiveRestore(ctx: DbContext, job: ReviewRes
     return h;
   }
   const status = raw && typeof raw === 'object' && 'status' in raw ? raw.status : undefined;
-  if (status === 'missing' && !plan) return null;
+  if (status === 'missing' && allowMissing) return null;
   if (status === 'denied') throw new ApiError('not_found');
   if (status === 'quota') throw new ApiError('quota_exceeded');
   if (status === 'invalid' || status === 'conflict') throw new ApiError('state_conflict');
   throw new ApiError('upstream_unavailable');
+}
+
+/** Read-only evidence for explicit prepared-job restart. No new write claim. */
+export async function readPreparedReviewArchiveRestore(ctx:DbContext,job:ReviewRestoreJob) {
+  if(Object.values(job).some(id=>!Id.safeParse(id).success))throw new ApiError('state_conflict');
+  const raw=await privilegedDb(ctx).rpc<unknown>('review_read_prepared_archive_restore',{
+    p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,
+    p_environment_id:job.environmentId,p_job_id:job.jobId,p_backup_id:job.backupId,
+    p_source_workspace_id:job.sourceWorkspaceId,p_billing_account_id:job.targetBillingAccountId,
+  },{schema:'api',readOnly:true});
+  const held=parseHeldRestore(ctx,job,raw,false);
+  if(!held||held.writeToken===null)throw new ApiError('state_conflict');
+  return {...held,writeToken:held.writeToken};
 }
 
 const WriteClaim = z.strictObject({
