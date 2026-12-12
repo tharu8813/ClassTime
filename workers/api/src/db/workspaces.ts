@@ -105,7 +105,7 @@ export async function captureReviewBackupClosureSource(ctx: DbContext, workspace
 
 /** Review-only server evidence reader. Do not accept actor/session from clients,
  * do not return evidence over HTTP. The preflight checks exact response scope. */
-export async function readReviewRestoreTargetEvidence(ctx:DbContext,input:{
+export async function readReviewRestoreTargetEvidence(ctx: DbContext, input: {
   actorId:string;sessionId:string;sourceWorkspaceId:string;targetWorkspaceId:string;
   targetBillingAccountId:string;accountIds:string[];targetIds:string[];targetKeys:string[];
 }):Promise<unknown> {
