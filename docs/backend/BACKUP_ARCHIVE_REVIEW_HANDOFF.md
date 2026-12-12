@@ -354,3 +354,7 @@
 
 - #351 (0506f2d) CI 5/5 통과. SDK 네트워크 오류 대응으로 고정 버전 npm 대체 경로 추가 및 기존 SHA-384 유지, 제출 fixture의 자동 생성 submission_order 제외. 대체 경로 실제 실행은 미검증.
 - grading_runs, student_feedback, resubmission_requests INSERT 및 ID 변경 UPDATE에 기존 공유 try UUID guard 적용. 정상 복구는 배타 트랜잭션 내 예약 해제 후 삽입한다. 명시적 열 기반 충돌 INSERT/UPDATE 롤백 테스트 및 공식 성적·피드백·재제출·예약·용량·inventory 불변 검증 추가. 신규 CI 대기, 로컬 실행 없음. DEVFLOW_STOP; canRestore=false.
+
+## 공지사항·강의 버전 ID 보호 후보
+
+- #352 (7d7dfcb) CI 5/5 통과. classroom_announcements와 workspace_versions INSERT 및 ID 변경 UPDATE에 기존 공유 try UUID guard 적용. 복구 예약 해제 후 정상 삽입 순서 유지. 충돌 INSERT/UPDATE, 독립 공지 생성 및 기존 공지/버전/의존성/예약/용량/inventory 불변 검증 추가. 신규 CI 대기, 로컬 실행 없음. workspaces 및 계정/인증/결제/기관 ID 보호, 외부 R2 fence 별도 검토 필요. DEVFLOW_STOP; canRestore=false.
