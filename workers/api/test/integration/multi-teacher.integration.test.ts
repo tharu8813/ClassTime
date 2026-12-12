@@ -1328,6 +1328,48 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    rollback;`);
  }finally{await identityLocker.finish();}
  expect(identityState()).toBe(identityBefore);
+ // Draft identity writers share the namespace with storage reservations.
+ // Use a held storage UUID on both entity tables, not just same-type IDs.
+ const draftFenceId=heldIdentityIds[0]!;
+ const draftFenceLesson=crypto.randomUUID(),draftFenceProblem=crypto.randomUUID();
+ const draftFenceRevision=sql(`select draft_revision from public.workspaces where id='${otherId}';`);
+ sql(`begin;
+ do $draft_identity$
+ begin
+   begin
+     insert into public.lessons(id,workspace_id,title,position)
+       values('${draftFenceId}','${otherId}','Synthetic denied lesson',100);
+     raise exception 'Held lesson identity unexpectedly inserted';
+   exception when raise_exception then
+     if sqlerrm <> 'Idempotency parameter mismatch' then raise; end if;
+   end;
+   insert into public.lessons(id,workspace_id,title,position)
+     values('${draftFenceLesson}','${otherId}','Synthetic independent lesson',100);
+   begin
+     insert into public.problems(id,workspace_id,lesson_id,title,problem_type,language,points,position)
+       values('${draftFenceId}','${otherId}','${draftFenceLesson}','Synthetic denied problem','console','python',1,0);
+     raise exception 'Held problem identity unexpectedly inserted';
+   exception when raise_exception then
+     if sqlerrm <> 'Idempotency parameter mismatch' then raise; end if;
+   end;
+   insert into public.problems(id,workspace_id,lesson_id,title,problem_type,language,points,position)
+     values('${draftFenceProblem}','${otherId}','${draftFenceLesson}','Synthetic independent problem','console','python',1,0);
+   begin
+     update public.problems set id='${draftFenceId}' where id='${draftFenceProblem}';
+     raise exception 'Held problem identity unexpectedly updated';
+   exception when raise_exception then
+     if sqlerrm <> 'Idempotency parameter mismatch' then raise; end if;
+   end;
+   update public.lessons set title='Synthetic normal edit' where id='${draftFenceLesson}';
+   update public.problems set id=id,title='Synthetic normal edit' where id='${draftFenceProblem}';
+   if not exists(select 1 from public.lessons where id='${draftFenceLesson}' and title='Synthetic normal edit')
+      or not exists(select 1 from public.problems where id='${draftFenceProblem}' and title='Synthetic normal edit')
+   then raise exception 'Independent draft edit was not preserved'; end if;
+ end $draft_identity$;
+ rollback;`);
+ expect(sql(`select draft_revision from public.workspaces where id='${otherId}';`)).toBe(draftFenceRevision);
+ expect(identityState()).toBe(identityBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
  const overQuotaRequest=crypto.randomUUID();
  sql(`do $held_quota$
  declare charged bigint;
