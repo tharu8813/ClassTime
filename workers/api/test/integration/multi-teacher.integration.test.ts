@@ -1254,6 +1254,56 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  rollback;`);
  expect(identityState()).toBe(identityBefore);
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ // Cross-account fixture is transaction-local: no persistent course or
+ // account changes. Use the actual approved teacher and canonical upload RPC.
+ sql(`begin;
+ do $cross_account_identity$
+ declare other_workspace uuid; other_billing uuid; candidate uuid;
+ begin
+   select id into strict other_workspace from api.create_workspace('${teacher.id}','Synthetic cross-account fence');
+   select billing_account_id into strict other_billing from public.workspaces where id=other_workspace;
+   if other_billing='${targetBillingId}' then raise exception 'Expected distinct billing accounts'; end if;
+   foreach candidate in array array[${heldIdentityIds.map(id=>"'"+id+"'::uuid").join(',')}] loop
+     begin
+       perform api.reserve_storage_object('${teacher.id}',candidate,'workspace_file',1,repeat('b',64),
+         other_workspace,null,'workspaces/'||other_workspace::text||'/student/files/'||candidate::text);
+       raise exception 'Cross-account held identity unexpectedly reserved';
+     exception when raise_exception then
+       if sqlerrm <> 'Idempotency parameter mismatch' then raise; end if;
+     end;
+   end loop;
+   perform api.reserve_storage_object('${teacher.id}','${identityProbe}','workspace_file',1,repeat('b',64),
+     other_workspace,null,'workspaces/'||other_workspace::text||'/student/files/${identityProbe}');
+   if not exists(select 1 from public.storage_objects where request_id='${identityProbe}'
+     and billing_account_id=other_billing and status='reserved')
+   then raise exception 'Independent cross-account reservation did not create its row'; end if;
+ end $cross_account_identity$;
+ rollback;`);
+ expect(identityState()).toBe(identityBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ // A competing namespace owner must cause ordinary registry insertion to
+ // fail immediately, not wait while holding an existing billing row lock.
+ const identityLocker=openPolicyFixtureSession();
+ try{
+   identityLocker.start('select pg_advisory_xact_lock(260601::bigint);');
+   await observeSql(`select exists(select 1 from pg_stat_activity a join pg_locks l on l.pid=a.pid
+     where a.application_name='${identityLocker.label}' and l.locktype='advisory'
+       and l.classid=0 and l.objid=260601 and l.objsubid=1 and l.granted);`,3000);
+   sql(`begin; set local lock_timeout='500ms';
+   do $identity_lock_busy$
+   begin
+     perform 1 from public.billing_accounts where id='${targetBillingId}' for update;
+     begin
+       perform api.reserve_storage_object('${owner.id}','${identityProbe}','workspace_file',1,repeat('b',64),
+         '${otherId}',null,'workspaces/${otherId}/student/files/${identityProbe}');
+       raise exception 'Busy namespace unexpectedly allowed reservation';
+     exception when raise_exception then
+       if sqlerrm <> 'Idempotency parameter mismatch' then raise; end if;
+     end;
+   end $identity_lock_busy$;
+   rollback;`);
+ }finally{await identityLocker.finish();}
+ expect(identityState()).toBe(identityBefore);
  const overQuotaRequest=crypto.randomUUID();
  sql(`do $held_quota$
  declare charged bigint;
