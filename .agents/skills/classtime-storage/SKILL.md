@@ -141,3 +141,9 @@ metadata:
 - F3f-2a-2b-3h-3: `prepareReviewRestoreStoragePreflight` counts actual rewritten bytes and verified raw leaves once per target, then HEADs every target key (at most ten). Only null is absence; errors and existing unregistered R2 objects fail closed. No writes or capacity reservation. Actual conditional creation, global budget and transactional recheck remain gated. CI pending; canRestore=false. DEVFLOW_STOP.
 
 - F3f-2a-2b-3i-1: bounded source integrity bundle reads each physical key once, verifies hash/size, replays independent streams of verified bytes for semantic checks. Require root/leaf coverage, reject unclaimed objects and invalid graph edges. 10 objects/12MB source plus 12MB metadata; no durable writes or reservation. CI pending; canRestore=false. DEVFLOW_STOP.
+
+- F3f-2a-2b-3i-2: the server-only `CTBK0001` archive stores exact metadata and canonical-key-ordered
+  raw objects in an uncompressed container. Inspect in memory, recheck every digest and
+  graph edge, and apply the existing 10-object/12MB payload and 12MB metadata bounds.
+  Durable storage, authenticated provenance and conditional writes remain separate gates.
+  `canRestore=false`. DEVFLOW_STOP.

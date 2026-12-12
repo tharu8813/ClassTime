@@ -9,6 +9,8 @@ import { prepareReviewWorkspaceVersionManifestRewrites } from '../../src/service
 import { verifyReviewBackupWorkspaceVersions } from '../../src/services/workspace-version-source.ts';
 import { prepareReviewGradingDetailManifestRewrites } from '../../src/services/backup-grading-detail-rewrite.ts';
 import { verifyReviewBackupGradingDetails } from '../../src/services/backup-grading-details.ts';
+import { createReviewBackupArchive, verifyReviewBackupArchive } from '../../src/services/backup-archive.ts';
+import { verifyR2ObjectBytes } from '../../src/services/backup-draft-source.ts';
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { prepareReviewRestoreStoragePreflight } from '../../src/services/backup-restore-storage-preflight.ts';
 import { prepareReviewRestoreTargetPreflight, type ReadReviewRestoreTargetEvidence } from '../../src/services/backup-restore-target-preflight.ts';
@@ -729,6 +731,186 @@ describe('bounded student manifest rewrite',()=>{
     expect(JSON.parse(new TextDecoder().decode(result.metadataBytes))).toEqual(original);
     expect(f.reads).toHaveLength(original.objectCount);
     expect(result.objects).toHaveLength(original.objectCount);
+  });
+  const archiveTime = '2026-12-12T04:00:00.000Z';
+  const encode = new TextEncoder();
+  const decode = new TextDecoder();
+  const archiveDigest = async (bytes: Uint8Array) =>
+    new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
+
+  // Recompute the envelope digests so malformed metadata must be rejected by
+  // the structure or semantic checks instead of the outer checksum.
+  async function replaceArchiveMetadata(archive: Uint8Array, text: string) {
+    const metadata = encode.encode(text);
+    const headerSize = 68, hashSize = 32;
+    const oldLength = new DataView(archive.buffer, archive.byteOffset).getUint32(8);
+    const payload = archive.subarray(headerSize + oldLength, -hashSize);
+    const bytes = new Uint8Array(headerSize + metadata.length + payload.length + hashSize);
+    bytes.set(archive.subarray(0, headerSize));
+    new DataView(bytes.buffer).setUint32(8, metadata.length);
+    bytes.set(await archiveDigest(metadata), 36);
+    bytes.set(metadata, headerSize);
+    bytes.set(payload, headerSize + metadata.length);
+    bytes.set(await archiveDigest(bytes.subarray(0, -hashSize)), bytes.length - hashSize);
+    return bytes;
+  }
+
+  it('round trips multiple lessons, deleted draft identities, submissions, grades and history deterministically', async () => {
+    const f = await integrityFixture();
+    const source = f.raw.learningSource;
+    Object.assign(source.draftSource.draft.workspace, { title: '한글 수업' });
+    // The published and historical manifests still reference the deleted
+    // lesson and problem, including a file shared with the captured draft.
+    Object.assign(source.records.draft_lessons[0]!, { deleted_at: archiveTime });
+    Object.assign(source.records.draft_problems[0]!, { deleted_at: archiveTime });
+    source.draftSource.draft.lessons.length = 0;
+    source.draftSource.draft.problems.length = 0;
+    for (const n of [70, 72]) {
+      source.records.draft_lessons.push({ id: id(n), workspace_id: ws, deleted_at: null });
+      source.records.draft_problems.push({ id: id(n + 1), workspace_id: ws,
+        lesson_id: id(n), deleted_at: null, grading_version: '1' });
+      source.draftSource.draft.lessons.push({ id: id(n) });
+      source.draftSource.draft.problems.push({ id: id(n + 1), lessonId: id(n) });
+      source.recordCount += 2;
+    }
+    const bundle = await prepareReviewBackupIntegrityBundle(f.bucket, ws, f.raw);
+    const archive = await createReviewBackupArchive(bundle, archiveTime);
+    expect(await createReviewBackupArchive({ ...bundle, objects: bundle.objects.slice().reverse() }, archiveTime))
+      .toEqual(archive);
+    // The verifier and restore plan have no live source R2 access.
+    f.contents.clear();
+    const inspected = await verifyReviewBackupArchive(archive.bytes, ws);
+    expect(inspected).toMatchObject({ createdAt: archiveTime, metadataSha256: bundle.metadataSha256,
+      archiveSha256: archive.archiveSha256, canRestore: false });
+    expect(inspected.source).toEqual(f.raw);
+    expect(inspected.source.learningSource.records).toMatchObject({
+      submissions: [{ submission_order: '9007199254740993' }],
+      grades: [{ id: '9007199254740993' }],
+      grading_test_results: [{ duration_ms: '9007199254740993' }, { duration_ms: null }],
+    });
+    const plan = buildReviewRestoreIdPlan(ws, inspected.source);
+    expect(plan.targetWorkspaceId).not.toBe(ws);
+    expect(plan.objects).toHaveLength(bundle.objects.length);
+    for (const object of bundle.objects) {
+      const restored = await verifyR2ObjectBytes(inspected.bucket, object);
+      expect(restored).toEqual(object.bytes);
+    }
+    expect(f.reads).toHaveLength(bundle.objects.length);
+  });
+
+  it('round trips an empty workspace and a binary library without path extraction', async () => {
+    const source = fixture();
+    for (const rows of Object.values(source.records)) rows.length = 0;
+    source.recordCount = 0;
+    source.draftSource.draft.lessons.length = 0;
+    source.draftSource.draft.problems.length = 0;
+    Object.assign(source.draftSource.draft, { libraries: [] });
+    const bucket = { async get() { return null; } } as Pick<R2Bucket, 'get'>;
+    const raw = {
+      status: 'ok', format: 'classtime.review.backup-closure-source.v1', workspaceId: ws, draftRevision: '2',
+      learningSource: source, objects: [], objectCount: 0, totalBytes: 0, dependencies: [], dependencyCount: 0,
+    };
+    Object.assign(source.draftSource, { objects: [], objectCount: 0, totalBytes: 0 });
+    const empty = await createReviewBackupArchive(await prepareReviewBackupIntegrityBundle(bucket, ws, raw), archiveTime);
+    expect((await verifyReviewBackupArchive(empty.bytes, ws)).source.objects).toEqual([]);
+
+    const bytes = new Uint8Array([0, 255, 195, 0, 128]);
+    const sha256 = Array.from(await archiveDigest(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+    const objectRequestId = id(105);
+    const row = { purpose: 'library' as const, objectRequestId, sha256, sizeBytes: bytes.length,
+      key: buildStorageObjectKey({ purpose: 'library', workspaceId: ws, objectUuid: objectRequestId }) };
+    Object.assign(source.draftSource.draft, { libraries: [{ id: id(106), ...row }] });
+    Object.assign(source.draftSource, { objects: [row], objectCount: 1, totalBytes: bytes.length });
+    const libraryBucket = { async get() {
+      return { size: bytes.length, body: new Response(bytes).body } as unknown as R2ObjectBody;
+    } } as Pick<R2Bucket, 'get'>;
+    const bundle = await prepareReviewBackupIntegrityBundle(libraryBucket, ws,
+      { ...raw, objects: [row], objectCount: 1, totalBytes: bytes.length });
+    const archive = await createReviewBackupArchive(bundle, archiveTime);
+    const inspected = await verifyReviewBackupArchive(archive.bytes, ws);
+    archive.bytes.fill(0);
+    expect(await verifyR2ObjectBytes(inspected.bucket, row)).toEqual(bytes);
+  });
+
+  it('rejects changed or missing bundle bytes before producing an archive', async () => {
+    const f = await integrityFixture();
+    const bundle = await prepareReviewBackupIntegrityBundle(f.bucket, ws, f.raw);
+    const [first, ...rest] = bundle.objects;
+    for (const candidate of [
+      { ...bundle, objects: rest },
+      { ...bundle, objects: [first!, first!, ...rest.slice(1)] },
+      { ...bundle, metadataSha256: '0'.repeat(64) },
+      { ...bundle, objects: [{ ...first!, bytes: new Uint8Array(first!.sizeBytes) }, ...rest] },
+    ]) {
+      await expect(createReviewBackupArchive(candidate, archiveTime)).rejects.toMatchObject({ code: 'state_conflict' });
+    }
+  });
+
+  it('rejects truncation, corrupt metadata, corrupt blobs, unknown versions and compressed input', async () => {
+    const f = await integrityFixture();
+    const bundle = await prepareReviewBackupIntegrityBundle(f.bucket, ws, f.raw);
+    const { bytes } = await createReviewBackupArchive(bundle, archiveTime);
+    const changed = (offset: number) => {
+      const copy = bytes.slice();
+      copy[offset] = copy[offset]! ^ 1;
+      return copy;
+    };
+    const tamperedPayload = changed(bytes.length - 33);
+    tamperedPayload.set(await archiveDigest(tamperedPayload.subarray(0, -32)), tamperedPayload.length - 32);
+    const tamperedMetadata = changed(68);
+    tamperedMetadata.set(await archiveDigest(tamperedMetadata.subarray(0, -32)), tamperedMetadata.length - 32);
+    const compressed = new Response(new Uint8Array(24_000_101)).body!.pipeThrough(new CompressionStream('gzip'));
+    const gzip = new Uint8Array(await new Response(compressed).arrayBuffer());
+    for (const invalid of [
+      bytes.subarray(0, -1), bytes.subarray(0, 68), changed(7), changed(68), tamperedMetadata, tamperedPayload, gzip,
+    ]) {
+      await expect(verifyReviewBackupArchive(invalid, ws)).rejects.toMatchObject({ code: 'state_conflict' });
+    }
+    const oversizedLength = bytes.slice();
+    new DataView(oversizedLength.buffer).setUint32(8, 12_000_001);
+    await expect(verifyReviewBackupArchive(oversizedLength, ws)).rejects.toMatchObject({ code: 'payload_too_large' });
+    await expect(verifyReviewBackupArchive(bytes, id(99))).rejects.toMatchObject({ code: 'state_conflict' });
+  });
+
+  it('rejects invalid paths, unknown purposes, duplicate objects and ambiguous metadata even with matching envelope hashes', async () => {
+    const f = await integrityFixture();
+    const bundle = await prepareReviewBackupIntegrityBundle(f.bucket, ws, f.raw);
+    const archive = await createReviewBackupArchive(bundle, archiveTime);
+    const text = decode.decode(bundle.metadataBytes);
+    const key = bundle.objects[0]!.key;
+    for (const invalid of [
+      text.replace(JSON.stringify(key), JSON.stringify('../escape')),
+      text.replace(JSON.stringify(key), JSON.stringify('wrong/workspace/object')),
+      text.replace('"purpose":"workspace_file"', '"purpose":"unknown"'),
+      text.replace('"sha256":', '"sha256":"bad","sha256":'),
+      text.replace('"draftRevision":"2",', ''),
+      text.replace('"submission_order":"9007199254740993"', '"submission_order":9007199254740993'),
+      JSON.stringify({ ...f.raw, objects: [f.raw.objects[0], f.raw.objects[0], ...f.raw.objects.slice(2)] }),
+    ]) {
+      expect(invalid).not.toBe(text);
+      const bytes = await replaceArchiveMetadata(archive.bytes, invalid);
+      await expect(verifyReviewBackupArchive(bytes, ws)).rejects.toMatchObject({ code: 'state_conflict' });
+    }
+  });
+
+  it('rejects unsupported historical manifest bytes with consistent inventory and digests', async () => {
+    const f = await integrityFixture();
+    const bundle = await prepareReviewBackupIntegrityBundle(f.bucket, ws, f.raw);
+    const root = bundle.objects.find(object => object.key === f.root.key)!;
+    const bytes = encode.encode(decode.decode(root.bytes).replace('"version":1', '"version":2'));
+    expect(bytes).not.toEqual(root.bytes);
+    const sha256 = Array.from(await archiveDigest(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+    const metadataBytes = encode.encode(decode.decode(bundle.metadataBytes).replaceAll(root.sha256, sha256));
+    const metadataSha256 = Array.from(await archiveDigest(metadataBytes), byte => byte.toString(16).padStart(2, '0')).join('');
+    await expect(createReviewBackupArchive({
+      ...bundle, metadataBytes, metadataSha256,
+      objects: bundle.objects.map(object => object.key === root.key ? { ...object, bytes, sha256 } : object),
+    }, archiveTime)).rejects.toMatchObject({ code: 'state_conflict' });
+    const archive = await createReviewBackupArchive(bundle, archiveTime);
+    const offset = bundle.objects.filter(object => object.key < root.key).reduce((total, object) => total + object.sizeBytes, 0);
+    archive.bytes.set(bytes, 68 + bundle.metadataBytes.length + offset);
+    const invalid = await replaceArchiveMetadata(archive.bytes, decode.decode(metadataBytes));
+    await expect(verifyReviewBackupArchive(invalid, ws)).rejects.toMatchObject({ code: 'state_conflict' });
   });
   const targetContext={actorId:teacher,sessionId:id(90),targetBillingAccountId:id(91)};
   function targetEvidence(q:Parameters<ReadReviewRestoreTargetEvidence>[0]) {

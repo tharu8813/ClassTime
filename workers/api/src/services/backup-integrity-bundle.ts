@@ -28,7 +28,13 @@ const DraftSource=z.object({
 });
 const digest=async(bytes:Uint8Array)=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(bytes)))]
   .map(x=>x.toString(16).padStart(2,'0')).join('');
-type ObjectRow=ReturnType<typeof parseReviewBackupClosureSource>['objects'][number];
+type Closure = ReturnType<typeof parseReviewBackupClosureSource>;
+type ObjectRow=Closure['objects'][number];
+
+export const REVIEW_BACKUP_BUNDLE_LIMITS = Object.freeze({
+  objectCount: 10, objectBytes: 12_000_000, metadataBytes: 12_000_000,
+});
+export type ReviewBackupIntegrityBundle = Awaited<ReturnType<typeof prepareReviewBackupIntegrityBundle>>;
 
 /** Bounded in-memory archive-input candidate; not a durable archive or an
  * authentication proof. Caller must supply the server-captured closure, never
@@ -36,11 +42,23 @@ type ObjectRow=ReturnType<typeof parseReviewBackupClosureSource>['objects'][numb
  * signature. No bucket writes, no HTTP response, no restoration authority. */
 export async function prepareReviewBackupIntegrityBundle(bucket:Pick<R2Bucket,'get'>,workspaceId:string,raw:unknown) {
   const initial=parseReviewBackupClosureSource(workspaceId,raw);
-  if(initial.objectCount>10||initial.totalBytes>12_000_000)throw new ApiError('payload_too_large');
+  if(initial.objectCount>REVIEW_BACKUP_BUNDLE_LIMITS.objectCount||
+    initial.totalBytes>REVIEW_BACKUP_BUNDLE_LIMITS.objectBytes)throw new ApiError('payload_too_large');
   const metadataBytes=new TextEncoder().encode(JSON.stringify(initial));
-  if(metadataBytes.byteLength>12_000_000)throw new ApiError('payload_too_large');
+  if(metadataBytes.byteLength>REVIEW_BACKUP_BUNDLE_LIMITS.metadataBytes)throw new ApiError('payload_too_large');
   // Freeze the evidence by taking a private JSON snapshot before any await.
   const source=parseReviewBackupClosureSource(workspaceId,JSON.parse(new TextDecoder().decode(metadataBytes)));
+  const verified = await verifyReviewBackupIntegritySource(bucket, source);
+  return {format:'classtime.review.backup-integrity-bundle.v1' as const,
+    workspaceId,draftRevision:source.draftRevision,metadataBytes,metadataSha256:await digest(metadataBytes),
+    objects:verified.objects,
+    summary:{...verified.summary,metadataSizeBytes:metadataBytes.byteLength},
+    canRestore:false as const};
+}
+
+/** Verify relationships and bytes for a locally parsed closure snapshot. */
+export async function verifyReviewBackupIntegritySource(bucket: Pick<R2Bucket, 'get'>, source: Closure) {
+  const { workspaceId } = source;
   const relations=verifyReviewBackupLearningRelations(workspaceId,source.learningSource);
   const draft=DraftSource.safeParse(source.learningSource.draftSource);
   if(!draft.success)return invalidBackupSource();
@@ -109,13 +127,9 @@ export async function prepareReviewBackupIntegrityBundle(bucket:Pick<R2Bucket,'g
     covered.add(e.child);
   }
   if(covered.size!==all.size||[...all.keys()].some(key=>!covered.has(key)))return invalidBackupSource();
-  const metadataSha256=await digest(metadataBytes);
-  return {format:'classtime.review.backup-integrity-bundle.v1' as const,
-    workspaceId,draftRevision:source.draftRevision,metadataBytes,metadataSha256,
-    objects:source.objects.map(o=>({...o,bytes:captured.get(o.key)!})),
+  return {objects:source.objects.map(o=>({...o,bytes:captured.get(o.key)!})),
     summary:{objectCount:source.objectCount,totalBytes:source.totalBytes,dependencyCount:source.dependencyCount,
-      metadataSizeBytes:metadataBytes.byteLength,recordCount:relations.recordCount,studentManifestCount:students.studentManifestCount,
+      recordCount:relations.recordCount,studentManifestCount:students.studentManifestCount,
       publicationManifestCount:publications.publicationManifestCount,workspaceVersionCount:versions.workspaceVersionCount,
-      gradingDetailCount:grading.gradingDetailCount,physicalReadCount:captured.size},
-    canRestore:false as const};
+      gradingDetailCount:grading.gradingDetailCount,physicalReadCount:captured.size}};
 }
