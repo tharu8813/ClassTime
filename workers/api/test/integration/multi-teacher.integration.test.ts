@@ -1496,7 +1496,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      if source_id is null or candidate is null then raise exception 'Missing learning fence fixture'; end if;
      candidate:=candidate||jsonb_build_object('id','${draftFenceId}');
      foreach statement in array array[
-       format('insert into public.%I select (jsonb_populate_record(null::public.%I,%L::jsonb)).*',relation_name,relation_name,candidate::text),
+       case when relation_name='submissions' then
+         format('insert into public.submissions(id,workspace_id,enrollment_id,problem_id,snapshot_id,request_id,manifest_object_key,manifest_sha256,size_bytes,submitted_at) select r.id,r.workspace_id,r.enrollment_id,r.problem_id,r.snapshot_id,r.request_id,r.manifest_object_key,r.manifest_sha256,r.size_bytes,r.submitted_at from jsonb_populate_record(null::public.submissions,%L::jsonb) r',candidate::text)
+       else format('insert into public.%I select (jsonb_populate_record(null::public.%I,%L::jsonb)).*',relation_name,relation_name,candidate::text) end,
        format('update public.%I set id=%L where id=%L',relation_name,'${draftFenceId}',source_id)
      ] loop
        begin
