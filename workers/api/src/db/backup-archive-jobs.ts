@@ -21,6 +21,7 @@ const Job = z.strictObject({
   state: z.enum(['reserved', 'sealed']),
   billingAccountId: Uuid,
   requestId: Uuid,
+  writeToken: Uuid,
   objectKey: z.string(),
   evidence: Evidence,
 });

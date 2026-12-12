@@ -16,8 +16,13 @@
 - 카탈로그 기반 사전 검증에서 R2의 실제 크기와 전체 SHA-256을 확인한 후 복호화하고, CTBK0001과 대상 권한·충돌을 검증한다. 통합 테스트는 일회용 R2에 암호문을 쓰고 교체를 감지한다. 봉인 행은 일회용 DB 픽스처에서 생성한다.
 ## STEP 16-3 · 저장 예약 및 봉인
 
-- 브랜치 `codex/feat-backup-archive-storage`의 최신 커밋과 CI는 [비교 페이지](https://github.com/tharu8813/ClassTime/compare/codex/feat-backup-archive-encryption...codex/feat-backup-archive-storage)에서 확인한다.
+- 브랜치 `codex/feat-backup-archive-storage`, 커밋 `ac024d45`, [Draft PR #300](https://github.com/tharu8813/ClassTime/pull/300). Worker 577개 통과, 9개 건너뜀. [격리 Worker DB 통합](https://github.com/tharu8813/ClassTime/actions/runs/48934257630)과 [DB 재생](https://github.com/tharu8813/ClassTime/actions/runs/48934257764) 통과.
 - `multi_teacher_backup_archive_storage.sql`과 `backup-archive-jobs.ts`는 내부 작업 UUID로 불변 증적을 고정하고 기존 저장 객체·할당량·보존 트리거를 사용한다. 일반 업로드 RPC는 검토 환경의 백업 목적에 접근을 허용하지 않는다.
 - `backup-archive-storage.ts`는 캡처·인코딩 후 DB가 할당한 경로에 `If-None-Match: *`로 생성한다. 작성된 객체의 작업 소속·크기·해시와 복호화 결과를 확인하고 최종 트랜잭션에서 권한·리비전·용량을 재검사한다. 통합 픽스처는 PUT 직후 중단과 동일 UUID 재시도를 포함한다.
-- 미봉인 예약의 객체는 다른 작업과 충돌했을 수 있다. 전용 보상 처리를 STEP 16-4에서 연결할 때까지 일반 정리가 그 키를 처리하지 못하게 보류한다. 업로드 전에 중단된 예약의 만료 처리, 소유권이 증명된 객체의 정리 재시도, 트랜잭션 실패 및 추가 경합 검증은 STEP 16-4에서 진행한다.
+## STEP 16-4 · 미봉인 예약 보상
+
+- 브랜치 `codex/feat-backup-archive-cleanup`의 최신 커밋과 CI는 [비교 페이지](https://github.com/tharu8813/ClassTime/compare/codex/feat-backup-archive-storage...codex/feat-backup-archive-cleanup)에서 확인한다.
+- `multi_teacher_backup_archive_cleanup.sql`, `backup-archive-cleanup.ts`는 만료된 작업을 봉인과 직렬화하여 `cleanup_pending`으로 옮긴다. 레지스트리와 R2에 기록한 작업별 쓰기 토큰이 일치하는 객체만 삭제한다. 바이트가 없거나 다른 객체가 있으면 해당 작업의 예약만 닫는다. R2 장애 후 동일 작업을 재실행한다. 이미 봉인된 백업은 기존 보존 정책과 삭제 유예 기간을 사용한다.
+- 업로드 성공 이후 의심스러운 응답은 동일 작업으로 읽어 봉인을 재시도할 수 있다. R2 생성 전 중단으로 바이트가 없으면 만료 시 해당 작업을 종료한다. 이후 백업을 다시 만들 때 새 작업 UUID를 사용한다. 최대 25개의 만료 작업을 찾는 내부 보상 진입점을 제공한다. 호스팅 환경 실행 시간 상한과 지연 PUT·정리 경합 검증은 남아 있다. 사용자 API와 예약 자동화에 연결하지 않았다.
+- 다음 시작점은 STEP 16-5의 검증된 복구 ID·매니페스트를 기반으로 한 관계 행 재작성이다.
 - `DEVFLOW_STOP`, `canRestore=false`. 검토용 SQL만 일회용 CI에 적용한다. 운영 및 원격 개발 서비스 변경, 실제 키 설정과 배포는 별도 승인 사항이다.
