@@ -44,12 +44,31 @@ jobs:
           node --input-type=module <<'JS'
           import { SUPABASE_JS } from './web/account/assets/js/config.mjs';
           import { createHash } from 'node:crypto';
-          import { writeFile } from 'node:fs/promises';
+          import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+          import { execFileSync } from 'node:child_process';
+          import { join } from 'node:path';
           const url = new URL(SUPABASE_JS.src);
-          if(url.origin !== 'https://cdn.jsdelivr.net' || url.pathname !== '/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js') throw Error('Unexpected SDK origin or version');
-          const response = await fetch(url.href,{redirect:'error',signal:AbortSignal.timeout(30000)});
-          if(!response.ok) throw Error('Pinned SDK download failed');
-          const bytes=Buffer.from(await response.arrayBuffer());
+          if(SUPABASE_JS.version !== '2.120.0' || url.origin !== 'https://cdn.jsdelivr.net' || url.pathname !== '/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js') throw Error('Unexpected SDK origin or version');
+          let bytes;
+          try {
+            const response = await fetch(url.href,{redirect:'error',signal:AbortSignal.timeout(30000)});
+            if(!response.ok) throw Error('Pinned SDK download failed');
+            bytes=Buffer.from(await response.arrayBuffer());
+          } catch {
+            // CDN availability is not a security decision. Fetch the exact
+            // npm release without lifecycle scripts; extract only the UMD
+            // member to stdout, never unpack the tarball onto the runner.
+            console.log('Pinned CDN download unavailable; trying exact npm release');
+            const dir=await mkdtemp(join(process.env.RUNNER_TEMP,'classtime-sdk-'));
+            try {
+              execFileSync('npm',['pack','@supabase/supabase-js@2.120.0','--ignore-scripts','--registry=https://registry.npmjs.org/','--pack-destination',dir,'--fetch-retries=2','--fetch-timeout=30000'],{stdio:['ignore','pipe','inherit'],timeout:120000});
+              bytes=execFileSync('tar',['-xOzf',join(dir,'supabase-supabase-js-2.120.0.tgz'),'package/dist/umd/supabase.js'],{maxBuffer:16*1024*1024,timeout:15000});
+            } finally {
+              await rm(dir,{recursive:true,force:true});
+            }
+          }
+          // Both sources must match the existing browser SRI, byte for byte.
+          // An integrity failure is fatal, not a reason to try another source.
           if('sha384-'+createHash('sha384').update(bytes).digest('base64')!==SUPABASE_JS.integrity)throw Error('Pinned SDK integrity mismatch');
           await writeFile(process.env.RUNNER_TEMP+'/classtime-review-sdk.js',bytes,{mode:0o600});
           JS
