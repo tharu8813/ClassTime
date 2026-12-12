@@ -61,6 +61,10 @@ function rewriteStructure(m:z.infer<typeof Student>,group:Group) {
   const originalFolders=policy.projectSettings?.projectFolders??policy.projectFolders??[];
   if(originals.size+additions.files.length>100||originalFolders.length+additions.folders.length>100||
     edits.length>originals.size)return invalidBackupSource();
+  // Deleted starters still have a local ID in sourceEdits. Check their
+  // mapped identities too, before constructing any target edit dictionary.
+  const allTargetIds=new Set([...originals.values()].map(n=>n.targetFileId.toLowerCase()));
+  if(allTargetIds.size!==originals.size)return invalidBackupSource();
   const targetEdits:Record<string,string|null>={};
   for(const [id,value] of edits) {
     const node=originals.get(id);
@@ -95,7 +99,7 @@ function rewriteStructure(m:z.infer<typeof Student>,group:Group) {
   for(const folder of folderKeys)if(!known.has(parent(folder))&&!folderKeys.has(parent(folder)))return invalidBackupSource();
   for(const file of additions.files) {
     const key=file.path.toLowerCase(),id=file.id.toLowerCase();
-    if(localIds.has(id)||targetIds.has(id)||(!known.has(parent(key))&&!folderKeys.has(parent(key)))||
+    if(localIds.has(id)||allTargetIds.has(id)||targetIds.has(id)||(!known.has(parent(key))&&!folderKeys.has(parent(key)))||
       paths.some(p=>conflicts(p,key))||[...known,...folderKeys].some(p=>p===key||p.startsWith(key+'/')))return invalidBackupSource();
     localIds.add(id);targetIds.add(id);paths.push(key);
     expected.set(file.id,{targetFileId:file.id,path:file.path,origin:'student'});
