@@ -51,8 +51,10 @@ begin
   -- Some existing callers may already hold billing or entity row locks.
   -- Never wait for the namespace lock here: a restore can own it while
   -- waiting for those rows. Fail closed rather than invert the lock order.
-  -- The lock is reentrant for the atomic restore registry transfer.
-  if not pg_try_advisory_xact_lock(260601::bigint) then
+  -- Ordinary registry inserts only need a shared namespace lock: they
+  -- may proceed concurrently, but exclude restore allocation/finalization.
+  -- The exclusive restore owner can also acquire its own shared lock.
+  if not pg_try_advisory_xact_lock_shared(260601::bigint) then
     raise exception 'Idempotency parameter mismatch';
   end if;
   perform 1 from public.billing_accounts where id = new.billing_account_id for update;
