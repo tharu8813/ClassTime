@@ -349,3 +349,8 @@
 ## 학생 학습 데이터 ID 보호 후보
 
 - #350 (e5551af) CI 5/5 통과. student_code_versions, problem_attempts, submissions에 기존 공유 try UUID guard 적용. 복구 예약 해제 후 정상 삽입 순서 유지. 실제 fixture 행의 ID를 예약 UUID로 바꾼 INSERT/UPDATE를 차단하고 학습 진행/기록/예약/용량/inventory 불변을 확인하는 롤백 테스트 추가. 기존 학습 RPC 및 복구 회귀 테스트 유지. request_id 변경, 기타 엔티티 및 외부 R2 보호는 별도 검토 필요. 신규 CI 대기, 로컬 실행 없음. DEVFLOW_STOP; canRestore=false.
+
+## 채점·피드백·재제출 ID 보호 후보
+
+- #351 (0506f2d) CI 5/5 통과. SDK 네트워크 오류 대응으로 고정 버전 npm 대체 경로 추가 및 기존 SHA-384 유지, 제출 fixture의 자동 생성 submission_order 제외. 대체 경로 실제 실행은 미검증.
+- grading_runs, student_feedback, resubmission_requests INSERT 및 ID 변경 UPDATE에 기존 공유 try UUID guard 적용. 정상 복구는 배타 트랜잭션 내 예약 해제 후 삽입한다. 명시적 열 기반 충돌 INSERT/UPDATE 롤백 테스트 및 공식 성적·피드백·재제출·예약·용량·inventory 불변 검증 추가. 신규 CI 대기, 로컬 실행 없음. DEVFLOW_STOP; canRestore=false.
