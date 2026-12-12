@@ -303,3 +303,8 @@
 - synthetic library-only fixture로 정확히 10 objects, 합계 12,000,000 bytes, 단일 10,000,000-byte leaf를 실제 해시/stream 검증 및 archive encode/decode까지 확인한다. 11번째 객체, 합계 +1 byte, 단일 객체 +1 byte는 R2 GET 없이 거부한다 (closure schema 위반은 state_conflict).
 - UTF-8 한글 padding으로 metadata 정확히 12,000,000 bytes 허용 및 round trip, +1 byte는 GET 이전 차단. Encoder metadata 및 decoder archive 전체 크기 초과도 거부한다. Padding은 synthetic metadata 경계 테스트 전용이며 공개 DB 필드가 아니다. 기존 정확한 quota/암호화 envelope 테스트와 상호 보완한다.
 - 신규 CI 대기, 로컬 실행 없음. 실제 Worker 메모리/CPU 동시 부하 측정이나 서비스 한도 확대가 아니다. 최종 보안 회귀 및 운영 승격 조건 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/main 병합 없음.
+
+## STEP 16-8 · 최종 보안 회귀 후보
+
+- #341 (e749bf1) 취소된 ClassTime CI 재실행 후 4/4 통과, #342 (82458ca) 실행 대상 CI 4/4 통과. 마지막 후보는 추적하는 16개 archive RPC 이름의 모든 overload 실효 권한과 4개 private 표의 anon/authenticated 권한 7종, owner 백업 카탈로그 필드 및 canRestore=false, 공개 생성/복구 후보 HTTP 경로 차단을 실제 격리 환경에서 확인한다.
+- 두 내부 경로의 storage-free 완료 영수증 재조회, DB/사용량/전체 inventory/원본 capture/암호문 해시 불변 검증을 장애 시나리오 후 반복한다. 테스트 전용 변경, 로컬 실행 없음, CI 대기. 모든 공개 경로 탐색이나 운영 환경 인증을 의미하지 않는다. 외부 R2 writer fencing 및 불확정 작업 운영 처리 등 승격 게이트 유지. DEVFLOW_STOP; canRestore=false.
