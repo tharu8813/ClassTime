@@ -1,7 +1,9 @@
 import { readReviewBackupArchiveSeal, type ReviewBackupArchiveSeal } from '../db/backup-archive-catalog.ts';
 import type { DbContext } from '../db/context.ts';
 import { readReviewRestoreTargetEvidence } from '../db/workspaces.ts';
+import { decryptReviewBackupArchive, reviewEncryptedBackupSize, type ReviewBackupKeyring } from './backup-archive-encryption.ts';
 import { prepareReviewArchiveRestorePreflight } from './backup-archive-restore-preflight.ts';
+import { invalidBackupSource, verifyR2ObjectBytes } from './backup-draft-source.ts';
 
 type Request = {
   backupId: string;
@@ -9,15 +11,14 @@ type Request = {
   targetBillingAccountId: string;
 };
 
-/** Server-only composition. The byte reader receives the DB-selected object and
- * must verify and decrypt it before returning a bounded CTBK0001 archive. */
+/** Server-only composition. Read exactly the DB-selected encrypted object
+ * and verify its full hash before handing plaintext to archive validation. */
 export async function prepareCatalogReviewArchiveRestorePreflight(
   ctx: DbContext,
   request: Request,
   deps: {
-    environmentId: string;
-    readArchive: (seal: ReviewBackupArchiveSeal, archiveBytes: number) => Promise<Uint8Array | null>;
-    targetBucket: Pick<R2Bucket, 'head'>;
+    keyring: ReviewBackupKeyring;
+    bucket: Pick<R2Bucket, 'get' | 'head'>;
   },
   allocate?: () => string,
 ) {
@@ -25,13 +26,21 @@ export async function prepareCatalogReviewArchiveRestorePreflight(
   return prepareReviewArchiveRestorePreflight({
     ...request, actorId: ctx.actorId, sessionId: ctx.sessionId,
   }, {
-    environmentId: deps.environmentId,
+    environmentId: deps.keyring.environmentId,
     async readSealedArchive(query) {
       seal = await readReviewBackupArchiveSeal(ctx, query);
       return seal?.evidence;
     },
-    readArchiveBytes: async ({ byteLength }) => seal ? deps.readArchive(seal, byteLength) : null,
+    async readArchiveBytes({ byteLength, sourceWorkspaceId, backupId }) {
+      if (!seal || seal.storedBytes !== reviewEncryptedBackupSize(byteLength)) return invalidBackupSource();
+      const ciphertext = await verifyR2ObjectBytes(deps.bucket, {
+        key: seal.objectKey, sizeBytes: seal.storedBytes, sha256: seal.storedSha256,
+      });
+      return decryptReviewBackupArchive(ciphertext, {
+        backupId, sourceWorkspaceId, ownerId: ctx.actorId, billingAccountId: seal.billingAccountId,
+      }, deps.keyring, seal.keyVersion);
+    },
     readCurrentTarget: query => readReviewRestoreTargetEvidence(ctx, query),
-    targetBucket: deps.targetBucket,
+    targetBucket: deps.bucket,
   }, allocate);
 }

@@ -30,7 +30,7 @@ export function invalidBackupSource(): never {
 export async function verifyR2ObjectBytes(
   bucket: Pick<R2Bucket, 'get'>,
   object: { key: string; sizeBytes: number; sha256: string },
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const stored = await bucket.get(object.key);
   if (!stored) return invalidBackupSource();
   if (stored.size !== object.sizeBytes) {
