@@ -232,3 +232,5 @@ metadata:
 - Cleanup recovery candidate uses two real settled partial PUTs per job; uncertain cleanup claim retains bytes/hold, unsent finish retains hold despite absence, committed lost finish replays complete without storage. Exact owned-key deletion only; isolated uncertain fixture teardown is not product recovery. CI pending; canRestore=false.
 
 - Resource boundary tests use actual synthetic bytes/hashes and exact GET counts, archive round trip at each accepted boundary, no GET on excess object/bytes/metadata. Not a production memory/CPU load guarantee; no increased limits. CI pending; canRestore=false.
+
+- Final archive regression candidate repeats storage-free receipt replay through both internal paths after fault cases and verifies exact inventory, DB usage, source capture and ciphertext hash remain unchanged. CI pending; external writer fencing remains a separate promotion gate. DEVFLOW_STOP; canRestore=false.
