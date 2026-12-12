@@ -486,7 +486,10 @@ describe('bounded student manifest rewrite',()=>{
       dependencies,dependencyCount:dependencies.length};
     const bucket={async get(k:string){const bytes=contents.get(k);return bytes?
       {size:bytes.byteLength,body:new Response(new Uint8Array(bytes)).body} as unknown as R2ObjectBody:null;}} as Pick<R2Bucket,'get'>;
-    expect(await verifyReviewBackupPublicationManifests(bucket,out.plan.targetWorkspaceId,target)).toMatchObject({publicationManifestCount:4,publicationFileReferenceCount:8});
+    // Each snapshot has two starter-file references (one shared blob), one library,
+    // one private answer and one hidden test: five references, four unique edges.
+    expect(dependencies).toHaveLength(8);
+    expect(await verifyReviewBackupPublicationManifests(bucket,out.plan.targetWorkspaceId,target)).toMatchObject({publicationManifestCount:4,publicationFileReferenceCount:10});
     expect(f.reads).toHaveLength(f.raw.objectCount*2);
   });
   it('preserves private quiz originals and sealed local salt from the corrected producer',async()=>{
