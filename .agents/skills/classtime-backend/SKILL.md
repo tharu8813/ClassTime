@@ -279,3 +279,6 @@ metadata:
 - Classroom announcement/workspace version identity fence candidate adds rollback collision tests, independent notice and preserved history. #352 5/5; new CI pending; DEVFLOW_STOP.
 
 - Workspace restore INSERT permit candidate is issued only inside validated draft helper; exact row consumed by trigger in same transaction. Isolated rollback fixture and privileges tested by pending CI; #353 5/5. DEVFLOW_STOP.
+
+
+- #354 (65ad793) passed all five workflows. Application account identity candidate applies the existing review shared try UUID guard to profiles, billing_accounts and organizations INSERT and changed-ID UPDATE. Rollback fixture rejects held IDs and checks ordinary profile edits and unchanged account/hold/usage/inventory evidence. Profile creation is also invoked by Auth signup; contention can fail closed and requires lifecycle regression. Auth users/sessions themselves remain unfenced; provider compatibility, request IDs, higher isolation and physical R2 remain open. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
