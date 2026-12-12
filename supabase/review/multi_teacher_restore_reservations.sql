@@ -22,6 +22,12 @@ create table private.review_archive_restore_holds (
   write_token uuid unique,
   write_claimed_at timestamptz,
   writes_frozen_at timestamptz,
+  cleanup_token uuid unique,
+  cleanup_claimed_at timestamptz,
+  cleanup_completed_at timestamptz,
+  check((cleanup_token is null) = (cleanup_claimed_at is null)),
+  check(cleanup_token is null or writes_frozen_at is not null),
+  check(cleanup_completed_at is null or (cleanup_token is not null and released_at is not null)),
   check(writes_frozen_at is null or write_token is not null),
   check((write_token is null) = (write_claimed_at is null)),
   check(source_workspace_id <> target_workspace_id),
@@ -375,3 +381,78 @@ end;
 $$;
 revoke all on function api.review_freeze_archive_restore_writes(uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function api.review_freeze_archive_restore_writes(uuid,uuid) to service_role;
+
+-- A single maintenance invocation may inspect/delete a drained job's
+-- isolated target objects. Do not reissue this permit after an uncertain
+-- response: a delayed DELETE must never outlive the held namespace.
+create function api.review_claim_archive_restore_cleanup(p_environment_id uuid,p_job_id uuid)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare v_hold private.review_archive_restore_holds%rowtype; v_pending integer;
+begin
+  -- Same namespace lock as allocation; then lock billing before hold.
+  perform pg_advisory_xact_lock(260601::bigint);
+  select * into v_hold from private.review_archive_restore_holds
+    where id=p_job_id and environment_id=p_environment_id;
+  if not found then return jsonb_build_object('status','ineligible'); end if;
+  perform 1 from public.billing_accounts where id=v_hold.billing_account_id for update;
+  select * into v_hold from private.review_archive_restore_holds
+    where id=p_job_id and environment_id=p_environment_id for update;
+  if not found then return jsonb_build_object('status','ineligible'); end if;
+  if v_hold.cleanup_completed_at is not null then return jsonb_build_object('status','complete'); end if;
+  if v_hold.released_at is not null or v_hold.write_token is null or v_hold.expires_at>clock_timestamp()
+    then return jsonb_build_object('status','ineligible'); end if;
+  if v_hold.writes_frozen_at is null then
+    update private.review_archive_restore_holds set writes_frozen_at=clock_timestamp() where id=p_job_id;
+  end if;
+  select count(*)::integer into v_pending from private.review_archive_restore_put_attempts
+    where job_id=p_job_id and settled_at is null;
+  if v_pending>0 then return jsonb_build_object('status','blocked_writes'); end if;
+  if v_hold.cleanup_token is not null then return jsonb_build_object('status','blocked_cleanup'); end if;
+  -- Never clean a target that has already become a registered workspace or
+  -- storage object (including retained/deleted registry entries).
+  if exists(select 1 from public.workspaces where id=v_hold.target_workspace_id)
+    or exists(select 1 from public.storage_objects where workspace_id=v_hold.target_workspace_id
+      or object_key=any(v_hold.object_keys) or request_id=any(v_hold.target_ids))
+    then return jsonb_build_object('status','blocked_collision'); end if;
+  update private.review_archive_restore_holds set cleanup_token=gen_random_uuid(),cleanup_claimed_at=clock_timestamp()
+    where id=p_job_id returning * into v_hold;
+  return jsonb_build_object('status','claimed','jobId',v_hold.id,'writeToken',v_hold.write_token,
+    'cleanupToken',v_hold.cleanup_token,'targetWorkspaceId',v_hold.target_workspace_id,'objects',v_hold.object_evidence);
+end;
+$$;
+revoke all on function api.review_claim_archive_restore_cleanup(uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function api.review_claim_archive_restore_cleanup(uuid,uuid) to service_role;
+
+-- Trusted internal caller supplies the exact keys it has verified absent
+-- after all its own DELETE responses have returned definitively.
+create function api.review_finish_archive_restore_cleanup(
+  p_environment_id uuid,p_job_id uuid,p_cleanup_token uuid,p_absent_keys text[]
+) returns jsonb language plpgsql security definer set search_path='' as $$
+declare v_hold private.review_archive_restore_holds%rowtype;
+begin
+  perform pg_advisory_xact_lock(260601::bigint);
+  select * into v_hold from private.review_archive_restore_holds
+    where id=p_job_id and environment_id=p_environment_id;
+  if not found then return jsonb_build_object('status','conflict'); end if;
+  perform 1 from public.billing_accounts where id=v_hold.billing_account_id for update;
+  select * into v_hold from private.review_archive_restore_holds
+    where id=p_job_id and environment_id=p_environment_id for update;
+  if not found or p_cleanup_token is null or v_hold.cleanup_token is distinct from p_cleanup_token
+    or p_absent_keys is null or cardinality(p_absent_keys)<>cardinality(v_hold.object_keys)
+    or (select count(distinct k) from unnest(p_absent_keys) k)<>cardinality(p_absent_keys)
+    or not (p_absent_keys @> v_hold.object_keys and v_hold.object_keys @> p_absent_keys)
+    then return jsonb_build_object('status','conflict'); end if;
+  if v_hold.cleanup_completed_at is not null then return jsonb_build_object('status','complete'); end if;
+  if v_hold.released_at is not null or v_hold.writes_frozen_at is null or v_hold.expires_at>clock_timestamp()
+    or exists(select 1 from private.review_archive_restore_put_attempts where job_id=p_job_id and settled_at is null)
+    or exists(select 1 from public.workspaces where id=v_hold.target_workspace_id)
+    or exists(select 1 from public.storage_objects where workspace_id=v_hold.target_workspace_id
+      or object_key=any(v_hold.object_keys) or request_id=any(v_hold.target_ids))
+    then return jsonb_build_object('status','conflict'); end if;
+  update private.review_archive_restore_holds set released_at=clock_timestamp(),cleanup_completed_at=clock_timestamp()
+    where id=p_job_id;
+  return jsonb_build_object('status','complete');
+end;
+$$;
+revoke all on function api.review_finish_archive_restore_cleanup(uuid,uuid,uuid,text[]) from public,anon,authenticated,service_role;
+grant execute on function api.review_finish_archive_restore_cleanup(uuid,uuid,uuid,text[]) to service_role;
