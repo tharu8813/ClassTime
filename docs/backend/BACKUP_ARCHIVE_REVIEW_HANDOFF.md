@@ -253,3 +253,10 @@
 - 격리 review app에서 owner가 기존 복구 snapshot을 명시적으로 게시하되 joinEnabled=false 유지. 미초대 교사/학생의 게시·승인 요청 거부, 게시만으로 pending 학생의 lesson/progress 접근 불가, 별도 수강 승인 뒤 lesson 조회 및 여전히 숨겨진 문제의 progress 쓰기 차단을 확인한다. owner가 문제 공개 및 마감일을 명시적으로 변경한 후 기존 draft 포인터/시간/버전에서 실제 학생 progress PUT을 진행하고 stale revision을 거부한다.
 - 실제 학생 storage reserve/PUT과 submission POST로 새 manifest 하나를 생성하며 복구된 동일 범위 raw source를 재사용한다. 동일 제출 요청 replay, 3번째 제출 순서, 기존 재제출 요청 이행, 완료 progress, 원래 snapshot의 10점 채점 기준, 기존 성적 행 보존을 검증한다. 원본/1세대 capture 불변, 정확한 추가 용량 및 inventory, 기존 restore receipt replay를 확인한다.
 - 새 제출 뒤 closure는 11개 객체이므로 현재 review archive 10개 제한을 우회하거나 확대하지 않는다. 실제 closure 및 전 객체 bytes/hash 검증만 수행한다. 새 게시 스냅샷 생성 및 11개 이상 재백업은 이 후보의 검증 범위가 아니다. 신규 CI 대기, 로컬 실행 없음. STEP 16-7 종료는 CI 확인 후 판단. DEVFLOW_STOP; canRestore=false; 운영 SQL/배포/공개 restore route/main 병합 없음.
+
+## STEP 16-7 종료 / STEP 16-8 · 암호화 원본 장애 검증 후보
+
+- #335 (7926fa7) 실행 대상 CI 4/4 통과 확인. 기존 snapshot 명시적 재게시, 별도 학생 승인/문제 공개/마감 변경, 실제 progress 및 신규 제출, 기존 이력/용량/객체 검증 통과. 계획된 review 범위 STEP 16-7 10/10 완료. 10개 archive 객체 제한 및 신규 snapshot 생성 검증 범위는 그대로 남긴다.
+- STEP 16-8 첫 후보: 실제 writer 봉인 백업과 전체 Worker restore 진입점에서 누락, 동일 크기 암호문 손상, 다른 백업 암호문, 잘못된 크기, 짧거나 긴 body, GET/stream 장애, 이전 키 버전 누락, 잘못된 master key 등 10개 장애를 주입한다. 원본 R2 바이트는 변경하지 않고 read 경계만 주입한다. 실제 SQL receipt/hold 조회 및 seal 검증 사용. 모든 경우 source GET 1회, target HEAD/PUT/계획 예약 RPC/실행 RPC 0회, DB workspace/registry/hold/attempt/receipt/usage 불변, 정확한 bucket inventory 확인.
+- 기존 키를 유지한 keyring rotation의 사전 검증 성공, 완료 receipt의 빈 keyring 및 storage-free replay 검증, 원본 closure 및 암호문 hash 불변 확인. GET/stream 장애는 현재 내부 예외 전파 계약을 그대로 검사하며 HTTP 오류 계약 승격을 의미하지 않는다.
+- 로컬 실행 없음, 신규 CI 대기. 이후 scope/identity/metadata 및 DB/R2 경계 장애, 정리/재시작/제한 검증과 운영 승격 게이트가 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/공개 restore route/main 병합 없음.
