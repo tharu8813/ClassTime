@@ -16,7 +16,7 @@ import { compensateExpiredReviewBackups, compensateReviewBackupArchive } from '.
 import { encryptReviewBackupArchive, importReviewBackupMasterKey } from '../../src/services/backup-archive-encryption.ts';
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { buildReviewRestoreRelations } from '../../src/services/backup-restore-relations.ts';
-import { readReviewArchiveRestoreReceipt } from '../../src/db/backup-restore-transaction.ts';
+import { executeReviewArchiveRestore, readReviewArchiveRestoreReceipt } from '../../src/db/backup-restore-transaction.ts';
 import { restoreReviewEmptyArchive } from '../../src/services/backup-restore-transaction.ts';
 import { prepareHeldReviewRestoreObjects, prepareReviewRestoreWriteClaim, reserveReviewRestoreObjects } from '../../src/services/backup-restore-reservations.ts';
 import { stageReviewRestoreObjects } from '../../src/services/backup-restore-object-staging.ts';
@@ -1925,7 +1925,31 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    p_billing_account_id:targetBillingId};
  expect(await readReviewArchiveRestoreReceipt(evidenceContext,receiptJob)).toBeNull();
  expect(await rpc('review_read_archive_restore_receipt',receiptArgs)).toEqual({status:'missing'});
- const committedReceipt=JSON.parse(sql(`select ${committedCall};`)) as Row;
+ const executionEvidence={...committedTransfer.writeClaim,planText:JSON.stringify(committedTransfer.relations),
+   verifiedObjects:committedTransfer.relations.rows.storage_objects};
+ const executionArgs={...receiptArgs,p_target_workspace_id:executionEvidence.targetWorkspaceId,
+   p_archive_sha256:executionEvidence.archiveSha256,p_relation_sha256:executionEvidence.relationSha256,
+   p_write_token:executionEvidence.writeToken,p_plan_text:executionEvidence.planText,p_verified_objects:executionEvidence.verifiedObjects};
+ for(const changed of [
+   {p_environment_id:crypto.randomUUID()},{p_backup_id:crypto.randomUUID()},
+   {p_source_workspace_id:ws.id},{p_billing_account_id:crypto.randomUUID()},
+   {p_session_id:crypto.randomUUID()},{p_actor_id:teacher.id,p_session_id:teacher.sessionId},
+   {p_actor_id:student.id,p_session_id:student.sessionId},
+ ])expect(await rpc('review_execute_archive_restore',{...executionArgs,...changed})).toEqual({status:'denied'});
+ for(const changed of [
+   {p_target_workspace_id:crypto.randomUUID()},{p_write_token:crypto.randomUUID()},
+   {p_archive_sha256:'0'.repeat(64)},{p_relation_sha256:'0'.repeat(64)},
+   {p_plan_text:executionEvidence.planText+' '},{p_verified_objects:[]},
+ ])expect(await rpc('review_execute_archive_restore',{...executionArgs,...changed})).toEqual({status:'conflict'});
+ expect(await rpc('review_execute_archive_restore',{...executionArgs,p_plan_text:null})).toEqual({status:'invalid'});
+ expect(sql(`select not exists(select 1 from public.workspaces where id='${committedHold.targetWorkspaceId}')
+   and exists(select 1 from private.review_archive_restore_holds where id='${committedJob.jobId}' and released_at is null);`)).toBe('t');
+ expect(await readReviewArchiveRestoreReceipt(evidenceContext,receiptJob)).toBeNull();
+ expect(sql("select has_function_privilege('service_role','api.review_execute_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('anon','api.review_execute_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('authenticated','api.review_execute_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,jsonb)','EXECUTE');")).toBe('t');
+ // Commit through the real PostgREST transport, not privileged psql.
+ const committedReceipt=await executeReviewArchiveRestore(evidenceContext,receiptJob,executionEvidence);
+ expect(await executeReviewArchiveRestore(evidenceContext,receiptJob,executionEvidence)).toEqual(committedReceipt);
+
  expect(committedReceipt).toMatchObject({status:'complete',jobId:committedJob.jobId,
    workspaceId:committedHold.targetWorkspaceId,canRestore:false,relationCounts:{storage_objects:10,grades:2,submissions:2}});
  expect(JSON.parse(sql(`select ${committedCall};`))).toEqual(committedReceipt);
