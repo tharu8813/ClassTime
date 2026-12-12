@@ -81,3 +81,8 @@
 ## 8. F3d Windows 배포 후보 (2026-12-12)
 
 [#262](https://github.com/tharu8813/ClassTime/pull/262)는 #261의 브랜치를 기반으로 한다. API 미구성 Student 시작과 구버전 수업 파일의 실행 인수 열기를 복구하고, Editor 동기화 충돌 및 권한 철회 피드백을 보완했다. [F3d Windows 검증](MULTI_TEACHER_F3D_WINDOWS_QA.md)에 후보 커밋·설치 파일 무결성, Windows 및 일회용 CI 검증, #202–#262 의존성 및 보류 조건을 기록한다. DEVFLOW_STOP 유지.
+
+
+### STEP 16 통합 검토 후속
+
+#361 (9d8bd446) 통합 Draft PR의 8개 워크플로 및 12개 작업 통과, #362 (6b8d4bf) 후속 관리자 환경 권한 보호의 5개 워크플로 통과. 공식 완료 기준 21단계의 세부 원본은 미확인으로 15/21 유지. 오프라인 증거 완전성 점검 후보를 추가하되 승인이나 배포를 자동화하지 않는다. 기존 Phase 계획은 역사적 기록이며 현재 목표의 STEP 17~21이라고 가정하지 않는다. [STEP 16 운영 검토](../backend/STEP16_OPERATIONS.md) 참조.
