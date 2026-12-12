@@ -198,3 +198,10 @@
 - 기존 신규 전체 복구 fixture를 같은 job의 독립적인 두 일반 시작 호출로 확장한다. 서로 다른 대상 allocation payload가 실제 예약 RPC 직전에 만나며 한 요청만 전체 restore 완료, 다른 요청은 state_conflict여야 한다. 단일 hold release/receipt/ready 객체, 패배 namespace 미생성, 정확한 used-byte 증가, 완료 영수증 재조회 및 정확한 bucket inventory 유지.
 - 별도 준비 작업은 Worker 최종 R2 읽기 전체 완료 뒤 실제 실행 RPC 직전에만 격리 DB의 hold를 만료시킨다. 실제 SQL은 conflict를 반환해야 하며 강의/registry/receipt 미생성, hold 미해제 및 R2 유지, 명시적 재시작 거부를 확인한다. 이후 별도 보상으로만 파일 삭제 및 hold release, used bytes 불변을 검증한다.
 - 테스트 전용 변경으로 운영 코드/SQL 변경 없음. 이미 예약된 미청구 hold의 동시 ordinary-start, PostgreSQL 실제 잠금 대기 중의 만료, 권한·정책 변경 및 왕복/보안 게이트는 아직 별도 검증 필요. 로컬 실행 없음, 신규 CI 대기. DEVFLOW_STOP; canRestore=false.
+
+## STEP 16-6 · 공유 예약 동시 시작 및 실제 DB 잠금 대기 만료
+
+- #327 (655d066) 실행 대상 CI 4/4 통과 확인. Cloud database replay는 SQL 미변경으로 미실행.
+- 미청구 hold 하나를 두 ordinary-start 호출이 공유하는 테스트를 추가한다. 서로 다른 호출의 첫 conditional PUT을 실제 R2 호출 직전에 rendezvous시켜 동일 키에 대한 충돌을 보장한다. 적어도 한 호출이 완료되고 나머지는 동일 영수증 또는 state_conflict여야 한다. 정확한 10개 created 키 및 최소 한 condition_failed, 미정산 permit 없음, 단일 receipt/release/ready registry, 정확한 용량 증가와 R2 없는 완료 재조회 및 전체 bucket inventory를 확인한다.
+- 기존 최종 실행 직전 만료 테스트의 변경 없는 격리 fixture에만 새 테스트 deadline을 설정한 후 별도 psql 연결이 실제 advisory xact lock 260601을 보유하도록 한다. pg_locks 및 pg_blocking_pids로 PostgREST 실행 요청의 실제 대기를 관찰하고, 유효한 hold가 대기 중 자연 만료된 것을 확인한 다음 rollback으로 잠금을 해제한다. 동일 실행 RPC는 conflict여야 하고 강의/registry/receipt 없음, 파일 및 미해제 hold 유지, 별도 정리 이후 정확한 용량 불변을 검증한다. 서버 idle timeout과 bounded polling 사용. 운영 만료 연장 기능이 아니다.
+- 테스트 후보만 변경; 운영 SQL/코드/배포 없음. 로컬 실행 없음, CI 대기. 권한·정책 변경과 최종 왕복/보안 검증은 후속이다. DEVFLOW_STOP; canRestore=false.
