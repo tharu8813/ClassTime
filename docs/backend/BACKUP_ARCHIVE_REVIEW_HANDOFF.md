@@ -239,3 +239,10 @@
 - 동일 격리 review app의 실제 Auth 계정과 HTTP read route를 1·2세대 복구 강의에서 사용한다. owner 강의/draft/gradebook/제출 상세 조회, 원본 gradebook의 매핑된 관계와 요약값, 과거 snapshot 10점/현재 draft 20점 분리, 원래 채점 9점/공식 수동 성적 8점, 피드백과 재제출 요청 조회를 확인한다. pending 학생의 자기 제출 이력은 조회 가능하되 실시간 lesson은 403이어야 한다. 학생 응답에 hidden test/details/gradingRuns가 없어야 한다.
 - 초대되지 않은 교사 및 학생의 staff route, 다른 세대의 제출 ID 혼용, 정답/hidden test/private publication/grading 객체 직접 다운로드 및 조건부 GET을 차단한다. owner는 비공개 파일 실제 바이트 및 private,no-store/304 확인. 조회 전후 capture/used bytes/전체 inventory 불변 확인.
 - 테스트 전용 후보, 로컬 실행 없음, CI 대기. 조회 검증이며 실제 편집·채점 쓰기 및 명시적 재활성화 후 학습 재개 테스트는 후속이다. STEP 16-8 및 승격 게이트 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/공개 restore route/main 병합 없음.
+
+## STEP 16-7 · 복구 강의 편집 및 성적 변경 후보
+
+- #333 (a45d564) 실행 대상 CI 4/4 통과 확인. 1·2세대 실제 HTTP 조회, 역사적 학습 기록과 비공개 파일 접근 경계 검증 완료.
+- 2세대 강의에 한정하여 실제 owner draft PATCH로 기존 lesson 제목을 수정하고 stale revision 요청을 거부한다. 역사적 제출에 현재 grade revision으로 수동 성적 7점을 기록하고 동일 요청 replay, 변경 payload 충돌, stale grade revision, 다른 세대 submission ID 및 미초대 교사/학생의 쓰기 거부를 검증한다. 기존 9점/8점 역사적 성적 행 보존, 신규 성적/receipt/audit 각 1개, 학생 본인 성적 조회 및 hidden test 비노출, lesson 접근 차단을 확인한다.
+- 기존 snapshot 채점 정책(10점, 버전 1), 복구 receipt 및 storage-free replay 불변, 수정 후 실제 closure/integrity 재검증, recordCount +1, 원본·1세대 capture와 세 세대 파일 바이트 및 사용량/전체 inventory 불변을 확인한다.
+- 테스트 전용 후보, 로컬 실행 없음, 신규 CI 대기. 명시적 수업 재활성화 및 학생 학습 재개 검증은 후속이며 STEP 16-8/승격 게이트 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/공개 restore route/main 병합 없음.
