@@ -275,3 +275,5 @@ metadata:
 - Learning UUID guard candidate includes student versions, attempts and submissions; existing positive learner and restore lifecycle assertions retained, rollback conflict regression added. #350 5/5; new CI pending. DEVFLOW_STOP.
 
 - Grading/feedback/resubmission UUID fence candidate adds rollback collision assertions and preserves official grades. #351 5/5. CI SDK fallback keeps exact version and SRI; fallback path itself unverified. New CI pending; DEVFLOW_STOP.
+
+- Classroom announcement/workspace version identity fence candidate adds rollback collision tests, independent notice and preserved history. #352 5/5; new CI pending; DEVFLOW_STOP.
