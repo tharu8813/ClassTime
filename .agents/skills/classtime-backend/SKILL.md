@@ -263,3 +263,5 @@ metadata:
 Never turn an uncertain PUT or DELETE into success from elapsed time or object presence. Use durable receipts and keep operator diagnostics private. See [restore handoff](../../../docs/backend/BACKUP_ARCHIVE_REVIEW_HANDOFF.md) for the shared lock, isolation and operator checks. DEVFLOW_STOP, canRestore=false.
 
 - The restores list and detail are confined to the loopback review router. Check live proof, operator and environment on each request. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)
+
+- 복구 관리자 환경 범위 변경 중에는 기존 조회 경로가 DB의 `denied` 응답을 403으로 처리한다. 조회가 먼저 시작하면 범위 행을 트랜잭션 종료까지 고정한다. 운영 전환 금지 유지.
