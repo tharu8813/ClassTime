@@ -226,3 +226,5 @@ metadata:
 - Prepared tampering candidate verifies valid HEAD cannot substitute for GET bytes/ownership; missing/corrupt/size/stream/foreign metadata fail closed. Exact staged bytes/metadata/inventory and quota unchanged. External writer race after verification remains a promotion gate. CI pending; canRestore=false.
 
 - DB transport candidate preserves frozen hold/attempts and exact staged bytes, ownership metadata, inventory and usage through failed execution transport and successful same-job restart; completed receipt retries never access storage. CI pending; canRestore=false.
+
+- R2 fault candidate covers first/middle pre-write failure, middle/last lost PUT reply, conditional absence and post-PUT GET outage; exact bytes/metadata/attempts/inventory and unchanged used bytes. Unsettled writes block cleanup; settled partial jobs delete exact owned keys. In-memory injection only; external writer fencing remains. CI pending; canRestore=false.
