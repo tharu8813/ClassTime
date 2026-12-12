@@ -44,7 +44,7 @@ async function launchBrowser(options:Options, denied?: Credentials[]){
     method==='GET'&&url.pathname==='/auth/v1/user'&&!url.search;
    const applicationPath=url.pathname==='/v1/multi-teacher/application'&&!url.search&&['GET','POST'].includes(method);
    const adminPath=denied&&!url.search&&(
-    method==='GET'&&/^\/v1\/multi-teacher\/admin\/(?:applications|email\/status|teachers\/[0-9a-f-]{36})$/.test(url.pathname)||
+    method==='GET'&&/^\/v1\/multi-teacher\/admin\/(?:applications|email\/status|(?:teachers|restores)\/[0-9a-f-]{36})$/.test(url.pathname)||
     method==='POST'&&/^\/v1\/multi-teacher\/admin\/(?:email\/(?:issue|verify)|applications\/[0-9a-f-]{36}\/decision|teachers\/list|restores\/list)$/.test(url.pathname)||
     method==='PATCH'&&/^\/v1\/multi-teacher\/admin\/teachers\/[0-9a-f-]{36}\/status$/.test(url.pathname));
    if(authPath||(!denied&&applicationPath)||adminPath){

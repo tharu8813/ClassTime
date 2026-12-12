@@ -45,8 +45,10 @@ export function createAdminLocalAuth({config,documentOrigin,fetchImpl=globalThis
   },
   async authorizedFetch(url,options={}){
    const u=new URL(url);
+   const restoreRead=options.method==='POST'&&u.pathname==='/v1/multi-teacher/admin/restores/list'||
+     (options.method??'GET')==='GET'&&/^\/v1\/multi-teacher\/admin\/restores\/[0-9a-f-]{36}$/.test(u.pathname);
    if(u.origin!==base||u.username||u.password||u.search||u.hash||
-      !/^\/v1\/multi-teacher\/admin\/(?:email\/(?:issue|verify|status)|applications(?:\/[0-9a-f-]{36}\/decision)?|teachers\/(?:list|[0-9a-f-]{36}(?:\/status)?))$/.test(u.pathname))throw Error('invalid review endpoint');
+      !restoreRead&&!/^\/v1\/multi-teacher\/admin\/(?:email\/(?:issue|verify|status)|applications(?:\/[0-9a-f-]{36}\/decision)?|teachers\/(?:list|[0-9a-f-]{36}(?:\/status)?))$/.test(u.pathname))throw Error('invalid review endpoint');
    if(!token||expires<=now()){clear();return unauth();}
    const generation=epoch;const headers=new Headers(options.headers);
    headers.set('Authorization','Bearer '+token);

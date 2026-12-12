@@ -67,3 +67,21 @@ test('local auth, proof session and approval controller compose without provider
  assert.equal(await session.apply('approved'),true);
  assert.equal(session.snapshot().items.length,0);
 });
+
+test('local restore routes permit only list POST and job GET after login',async()=>{
+ const paths=[];
+ const auth=createAdminLocalAuth({config,documentOrigin:base,fetchImpl:async(url,options)=>{
+   if(url.includes('/token?'))return json({access_token:'synthetic',expires_in:60});
+   paths.push([new URL(url).pathname,options.method]);
+   return json({data:{items:[],nextCursor:null}});
+ }});
+ const api=createAdminTeacherReviewApi({review:true,base,auth});
+ const prefix='/v1/multi-teacher/admin/restores/',job='a0000000-0000-4000-8000-000000000001';
+ assert.equal((await api.restores({})).code,'unauthorized');
+ await auth.signInWithPassword(creds);
+ assert.equal((await api.restores({})).ok,true);
+ await auth.authorizedFetch(base+prefix+job,{method:'GET'});
+ for(const [path,method] of [['list','GET'],[job,'POST'],[job,'DELETE'],[job+'/release','POST'],['list?x=1','POST']])
+   await assert.rejects(auth.authorizedFetch(base+prefix+path,{method}));
+ assert.deepEqual(paths,[[prefix+'list','POST'],[prefix+job,'GET']]);
+});
