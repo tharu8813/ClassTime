@@ -1328,6 +1328,54 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    rollback;`);
  }finally{await identityLocker.finish();}
  expect(identityState()).toBe(identityBefore);
+ // Auth is provider-managed: do not attach new triggers to auth.users or
+ // auth.sessions in this candidate. Verify real Auth API behavior while a
+ // competing restore owns the namespace, then verify recovery after release.
+ const authFenceEmail='ct-restore-auth-'+crypto.randomUUID()+'@example.invalid';
+ const authFencePassword='It-'+crypto.randomUUID();
+ const authFenceCreate=()=>localFetch(base+'/auth/v1/admin/users',{method:'POST',
+   headers:{...serverHeaders(),'Content-Type':'application/json'},
+   body:JSON.stringify({email:authFenceEmail,password:authFencePassword,email_confirm:true})});
+ const authFenceLock=openPolicyFixtureSession();
+ try{
+   authFenceLock.start('select pg_advisory_xact_lock(260601::bigint);');
+   await observeSql(`select exists(select 1 from pg_stat_activity a join pg_locks l on l.pid=a.pid
+     where a.application_name='${authFenceLock.label}' and l.locktype='advisory'
+       and l.classid=0 and l.objid=260601 and l.objsubid=1 and l.granted);`,3000);
+   const denied=await authFenceCreate();
+   expect(denied.status).toBeGreaterThanOrEqual(400);
+   await denied.body?.cancel();
+   expect(sql(`select count(*) from auth.users where email='${authFenceEmail}';`)).toBe('0');
+   // Existing user login does not create a profile. Sessions are not fenced
+   // by this patch; record this boundary rather than claiming full coverage.
+   const login=await localFetch(base+'/auth/v1/token?grant_type=password',{method:'POST',
+     headers:{apikey:publishable,'Content-Type':'application/json'},
+     body:JSON.stringify({email:student.email,password:student.password})});
+   expect(login.status).toBe(200);
+   const session=await login.json() as {access_token:string};
+   const sessionId=claims(session.access_token).session_id;
+   expect(typeof sessionId==='string'&&uuid.test(sessionId)).toBe(true);
+ }finally{await authFenceLock.finish();}
+ const recoveredAuth=await authFenceCreate();
+ expect(recoveredAuth.status).toBeLessThan(300);
+ const recoveredUser=await recoveredAuth.json() as {id:string};
+ expect(uuid.test(recoveredUser.id)).toBe(true);
+ expect(sql(`select exists(select 1 from public.profiles where id='${recoveredUser.id}') and exists(select 1 from public.user_roles where user_id='${recoveredUser.id}' and role='student');`)).toBe('t');
+ const recoveredLogin=await localFetch(base+'/auth/v1/token?grant_type=password',{method:'POST',
+   headers:{apikey:publishable,'Content-Type':'application/json'},
+   body:JSON.stringify({email:authFenceEmail,password:authFencePassword})});
+ expect(recoveredLogin.status).toBe(200);
+ const recoveredTokens=await recoveredLogin.json() as {access_token:string;refresh_token:string};
+ const refreshed=await localFetch(base+'/auth/v1/token?grant_type=refresh_token',{method:'POST',
+   headers:{apikey:publishable,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:recoveredTokens.refresh_token})});
+ expect(refreshed.status).toBe(200);
+ const refreshedTokens=await refreshed.json() as {access_token:string};
+ const signedOut=await localFetch(base+'/auth/v1/logout?scope=local',{method:'POST',
+   headers:{apikey:publishable,Authorization:'Bearer '+refreshedTokens.access_token}});
+ expect(signedOut.status).toBeLessThan(300);
+ await signedOut.body?.cancel();
+ expect(identityState()).toBe(identityBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
  // Draft identity writers share the namespace with storage reservations.
  // Use a held storage UUID on both entity tables, not just same-type IDs.
  const draftFenceId=heldIdentityIds[0]!;
