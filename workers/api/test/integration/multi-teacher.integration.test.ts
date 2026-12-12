@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { createStorageRoutes } from '../../src/routes/storage.ts';
 import { createEnrollmentRoutes } from '../../src/routes/enrollments.ts';
 import { createApp } from '../../src/app.ts';
+import { defaultDeps } from '../../src/deps.ts';
+import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
 import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
 import { createPublicationRoutes } from '../../src/routes/publications.ts';
@@ -646,6 +648,65 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(closureKeys).toContain(closureChildKey);
  expect(closureKeys.sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey].sort());
  expect(closureSource.dependencyCount).toBe(5);
+ // Read-only restore evidence from the actual disposable database.
+ const targetBillingId=sql(`select billing_account_id from public.workspaces where id='${ws.id}';`);
+ expect(targetBillingId).toMatch(uuid);
+ const targetWorkspaceId=crypto.randomUUID(),targetObjectId=crypto.randomUUID(),missingAccountId=crypto.randomUUID();
+ const targetKey='workspaces/'+targetWorkspaceId+'/student/files/'+targetObjectId;
+ const targetArgs={p_actor_id:owner.id,p_session_id:owner.sessionId,p_source_workspace_id:ws.id,
+   p_target_workspace_id:targetWorkspaceId,p_target_billing_account_id:targetBillingId,
+   p_account_ids:[owner.id,teacher.id,student.id,missingAccountId],
+   p_target_ids:[targetWorkspaceId,targetObjectId],p_target_keys:[targetKey]};
+ const readTarget=async(args:Row=targetArgs)=>rpc('review_restore_target_evidence',args);
+ const evidenceContext={actorId:owner.id,sessionId:owner.sessionId,requestId:crypto.randomUUID(),
+   accessToken:owner.token,env:bindings,deps:{...defaultDeps,fetch:localFetch}};
+ const evidenceInput={actorId:owner.id,sessionId:owner.sessionId,sourceWorkspaceId:ws.id,targetWorkspaceId,
+   targetBillingAccountId:targetBillingId,accountIds:targetArgs.p_account_ids,targetIds:targetArgs.p_target_ids,targetKeys:targetArgs.p_target_keys};
+ expect(await readReviewRestoreTargetEvidence(evidenceContext,evidenceInput)).toEqual(await readTarget());
+ await expect(readReviewRestoreTargetEvidence(evidenceContext,{...evidenceInput,actorId:teacher.id})).rejects.toMatchObject({code:'state_conflict'});
+ await expect(readReviewRestoreTargetEvidence(evidenceContext,{...evidenceInput,sessionId:teacher.sessionId})).rejects.toMatchObject({code:'state_conflict'});
+ await expect(readReviewRestoreTargetEvidence(evidenceContext,{...evidenceInput,targetBillingAccountId:crypto.randomUUID()})).rejects.toMatchObject({code:'not_found'});
+ expect(await readTarget()).toMatchObject({format:'classtime.review.restore-target-evidence.v1',actorId:owner.id,
+   sessionId:owner.sessionId,sourceWorkspaceId:ws.id,targetWorkspaceId,targetBillingAccountId:targetBillingId,
+   sessionLive:true,sourceOwner:true,sourceEdit:true,sourcePersonal:true,targetPersonal:true,
+   targetBillingOwnerId:owner.id,targetBillingWritable:true,
+   accounts:expect.arrayContaining([
+     {id:owner.id,active:true,roles:expect.arrayContaining(['teacher']),teacherApproved:true},
+     {id:teacher.id,active:true,roles:expect.arrayContaining(['teacher']),teacherApproved:true},
+     {id:student.id,active:true,roles:expect.arrayContaining(['student']),teacherApproved:false},
+     {id:missingAccountId,active:false,roles:[],teacherApproved:false}]),
+   targetIds:expect.arrayContaining([{id:targetWorkspaceId,available:true},{id:targetObjectId,available:true}]),
+   targetKeys:[{key:targetKey,registryAvailable:true}]});
+ expect(await readTarget({...targetArgs,p_target_ids:[targetWorkspaceId,ws.id],p_target_keys:[objectKey]})).toMatchObject({
+   targetIds:expect.arrayContaining([{id:ws.id,available:false}]),targetKeys:[{key:objectKey,registryAvailable:false}]});
+ for(const args of [
+   {...targetArgs,p_actor_id:teacher.id,p_session_id:teacher.sessionId},
+   {...targetArgs,p_actor_id:student.id,p_session_id:student.sessionId},
+   {...targetArgs,p_session_id:teacher.sessionId},
+   {...targetArgs,p_session_id:crypto.randomUUID()},
+   {...targetArgs,p_target_billing_account_id:crypto.randomUUID()},
+ ])expect(await readTarget(args)).toEqual({status:'denied'});
+ for(const args of [
+   {...targetArgs,p_account_ids:[owner.id,owner.id]},
+   {...targetArgs,p_target_ids:[targetWorkspaceId,owner.id]},
+   {...targetArgs,p_target_ids:[targetObjectId]},
+   {...targetArgs,p_target_keys:[targetKey,targetKey]},
+ ])expect(await readTarget(args)).toEqual({status:'invalid'});
+ const targetSignature='api.review_restore_target_evidence(uuid,uuid,uuid,uuid,uuid,uuid[],uuid[],text[])';
+ expect(sql(`select not has_function_privilege('anon','${targetSignature}','EXECUTE') and not has_function_privilege('authenticated','${targetSignature}','EXECUTE') and has_function_privilege('service_role','${targetSignature}','EXECUTE');`)).toBe('t');
+ // Only synthetic accounts; mutate in one rollback transaction and evaluate
+ // the same STABLE reader in the changed snapshot. No provider or hosted IO.
+ const evidenceCall=`api.review_restore_target_evidence('${owner.id}','${owner.sessionId}','${ws.id}','${targetWorkspaceId}','${targetBillingId}',ARRAY['${owner.id}','${teacher.id}','${student.id}']::uuid[],ARRAY['${targetWorkspaceId}']::uuid[],ARRAY[]::text[])`;
+ const rejectedStates=sql(`begin;
+ update auth.users set banned_until=now()+interval '1 day' where id='${student.id}';
+ select a->>'active' from jsonb_array_elements(${evidenceCall}->'accounts') a where a->>'id'='${student.id}';
+ update private.approved_teachers set status='suspended' where user_id='${teacher.id}';
+ select a->>'teacherApproved' from jsonb_array_elements(${evidenceCall}->'accounts') a where a->>'id'='${teacher.id}';
+ rollback;`);
+ expect(rejectedStates.split('\n').filter(x=>x==='false')).toHaveLength(2);
+ expect(await readTarget()).toMatchObject({accounts:expect.arrayContaining([
+   {id:teacher.id,active:true,roles:expect.arrayContaining(['teacher']),teacherApproved:true},
+   {id:student.id,active:true,roles:expect.arrayContaining(['student']),teacherApproved:false}])});
  const restorePlan=buildReviewRestoreIdPlan(ws.id,closureSource);
  expect(restorePlan).toMatchObject({sourceWorkspaceId:ws.id,canRestore:false});
  expect(restorePlan.targetWorkspaceId).not.toBe(ws.id);
