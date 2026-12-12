@@ -260,3 +260,10 @@
 - STEP 16-8 첫 후보: 실제 writer 봉인 백업과 전체 Worker restore 진입점에서 누락, 동일 크기 암호문 손상, 다른 백업 암호문, 잘못된 크기, 짧거나 긴 body, GET/stream 장애, 이전 키 버전 누락, 잘못된 master key 등 10개 장애를 주입한다. 원본 R2 바이트는 변경하지 않고 read 경계만 주입한다. 실제 SQL receipt/hold 조회 및 seal 검증 사용. 모든 경우 source GET 1회, target HEAD/PUT/계획 예약 RPC/실행 RPC 0회, DB workspace/registry/hold/attempt/receipt/usage 불변, 정확한 bucket inventory 확인.
 - 기존 키를 유지한 keyring rotation의 사전 검증 성공, 완료 receipt의 빈 keyring 및 storage-free replay 검증, 원본 closure 및 암호문 hash 불변 확인. GET/stream 장애는 현재 내부 예외 전파 계약을 그대로 검사하며 HTTP 오류 계약 승격을 의미하지 않는다.
 - 로컬 실행 없음, 신규 CI 대기. 이후 scope/identity/metadata 및 DB/R2 경계 장애, 정리/재시작/제한 검증과 운영 승격 게이트가 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/공개 restore route/main 병합 없음.
+
+## STEP 16-8 · 접근 범위 및 카탈로그 변조 검증 후보
+
+- #336 (2d1a7ed) 실행 대상 CI 4/4 통과 확인. 원본 암호문/크기/스트림/키 장애 10개 및 rotation/완료 receipt replay 검증 완료.
+- 실제 서명 JWT 및 DB 권한 조회로 미초대 교사/학생, 잘못된 환경·백업·원본 강의·billing 계정의 fresh/완료 작업 12개 scope 사례를 일반 복구 및 prepared restart 양쪽에서 검증한다. 모든 경우 not_found, R2 접근 금지, DB counts/usage/inventory 불변. 정상 완료 영수증은 두 경로에서 storage-free replay.
+- 실제 seal RPC 응답만 바꿔 20개 카탈로그 변조를 주입한다. outer schema/creator/path/request ID/format/key version, provenance schema/format/environment/backup/source/owner/session/length, ciphertext hash/billing identity/archive hash/metadata hash/draft revision/timestamp 검증. 앞 14개는 source GET 없이, 뒤 6개는 정확한 source GET 1회 이후 거부되며 대상 HEAD/PUT/계획 예약/실행 없음. 실제 SQL 권한/예약 조회 및 원본 물리 데이터 유지, receipt 없음 및 DB/usage/inventory 불변 확인.
+- 로컬 실행 없음, 신규 CI 대기. 이는 Worker 수신 응답 경계 검증이며 완전히 악성인 DB/service-role을 신뢰하지 않아도 된다는 보장은 아니다. 운영 승격·실제 DB/R2 추가 장애·복구/제한 테스트 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/공개 restore route/main 병합 없음.
