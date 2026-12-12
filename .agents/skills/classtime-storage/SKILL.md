@@ -244,3 +244,5 @@ Use create-only PUT for ordinary, archive and restore uploads. A failed conditio
 - Physical deletion requires the isolated test adapter. Never wire isolatedDelete into the Worker context or retry an uncertain delete. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)
 
 - 복구 보류량은 미해제 hold의 예약 바이트만 계산한다. 만료 및 불확정 상태도 보존한다. 현재 페이지 합계를 실제 R2 용량이나 전체 사용량으로 해석하지 않는다. 자동 삭제·해제 금지 유지.
+
+- 복구 검토의 전체 DB 용량 진단은 registry의 ready/reserved/delete_pending 합과 미해제 복구 hold만 합산한다. 백업 정리 대기량과 만료 복구 보류량은 각각 부분집합이므로 중복 합산 금지. 실제 R2 사용량으로 해석하지 않는다. DB 소유자 전용, 운영 자동 삭제·해제 금지.
