@@ -1,4 +1,4 @@
-import { claimReviewArchiveRestoreWrite } from '../db/backup-restore-reservations.ts';
+import { beginReviewArchiveRestorePut, claimReviewArchiveRestoreWrite, settleReviewArchiveRestorePut } from '../db/backup-restore-reservations.ts';
 import type { ReviewRestoreJob } from '../db/backup-restore-transaction.ts';
 import type { DbContext } from '../db/context.ts';
 import type { ReviewBackupKeyring } from './backup-archive-encryption.ts';
@@ -28,11 +28,15 @@ export async function stageReviewRestoreObjects(
     if(existing===null){
       // Revalidate immediately before each conditional create. No overwrite
       // even if another invocation creates the key between HEAD and PUT.
-      await recheck();
+      const attemptId=crypto.randomUUID();
+      await beginReviewArchiveRestorePut(ctx,job,writeClaim,attemptId,object.object_key);
+      // A thrown or lost PUT reply remains unsettled, even if later retries
+      // find the expected bytes. Do not acknowledge in a catch/finally.
       const result=await deps.bucket.put(object.object_key,object.bytes,{
         onlyIf:new Headers({'If-None-Match':'*'}),customMetadata:metadata,
         sha256:object.sha256,
       });
+      await settleReviewArchiveRestorePut(ctx,job,writeClaim,attemptId,result===null?'condition_failed':'created');
       if(result!==null)created++;
     }else if(existing.customMetadata?.restoreJobId!==job.jobId ||
       existing.customMetadata?.restoreWriteToken!==writeClaim.writeToken){
