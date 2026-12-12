@@ -2153,7 +2153,36 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const orchestratedJob={...holdJob,jobId:crypto.randomUUID()};
  const orchestrationDeps={...storageDeps,waitUntil:finalDeps.waitUntil};
  const beforeOrchestration=finalExecutions;
- const orchestratedReceipt=await restoreReviewHistoricalArchive(finalCtx,orchestratedJob,orchestrationDeps);
+ const freshStartGate=twoRequestGate();
+ const freshTargets:string[]=[];
+ const freshStartCtx={...finalCtx,deps:{...finalCtx.deps,fetch:(async(input,init)=>{
+   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+   if(url.pathname.endsWith('/rpc/review_reserve_archive_restore')&&typeof init?.body==='string'){
+     const body=JSON.parse(init.body) as {p_plan:{workspaceId:string}|null};
+     if(body.p_plan){freshTargets.push(body.p_plan.workspaceId);await freshStartGate.arrive();}
+   }
+   return finalCtx.deps.fetch(input,init);
+ }) as typeof fetch}};
+ const freshUsedBefore=BigInt(sql(`select used_bytes from public.storage_usage where billing_account_id='${targetBillingId}';`));
+ const freshStarts=await Promise.allSettled([
+   restoreReviewHistoricalArchive({...freshStartCtx,requestId:crypto.randomUUID()},orchestratedJob,orchestrationDeps),
+   restoreReviewHistoricalArchive({...freshStartCtx,requestId:crypto.randomUUID()},orchestratedJob,orchestrationDeps),
+ ]);
+ expect(freshStartGate.arrivals).toBe(2);
+ expect(new Set(freshTargets).size).toBe(2);
+ const freshWinners=freshStarts.filter(result=>result.status==='fulfilled');
+ const freshLosers=freshStarts.filter(result=>result.status==='rejected');
+ expect(freshWinners).toHaveLength(1);
+ expect(freshLosers).toHaveLength(1);
+ expect(freshLosers[0]!.reason).toMatchObject({code:'state_conflict'});
+ const orchestratedReceipt=freshWinners[0]!.value;
+ expect(freshTargets).toContain(orchestratedReceipt.workspaceId);
+ const rejectedFreshTarget=freshTargets.find(id=>id!==orchestratedReceipt.workspaceId)!;
+ expect(sql(`select not exists(select 1 from public.workspaces where id='${rejectedFreshTarget}')
+   and not exists(select 1 from public.storage_objects where workspace_id='${rejectedFreshTarget}')
+   and (select count(*) from private.review_archive_restore_holds where id='${orchestratedJob.jobId}' and released_at is not null and cleanup_token is null)=1;`)).toBe('t');
+ expect(BigInt(sql(`select used_bytes from public.storage_usage where billing_account_id='${targetBillingId}';`))-freshUsedBefore)
+   .toBe(BigInt(sql(`select reserved_bytes from private.review_archive_restore_holds where id='${orchestratedJob.jobId}';`)));
  expect(orchestratedReceipt).toMatchObject({status:'complete',jobId:orchestratedJob.jobId,
    canRestore:false,relationCounts:{storage_objects:10,submissions:2,grades:2}});
  expect(finalExecutions-beforeOrchestration).toBe(1);
@@ -2169,6 +2198,48 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(finalExecutions-beforeOrchestration).toBe(1);
  await expect(restoreReviewHistoricalArchive({...finalCtx,accessToken:wrongActorToken},orchestratedJob,noStorage))
    .rejects.toMatchObject({code:'unauthorized'});
+
+ // Expiration AFTER final physical verification but BEFORE the real
+ // execution RPC reaches the database. The Worker must not rely on its
+ // earlier live reservation snapshot. No synthetic response or auto retry.
+ const boundaryJob={...holdJob,jobId:crypto.randomUUID()};
+ const boundaryHold=await reserveReviewRestoreObjects(evidenceContext,boundaryJob,storageDeps);
+ await stageReviewRestoreObjects(evidenceContext,boundaryJob,storageDeps);
+ const boundaryPrepared=await prepareReviewRestoreRegistryTransfer(evidenceContext,boundaryJob,storageDeps);
+ const boundaryKeys=boundaryPrepared.relations.rows.storage_objects.map(row=>row.object_key);
+ const boundaryScope={...boundaryJob,environmentId};
+ const boundaryReadKeys:string[]=[];
+ let boundaryCalls=0;
+ const boundaryUsedBefore=sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`);
+ const boundaryCtx={...finalCtx,deps:{...finalCtx.deps,fetch:(async(input,init)=>{
+   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+   if(url.pathname.endsWith('/rpc/review_execute_archive_restore')){
+     boundaryCalls++;
+     expect(boundaryReadKeys.slice().sort()).toEqual(boundaryKeys.slice().sort());
+     expect(sql(`select expires_at>clock_timestamp() and commit_prepared_at is not null and released_at is null
+       from private.review_archive_restore_holds where id='${boundaryJob.jobId}';`)).toBe('t');
+     sql(`update private.review_archive_restore_holds set expires_at=clock_timestamp()-interval '1 second' where id='${boundaryJob.jobId}';`);
+   }
+   return finalCtx.deps.fetch(input,init);
+ }) as typeof fetch}};
+ await expect(finalizePreparedReviewArchiveRestore(boundaryCtx,boundaryScope,boundaryPrepared,{
+   waitUntil:finalDeps.waitUntil,bucket:{get:(async(key:string)=>{
+     boundaryReadKeys.push(key);return bucket.get(key);
+   }) as R2Bucket['get']},
+ })).rejects.toMatchObject({code:'state_conflict'});
+ expect(boundaryCalls).toBe(1);
+ expect(await readReviewArchiveRestoreReceipt(finalCtx,boundaryScope)).toBeNull();
+ expect(sql(`select not exists(select 1 from public.workspaces where id='${boundaryHold.targetWorkspaceId}')
+   and not exists(select 1 from public.storage_objects where workspace_id='${boundaryHold.targetWorkspaceId}')
+   and exists(select 1 from private.review_archive_restore_holds where id='${boundaryJob.jobId}'
+     and released_at is null and cleanup_token is null and expires_at<=clock_timestamp());`)).toBe('t');
+ for(const key of boundaryKeys)expect(await bucket.head(key)).not.toBeNull();
+ await expect(resumePreparedReviewHistoricalArchive(finalCtx,boundaryJob,noStorage)).rejects.toMatchObject({code:'state_conflict'});
+ expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:boundaryJob.jobId},bucket)).toEqual({status:'complete'});
+ for(const key of boundaryKeys)expect(await bucket.head(key)).toBeNull();
+ expect(sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`)).toBe(boundaryUsedBefore);
+ expect(sql(`select released_at is not null and cleanup_completed_at is not null
+   from private.review_archive_restore_holds where id='${boundaryJob.jobId}';`)).toBe('t');
 
  // An unclaimed hold can be resumed after a lost reservation response,
  // but a lost preparation response leaves a frozen hold, never an excuse
