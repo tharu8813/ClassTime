@@ -334,3 +334,5 @@
 
 - #347 (8589ac9) CI 4/4 통과. lessons/problems INSERT 및 ID 변경 UPDATE에 공유 try namespace lock과 미해제 복구 UUID 충돌 검사를 추가했다. 일반 내용 수정 및 동일 ID UPDATE는 차단하지 않는다. 두 관계의 정상 복구 삽입은 배타 트랜잭션 내 예약 해제 후 수행된다. workspaces는 예약 해제 전에 삽입되므로 이번 guard에서 제외했다.
 - 격리 롤백 SQL에서 예약된 저장소 UUID를 수업/문제 ID로 사용하거나 문제 ID를 변경하는 시도를 거부하고 독립 삽입/일반 수정 및 revision/hold/usage/inventory 불변을 확인한다. CI 대기, 로컬 실행 없음. 다른 엔티티와 외부 R2 fence 미완료. DEVFLOW_STOP; canRestore=false.
+
+- #348 최초 CI 4/5: 검토 SQL 적용에서 새 트리거의 `$$` 구분자가 코드 삽입 과정에서 `$`로 축소되어 문법 오류. 태그 달러 인용으로 수정하고 저장된 SQL을 재조회해 구분자 일치 확인. OLD 접근도 UPDATE 분기 내부로 제한. 기존 충돌 테스트 유지, 수정 후 CI 확인 필요.
