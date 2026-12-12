@@ -142,7 +142,7 @@ describe('review restore identity allocation plan',()=>{
 describe('bounded student manifest rewrite',()=>{
   const hash='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
   const nodeId=id(40),legacyNode=id(41),starterBlob=id(42),studentBlob=id(43);
-  async function rewriteFixture(mutate:(m:Record<string,unknown>)=>void=()=>{}) {
+  async function rewriteFixture(mutate:(m:Record<string,unknown>)=>void=()=>{}, allowStructure=false) {
     const f=fixture(),scope={workspaceId:ws,enrollmentId:enrollment,problemId:problem};
     const contents=new Map<string,Uint8Array>();
     const objects:Array<{key:string;objectRequestId:string;purpose:Parameters<typeof buildStorageObjectKey>[0]['purpose'];sha256:string;sizeBytes:number}>=[];
@@ -156,13 +156,13 @@ describe('bounded student manifest rewrite',()=>{
     const starter=await add('workspace_file',42,new TextEncoder().encode('abc'));
     const leaf=await add('student_draft',43,new TextEncoder().encode('abc'));
     const nodes=[
-      {id:nodeId,problemId:problem,nodeType:'file',path:'Main.java',legacyId:null,objectRequestId:starterBlob,sha256:hash,sizeBytes:3},
-      {id:legacyNode,problemId:problem,nodeType:'file',path:'Helper.java',legacyId:'local-helper',objectRequestId:starterBlob,sha256:hash,sizeBytes:3},
+      {id:nodeId,problemId:problem,nodeType:'file',path:'Main.java',legacyId:null,objectRequestId:starterBlob,sha256:hash,sizeBytes:3,allowStudentRename:allowStructure},
+      {id:legacyNode,problemId:problem,nodeType:'file',path:'Helper.java',legacyId:'local-helper',objectRequestId:starterBlob,sha256:hash,sizeBytes:3,allowStudentDelete:allowStructure},
     ];
     const snapshots=[];
     for(const [i,s] of f.records.publication_snapshots.entries()) {
       const draft={workspace:{id:ws,title:'Synthetic',description:'',settings:{},sourceSchemaVersion:3,draftRevision:i+1},
-        lessons:[{id:lesson}],problems:[{id:problem,lessonId:lesson,gradingVersion:2,assessmentMode:'learning'}],
+        lessons:[{id:lesson}],problems:[{id:problem,lessonId:lesson,gradingVersion:2,assessmentMode:'learning',problemType:'console',allowStudentCreateFile:allowStructure,allowStudentCreateFolder:allowStructure,projectSettings:{projectFolders:[]}}],
         projectNodes:nodes,libraries:[],tests:[],privateMaterials:[],problemLibraries:[]} as unknown as WorkspaceDraft;
       const built=await buildSnapshotManifests(draft,s.id);
       const a=await add('publication_student',50+i*2,built.studentBytes,{snapshotId:s.id});
@@ -234,6 +234,40 @@ describe('bounded student manifest rewrite',()=>{
     }
     const corrupt=await rewriteFixture();corrupt.contents.set(corrupt.leaf.key,new TextEncoder().encode('abd'));
     await expect(prepareReviewStudentManifestRewrites(corrupt.bucket,ws,corrupt.raw)).rejects.toMatchObject({code:'state_conflict'});
+  });
+  const addedId='student-'+id(70);
+  const structural=(m:Record<string,unknown>)=>{
+    const files=m.files as Array<Record<string,unknown>>;
+    m.sourceEdits={[nodeId]:'Renamed.java','local-helper':null};
+    m.studentProject={folders:['src','src/pkg'],files:[{id:addedId,path:'src/pkg/New.java',content:'',readOnly:false,allowStudentRename:true,allowStudentDelete:true}]};
+    m.files=[{...files[0],path:'Renamed.java'},{...files[1],fileId:addedId,path:'src/pkg/New.java',origin:'student'}];
+  };
+  it('rewrites permitted rename/delete/add operations and preserves local student IDs',async()=>{
+    const f=await rewriteFixture(structural,true);
+    const out=await prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw);
+    const target=out.plan.ids.find(x=>x.kind==='projectNode'&&x.sourceId===nodeId)!.targetId;
+    for(const rewrite of out.rewritten){
+      const m=JSON.parse(new TextDecoder().decode(rewrite.bytes));
+      expect(m.sourceEdits).toEqual({[target]:'Renamed.java','local-helper':null});
+      expect(m.studentProject).toEqual({folders:['src','src/pkg'],files:[{id:addedId,path:'src/pkg/New.java',content:'',readOnly:false,allowStudentRename:true,allowStudentDelete:true}]});
+      expect(m.files).toMatchObject([{fileId:target,path:'Renamed.java',origin:'starter'},{fileId:addedId,path:'src/pkg/New.java',origin:'student'}]);
+    }
+  });
+  it('rejects unauthorized edits, missing folders, path collisions and inconsistent metadata',async()=>{
+    const denied=await rewriteFixture(structural,false);
+    await expect(prepareReviewStudentManifestRewrites(denied.bucket,ws,denied.raw)).rejects.toMatchObject({code:'state_conflict'});
+    for(const mutate of [
+      (m:Record<string,unknown>)=>{m.sourceEdits={[nodeId]:'src/Renamed.java','local-helper':null};},
+      (m:Record<string,unknown>)=>{(m.studentProject as {folders:string[]}).folders=['src/pkg'];},
+      (m:Record<string,unknown>)=>{(m.studentProject as {folders:string[]}).folders=['src','SRC'];},
+      (m:Record<string,unknown>)=>{(m.studentProject as {folders:string[]}).folders=['Renamed.java'];},
+      (m:Record<string,unknown>)=>{(m.files as Array<Record<string,unknown>>)[1]!.origin='starter';},
+      (m:Record<string,unknown>)=>{(m.files as Array<Record<string,unknown>>)[1]!.path='src/pkg/Other.java';},
+      (m:Record<string,unknown>)=>{(m.studentProject as {files:Array<Record<string,unknown>>}).files[0]!.content='unexpected inline content';},
+    ]){
+      const f=await rewriteFixture(m=>{structural(m);mutate(m);},true);
+      await expect(prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
+    }
   });
   it('rejects oversized inventory before bucket reads',async()=>{
     const f=await rewriteFixture();
