@@ -119,3 +119,5 @@ metadata:
 - #351 corrected head passed 5/5. Grading/feedback/resubmission ID guard candidate reuses shared try namespace fence after own hold release. Use explicit INSERT columns for generated identity tables; do not copy submission_order. CI pending.
 
 - #352 passed 5/5. Classroom announcement/workspace version UUID guard candidate reuses shared try fence after own hold release. Workspace insert precedes release and remains excluded. CI pending.
+
+- #353 passed 5/5. Workspace identity guard candidate uses private xid8-scoped exact-row single-use permit before registry transfer, not a caller GUC or role bypass. Existing owner guards retained. CI pending.
