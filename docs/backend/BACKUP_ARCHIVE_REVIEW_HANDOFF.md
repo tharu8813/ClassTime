@@ -275,3 +275,10 @@
 - 정상 복구 plan 재구성/실제 파일 읽기 이후 최종 Worker 실행 요청만 변조하여 실제 SQL RPC로 전달한다. plan 변경 및 digest 재계산, target workspace/token/archive hash, 객체 hash/size/key/billing, 누락/중복/순서 변경 등 12개 상황에서 실제 DB conflict 및 단일 실행 요청을 요구한다. 정상 read-only 재시작 경로 사용, 자동 보상/재예약 없음.
 - 각 실패 후 hold 전체/PUT attempt/receipt 및 DB counts/usage/bucket inventory 불변, 대상 workspace/registry 없음, 모든 staged bytes와 소유 metadata 불변 검증. 이어지는 기존 정상 동시 재시작 테스트가 같은 hold에서 단일 receipt/용량 반영을 검사한다.
 - 로컬 실행 없음, 신규 CI 대기. 주입한 GET/실행 요청 변조에 대한 방어이며 R2 실제 검증 후 외부 writer 경합을 원자적으로 차단한다는 보장은 아니다. DB 연결 장애/R2 쓰기/복구 및 제한 집중 검증과 승격 조건 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/공개 restore route/main 병합 없음.
+
+## STEP 16-8 · DB 전송 장애 및 재시도 경계 후보
+
+- #338 (2b10985) 실행 대상 CI 4/4 통과 확인. 대상 파일 8개 및 최종 실행 payload 12개 변조 방어와 정상 동일 작업 재시작 검증 완료.
+- 기존 실제 frozen hold에서 receipt/준비 evidence/catalog/target evidence 조회의 네트워크·timeout·503·JSON 장애와 최종 실행의 네트워크·timeout·503·statement timeout 응답 등 9개 전송 장애를 주입한다. 조회의 network/5xx 최대 2회 시도, 잘못된 JSON 1회, 쓰기 1회 시도, 실행 요청 DB 전달 0회, 새 예약/쓰기/정리 없음. hold/attempt/DB/usage/inventory 및 receipt absence 확인. 기존 정상 동시 재시작으로 같은 hold 성공 검증.
+- 기존 실제 commit 후 응답 유실 테스트에 독립 SQL 완료 증명을 추가한다. 실제 완료 작업의 receipt 조회 첫 network/503 실패 후 정상 DB 응답으로 2회 조회만 허용, 동일 receipt, storage-free, 추가 복구 RPC/용량 변경 없음. 물리 파일/metadata/inventory 불변.
+- 로컬 실행 없음, 신규 CI 대기. 전송 경계 fault injection이며 실제 hosted DB 중단이나 실제 SQL statement timeout 실행을 의미하지 않는다. R2 쓰기/재시작 및 정리/한도/최종 검증 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/main 병합 없음.
