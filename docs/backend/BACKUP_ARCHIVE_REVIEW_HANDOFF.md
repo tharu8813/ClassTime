@@ -232,3 +232,10 @@
 - 1세대 강의를 실제 backup writer로 다시 백업하고 동일 job 재호출을 검증한다. 신규 seal에서 선택한 R2 암호문을 직접 읽어 SHA-256/크기, 복호화된 archive의 원본 capture 및 모든 payload를 비교한다. 신규 backup만으로 별도 2세대 hold/ID/byte plan을 만들고 실제 Worker 전체 복구를 실행한다.
 - 2세대의 새 ID가 원본/1세대 ID와 겹치지 않으며 이전 ID를 정확히 매핑하는지, 26개 관계 테이블의 typed multiset 및 10개 파일의 실제 바이트/키/해시/크기, closure/manifest 요약 count가 일치하는지 확인한다. 자동 게시/수강 활성화/입장 코드 없음, 단일 receipt 및 storage-free replay, 새 백업 크기+복구 크기만큼 정확한 used bytes 증가, 원본/1세대 closure 및 파일 불변, 전체 bucket inventory 확인.
 - 테스트 전용 후보, 로컬 실행 없음, 신규 CI 대기. 2세대 성공을 아직 확정하지 않는다. 이후 실제 교사·학생 접근 경계 및 학습/채점 기록 사용 검증, STEP 16-8 집중 검증과 승격 게이트가 남아 있다. DEVFLOW_STOP; canRestore=false. 운영 SQL/공개 HTTP/배포/main 병합 없음.
+
+## STEP 16-7 · 복구 강의 접근 및 역사적 기록 조회 후보
+
+- #332 (6b85e59) 실행 대상 CI 4/4 통과 확인. 실제 재백업/2세대 복구, 새 ID/관계/파일 및 정확한 용량 반영 검증 완료.
+- 동일 격리 review app의 실제 Auth 계정과 HTTP read route를 1·2세대 복구 강의에서 사용한다. owner 강의/draft/gradebook/제출 상세 조회, 원본 gradebook의 매핑된 관계와 요약값, 과거 snapshot 10점/현재 draft 20점 분리, 원래 채점 9점/공식 수동 성적 8점, 피드백과 재제출 요청 조회를 확인한다. pending 학생의 자기 제출 이력은 조회 가능하되 실시간 lesson은 403이어야 한다. 학생 응답에 hidden test/details/gradingRuns가 없어야 한다.
+- 초대되지 않은 교사 및 학생의 staff route, 다른 세대의 제출 ID 혼용, 정답/hidden test/private publication/grading 객체 직접 다운로드 및 조건부 GET을 차단한다. owner는 비공개 파일 실제 바이트 및 private,no-store/304 확인. 조회 전후 capture/used bytes/전체 inventory 불변 확인.
+- 테스트 전용 후보, 로컬 실행 없음, CI 대기. 조회 검증이며 실제 편집·채점 쓰기 및 명시적 재활성화 후 학습 재개 테스트는 후속이다. STEP 16-8 및 승격 게이트 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/공개 restore route/main 병합 없음.
