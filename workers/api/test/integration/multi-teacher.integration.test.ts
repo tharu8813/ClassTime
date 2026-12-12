@@ -2062,6 +2062,69 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(finalExecutions).toBe(0);
  expect(await readReviewArchiveRestoreReceipt(evidenceContext,receiptJob)).toBeNull();
  expect(sql(`select not exists(select 1 from public.workspaces where id='${committedHold.targetWorkspaceId}') and exists(select 1 from private.review_archive_restore_holds where id='${committedJob.jobId}' and released_at is null);`)).toBe('t');
+ // Mutate current authority/policy only AFTER the Worker's final signed
+ // identity and complete physical verification. Forward the real execution
+ // RPC; each denial must be decided by the database, not a mocked response.
+ const policySnapshot=JSON.parse(sql("select json_build_object('storageBytes',storage_bytes::text) from public.service_launch_policies where code='free_open_launch';")) as {storageBytes:string};
+ expect(policySnapshot.storageBytes).toMatch(/^\d+$/);
+ const chargedAtBoundary=sql(`select (used_bytes+reserved_bytes+cleanup_pending_bytes)::text from public.storage_usage where billing_account_id='${targetBillingId}';`);
+ expect(chargedAtBoundary).toMatch(/^\d+$/);
+ expect(BigInt(chargedAtBoundary)+BigInt(committedHold.reservedBytes)).toBeLessThanOrEqual(BigInt(policySnapshot.storageBytes));
+ const approvalBefore=sql(`select status from private.approved_teachers where user_id='${owner.id}';`);
+ expect(approvalBefore).toBe('approved');
+ const sessionBefore=sql(`select coalesce(quote_literal(not_after::text)||'::timestamptz','null') from auth.sessions where id='${owner.sessionId}';`);
+ const retentionBefore=sql(`select quote_literal(retain_until::text)||'::timestamptz' from public.workspace_backups where id='${committedJob.backupId}';`);
+ const expectedFinalKeys=executionEvidence.verifiedObjects.map(row=>row.object_key).sort();
+ const authorityUsedBefore=sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`);
+ const finalAuthorityCases=[
+   {name:'session revoked after Worker verification',code:'not_found',
+     change:`update auth.sessions set not_after=clock_timestamp()-interval '1 second' where id='${owner.sessionId}';`,
+     revert:`update auth.sessions set not_after=${sessionBefore} where id='${owner.sessionId}';`},
+   {name:'teacher suspended after Worker verification',code:'not_found',
+     change:`update private.approved_teachers set status='suspended' where user_id='${owner.id}';`,
+     revert:`update private.approved_teachers set status='approved' where user_id='${owner.id}';`},
+   {name:'storage policy reduced below reserved restore',code:'quota_exceeded',
+     change:`update public.service_launch_policies set storage_bytes=${chargedAtBoundary} where code='free_open_launch';`,
+     revert:`update public.service_launch_policies set storage_bytes=${policySnapshot.storageBytes} where code='free_open_launch';`},
+   {name:'source backup retention expired',code:'not_found',
+     change:`update public.workspace_backups set retain_until=clock_timestamp()-interval '1 second' where id='${committedJob.backupId}';`,
+     revert:`update public.workspace_backups set retain_until=${retentionBefore} where id='${committedJob.backupId}';`},
+ ] as const;
+ for(const scenario of finalAuthorityCases){
+   let calls=0;
+   const reads:string[]=[];
+   const beforeVerification=finalVerifications;
+   const policyCtx={...finalCtx,deps:{...finalCtx.deps,fetch:(async(input,init)=>{
+     const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+     if(url.pathname.endsWith('/rpc/review_execute_archive_restore')){
+       calls++;
+       expect(reads.slice().sort(),scenario.name).toEqual(expectedFinalKeys);
+       expect(finalVerifications-beforeVerification,scenario.name).toBe(2);
+       // Isolated fixture only. No change is visible before this boundary.
+       sql(scenario.change);
+     }
+     return localFetch(input,init);
+   }) as typeof fetch}};
+   try{
+     await expect(finalizePreparedReviewArchiveRestore(policyCtx,receiptJob,committedTransfer,{
+       waitUntil:finalDeps.waitUntil,
+       bucket:{get:(async(key:string)=>{reads.push(key);return bucket.get(key);}) as R2Bucket['get']},
+     }),scenario.name).rejects.toMatchObject({code:scenario.code});
+     expect(calls,scenario.name).toBe(1);
+     expect(sql(`select not exists(select 1 from public.workspaces where id='${committedHold.targetWorkspaceId}')
+       and not exists(select 1 from public.storage_objects where workspace_id='${committedHold.targetWorkspaceId}')
+       and not exists(select 1 from private.review_archive_restore_receipts where job_id='${committedJob.jobId}')
+       and exists(select 1 from private.review_archive_restore_holds where id='${committedJob.jobId}'
+         and released_at is null and cleanup_token is null and commit_prepared_at is not null
+         and writes_frozen_at is not null);`),scenario.name).toBe('t');
+     expect(sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`),scenario.name).toBe(authorityUsedBefore);
+     for(const key of expectedFinalKeys)expect(await bucket.head(key),scenario.name).not.toBeNull();
+   }finally{sql(scenario.revert);}
+   expect(await readReviewArchiveRestoreReceipt(evidenceContext,receiptJob),scenario.name).toBeNull();
+ }
+ // The original prepared allocation remains unchanged. The existing
+ // successful finalization below proves the test-only policies were restored.
+ expect(finalExecutions).toBe(0);
  // Lose the response AFTER a real successful commit. No automatic write
  // retry. The next explicit invocation returns the existing receipt.
  const lostCtx={...finalCtx,deps:{...finalCtx.deps,fetch:(async(input,init)=>{
