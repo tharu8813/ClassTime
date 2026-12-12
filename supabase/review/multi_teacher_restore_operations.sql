@@ -129,3 +129,31 @@ create trigger immutable_request before update or delete or truncate on private.
   for each statement execute function private.review_reject_inspection_edit();
 create trigger immutable_receipt before update or delete or truncate on private.review_inspection_receipts
   for each statement execute function private.review_reject_inspection_edit();
+
+
+-- Database-owner-only, whole-database diagnostic. Ordinary registry rows
+-- have no environment_id: never expose these totals through scoped admin API.
+-- Registry states are disjoint; backup cleanup and expired holds are subsets.
+-- These are ledger bytes, not observed R2 bytes or a deletion authorization.
+create view private.review_storage_capacity_accounting with (security_invoker=true) as
+with registry as (
+  select coalesce(sum(size_bytes) filter(where status='ready'),0) as ready_bytes,
+    coalesce(sum(reserved_bytes) filter(where status='reserved'),0) as reserved_bytes,
+    coalesce(sum(coalesce(size_bytes,reserved_bytes)) filter(where status='delete_pending'),0) as delete_pending_bytes
+  from public.storage_objects
+), holds as (
+  select coalesce(sum(reserved_bytes),0) as restore_held_bytes,
+    coalesce(sum(reserved_bytes) filter(where expires_at<=statement_timestamp()),0) as expired_restore_held_bytes
+  from private.review_archive_restore_holds where released_at is null
+), backup_cleanup as (
+  select coalesce(sum(coalesce(o.size_bytes,o.reserved_bytes)),0) as backup_cleanup_pending_bytes
+  from private.review_backup_archive_jobs j
+  join public.storage_objects o on o.object_key=j.object_key
+  where j.state='cleanup_pending' and o.status='delete_pending'
+)
+select r.ready_bytes,r.reserved_bytes,r.delete_pending_bytes,h.restore_held_bytes,
+  h.expired_restore_held_bytes,b.backup_cleanup_pending_bytes,
+  r.ready_bytes+r.reserved_bytes+r.delete_pending_bytes as registry_charged_bytes,
+  r.ready_bytes+r.reserved_bytes+r.delete_pending_bytes+h.restore_held_bytes as accounted_bytes
+from registry r cross join holds h cross join backup_cleanup b;
+revoke all on private.review_storage_capacity_accounting from public,anon,authenticated,service_role;
