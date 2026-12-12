@@ -3079,6 +3079,98 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    expect(new Uint8Array(await stored!.arrayBuffer())).toEqual(object.bytes);
  }
 
+ // STEP 16-7: resume learning only after explicit teacher actions.
+ // Select the restored historical snapshot, not the changed live draft.
+ const resumeLessonPath='/v1/enrollments/'+writeEnrollment+'/lesson';
+ const resumeProgressPath='/v1/enrollments/'+writeEnrollment+'/progress/'+writeProblem;
+ const resumeSubmissionPath='/v1/enrollments/'+writeEnrollment+'/submissions';
+ const resumeEnrollmentPath=writeCourse+'/enrollments/'+writeEnrollment;
+ const resumePublicationPath=writeCourse+'/publication';
+ const beforeResumePublication=await (await request(owner,resumePublicationPath,200)).json() as {data:{settingsRevision:number}};
+ const restoredDraftManifest=writeMapped('storageObject',pinStudentManifest);
+ const restoredStudentFile=writeMapped('storageObject',pinStudentFile);
+ const resumeProgressBefore=JSON.parse(sql(`select json_build_object('revision',draft_revision,'seconds',active_seconds,'key',draft_object_key)
+   from public.student_progress where enrollment_id='${writeEnrollment}' and problem_id='${writeProblem}';`)) as {revision:number;seconds:number;key:string};
+ const resumeBody={snapshotId:writeSnapshot,state:'in_progress',activeSeconds:resumeProgressBefore.seconds+5,
+   draftObjectId:uuidToOpaqueId(restoredDraftManifest),childObjectIds:[uuidToOpaqueId(restoredStudentFile)],recordVersion:false};
+ const progressHeader={'If-Match':'"'+resumeProgressBefore.revision+'"'};
+ const resumePublish={snapshotId:writeSnapshot,expectedSettingsRevision:beforeResumePublication.data.settingsRevision,approvalRequired:true,joinEnabled:false};
+ expect(beforeResumePublication).toMatchObject({data:{status:'offline',isLive:false,joinEnabled:false,approvalRequired:true}});
+ for(const actor of [teacher,student]){
+   await request(actor,resumePublicationPath+':publish',404,'POST',resumePublish,newKey());
+   await request(actor,resumeEnrollmentPath,404,'PATCH',{status:'active'});
+ }
+ await request(student,resumeLessonPath,403);
+ await request(student,resumeProgressPath,403,'PUT',resumeBody,progressHeader);
+ // Publishing alone must not grant a pending student live access.
+ const publicationResult=await (await request(owner,resumePublicationPath+':publish',200,'POST',resumePublish,newKey())).json();
+ expect(publicationResult).toMatchObject({data:{snapshotId:writeSnapshot,status:'published',isLive:true,approvalRequired:true,joinEnabled:false}});
+ await request(student,resumeLessonPath,403);
+ await request(student,resumeProgressPath,403,'PUT',resumeBody,progressHeader);
+ const approved=await (await request(owner,resumeEnrollmentPath,200,'PATCH',{status:'active'})).json();
+ expect(approved).toMatchObject({data:{id:writeEnrollment,status:'active'}});
+ expect(sql(`select approved_at is not null from public.enrollments where id='${writeEnrollment}';`)).toBe('t');
+ const resumedLesson=await (await request(student,resumeLessonPath,200)).json();
+ expect(resumedLesson).toMatchObject({data:{workspaceId:writeTarget,enrollmentId:writeEnrollment,snapshotId:writeSnapshot,
+   problems:expect.arrayContaining([expect.objectContaining({problemId:writeProblem,visible:false})])}});
+ await request(student,resumeProgressPath,403,'PUT',resumeBody,progressHeader);
+ await request(owner,resumeEnrollmentPath+'/visibility/'+writeProblem,200,'PUT',{visible:true});
+ await request(owner,resumePublicationPath+'/deadlines/'+writeProblem,200,'PUT',{dueAt:null});
+ const visibleLesson=await (await request(student,resumeLessonPath,200)).json();
+ expect(visibleLesson).toMatchObject({data:{snapshotId:writeSnapshot,
+   problems:expect.arrayContaining([expect.objectContaining({problemId:writeProblem,visible:true,dueAt:null})])}});
+ const visibleProgress=await (await request(student,resumeProgressPath,200)).json();
+ expect(visibleProgress).toMatchObject({data:{workspaceId:writeTarget,enrollmentId:writeEnrollment,problemId:writeProblem,
+   snapshotId:writeSnapshot,draftRevision:resumeProgressBefore.revision,activeSeconds:resumeProgressBefore.seconds}});
+ const continued=await (await request(student,resumeProgressPath,200,'PUT',resumeBody,progressHeader)).json();
+ expect(continued).toMatchObject({data:{snapshotId:writeSnapshot,draftRevision:resumeProgressBefore.revision+1,
+   activeSeconds:resumeProgressBefore.seconds+5,draftObjectId:uuidToOpaqueId(restoredDraftManifest)}});
+ expect(await (await request(student,resumeProgressPath,409,'PUT',resumeBody,progressHeader)).json())
+   .toMatchObject({error:{code:'revision_conflict'}});
+ // Upload a new submission manifest through real student storage routes,
+ // reusing the correctly scoped restored raw source file.
+ const resumeOldSubManifest=secondGenerationBundle.objects.find(o=>o.objectRequestId===writeMapped('storageObject',pinSubmissions[1]!.manifestId))!;
+ const resumedSubmissionId=crypto.randomUUID(),resumedUploadId=crypto.randomUUID();
+ const resumedManifestBytes=new TextEncoder().encode(JSON.stringify({
+   ...JSON.parse(new TextDecoder().decode(resumeOldSubManifest.bytes)),createdAt:new Date().toISOString(),
+ }));
+ const resumedManifestSha=createHash('sha256').update(resumedManifestBytes).digest('hex');
+ const resumedSubmissionKey='submissions/'+writeTarget+'/'+writeEnrollment+'/'+writeProblem+'/'+resumedSubmissionId+'/'+resumedUploadId;
+ const resumedUploadBody={purpose:'submission',sizeBytes:resumedManifestBytes.byteLength,sha256:resumedManifestSha,
+   scope:{workspaceId:writeTarget,enrollmentId:writeEnrollment,problemId:writeProblem,submissionId:resumedSubmissionId}};
+ const resumedReservation=await (await request(student,'/v1/storage/uploads',201,'POST',resumedUploadBody,
+   {'Idempotency-Key':resumedUploadId})).json() as {data:{uploadId:string}};
+ expect(resumedReservation.data.uploadId).toBe(uuidToOpaqueId(resumedUploadId));
+ const resumedStored=await (await put(student,resumedReservation.data.uploadId,200,resumedManifestBytes)).json();
+ expect(resumedStored).toMatchObject({data:{objectId:uuidToOpaqueId(resumedUploadId),status:'ready',sha256:resumedManifestSha}});
+ const resumedSubmitBody={problemId:writeProblem,snapshotId:writeSnapshot,manifestObjectId:uuidToOpaqueId(resumedUploadId),
+   sha256:resumedManifestSha,sizeBytes:resumedManifestBytes.byteLength,childObjectIds:[uuidToOpaqueId(restoredStudentFile)]};
+ const resumedSubmitKey=newKey();
+ const continuedSubmission=await (await request(student,resumeSubmissionPath,201,'POST',resumedSubmitBody,resumedSubmitKey)).json();
+ expect(continuedSubmission).toMatchObject({data:{id:resumedSubmissionId,problemId:writeProblem,snapshotId:writeSnapshot}});
+ expect(await (await request(student,resumeSubmissionPath,200,'POST',resumedSubmitBody,resumedSubmitKey)).json()).toEqual(continuedSubmission);
+ expect(sql(`select (select count(*) from public.submissions where workspace_id='${writeTarget}')=3
+   and exists(select 1 from public.submissions s where s.id='${resumedSubmissionId}' and s.manifest_object_key='${resumedSubmissionKey}'
+     and s.submission_order>(select max(submission_order) from public.submissions where workspace_id='${writeTarget}' and id<>'${resumedSubmissionId}'))
+   and exists(select 1 from public.resubmission_requests where id='${writeMapped('resubmission',pinOpenRequest)}' and fulfilled_by='${resumedSubmissionId}' and closed_at is not null)
+   and exists(select 1 from public.student_progress where enrollment_id='${writeEnrollment}' and problem_id='${writeProblem}'
+     and state='completed' and draft_revision>${resumeProgressBefore.revision});`)).toBe('t');
+ expect(await (await request(student,resumeSubmissionPath+'/'+resumedSubmissionId,200)).json())
+   .toMatchObject({data:{id:resumedSubmissionId,workspaceId:writeTarget,snapshotId:writeSnapshot,publicTests:[]}});
+ expect(await (await request(owner,writeCourse+'/submissions/'+resumedSubmissionId,200)).json())
+   .toMatchObject({data:{id:resumedSubmissionId,workspaceId:writeTarget,snapshotId:writeSnapshot,gradingVersion:1,maxPoints:10}});
+ expect(JSON.parse(sql(`select coalesce(jsonb_agg(to_jsonb(g) order by id),'[]'::jsonb) from public.grades g where submission_id='${writeSubmission}';`))).toEqual(gradeRowsAfter);
+ const resumedCapture=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:writeTarget});
+ // The current ten-object archive cap is intentionally not widened:
+ // validate the real closure and all bytes, rather than pretending an
+ // eleven-object workspace can already be re-archived.
+ expect(await verifyReviewBackupClosureSource(bucket,writeTarget,resumedCapture)).toMatchObject({objectCount:11});
+ expect(await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:roundTripTarget})).toEqual(firstGenerationBefore);
+ expect(await rpc('review_capture_backup_closure_source',roundTripSourceArgs)).toEqual(roundTripSourceBefore);
+ expect(BigInt(sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`))-BigInt(accessUsedBefore)).toBe(BigInt(resumedManifestBytes.byteLength));
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([...accessInventoryBefore,resumedSubmissionKey].sort());
+ expect(await restoreReviewHistoricalArchive(finalCtx,generationTwoJob,noStorage)).toEqual(generationTwoReceipt);
+
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
  const cleanupFixtures=['owned','foreign','absent'].map(kind=>({
@@ -3326,6 +3418,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey,jobObjectKey,foreignCleanup.key,
    ...committedRestoreKeys,...orchestratedKeys,...interruptedKeys,...sharedKeys,
    secondBackupKey,...secondGenerationKeys,
+   resumedSubmissionKey,
  ].sort());
  expect(new Uint8Array(await (await request(owner,objectPath,200)).arrayBuffer())).toEqual(payload);
  expect(await (await request(teacher,'/v1/workspaces',200)).json()).toMatchObject({data:[]});
