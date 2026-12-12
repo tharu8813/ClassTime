@@ -137,3 +137,5 @@ metadata:
 - F3f-2a-2b-3h-1: target preflight binds registry-key availability evidence to the existing rewrite plan. No actual bucket collision check or reservation yet; final restore needs independent R2 existence checks and transactional DB revalidation. No writes; canRestore=false. CI pending; DEVFLOW_STOP.
 
 - F3f-2a-2b-3h-2: read-only target DB evidence checks UUID collisions across allocated entity namespaces and existing registry object keys, not physical bucket availability. Never interpret snapshot evidence as reservation; actual R2 collision/quota checks and transaction recheck remain required. CI pending; DEVFLOW_STOP.
+
+- F3f-2a-2b-3h-3: `prepareReviewRestoreStoragePreflight` counts actual rewritten bytes and verified raw leaves once per target, then HEADs every target key (at most ten). Only null is absence; errors and existing unregistered R2 objects fail closed. No writes or capacity reservation. Actual conditional creation, global budget and transactional recheck remain gated. CI pending; canRestore=false. DEVFLOW_STOP.
