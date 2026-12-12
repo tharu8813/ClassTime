@@ -177,3 +177,10 @@
 - `resumePreparedReviewHistoricalArchive`는 명시적 내부 재시작 경로다. 먼저 엄격한 JWT/session 및 기존 영수증을 확인하고, 미완료 작업은 봉인된 원본과 동일한 예약 ID 순서로 계획을 재구성하며 두 번의 준비 증적 조회, 계획/객체 해시 비교와 최종 R2/JWT 재검증을 거친다. 새 예약/claim/PUT/prepare/cleanup 호출 없이 기존 최종 RPC만 실행한다. 일반 복구 시작 함수는 기존 claimed/frozen 작업에서 계속 실패 폐쇄한다. 읽기 증적은 잠금이나 쓰기 권한이 아니다.
 - 격리 통합 테스트 후보: 실제 준비 응답 유실 뒤 메모리 없는 재개, 잘못된 scope/계정 거부, 만료/미준비/미정산 PUT/cleanup claim 차단, R2 put 미제공, 재개 시 동일 대상·영수증/객체 수, R2 없는 완료 재조회, 정확한 전체 bucket 목록. 이전 만료 준비 hold의 보상 검증은 transferJob에 남아 있다. 로컬 실행 없음, CI 대기.
 - 미확정 스테이징은 재개하지 않으며 보존 기간이 지나거나 파일/권한/계획이 달라지면 실패 폐쇄한다. 동시 finalization/cleanup 및 권한·정책 경합은 후속 검증. 공개 HTTP/운영 SQL/배포 없음. DEVFLOW_STOP; canRestore=false.
+
+## STEP 16-6 · 동일 복구 요청 동시 실행 검증
+
+- #324 (db64e8c) Runtime contracts, Worker API, Cloud database replay, Worker DB integration 성공 확인; ClassTime CI 최종 상태 별도 확인 필요. 동시 요청 검증은 별도 Draft 후보에서 진행하며 실행 코드는 변경하지 않는다.
+- 격리 통합 테스트에서 같은 job에 서로 다른 대상 ID를 할당한 두 예약 요청을 실제 PostgREST 쓰기 직전 rendezvous에 모아 동시에 전송한다. 한 요청만 성공하고 다른 요청은 state_conflict여야 한다. 단일 hold와 대상 namespace, 생성되지 않은 강의/registry를 검증한다.
+- 기존 실제 준비 응답 유실 fixture에 독립적인 두 prepared restart를 실행한다. 둘 모두 최종 RPC 직전까지 새 JWT/session, frozen evidence, 정확한 plan 및 R2 실제 바이트 검증을 완료한 뒤 동일 payload를 실제 DB에 동시에 전송한다. 두 영수증 일치, 한 번의 복구 결과, 10개 ready 객체/2개 제출/2개 채점, 단일 hold release/receipt, 정확한 용량 증가 및 R2 없는 완료 재조회 검증. 4초 bounded rendezvous는 테스트 전용으로 운영 코드와 자동 재시도에는 영향 없음.
+- 로컬 실행 없음, CI 대기. 실제 요청 중첩 검증 후보이며 아직 결과를 확정하지 않는다. 최종화와 실패 보상 간 경합, fresh ordinary-start 전체 경합, 권한·정책 변경/보존 기간과 round-trip/security gates는 후속이다. 운영 SQL/배포/공개 HTTP 없음. DEVFLOW_STOP; canRestore=false.
