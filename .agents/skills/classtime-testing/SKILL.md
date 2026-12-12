@@ -93,3 +93,6 @@ metadata:
   rejects damaged envelopes, malformed metadata and unsupported manifests.
   `multi-teacher.integration.test.ts` verifies the archive-to-preflight path with
   disposable DB evidence and a test R2 bucket. Keep archive bytes out of CI artifacts.
+
+
+- #362~365의 경로별 CI는 각각 5/5, 2/2, 6/6, 5/5 통과했다. 최종 통합 후보의 Windows 설치 검토 및 전체 CI는 새 HEAD 기준으로 재확인한다. 과거 CI를 현재 HEAD의 통과로 간주하지 않는다.
