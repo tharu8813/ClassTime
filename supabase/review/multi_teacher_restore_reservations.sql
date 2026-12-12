@@ -113,6 +113,13 @@ create trigger aa_review_restore_problem_tests_identity before insert or update 
 create trigger aa_review_restore_workspace_libraries_identity before insert or update of id on public.workspace_libraries
   for each row execute function private.review_guard_restore_draft_identity();
 
+create trigger aa_review_restore_publication_snapshots_identity before insert or update of id on public.publication_snapshots
+  for each row execute function private.review_guard_restore_draft_identity();
+create trigger aa_review_restore_publications_identity before insert or update of id on public.publications
+  for each row execute function private.review_guard_restore_draft_identity();
+create trigger aa_review_restore_enrollments_identity before insert or update of id on public.enrollments
+  for each row execute function private.review_guard_restore_draft_identity();
+
 create function api.review_reserve_archive_restore(
   p_actor_id uuid, p_session_id uuid, p_environment_id uuid, p_job_id uuid, p_backup_id uuid,
   p_source_workspace_id uuid, p_billing_account_id uuid, p_plan jsonb
