@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { Uuid } from '../../../../packages/api-contract/src/index.ts';
 import { ApiError } from '../errors.ts';
-import { invalidBackupSource } from './backup-draft-source.ts';
+import { invalidBackupSource, verifyR2ObjectBytes } from './backup-draft-source.ts';
+import { isReviewQuiz, QuizAnswer, QuizFileId, verifyReviewQuizIdentity, verifyReviewQuizAnswer } from './backup-quiz-rewrite.ts';
 import { parseReviewBackupClosureSource } from './backup-closure-source.ts';
 import { verifyReviewBackupPublicationManifests } from './backup-publication-manifest.ts';
 import { verifyReviewBackupStudentManifests } from './backup-student-manifest.ts';
@@ -22,14 +23,15 @@ const Student=z.strictObject({
   workspaceId:Uuid,enrollmentId:Uuid,problemId:Uuid,snapshotId:Uuid,
   gradingVersion:z.int().positive().max(Number.MAX_SAFE_INTEGER),
   createdAt:z.string().datetime({offset:true}),
-  files:z.array(z.strictObject({fileId:LocalId,path:Path,origin:z.enum(['starter','student']),
+  files:z.array(z.strictObject({fileId:z.union([LocalId,QuizFileId]),path:Path,origin:z.enum(['starter','student']),
     objectId:z.string().regex(/^[A-Za-z0-9_-]{22}$/),sha256:Hash,sizeBytes:z.int().min(0).max(10_000_000),
     encoding:z.literal('utf-8')})).max(5000),
   sourceEdits:Edits,studentProject:z.strictObject({files:z.array(AddedFile).max(100),folders:z.array(Path).max(100)}),
-  externalProject:z.null(),quizAnswer:z.null(),
+  externalProject:z.null(),quizAnswer:QuizAnswer.nullable(),
 });
 const Public=z.object({
-  problems:z.array(z.object({id:Uuid,problemType:z.string().optional(),
+  problems:z.array(z.object({id:Uuid,problemType:z.string().optional(),legacyId:LocalId.nullish(),
+    assessmentMode:z.string().optional(),quizPrompt:z.unknown().optional(),
     allowStudentCreateFile:z.boolean().optional(),allowStudentCreateFolder:z.boolean().optional(),
     projectSettings:z.object({projectFolders:z.array(Path).max(100).optional(),
       externalIde:z.object({enabled:z.boolean()}).optional()}).nullish(),
@@ -43,7 +45,7 @@ type Plan=ReturnType<typeof buildReviewRestoreIdPlan>;
 type Rewritten={sourceKey:string;targetKey:string;bytes:Uint8Array;sha256:string;sizeBytes:number};
 const cell=(snapshotId:string,problemId:string)=>snapshotId+'/'+problemId;
 type StarterNode={targetFileId:string;path:string;allowDelete:boolean;allowRename:boolean};
-type Group={nodes:Map<string,StarterNode>;policy:z.infer<typeof Public>['problems'][number]};
+type Group={nodes:Map<string,StarterNode>;policy:z.infer<typeof Public>['problems'][number];quiz?:ReturnType<typeof verifyReviewQuizIdentity>};
 const parent=(path:string)=>path.split('/').slice(0,-1).join('/');
 const conflicts=(a:string,b:string)=>a===b||a.startsWith(b+'/')||b.startsWith(a+'/');
 
@@ -111,7 +113,8 @@ function rewriteStructure(m:z.infer<typeof Student>,group:Group) {
 /**
  * Review-only bounded student manifest rewrite candidate for code projects.
  * The immutable publication supplies historical file IDs and permissions.
- * Quiz and external project metadata remain unsupported.
+ * Sealed quiz identity is supported within the explicit review contract;
+ * external project metadata remains unsupported.
  * No R2/DB write, no account mapping, no publication rewrite or restore claim.
  */
 export async function prepareReviewStudentManifestRewrites(
@@ -134,7 +137,15 @@ export async function prepareReviewStudentManifestRewrites(
   await verifyReviewBackupPublicationManifests(bucket,workspaceId,closure,(snapshotId,rawPublic)=>{
     const parsed=Public.safeParse(rawPublic);
     if(!parsed.success)return invalidBackupSource();
-    for(const p of parsed.data.problems)starter.set(cell(snapshotId,p.id),{nodes:new Map(),policy:p});
+    const localProblems=new Set<string>(),targetProblems=new Set<string>();
+    for(const p of parsed.data.problems) {
+      const sourceLocal=p.legacyId??p.id,targetId=get('problem',p.id),targetLocal=p.legacyId??targetId;
+      if(localProblems.has(sourceLocal.toLowerCase())||targetProblems.has(targetLocal.toLowerCase()))return invalidBackupSource();
+      localProblems.add(sourceLocal.toLowerCase());targetProblems.add(targetLocal.toLowerCase());
+      const group:Group={nodes:new Map(),policy:p};
+      if(isReviewQuiz(p.problemType))group.quiz=verifyReviewQuizIdentity({...p,targetProblemId:targetId});
+      starter.set(cell(snapshotId,p.id),group);
+    }
     for(const n of parsed.data.projectNodes) {
       if(n.nodeType!=='file')continue;
       const group=starter.get(cell(snapshotId,n.problemId));
@@ -142,7 +153,7 @@ export async function prepareReviewStudentManifestRewrites(
       // Even with a legacy ID, require a mapped historical node. The
       // publication rewrite must later preserve the same local identity.
       const mapped=get('projectNode',n.id);
-      if(!group||[...group.nodes.keys()].some(id=>id.toLowerCase()===localId.toLowerCase()))return invalidBackupSource();
+      if(!group||group.quiz||[...group.nodes.keys()].some(id=>id.toLowerCase()===localId.toLowerCase()))return invalidBackupSource();
       group.nodes.set(localId,{targetFileId:n.legacyId??mapped,path:n.path,
         allowDelete:n.allowStudentDelete===true,allowRename:n.allowStudentRename===true});
     }
@@ -151,12 +162,33 @@ export async function prepareReviewStudentManifestRewrites(
   const leaves=new Set<string>();
   const roots=new Set<string>();
   let outputBytes=0;
+  const quizBytes=new Map<string,Uint8Array>();
   await verifyReviewBackupStudentManifests(bucket,workspaceId,closure,async(key,rawStudent)=>{
     const parsed=Student.safeParse(rawStudent);
     if(!parsed.success)return invalidBackupSource();
     const m=parsed.data,root=byKey.get(key),group=starter.get(cell(m.snapshotId,m.problemId));
     if(!root||!group)return invalidBackupSource();
-    const {expected,targetEdits}=rewriteStructure(m,group);
+    let structure:ReturnType<typeof rewriteStructure>;
+    if(group.quiz) {
+      if(m.quizAnswer===null||m.files.length!==1||Object.keys(m.sourceEdits).length||
+        m.studentProject.files.length||m.studentProject.folders.length||group.nodes.size)return invalidBackupSource();
+      const file=m.files[0]!,child=byOpaque.get(file.objectId);
+      if(file.fileId!==group.quiz.sourceFileId||file.path!=='answer.json'||file.origin!=='starter'||
+        !child||child.purpose!=='student_draft'||child.sourceSizeBytes>1_000_000)return invalidBackupSource();
+      let bytes=quizBytes.get(child.sourceKey);
+      if(!bytes) {
+        // At most one distinct answer leaf per root in the existing 20-object
+        // inventory; the additional verified reads are bounded by ten.
+        bytes=await verifyR2ObjectBytes(bucket,{key:child.sourceKey,sha256:child.sourceSha256,sizeBytes:child.sourceSizeBytes});
+        quizBytes.set(child.sourceKey,bytes);
+      }
+      verifyReviewQuizAnswer(bytes,m.quizAnswer);
+      structure={expected:new Map([[file.fileId,{targetFileId:group.quiz.targetFileId,path:'answer.json',origin:'starter'}]]),targetEdits:{}};
+    } else {
+      if(m.quizAnswer!==null)return invalidBackupSource();
+      structure=rewriteStructure(m,group);
+    }
+    const {expected,targetEdits}=structure;
     const paths=new Set<string>(),targetFileIds=new Set<string>();
     const files=m.files.map(file=>{
       const node=expected.get(file.fileId),child=byOpaque.get(file.objectId);
