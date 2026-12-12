@@ -21,6 +21,8 @@ create table private.review_archive_restore_holds (
   released_at timestamptz,
   write_token uuid unique,
   write_claimed_at timestamptz,
+  writes_frozen_at timestamptz,
+  check(writes_frozen_at is null or write_token is not null),
   check((write_token is null) = (write_claimed_at is null)),
   check(source_workspace_id <> target_workspace_id),
   check(cardinality(target_ids) between 1 and 20000),
@@ -97,7 +99,7 @@ begin
     if (v_hold.environment_id,v_hold.backup_id,v_hold.source_workspace_id,v_hold.actor_id,v_hold.billing_account_id)
       is distinct from (p_environment_id,p_backup_id,p_source_workspace_id,p_actor_id,p_billing_account_id)
       then return jsonb_build_object('status','denied'); end if;
-    if v_hold.released_at is not null or v_hold.expires_at <= clock_timestamp()
+    if v_hold.released_at is not null or v_hold.writes_frozen_at is not null or v_hold.expires_at <= clock_timestamp()
       or v_seal->'evidence'->>'archiveSha256' is distinct from v_hold.archive_sha256 then
       return jsonb_build_object('status','conflict');
     end if;
@@ -235,7 +237,7 @@ begin
   if not found or (v_hold.environment_id,v_hold.backup_id,v_hold.source_workspace_id,v_hold.actor_id,v_hold.billing_account_id)
      is distinct from (p_environment_id,p_backup_id,p_source_workspace_id,p_actor_id,p_billing_account_id)
   then return jsonb_build_object('status','denied'); end if;
-  if v_hold.released_at is not null or v_hold.expires_at<=clock_timestamp()
+  if v_hold.released_at is not null or v_hold.writes_frozen_at is not null or v_hold.expires_at<=clock_timestamp()
     or v_hold.relation_sha256 is distinct from p_relation_sha256
     or v_hold.archive_sha256 is distinct from p_archive_sha256
   then return jsonb_build_object('status','conflict'); end if;
@@ -271,3 +273,105 @@ $$;
 revoke all on function api.review_claim_archive_restore_write(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text)
   from public,anon,authenticated,service_role;
 grant execute on function api.review_claim_archive_restore_write(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text) to service_role;
+
+-- Record each possibly outstanding physical PUT BEFORE invoking R2. Never
+-- infer settlement from elapsed time, object existence, or a later retry.
+create table private.review_archive_restore_put_attempts (
+  id uuid primary key,
+  job_id uuid not null references private.review_archive_restore_holds(id) on delete restrict,
+  session_id uuid not null,
+  object_key text not null,
+  started_at timestamptz not null default clock_timestamp(),
+  settled_at timestamptz,
+  outcome text check(outcome in ('created','condition_failed')),
+  check((settled_at is null) = (outcome is null))
+);
+create index review_restore_put_attempts_job on private.review_archive_restore_put_attempts(job_id);
+alter table private.review_archive_restore_put_attempts enable row level security;
+revoke all on private.review_archive_restore_put_attempts from public,anon,authenticated,service_role;
+
+create function api.review_begin_archive_restore_put(
+  p_actor_id uuid,p_session_id uuid,p_environment_id uuid,p_job_id uuid,p_backup_id uuid,
+  p_source_workspace_id uuid,p_billing_account_id uuid,p_relation_sha256 text,p_archive_sha256 text,
+  p_write_token uuid,p_attempt_id uuid,p_object_key text
+) returns jsonb language plpgsql security definer set search_path='' as $$
+declare v_claim jsonb; v_hold private.review_archive_restore_holds%rowtype;
+begin
+  if p_write_token is null or p_attempt_id is null or p_object_key is null or
+     not exists(select 1 from private.review_archive_restore_holds h where h.id=p_job_id
+       and h.environment_id=p_environment_id and h.actor_id=p_actor_id and h.write_token=p_write_token)
+  then return jsonb_build_object('status','denied'); end if;
+  -- Existing claim routine holds the namespace, billing and job locks until
+  -- this transaction ends. Freeze and begin therefore serialize on the job.
+  v_claim:=api.review_claim_archive_restore_write(p_actor_id,p_session_id,p_environment_id,p_job_id,
+    p_backup_id,p_source_workspace_id,p_billing_account_id,p_relation_sha256,p_archive_sha256);
+  if v_claim->>'status' is distinct from 'claimed' then return v_claim; end if;
+  select * into v_hold from private.review_archive_restore_holds where id=p_job_id for update;
+  if v_hold.write_token is distinct from p_write_token or v_hold.writes_frozen_at is not null
+    or not coalesce(p_object_key=any(v_hold.object_keys),false)
+    or (select count(*) from private.review_archive_restore_put_attempts where job_id=p_job_id)>=100
+  then return jsonb_build_object('status','conflict'); end if;
+  insert into private.review_archive_restore_put_attempts(id,job_id,session_id,object_key)
+    values(p_attempt_id,p_job_id,p_session_id,p_object_key) on conflict(id) do nothing;
+  -- A duplicate ID never issues a second permission to invoke the same PUT.
+  if not found then return jsonb_build_object('status','conflict'); end if;
+  return jsonb_build_object('status','begun','attemptId',p_attempt_id);
+end;
+$$;
+revoke all on function api.review_begin_archive_restore_put(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,uuid,text)
+  from public,anon,authenticated,service_role;
+grant execute on function api.review_begin_archive_restore_put(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,uuid,text) to service_role;
+
+-- Acknowledge only a definitive returned PUT result. Settlement is allowed
+-- after expiry/revocation/freeze; it cannot authorize any new storage write.
+-- A trusted internal Worker must call this only after its own PUT resolves.
+create function api.review_settle_archive_restore_put(
+  p_actor_id uuid,p_session_id uuid,p_environment_id uuid,p_job_id uuid,p_write_token uuid,
+  p_attempt_id uuid,p_outcome text
+) returns jsonb language plpgsql security definer set search_path='' as $$
+declare v_hold private.review_archive_restore_holds%rowtype; v_attempt private.review_archive_restore_put_attempts%rowtype;
+begin
+  if p_outcome is null or p_outcome not in ('created','condition_failed') or p_write_token is null
+    then return jsonb_build_object('status','conflict'); end if;
+  select * into v_hold from private.review_archive_restore_holds where id=p_job_id for update;
+  if not found or v_hold.released_at is not null or
+    (v_hold.environment_id,v_hold.actor_id,v_hold.write_token) is distinct from (p_environment_id,p_actor_id,p_write_token)
+    then return jsonb_build_object('status','denied'); end if;
+  select * into v_attempt from private.review_archive_restore_put_attempts
+    where id=p_attempt_id and job_id=p_job_id and session_id=p_session_id for update;
+  if not found then return jsonb_build_object('status','denied'); end if;
+  if v_attempt.settled_at is not null and v_attempt.outcome is distinct from p_outcome
+    then return jsonb_build_object('status','conflict'); end if;
+  if v_attempt.settled_at is null then
+    update private.review_archive_restore_put_attempts set settled_at=clock_timestamp(),outcome=p_outcome where id=p_attempt_id;
+  end if;
+  return jsonb_build_object('status','settled','attemptId',p_attempt_id);
+end;
+$$;
+revoke all on function api.review_settle_archive_restore_put(uuid,uuid,uuid,uuid,uuid,uuid,text)
+  from public,anon,authenticated,service_role;
+grant execute on function api.review_settle_archive_restore_put(uuid,uuid,uuid,uuid,uuid,uuid,text) to service_role;
+
+-- Freeze expired claimed jobs before any future compensator may inspect
+-- objects. Outstanding or uncertain attempts keep the hold quarantined.
+-- Neither result permits deletion/release in this review stage.
+create function api.review_freeze_archive_restore_writes(p_environment_id uuid,p_job_id uuid)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare v_hold private.review_archive_restore_holds%rowtype; v_pending integer;
+begin
+  select * into v_hold from private.review_archive_restore_holds
+    where id=p_job_id and environment_id=p_environment_id for update;
+  if not found or v_hold.released_at is not null or v_hold.write_token is null
+    or v_hold.expires_at>clock_timestamp()
+    then return jsonb_build_object('status','ineligible'); end if;
+  if v_hold.writes_frozen_at is null then
+    update private.review_archive_restore_holds set writes_frozen_at=clock_timestamp() where id=p_job_id;
+  end if;
+  select count(*)::integer into v_pending from private.review_archive_restore_put_attempts
+    where job_id=p_job_id and settled_at is null;
+  return jsonb_build_object('status',case when v_pending=0 then 'drained' else 'blocked' end,
+    'pendingAttemptCount',v_pending);
+end;
+$$;
+revoke all on function api.review_freeze_archive_restore_writes(uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function api.review_freeze_archive_restore_writes(uuid,uuid) to service_role;
