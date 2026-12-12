@@ -263,3 +263,5 @@ metadata:
 - Global review registry identity fence candidate: cross-account conflicts denied, busy namespace maps to existing idempotency conflict (including unrelated inserts); no waiting on namespace lock while caller may hold billing/entity locks. CI pending; DEVFLOW_STOP.
 
 - #346 first run 4/5, snapshot POST 409 instead of 201. Parallel manifest reservations can self-conflict under exclusive ordinary try-lock; shared try-lock correction preserves Promise.all and existing success assertion. CI pending.
+
+- #346 corrected head passed 5/5. Follow-up registry-first commit/rollback race uses real PostgREST restore allocation and observed PostgreSQL lock wait, with disposable cleanup only. CI pending; DEVFLOW_STOP.
