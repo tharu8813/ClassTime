@@ -1437,6 +1437,46 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql(`select draft_revision from public.workspaces where id='${otherId}';`)).toBe(draftFenceRevision);
  expect(identityState()).toBe(identityBefore);
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ // Publication and enrollment identities are immutable under existing
+ // guards; the new namespace guard must reject held IDs before those
+ // guards, without changing normal publishing or enrollment behavior.
+ const publicationFenceState=()=>sql(`select jsonb_build_object(
+   'snapshot',(select to_jsonb(s) from public.publication_snapshots s where id='${pinSnapshot}'),
+   'publication',(select to_jsonb(p) from public.publications p where workspace_id='${otherId}'),
+   'enrollment',(select to_jsonb(e) from public.enrollments e where id='${pinEnrollment}'),
+   'billing',(select to_jsonb(b) from public.billing_accounts b where id='${targetBillingId}'));`);
+ const publicationFenceBefore=publicationFenceState();
+ sql(`begin;
+ do $publication_identity$
+ declare statement text; publication_id_value uuid; fresh_workspace uuid; fresh_publication uuid:=gen_random_uuid();
+ begin
+   select id into strict publication_id_value from public.publications where workspace_id='${otherId}';
+   -- Fresh workspace permits a valid independent offline publication.
+   select id into strict fresh_workspace from api.create_workspace('${teacher.id}','Synthetic publication fence');
+   foreach statement in array array[
+     format('insert into public.publications(id,workspace_id) values(%L,%L)','${draftFenceId}',fresh_workspace),
+     format('insert into public.publication_snapshots(id,workspace_id,version_number,source_draft_revision,created_by,student_manifest_key,student_manifest_sha256,private_manifest_key,private_manifest_sha256) select %L,workspace_id,version_number+100,source_draft_revision,created_by,student_manifest_key,student_manifest_sha256,private_manifest_key,private_manifest_sha256 from public.publication_snapshots where id=%L','${draftFenceId}','${pinSnapshot}'),
+     format('insert into public.enrollments(id,publication_id,workspace_id,student_id,status) values(%L,%L,%L,%L,%L)','${draftFenceId}',publication_id_value,'${otherId}','${student.id}','blocked'),
+     format('update public.publications set id=%L where id=%L','${draftFenceId}',publication_id_value),
+     format('update public.publication_snapshots set id=%L where id=%L','${draftFenceId}','${pinSnapshot}'),
+     format('update public.enrollments set id=%L where id=%L','${draftFenceId}','${pinEnrollment}')
+   ] loop
+     begin
+       execute statement;
+       raise exception 'Held publication or enrollment identity unexpectedly accepted';
+     exception when raise_exception then
+       if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+     end;
+   end loop;
+   insert into public.publications(id,workspace_id) values(fresh_publication,fresh_workspace);
+   update public.publications set id=id,join_enabled=false where id=fresh_publication;
+   if not exists(select 1 from public.publications where id=fresh_publication and not join_enabled)
+   then raise exception 'Independent publication edit missing'; end if;
+ end $publication_identity$;
+ rollback;`);
+ expect(publicationFenceState()).toBe(publicationFenceBefore);
+ expect(identityState()).toBe(identityBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
  const overQuotaRequest=crypto.randomUUID();
  sql(`do $held_quota$
  declare charged bigint;
