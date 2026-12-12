@@ -70,3 +70,10 @@ DEVFLOW_STOP · canRestore=false. 검토 SQL과 로컬 페이지에만 해당한
 ### 관리자 환경 범위 변경의 동시 실행
 
 #361 (9d8bd446)의 8개 워크플로는 모두 성공했다. 후속 검토에서는 조회 및 조사 확인 영수증 작성 시 관리자 환경 매핑 행을 `FOR SHARE NOWAIT`로 고정한다. 범위 변경이 이미 진행 중이면 기존 환경의 조회와 확인을 거부한다. 먼저 시작한 정상 조회는 트랜잭션 종료까지 범위 변경을 직렬화한다. 영수증은 여전히 조사 확인 전용이며 삭제·복구·예약 해제 권한을 부여하지 않는다. 두 독립 DB 연결의 경합 회귀를 추가했으며 신규 CI 결과는 미확인이다. 운영 정책 승인 및 배포는 별도다.
+
+
+### 오프라인 전환 증거 점검
+
+#362의 5개 워크플로가 통과했다. 후속 검토 도구 `scripts/check-step16-evidence.cjs`는 현재 승인 대상 커밋과 환경을 독립적으로 입력받아 로컬 증거 목록의 누락, 중복, 만료 및 범위 불일치를 확인한다. 외부 서비스를 호출하거나 승인 레코드를 생성하지 않는다. 모든 항목이 verified여도 결과는 evidence_complete일 뿐이며 deploymentAuthorized=false, canRestore=false로 고정한다. 실제 근거와 승인자의 권한·출처·시점은 별도 검토가 필요하다. 사용자 또는 코드가 임의 작성한 JSON은 승인 증거로 신뢰하지 않는다.
+
+실행: `node scripts/check-step16-evidence.cjs <local-json> <expected-commit> <expected-environment-uuid>`. 반환 코드 0은 구조상 완전, 1은 미완전, 2는 입력 오류다. 비밀값 및 실제 학생 데이터는 파일에 넣지 말고 로컬에만 보관한다. 필수 gate ID는 도구의 GATES에 정의한다. 최상위 형식은 format(classtime.promotion-evidence.v1), commit, environmentId, gates이며 각 행은 id, state, reference(민감정보 없는 불투명 증거 참조), checkedAt, expiresAt(UTC ISO 밀리초)만 허용한다. 기한은 승인된 검토 정책에 따라 실제 검토자가 정한다. 증거 미확인 상태에서 verified를 기입하지 않는다. 이 도구를 배포 워크플로나 실제 복구 경로에 연결하지 않는다. 신규 CI와 로컬 실행은 미확인이다.
