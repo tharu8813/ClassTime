@@ -142,3 +142,5 @@ metadata:
 - Internal restore allocation candidate validates learning relations and closure metadata; no live writes or authority. Account references remain unresolved; numeric submission/grade identities preserve source ordering for future DB allocation. Target DB collision checks, authenticated archive binding and durable replay are required before restore. CI pending. DEVFLOW_STOP.
 
 - Internal starter-only student rewrite returns an allocation plan and separate rewritten root bytes/hashes; not a durable executable restore plan. Historical publication rewrite, complex local student metadata, account resolution, DB reference rewrites and actual restore remain blocked. CI pending. DEVFLOW_STOP.
+
+- Review student structure rewrite uses historical publication permissions, not current draft; preserves local IDs and validates normalized project metadata. Quiz keys bind the local problem ID and need separate handling. Full cross-problem identity checks, publication/DB rewrite and actual restore remain blocked. CI pending. DEVFLOW_STOP.

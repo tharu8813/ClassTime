@@ -117,3 +117,5 @@ metadata:
 - Review restore ID plan allocates typed fresh UUIDs, canonical target keys and opaque IDs for captured registry objects; rekeys dependency edges without copying bytes. Source hash/size are evidence only; manifests need rewriting and rehashing. Historical embedded IDs, target uniqueness and durable plan persistence remain open. DEVFLOW_STOP.
 
 - Bounded student rewrite candidate uses verified historical public starter IDs/paths, preserves legacy IDs and raw student file hashes, rehashes rewritten manifest bytes. Reject unsupported edits/quiz/external/student-created files or missing historical mappings. 20 objects/25 MB source, 10 MB output, no writes. DEVFLOW_STOP.
+
+- Student structure rewrite: validate edits and normalized additions against immutable publication permissions, path/parent collisions, limits and exact manifest file set; remap starter edit keys and retain student-local IDs/raw hashes. Quiz and external IDE remain gated. No writes. DEVFLOW_STOP.
