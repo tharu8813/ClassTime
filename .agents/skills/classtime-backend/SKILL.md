@@ -273,3 +273,5 @@ metadata:
 - Publication/enrollment UUID guard candidate extends review-only shared namespace fence; full lifecycle and restore regression required. #349 5/5; new CI pending; DEVFLOW_STOP.
 
 - Learning UUID guard candidate includes student versions, attempts and submissions; existing positive learner and restore lifecycle assertions retained, rollback conflict regression added. #350 5/5; new CI pending. DEVFLOW_STOP.
+
+- Grading/feedback/resubmission UUID fence candidate adds rollback collision assertions and preserves official grades. #351 5/5. CI SDK fallback keeps exact version and SRI; fallback path itself unverified. New CI pending; DEVFLOW_STOP.
