@@ -2197,7 +2197,13 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await put(teacher,uploadId,404);
  await put(teacher,pending,404,pendingBytes);
  expect(await bucket.head(pendingObjectKey)).toBeNull();
- expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey,jobObjectKey,foreignCleanup.key].sort());
+ // The committed restore deliberately retains its ten registered objects.
+ // Keep an exact whole-bucket assertion: unknown extra writes still fail.
+ const committedRestoreKeys=committedTransfer.relations.rows.storage_objects.map(row=>row.object_key);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([
+   objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey,jobObjectKey,foreignCleanup.key,
+   ...committedRestoreKeys,
+ ].sort());
  expect(new Uint8Array(await (await request(owner,objectPath,200)).arrayBuffer())).toEqual(payload);
  expect(await (await request(teacher,'/v1/workspaces',200)).json()).toMatchObject({data:[]});
  await request(teacher,root,404);
