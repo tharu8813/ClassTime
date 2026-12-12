@@ -166,3 +166,9 @@ metadata:
 - F3f-2a-2b-3h-3: target evidence quota fields are exact integer strings; compare with BigInt, mirror current reservation guard (ready/reserved/delete_pending, including expired reservations), free-launch workspace/file limits. No source deletion credit. This is not a reservation or service-wide budget guarantee; CI pending. DEVFLOW_STOP.
 
 - F3f-2a-2b-3i-1: `prepareReviewBackupIntegrityBundle` accepts server-captured closure only, checks learning relations/direct draft refs/all known roots and returns internal exact serialized metadata bytes/hash and verified objects. Never expose this data via HTTP or treat it as archive authenticity or restoration permission. CI pending; DEVFLOW_STOP.
+
+- F3f-2a-2b-3i-2: server-only `createReviewBackupArchive` and `verifyReviewBackupArchive`
+  encode and independently inspect the bounded v1 course archive. Feed the inspected
+  closure and in-memory reader into the existing review plan with a separate current
+  target evidence reader. Never use SHA-256 as provenance or authorization. Keep backup
+  POST and restore gated. See [backup recovery](../../../docs/backend/PRIVATE_CLASSROOM_BACKUP_RECOVERY.md). DEVFLOW_STOP.
