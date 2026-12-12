@@ -265,3 +265,5 @@ Never turn an uncertain PUT or DELETE into success from elapsed time or object p
 - The restores list and detail are confined to the loopback review router. Check live proof, operator and environment on each request. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)
 
 - 복구 관리자 환경 범위 변경 중에는 기존 조회 경로가 DB의 `denied` 응답을 403으로 처리한다. 조회가 먼저 시작하면 범위 행을 트랜잭션 종료까지 고정한다. 운영 전환 금지 유지.
+
+- 복구 운영 조회 DTO는 최초 예약량과 현재 보류량을 십진수 문자열로 분리한다. DB와 브라우저 계약 동시 갱신; 해제 상태와 보류량의 불일치를 거부한다. 신규 CI 미확인.
