@@ -341,3 +341,7 @@
 
 - #348 (6ff585c) Docker 포트 충돌 재실행 후 CI 5/5 통과. 기존 검토용 공유 try UUID guard를 problem_project_nodes, problem_tests, workspace_libraries의 INSERT 및 ID 변경 UPDATE에 적용한다. 정상 복구 삽입은 배타 트랜잭션 내 예약 해제 후 수행된다.
 - 일회용 롤백 fixture에서 예약 UUID 충돌, 독립 생성 및 수정, 리비전/예약/용량/inventory 불변 검증을 추가했다. SQL ready 참조는 실제 R2 바이트 검증을 의미하지 않는다. 나머지 엔티티와 외부 R2 fence 미완료, 신규 CI 대기. DEVFLOW_STOP; canRestore=false.
+
+## 게시·수강 등록 ID 보호 후보
+
+- #349 (1effc67) CI 5/5 통과. publication_snapshots, publications, enrollments에 기존 공유 try UUID guard 적용. 예약 해제 이후 정상 복구 삽입 순서 유지. 충돌 INSERT/ID UPDATE, 독립 offline 게시 생성 및 일반 수정, 기존 게시/수강/결제/예약/용량/inventory 불변 검증 추가. 신규 CI 대기, 로컬 실행 없음. 외부 R2 및 기타 엔티티 보호 미완료. DEVFLOW_STOP; canRestore=false.
