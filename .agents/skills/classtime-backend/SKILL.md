@@ -233,3 +233,5 @@ metadata:
 - #330 all five workflows passed; STEP 16-6 review-only 12/12 tracked gates complete. STEP 16-7 starts with real recapture of committed target, exact scoped typed row multiset comparisons across the complete restore plan, receipt history for intentional regenerated timestamps and original closure unchanged. CI pending; promotion and paid entitlement writer gates remain. DEVFLOW_STOP.
 
 - #331 passed all four triggered workflows; first-generation persisted round-trip verified. Second-generation candidate must use actual rebackup writer and new sealed archive, distinct ID/byte plan, real orchestration, same scoped typed multiset checks, no activation/join codes, receipt replay and exact usage delta. CI pending; access/use and promotion remain. DEVFLOW_STOP.
+
+- #332 all four triggered workflows passed. Both restored generations now have a read/access candidate through existing isolated HTTP routes: mapped gradebook, historical snapshot/official grade/feedback and own student history; pending lesson denied; uninvited teacher/student staff and cross-generation scopes denied. CI pending; actual writes/reactivation and promotion remain. DEVFLOW_STOP.
