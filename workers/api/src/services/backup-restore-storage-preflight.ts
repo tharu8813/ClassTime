@@ -12,6 +12,7 @@ export async function prepareReviewRestoreStoragePreflight(
   context:Parameters<typeof prepareReviewRestoreTargetPreflight>[3],
   readCurrent:Parameters<typeof prepareReviewRestoreTargetPreflight>[4],
   allocate?:()=>string,
+  verifyExistingTarget?: (key:string, existing:R2Object)=>Promise<void>,
 ) {
   const previous=await prepareReviewRestoreTargetPreflight(bucket,workspaceId,raw,context,readCurrent,allocate);
   let checked=0;
@@ -19,8 +20,12 @@ export async function prepareReviewRestoreStoragePreflight(
     let existing:R2Object|null;
     try { existing=await bucket.head(object.targetKey); }
     catch { throw new ApiError('upstream_unavailable'); }
-    // Only a positive absence result (null) counts as evidence.
-    if(existing!==null)return invalidBackupSource();
+    // Ordinary preflight requires absence. Only the server-held staging
+    // replay path can supply a verifier for an existing owned object.
+    if(existing!==null){
+      if(!verifyExistingTarget)return invalidBackupSource();
+      await verifyExistingTarget(object.targetKey,existing);
+    }
     checked++;
   }
   return {...previous,bucketPreflight:{checkedTargetKeyCount:checked,requiresConditionalCreate:true as const,
