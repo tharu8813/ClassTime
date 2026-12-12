@@ -242,3 +242,5 @@ metadata:
 - #345 passed 5/5. Global registry INSERT identity fence candidate uses existing namespace lock with fail-fast contention; quota stays account-local. No external R2 fencing. CI pending; canRestore=false.
 
 - Ordinary registry INSERT uses shared try namespace lock in #346 correction, allowing concurrent manifest reservations while excluding exclusive restore. First CI snapshot 409; corrected CI pending. Physical R2 fence still absent.
+
+- Registry-first race candidate tests actual reservation transaction commit/rollback before competing restore allocation; no physical write, unchanged inventory. #346 corrected CI 5/5; new CI pending. DEVFLOW_STOP; canRestore=false.
