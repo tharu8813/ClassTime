@@ -20,6 +20,8 @@ export async function prepareCatalogReviewArchiveRestorePreflight(
     keyring: ReviewBackupKeyring;
     bucket: Pick<R2Bucket, 'get' | 'head'>;
     includeTargetBytes?: true;
+    /** Internal staging replay only; never accept a verifier from clients. */
+    verifyExistingTarget?: (key:string, existing:R2Object)=>Promise<void>;
   },
   allocate?: () => string,
 ) {
@@ -46,5 +48,6 @@ export async function prepareCatalogReviewArchiveRestorePreflight(
     targetBucket: deps.bucket,
     includeRelations: true,
     ...(deps.includeTargetBytes ? { includeTargetBytes: true as const } : {}),
+    ...(deps.verifyExistingTarget ? { verifyExistingTarget: deps.verifyExistingTarget } : {}),
   }, allocate);
 }
