@@ -5,11 +5,28 @@ import type { ReviewRestoreJob } from './backup-restore-transaction.ts';
 import type { DbContext } from './context.ts';
 import { privilegedDb } from './privileged.ts';
 
+const Id = Uuid.refine(value => value === value.toLowerCase());
+const Hash = z.string().regex(/^[0-9a-f]{64}$/);
+const HeldObject = z.strictObject({
+  object_key: z.string().min(1).max(1024),
+  request_id: Id,
+  purpose: z.enum(['workspace_file','private_material','test','library','workspace_version',
+    'publication_student','publication_private','student_draft','submission','grading']),
+  billing_account_id: Id, workspace_id: Id,
+  size_bytes: z.string().regex(/^(0|[1-9][0-9]{0,7})$/).refine(value => Number(value) <= 10_000_000),
+  sha256: Hash,
+});
 const Held = z.strictObject({
   status: z.literal('held'),
-  targetWorkspaceId: Uuid,
-  reservedBytes: z.string().regex(/^[0-9]+$/),
+  targetWorkspaceId: Id,
+  reservedBytes: z.string().regex(/^(0|[1-9][0-9]{0,8})$/),
+  targetIds: z.array(Id).min(1).max(20000),
+  accountIds: z.array(Id).min(1).max(10001),
+  archiveSha256: Hash,
+  relationSha256: Hash,
+  objects: z.array(HeldObject).min(1).max(10),
 });
+export type ReviewHeldRestorePlan = z.infer<typeof Held>;
 export type ReviewRestoreReservationPlan = {
   workspaceId: string;
   archiveSha256: string;
@@ -31,7 +48,22 @@ export async function reserveReviewArchiveRestore(ctx: DbContext, job: ReviewRes
     p_plan: plan ?? null,
   }, { schema: 'api', readOnly: plan === undefined });
   const held = Held.safeParse(raw);
-  if (held.success && held.data.targetWorkspaceId !== job.sourceWorkspaceId) return held.data;
+  if (held.success) {
+    const h = held.data;
+    const ids = new Set(h.targetIds), accounts = new Set(h.accountIds);
+    if (h.targetWorkspaceId === job.sourceWorkspaceId || h.targetWorkspaceId !== h.targetIds[0] ||
+        ids.size !== h.targetIds.length || accounts.size !== h.accountIds.length ||
+        !accounts.has(ctx.actorId) || h.targetIds.some(id => accounts.has(id) || id === job.jobId ||
+          id === job.backupId || id === job.targetBillingAccountId || id === ctx.sessionId) ||
+        new Set(h.objects.map(o => o.object_key)).size !== h.objects.length ||
+        new Set(h.objects.map(o => o.request_id)).size !== h.objects.length ||
+        h.objects.some(o => o.workspace_id !== h.targetWorkspaceId ||
+          o.billing_account_id !== job.targetBillingAccountId || !ids.has(o.request_id)) ||
+        h.objects.reduce((sum, o) => sum + BigInt(o.size_bytes), 0n).toString() !== h.reservedBytes) {
+      throw new ApiError('state_conflict');
+    }
+    return h;
+  }
   const status = raw && typeof raw === 'object' && 'status' in raw ? raw.status : undefined;
   if (status === 'missing' && !plan) return null;
   if (status === 'denied') throw new ApiError('not_found');

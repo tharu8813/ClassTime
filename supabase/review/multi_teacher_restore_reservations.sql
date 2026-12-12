@@ -8,7 +8,10 @@ create table private.review_archive_restore_holds (
   actor_id uuid not null references public.profiles(id) on delete restrict,
   billing_account_id uuid not null references public.billing_accounts(id) on delete restrict,
   target_workspace_id uuid not null,
+  -- Preserve the deterministic allocation sequence for replay.
   target_ids uuid[] not null,
+  account_ids uuid[] not null,
+  archive_sha256 text not null check(archive_sha256 ~ '^[a-f0-9]{64}$'),
   object_keys text[] not null,
   object_evidence jsonb not null,
   relation_sha256 text not null check(relation_sha256 ~ '^[a-f0-9]{64}$'),
@@ -17,6 +20,7 @@ create table private.review_archive_restore_holds (
   released_at timestamptz,
   check(source_workspace_id <> target_workspace_id),
   check(cardinality(target_ids) between 1 and 20000),
+  check(cardinality(account_ids) between 1 and 10001),
   check(cardinality(object_keys) between 1 and 10)
 );
 create index review_archive_restore_active_account_holds on private.review_archive_restore_holds(billing_account_id)
@@ -89,9 +93,18 @@ begin
     if (v_hold.environment_id,v_hold.backup_id,v_hold.source_workspace_id,v_hold.actor_id,v_hold.billing_account_id)
       is distinct from (p_environment_id,p_backup_id,p_source_workspace_id,p_actor_id,p_billing_account_id)
       then return jsonb_build_object('status','denied'); end if;
-    if v_hold.released_at is not null or v_hold.expires_at <= clock_timestamp() then
+    if v_hold.released_at is not null or v_hold.expires_at <= clock_timestamp()
+      or v_seal->'evidence'->>'archiveSha256' is distinct from v_hold.archive_sha256 then
       return jsonb_build_object('status','conflict');
     end if;
+    if p_plan is not null and (
+      p_plan->>'workspaceId' is distinct from v_hold.target_workspace_id::text
+      or p_plan->>'archiveSha256' is distinct from v_hold.archive_sha256
+      or p_plan->>'relationSha256' is distinct from v_hold.relation_sha256
+      or p_plan->'targetIds' is distinct from to_jsonb(v_hold.target_ids)
+      or p_plan->'accountIds' is distinct from to_jsonb(v_hold.account_ids)
+      or p_plan->'objects' is distinct from v_hold.object_evidence)
+      then return jsonb_build_object('status','conflict'); end if;
   elsif p_plan is null then
     return jsonb_build_object('status','missing');
   else
@@ -107,8 +120,11 @@ begin
       or jsonb_array_length(p_plan->'targetIds') not between 1 and 20000
       or jsonb_array_length(p_plan->'accountIds') not between 1 and 10001
       then return jsonb_build_object('status','invalid'); end if;
-    select array_agg(id::uuid) into v_ids from jsonb_array_elements_text(p_plan->'targetIds') as id;
-    select array_agg(id::uuid) into v_accounts from jsonb_array_elements_text(p_plan->'accountIds') as id;
+    select array_agg(id::uuid order by ord) into v_ids from jsonb_array_elements_text(p_plan->'targetIds') with ordinality as t(id,ord);
+    select array_agg(id::uuid order by ord) into v_accounts from jsonb_array_elements_text(p_plan->'accountIds') with ordinality as t(id,ord);
+    if v_ids[1] is distinct from v_target or p_job_id=any(v_ids) or p_backup_id=any(v_ids) then
+      return jsonb_build_object('status','invalid');
+    end if;
     if exists(select 1 from jsonb_to_recordset(v_objects) o(object_key text,request_id uuid,sha256 text,size_bytes bigint,purpose text)
       where o.object_key is null or o.request_id is null or not(o.request_id=any(v_ids))
       or right(o.object_key,37) <> '/'||o.request_id::text
@@ -153,12 +169,14 @@ begin
       return jsonb_build_object('status','quota');
     end if;
     insert into private.review_archive_restore_holds(id,environment_id,backup_id,source_workspace_id,actor_id,
-      billing_account_id,target_workspace_id,target_ids,object_keys,object_evidence,relation_sha256,reserved_bytes,expires_at)
+      billing_account_id,target_workspace_id,target_ids,account_ids,archive_sha256,object_keys,object_evidence,relation_sha256,reserved_bytes,expires_at)
       values(p_job_id,p_environment_id,p_backup_id,p_source_workspace_id,p_actor_id,p_billing_account_id,
-        v_target,v_ids,v_keys,v_objects,p_plan->>'relationSha256',v_total,now()+interval '30 minutes')
+        v_target,v_ids,v_accounts,p_plan->>'archiveSha256',v_keys,v_objects,p_plan->>'relationSha256',v_total,now()+interval '30 minutes')
       returning * into v_hold;
   end if;
-  return jsonb_build_object('status','held','targetWorkspaceId',v_hold.target_workspace_id,'reservedBytes',v_hold.reserved_bytes::text);
+  return jsonb_build_object('status','held','targetWorkspaceId',v_hold.target_workspace_id,'reservedBytes',v_hold.reserved_bytes::text,
+    'targetIds',v_hold.target_ids,'accountIds',v_hold.account_ids,'archiveSha256',v_hold.archive_sha256,
+    'relationSha256',v_hold.relation_sha256,'objects',v_hold.object_evidence);
 end;
 $$;
 revoke all on function api.review_reserve_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,jsonb)

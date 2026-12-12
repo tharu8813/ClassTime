@@ -1,5 +1,5 @@
 import { Uuid } from '../../../../packages/api-contract/src/index.ts';
-import { reserveReviewArchiveRestore } from '../db/backup-restore-reservations.ts';
+import { reserveReviewArchiveRestore, type ReviewHeldRestorePlan } from '../db/backup-restore-reservations.ts';
 import type { ReviewRestoreJob } from '../db/backup-restore-transaction.ts';
 import type { DbContext } from '../db/context.ts';
 import type { ReviewBackupKeyring } from './backup-archive-encryption.ts';
@@ -31,4 +31,56 @@ export async function reserveReviewRestoreObjects(
   }
   if (!held) return invalidBackupSource();
   return { targetWorkspaceId: held.targetWorkspaceId, reservedBytes: held.reservedBytes, canRestore: false as const };
+}
+
+type Review = Awaited<ReturnType<typeof prepareCatalogReviewArchiveRestorePreflight>>;
+function sameSequence(a:readonly string[],b:readonly string[]) {
+  return a.length === b.length && a.every((id,i) => id === b[i]);
+}
+async function verifyHeldPlan(held:ReviewHeldRestorePlan,review:Review) {
+  if (!review.relations || !review.targetObjects ||
+      held.targetWorkspaceId !== review.plan.targetWorkspaceId ||
+      held.archiveSha256 !== review.provenance.archiveSha256 ||
+      held.reservedBytes !== review.storageQuota.requiredBytes ||
+      !sameSequence(held.targetIds,review.plan.ids.map(entry => entry.targetId)) ||
+      !sameSequence(held.accountIds,review.verifiedAccounts)) return invalidBackupSource();
+  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(review.relations)));
+  const hash = Array.from(new Uint8Array(digest),byte => byte.toString(16).padStart(2,'0')).join('');
+  if (hash !== held.relationSha256 || held.objects.length !== review.targetObjects.length) return invalidBackupSource();
+  const expected = new Map(held.objects.map(o => [o.object_key,o]));
+  for (const row of review.targetObjects) {
+    const e = expected.get(row.object_key);
+    if (!e || e.request_id !== row.request_id || e.purpose !== row.purpose ||
+        e.billing_account_id !== row.billing_account_id || e.workspace_id !== row.workspace_id ||
+        e.sha256 !== row.sha256 || e.size_bytes !== row.size_bytes) return invalidBackupSource();
+    expected.delete(row.object_key);
+  }
+  if (expected.size) return invalidBackupSource();
+}
+
+/** Replay only the exact previously held allocation. Current permission,
+ * catalog and target absence are checked again. No R2 write, staging lease,
+ * durable upload authority or extension of hold expiry is implied. */
+export async function prepareHeldReviewRestoreObjects(
+  ctx:DbContext, request:Omit<ReviewRestoreJob,'environmentId'>,
+  deps:{keyring:ReviewBackupKeyring;bucket:Pick<R2Bucket,'get'|'head'>},
+) {
+  const job={...request,environmentId:deps.keyring.environmentId};
+  if (Object.values(job).some(id=>!Uuid.safeParse(id).success||id!==id.toLowerCase())) return invalidBackupSource();
+  const held=await reserveReviewArchiveRestore(ctx,job);
+  if (!held) return invalidBackupSource();
+  let cursor=0;
+  const review=await prepareCatalogReviewArchiveRestorePreflight(ctx,request,{...deps,includeTargetBytes:true},()=>{
+    const id=held.targetIds[cursor++];
+    if (!id) return invalidBackupSource();
+    return id;
+  });
+  if (cursor!==held.targetIds.length) return invalidBackupSource();
+  await verifyHeldPlan(held,review);
+  // Re-read after all async verification; a release or revocation must fail.
+  // This is still a point-in-time check, not a lock for a future PUT.
+  const current=await reserveReviewArchiveRestore(ctx,job);
+  if (!current) return invalidBackupSource();
+  await verifyHeldPlan(current,review);
+  return {...review,canRestore:false as const};
 }

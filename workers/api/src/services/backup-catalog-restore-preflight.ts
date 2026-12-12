@@ -19,6 +19,7 @@ export async function prepareCatalogReviewArchiveRestorePreflight(
   deps: {
     keyring: ReviewBackupKeyring;
     bucket: Pick<R2Bucket, 'get' | 'head'>;
+    includeTargetBytes?: true;
   },
   allocate?: () => string,
 ) {
@@ -44,5 +45,6 @@ export async function prepareCatalogReviewArchiveRestorePreflight(
     readCurrentTarget: query => readReviewRestoreTargetEvidence(ctx, query),
     targetBucket: deps.bucket,
     includeRelations: true,
+    ...(deps.includeTargetBytes ? { includeTargetBytes: true as const } : {}),
   }, allocate);
 }
