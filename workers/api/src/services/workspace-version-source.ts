@@ -14,7 +14,7 @@ const Size=z.int().min(0).max(10_000_000);
 const Leaf=z.strictObject({key:z.string().max(1024),objectRequestId:Uuid,sha256:Hash,sizeBytes:Size,
   purpose:z.enum(['workspace_file','private_material','test','library'])});
 const FileRef={objectRequestId:Uuid,sha256:Hash,sizeBytes:Size};
-const Draft=z.object({
+const Draft=z.strictObject({
   workspace:z.object({id:Uuid,draftRevision:Revision,title:z.string()}).passthrough(),
   lessons:z.array(z.object({id:Uuid}).passthrough()),
   problems:z.array(z.object({id:Uuid,lessonId:Uuid,gradingVersion:Revision}).passthrough()),
@@ -22,7 +22,7 @@ const Draft=z.object({
     objectRequestId:Uuid.nullable(),sha256:Hash.nullable(),sizeBytes:Size.nullable()}).passthrough()),
   tests:z.array(z.object({id:Uuid,problemId:Uuid,...FileRef}).passthrough()),
   libraries:z.array(z.object({id:Uuid,...FileRef}).passthrough()),
-  problemLibraries:z.array(z.object({problemId:Uuid,libraryId:Uuid})),
+  problemLibraries:z.array(z.strictObject({problemId:Uuid,libraryId:Uuid})),
   privateMaterials:z.array(z.object({problemId:Uuid,answerObjectRequestId:Uuid.nullable(),answerSha256:Hash.nullable()}).passthrough()),
 });
 const Manifest=z.strictObject({
