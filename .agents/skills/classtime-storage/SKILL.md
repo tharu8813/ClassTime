@@ -236,3 +236,5 @@ metadata:
 - Final archive regression candidate repeats storage-free receipt replay through both internal paths after fault cases and verifies exact inventory, DB usage, source capture and ciphertext hash remain unchanged. CI pending; external writer fencing remains a separate promotion gate. DEVFLOW_STOP; canRestore=false.
 
 - Staged restore HTTP boundary candidate denies ordinary and conditional reads and binary uploads by owner/teacher/student before registry transfer; assert physical version, bytes, ownership, hold, usage and inventory unchanged. Not an external writer fence; grading keys lack workspace prefix. CI pending; DEVFLOW_STOP; canRestore=false.
+
+- Review registry insert guard candidate fences same-account unreleased restore target IDs/keys/workspace under the existing billing row lock, including expired claimed holds. Released hold transfer remains atomic. Cross-account and physical writer fencing remain open. CI pending; DEVFLOW_STOP; canRestore=false.
