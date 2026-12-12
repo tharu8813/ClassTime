@@ -206,3 +206,5 @@ metadata:
 - Shared-hold concurrent starts must create each exact R2 key once despite conditional PUT collision; all permits must settle and one charge/receipt survive. Actual advisory-lock wait across expiry must not commit or delete/release automatically; explicit cleanup only. Exact inventory preserved. No production implementation changes. CI pending; DEVFLOW_STOP, canRestore=false.
 
 - Final authority boundary candidate must retain exact physical R2 objects and unreleased frozen hold after current permission/quota/retention denial; used bytes must not increase. Fixture-only policy mutation and restoration, no production changes. CI pending; DEVFLOW_STOP, canRestore=false.
+
+- Review-only final restore quota fence candidate locks the two seeded free-launch configuration rows until transaction end. Writer-first quota reduction must produce quota_exceeded without registry/receipt writes or release/deletion, with exact used bytes unchanged. This does not certify paid-plan policy races or external R2 writers. CI pending; DEVFLOW_STOP, canRestore=false.
