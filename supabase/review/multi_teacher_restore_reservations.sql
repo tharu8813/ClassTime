@@ -49,6 +49,15 @@ language plpgsql security definer set search_path = '' as $$
 declare held bigint; available bigint;
 begin
   perform 1 from public.billing_accounts where id = new.billing_account_id for update;
+  -- Same-account registry insertions must not consume a held identity.
+  -- The existing billing row lock serializes this with restore reservation.
+  -- Released holds are excluded, including the atomic registry transfer.
+  -- This is not a cross-account or physical R2 writer fence.
+  if exists(select 1 from private.review_archive_restore_holds h
+    where h.billing_account_id = new.billing_account_id and h.released_at is null
+      and (new.request_id = any(h.target_ids) or new.object_key = any(h.object_keys)
+        or new.workspace_id = h.target_workspace_id))
+  then raise exception 'Idempotency parameter mismatch'; end if;
   select coalesce(sum(reserved_bytes),0) into held
     from private.review_archive_restore_holds where billing_account_id = new.billing_account_id and released_at is null;
   if held > 0 then
