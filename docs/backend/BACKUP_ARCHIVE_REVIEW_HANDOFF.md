@@ -218,3 +218,10 @@
 - 검토용 final authority SQL에서 기존 namespace/account/hold 잠금 이후 두 seeded 정책 행을 FOR SHARE로 잠근다. 비활성 상태도 잠그며 행이 없으면 conflict. 실제 쿼리의 최신 정책 재검증 전부터 트랜잭션 종료까지 UPDATE/DELETE와 충돌한다. 읽기 영수증의 기존 권한 검사는 유지한다.
 - 별도 psql 세션으로 실제 final authority helper를 실행하고 transaction을 유지한 상태에서 두 정책 행의 FOR UPDATE NOWAIT 실패를 검증한다. 반대 순서로 별도 정책 변경 transaction을 먼저 열고 실제 execution RPC가 pg_blocking_pids로 확인되는 잠금 대기에 진입한 후 축소된 용량을 commit한다. 신규 정책 기준 quota_exceeded, 강의/registry/receipt 미생성, hold 및 R2 파일 유지, 용량 불변, 원래 정책 복원 후 기존 정상 복구를 검증한다.
 - 현재 무료 공개 정책 범위의 행 잠금이다. 유료 plan/subscription/add-on 변경, 부재 행 삽입, 관리자 writer 간 잠금 순서, 외부 storage writer 및 운영 전환은 별도 승격 게이트에서 검토해야 한다. 로컬 실행 없음, 신규 CI 대기. STEP 16-6 종료는 검증 결과 확인 후 판단. 운영 migration/배포/공개 route 없음. DEVFLOW_STOP; canRestore=false.
+
+## STEP 16-6 종료 및 STEP 16-7 · 원본/복구 강의 왕복 비교
+
+- #330 (df897c8) 전체 CI 5/5 통과 확인. 현재 무료 공개 및 격리 review 범위의 STEP 16-6 핵심 12개 검증 항목 완료. 유료 entitlement writer, 관리자 잠금 순서 및 외부 R2 writer, 공개 route, 운영 승격은 별도 게이트이며 DEVFLOW_STOP/canRestore=false 유지.
+- STEP 16-7 첫 후보는 실제 저장·봉인된 백업에서 생성한 복구 작업의 바이트/ID 계획을 파일 생성 전에 확보한다. 원본 강의를 실제 closure capture RPC와 integrity bundle로 다시 읽고, 복구 완료 후 대상 강의를 같은 경로로 재캡처한다. 모든 객체의 실제 bytes/hash/size/key 및 새 object ID, raw leaf 바이트 동일성, dependency/manifest/version/grading record 요약을 검증한다.
+- 전체 관계 테이블을 명시적인 workspace scope로 조회하고 계획된 행의 필드들을 실제 SQL 타입으로 정규화한 뒤 EXCEPT ALL 양방향 비교한다. 관계 수뿐 아니라 내용 및 참조 ID를 비교하며, publication.updated_at만 기존 정상 트리거가 재생성하는 필드로 제외한다. 기존 receipt history 검사와 전체 bucket inventory 유지. 원본 closure 및 실제 원본 바이트 불변 확인.
+- 로컬 실행 없음, 신규 CI 대기. 재캡처 자체가 실패하면 검증 조건을 약화시키지 말고 원인을 수정한다. 이후 재백업/2세대 복구, 실제 접근 경계와 복구 데이터 사용 검증, STEP 16-8 보안 집중 검증은 후속이다. 운영 SQL/배포/공개 HTTP 없음.
