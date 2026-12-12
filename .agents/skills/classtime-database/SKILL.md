@@ -105,3 +105,5 @@ Keep request_id in both target evidence and the shared identity trigger for atte
 - Keep the operator scope empty outside disposable fixtures. Do not grant direct access to review_restore_operations. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)
 
 - 복구 운영 검토: 환경 매핑의 `FOR SHARE NOWAIT`로 조회와 조사 확인을 범위 변경과 직렬화한다. 충돌 시 거부하며 조회/확인 경합 회귀를 추가했다. #361 기준 CI 성공, 후속 CI 미확인.
+
+- 복구 검토 조회는 released_at 기준 heldBytes를 계산하고 역사적 reservedBytes를 유지한다. 기존 환경 범위, ACL 및 세션 확인 유지. 검토 SQL만 변경, 실제 마이그레이션 없음.
