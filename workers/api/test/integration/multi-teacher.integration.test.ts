@@ -2184,8 +2184,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    return {get arrivals(){return arrivals;},async arrive(){
      arrivals++;
      if(arrivals===1)timeout=setTimeout(()=>fail(new Error('Concurrent requests did not all reach RPC')),4000);
-     else if(arrivals===expected){clearTimeout(timeout);open();}
-     else throw new Error('Unexpected extra concurrent write');
+     if(arrivals===expected){clearTimeout(timeout);open();}
+     else if(arrivals>expected)throw new Error('Unexpected extra concurrent write');
+     // Intermediate arrivals must wait too (e.g. participant 2 of 3).
      await ready;
    }};
  }
