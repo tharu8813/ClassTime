@@ -105,3 +105,5 @@ metadata:
 - #346 first CI snapshot regression: ordinary registry inserts must use shared try advisory lock, not exclusive; restore uses exclusive namespace lock. Shared compatibility and exclusive exclusion tested in disposable sessions; CI pending.
 
 - #346 shared lock correction passed 5/5. Registry-first race candidate observes actual restore allocation waiting behind ordinary reservation, then commit conflict / rollback success. Test-only, CI pending; no hosted changes.
+
+- Draft identity fence candidate protects lessons/problems INSERT and changed-ID UPDATE against all unreleased restore UUIDs with shared try advisory lock. No-op ID updates and normal content edits unaffected. Workspace insertion precedes hold release and is excluded. CI pending; DEVFLOW_STOP.
