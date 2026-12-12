@@ -3582,6 +3582,122 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(await rpc('review_capture_backup_closure_source',roundTripSourceArgs)).toEqual(faultSourceBefore);
  expect(faultBaseline()).toBe(faultStateBefore);
 
+ // STEP 16-8: full ordinary restore at distinct physical PUT boundaries.
+ // A missing response is uncertain even when this fixture knows whether
+ // the local bucket actually stored the bytes. Never infer settlement.
+ const putFaults=[
+   {name:'first PUT fails before creation',at:1,mode:'before',present:0,created:0,pending:1,conditional:0},
+   {name:'middle PUT fails before creation',at:5,mode:'before',present:4,created:4,pending:1,conditional:0},
+   {name:'middle PUT succeeds but reply is lost',at:5,mode:'lost',present:5,created:4,pending:1,conditional:0},
+   {name:'last PUT succeeds but reply is lost',at:10,mode:'lost',present:10,created:9,pending:1,conditional:0},
+   {name:'conditional failure without target object',at:5,mode:'conditional',present:4,created:4,pending:0,conditional:1},
+   {name:'verification GET fails after definitive PUT',at:5,mode:'get',present:5,created:5,pending:0,conditional:0},
+ ] as const;
+ for(const fault of putFaults){
+   const job={...holdJob,jobId:crypto.randomUUID()};
+   const scope={environmentId,jobId:job.jobId};
+   const held=await reserveReviewRestoreObjects(evidenceContext,job,storageDeps);
+   const planned=await prepareHeldReviewRestoreObjects(evidenceContext,job,storageDeps);
+   const rows=planned.targetObjects!;
+   expect(rows).toHaveLength(10);
+   const beforeUsed=sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`);
+   let executions=0,preparations=0,failedReads=0;
+   const putKeys:string[]=[];
+   const faultCtx={...finalCtx,requestId:crypto.randomUUID(),deps:{...finalCtx.deps,
+     fetch:(async(input,init)=>{
+       const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+       if(url.pathname.endsWith('/rpc/review_execute_archive_restore'))executions++;
+       if(url.pathname.endsWith('/rpc/review_prepare_archive_restore_commit'))preparations++;
+       return localFetch(input,init);
+     }) as typeof fetch}};
+   const faultStorage={
+     ...orchestrationDeps,bucket:{
+       head:bucket.head.bind(bucket),
+       get:(async(key:string)=>{
+         if(fault.mode==='get'&&putKeys.length===fault.at&&key===putKeys.at(-1)){
+           failedReads++;throw Error('Synthetic verification GET outage');
+         }
+         return bucket.get(key);
+       }) as R2Bucket['get'],
+       async put(key,value,options){
+         putKeys.push(key);
+         expect(key,fault.name).toBe(rows[putKeys.length-1]!.object_key);
+         expect((options?.onlyIf as Headers).get('If-None-Match')).toBe('*');
+         if(putKeys.length===fault.at){
+           if(fault.mode==='before')throw Error('Synthetic PUT outage before creation');
+           if(fault.mode==='conditional')return null;
+           if(fault.mode==='lost'){
+             expect(await bucket.put(key,value,options)).not.toBeNull();
+             throw Error('Synthetic lost PUT response');
+           }
+         }
+         return bucket.put(key,value,options);
+       },
+     },
+   } satisfies typeof orchestrationDeps;
+   const failure=restoreReviewHistoricalArchive(faultCtx,job,faultStorage);
+   if(fault.mode==='conditional')await expect(failure,fault.name).rejects.toMatchObject({code:'state_conflict'});
+   else await expect(failure,fault.name).rejects.toThrow(
+     fault.mode==='before'?'Synthetic PUT outage before creation':fault.mode==='lost'?'Synthetic lost PUT response':'Synthetic verification GET outage');
+   expect(putKeys,fault.name).toEqual(rows.slice(0,fault.at).map(row=>row.object_key));
+   expect(failedReads,fault.name).toBe(fault.mode==='get'?1:0);
+   expect({executions,preparations},fault.name).toEqual({executions:0,preparations:0});
+   const token=sql(`select write_token::text from private.review_archive_restore_holds where id='${job.jobId}';`);
+   expect(token).toMatch(uuid);
+   expect(sql(`select (select count(*) from private.review_archive_restore_put_attempts where job_id='${job.jobId}' and outcome='created')=${fault.created}
+     and (select count(*) from private.review_archive_restore_put_attempts where job_id='${job.jobId}' and outcome='condition_failed')=${fault.conditional}
+     and (select count(*) from private.review_archive_restore_put_attempts where job_id='${job.jobId}' and settled_at is null)=${fault.pending}
+     and (select count(*) from private.review_archive_restore_put_attempts where job_id='${job.jobId}')=${fault.at}
+     and exists(select 1 from private.review_archive_restore_holds where id='${job.jobId}' and reserved_bytes=${held.reservedBytes}
+       and write_token is not null and released_at is null and commit_prepared_at is null and cleanup_token is null)
+     and not exists(select 1 from public.workspaces where id='${held.targetWorkspaceId}')
+     and not exists(select 1 from public.storage_objects where workspace_id='${held.targetWorkspaceId}');`),fault.name).toBe('t');
+   expect(await readReviewArchiveRestoreReceipt(finalCtx,{...job,environmentId})).toBeNull();
+   const presentKeys=rows.slice(0,fault.present).map(row=>row.object_key);
+   for(const [index,row] of rows.entries()){
+     const object=await bucket.get(row.object_key);
+     if(index>=fault.present){expect(object,fault.name).toBeNull();continue;}
+     expect(object,fault.name).not.toBeNull();
+     expect(object!.customMetadata).toMatchObject({restoreJobId:job.jobId,restoreWriteToken:token});
+     expect(new Uint8Array(await object!.arrayBuffer())).toEqual(row.bytes);
+   }
+   expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([...faultInventoryBefore,...presentKeys].sort());
+   expect(sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`)).toBe(beforeUsed);
+   // A new ordinary invocation must not re-stage claimed jobs. Prepared
+   // restart requires a frozen, complete and settled staging operation.
+   await expect(restoreReviewHistoricalArchive(finalCtx,job,noStorage)).rejects.toMatchObject({code:'state_conflict'});
+   await expect(resumePreparedReviewHistoricalArchive(finalCtx,job,noStorage)).rejects.toMatchObject({code:'state_conflict'});
+   expect(await compensateReviewRestoreObjects(evidenceContext,scope,forbiddenCleanupStorage)).toEqual({status:'ineligible'});
+   sql(`update private.review_archive_restore_holds set expires_at=clock_timestamp()-interval '1 second' where id='${job.jobId}';`);
+   const drain=await freezeReviewArchiveRestoreWrites(evidenceContext,scope);
+   expect(drain).toEqual({status:fault.pending?'blocked':'drained',pendingAttemptCount:fault.pending});
+   if(fault.pending){
+     expect(await compensateReviewRestoreObjects(evidenceContext,scope,forbiddenCleanupStorage)).toEqual({status:'blocked_writes'});
+     expect(sql(`select released_at is null and cleanup_token is null from private.review_archive_restore_holds where id='${job.jobId}';`)).toBe('t');
+     expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([...faultInventoryBefore,...presentKeys].sort());
+     // Test fixture disposal only: the injected PUT promise has finished
+     // and no external writer exists in this in-memory bucket. This is
+     // NOT a supported recovery/settlement or production deletion path.
+     for(const key of presentKeys)await bucket.delete(key);
+   }else{
+     const deleted:string[]=[];
+     expect(await compensateReviewRestoreObjects(evidenceContext,scope,{
+       head:bucket.head.bind(bucket),get:bucket.get.bind(bucket),
+       async delete(key){deleted.push(key);return bucket.delete(key);},
+     })).toEqual({status:'complete'});
+     expect(deleted.sort()).toEqual(presentKeys.slice().sort());
+     expect(await compensateReviewRestoreObjects(evidenceContext,scope,forbiddenCleanupStorage)).toEqual({status:'complete'});
+     expect(sql(`select released_at is not null and cleanup_completed_at is not null from private.review_archive_restore_holds where id='${job.jobId}';`)).toBe('t');
+   }
+   // Isolated test-only teardown, not application cleanup. Keep the
+   // pre-existing whole-fixture inventory/count assertions meaningful.
+   sql(`delete from private.review_archive_restore_put_attempts where job_id='${job.jobId}';
+     delete from private.review_archive_restore_holds where id='${job.jobId}';`);
+   expect(faultBaseline(),fault.name).toBe(faultStateBefore);
+   expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(faultInventoryBefore);
+ }
+ expect(await rpc('review_capture_backup_closure_source',roundTripSourceArgs)).toEqual(faultSourceBefore);
+
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
  const cleanupFixtures=['owned','foreign','absent'].map(kind=>({
