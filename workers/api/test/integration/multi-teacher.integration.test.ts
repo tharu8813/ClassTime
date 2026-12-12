@@ -1941,10 +1941,30 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    select coalesce(sum(reserved_bytes),0) into held_before from private.review_archive_restore_holds
      where billing_account_id='${targetBillingId}' and released_at is null;
    w:=jsonb_populate_record(null::public.workspaces,$workspace_json$${JSON.stringify(transferWs)}$workspace_json$::jsonb);
+   -- A matching workspace row alone does not confer restore authority.
+   begin
+     insert into public.workspaces select w.*;
+     raise exception 'Unpermitted held workspace unexpectedly inserted';
+   exception when raise_exception then
+     if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+   end;
+   -- Privileged, rollback-only fixture for the isolated registry transfer
+   -- helper. Production permit issuance is inside review_insert_restore_draft.
+   insert into private.review_restore_workspace_insert_permits(transaction_id,job_id,expected_row)
+     values(pg_current_xact_id(),'${transferJob.jobId}',to_jsonb(w));
+   begin
+     insert into public.workspaces select (jsonb_populate_record(null::public.workspaces,to_jsonb(w)||jsonb_build_object('title','Wrong permit row'))).*;
+     raise exception 'Mismatched permit unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+   end;
    insert into public.workspaces(id,billing_account_id,organization_id,created_by,title,description,settings,
      source_schema_version,legacy_id,draft_revision,created_at,updated_at,deleted_at)
      values(w.id,w.billing_account_id,w.organization_id,w.created_by,w.title,w.description,w.settings,
        w.source_schema_version,w.legacy_id,w.draft_revision,w.created_at,w.updated_at,w.deleted_at);
+   if exists(select 1 from private.review_restore_workspace_insert_permits
+     where transaction_id=pg_current_xact_id() and job_id='${transferJob.jobId}')
+     then raise exception 'Workspace insert permit not consumed'; end if;
    begin
      perform private.review_transfer_restore_registry('${transferJob.jobId}',gen_random_uuid());
      raise exception 'Wrong token unexpectedly accepted';
@@ -1970,6 +1990,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    and not exists(select 1 from public.storage_objects where workspace_id='${transferHold.targetWorkspaceId}')
    and exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null);`)).toBe('t');
  expect(sql("select not has_function_privilege('service_role','private.review_transfer_restore_registry(uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_prepare_archive_restore_commit(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,jsonb)','EXECUTE');")).toBe('t');
+ expect(sql("select not has_table_privilege('service_role','private.review_restore_workspace_insert_permits','INSERT') and not has_table_privilege('authenticated','private.review_restore_workspace_insert_permits','INSERT') and not has_table_privilege('anon','private.review_restore_workspace_insert_permits','INSERT') and not has_table_privilege('service_role','private.review_restore_workspace_insert_permits','SELECT') and not has_function_privilege('service_role','private.review_guard_restore_workspace_identity()','EXECUTE');")).toBe('t');
+ expect(sql("select count(*) from private.review_restore_workspace_insert_permits;")).toBe('0');
  // The draft insertion helper consumes the original exact UTF-8 plan.
  // Every test transaction is rolled back; historical rows are not yet wired.
  const exactDraftPlan=JSON.stringify(transfer.relations);
