@@ -214,3 +214,5 @@ metadata:
 - Second-generation candidate independently reads, hashes, decrypts and verifies newly sealed rebackup, compares all archived payloads with first-generation bytes, then checks actual second-generation R2 bytes/IDs/keys and raw leaf equality. Preserve earlier generations and exact inventory; charge only new encrypted archive plus restore reserved bytes. CI pending; canRestore=false.
 
 - Restored access candidate checks owner private answer/test/publication/grading bytes and no-store/ETag, denies uninvited teacher/student even conditional GET, and preserves exact capture/used bytes/inventory across both generations. CI pending; no hosted storage or public restore exposure; canRestore=false.
+
+- Restored metadata/grade-write candidate recaptures and validates the edited second-generation closure while earlier generation captures, all three generations' exact bytes, storage usage and whole-bucket inventory remain unchanged. CI pending; no hosted storage/SQL changes; canRestore=false.
