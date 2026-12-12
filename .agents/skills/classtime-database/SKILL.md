@@ -113,3 +113,5 @@ metadata:
 - #348 corrected head passed 5/5 after Docker retry. Review draft UUID guard extension candidate attaches to project nodes, tests and libraries; INSERT/changed-ID UPDATE only, restore after hold release. CI pending; workspace excluded.
 
 - #349 passed 5/5. Publication/snapshot/enrollment identity fence candidate reuses shared try guard on INSERT and changed-ID UPDATE; own restore hold released first. Existing immutability guards retained. CI pending.
+
+- #350 passed 5/5. Learning identity fence candidate reuses shared try guard on student_code_versions, problem_attempts, submissions INSERT and changed-ID UPDATE. Restore after own hold release; request_id not covered. CI pending.
