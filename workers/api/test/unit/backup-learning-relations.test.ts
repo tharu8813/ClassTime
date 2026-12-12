@@ -833,6 +833,94 @@ describe('bounded student manifest rewrite',()=>{
     expect(await verifyR2ObjectBytes(inspected.bucket, row)).toEqual(bytes);
   });
 
+  // Synthetic leaf-only source for exact resource boundaries. The small
+  // real-history fixture above continues to cover manifests and remapping.
+  async function resourceFixture(sizes: number[]) {
+    const source = fixture();
+    for (const rows of Object.values(source.records)) rows.length = 0;
+    source.recordCount = 0;
+    source.draftSource.draft.lessons.length = 0;
+    source.draftSource.draft.problems.length = 0;
+    const contents = new Map<string, Uint8Array<ArrayBuffer>>();
+    const objects = [];
+    for (const [index, sizeBytes] of sizes.entries()) {
+      const bytes = new Uint8Array(sizeBytes);
+      if (bytes.length) bytes[bytes.length - 1] = index + 1;
+      const objectRequestId = id(200 + index);
+      const key = buildStorageObjectKey({ purpose: 'library', workspaceId: ws, objectUuid: objectRequestId });
+      const sha256 = Array.from(await archiveDigest(bytes), b => b.toString(16).padStart(2, '0')).join('');
+      objects.push({ key, objectRequestId, sha256, sizeBytes, purpose: 'library' as const });
+      contents.set(key, bytes);
+    }
+    const totalBytes = sizes.reduce((sum, size) => sum + size, 0);
+    Object.assign(source.draftSource.draft, { libraries: objects.map((row, i) => ({ id: id(400 + i), ...row })) });
+    Object.assign(source.draftSource, { objects, objectCount: objects.length, totalBytes });
+    const raw = {
+      status: 'ok', format: 'classtime.review.backup-closure-source.v1', workspaceId: ws, draftRevision: '2',
+      learningSource: source, objects, objectCount: objects.length, totalBytes, dependencies: [], dependencyCount: 0,
+    };
+    const reads: string[] = [];
+    const bucket = { async get(key: string) {
+      reads.push(key);
+      const bytes = contents.get(key);
+      return bytes ? { size: bytes.length, body: new Response(bytes).body } as unknown as R2ObjectBody : null;
+    } } as Pick<R2Bucket, 'get'>;
+    return { raw, bucket, contents, reads };
+  }
+
+  it('accepts exactly ten objects, twelve million payload bytes and a ten million byte leaf', async () => {
+    const f = await resourceFixture([10_000_000, 1_999_992, ...Array<number>(8).fill(1)]);
+    const bundle = await prepareReviewBackupIntegrityBundle(f.bucket, ws, f.raw);
+    expect(bundle.summary).toMatchObject({ objectCount: 10, totalBytes: 12_000_000, physicalReadCount: 10 });
+    expect(f.reads).toEqual(f.raw.objects.map(row => row.key));
+    const archive = await createReviewBackupArchive(bundle, archiveTime);
+    const inspected = await verifyReviewBackupArchive(archive.bytes, ws);
+    expect(inspected.source).toMatchObject({ objectCount: 10, totalBytes: 12_000_000 });
+    for (const row of f.raw.objects) {
+      const restored = await verifyR2ObjectBytes(inspected.bucket, row);
+      expect(restored.byteLength).toBe(row.sizeBytes);
+      expect(restored[restored.length - 1]).toBe(f.contents.get(row.key)!.at(-1));
+    }
+    expect(f.reads).toHaveLength(10);
+  }, 30_000);
+
+  it('rejects one excess object, aggregate byte or per-object byte before reading storage', async () => {
+    for (const [sizes, code] of [
+      [Array<number>(11).fill(1), 'payload_too_large'],
+      [[10_000_000, 2_000_001], 'payload_too_large'],
+      [[10_000_001], 'state_conflict'],
+    ] as const) {
+      const f = await resourceFixture([...sizes]);
+      await expect(prepareReviewBackupIntegrityBundle(f.bucket, ws, f.raw)).rejects.toMatchObject({ code });
+      expect(f.reads).toEqual([]);
+    }
+  }, 30_000);
+
+  it('uses UTF-8 metadata bytes, accepts the exact limit and rejects one excess byte before R2', async () => {
+    const f = await resourceFixture([1]);
+    // The closure parser intentionally retains captured learning-source
+    // metadata. Padding is synthetic, not a supported public DB field.
+    Object.assign(f.raw.learningSource, { reviewFixturePadding: '' });
+    const overhead = encode.encode(JSON.stringify(f.raw)).byteLength;
+    const remaining = 12_000_000 - overhead;
+    const padding = '한'.repeat(Math.floor(remaining / 3)) + 'x'.repeat(remaining % 3);
+    Object.assign(f.raw.learningSource, { reviewFixturePadding: padding });
+    expect(encode.encode(JSON.stringify(f.raw)).byteLength).toBe(12_000_000);
+    const bundle = await prepareReviewBackupIntegrityBundle(f.bucket, ws, f.raw);
+    expect(bundle.summary.metadataSizeBytes).toBe(12_000_000);
+    expect(f.reads).toHaveLength(1);
+    const archive = await createReviewBackupArchive(bundle, archiveTime);
+    expect((await verifyReviewBackupArchive(archive.bytes, ws)).metadataSha256).toBe(bundle.metadataSha256);
+    Object.assign(f.raw.learningSource, { reviewFixturePadding: padding + 'x' });
+    f.reads.length = 0;
+    await expect(prepareReviewBackupIntegrityBundle(f.bucket, ws, f.raw)).rejects.toMatchObject({ code: 'payload_too_large' });
+    expect(f.reads).toEqual([]);
+    await expect(createReviewBackupArchive({ ...bundle, metadataBytes: new Uint8Array(12_000_001) }, archiveTime))
+      .rejects.toMatchObject({ code: 'payload_too_large' });
+    await expect(verifyReviewBackupArchive(new Uint8Array(24_000_101), ws))
+      .rejects.toMatchObject({ code: 'payload_too_large' });
+  }, 30_000);
+
   it('rejects changed or missing bundle bytes before producing an archive', async () => {
     const f = await integrityFixture();
     const bundle = await prepareReviewBackupIntegrityBundle(f.bucket, ws, f.raw);
