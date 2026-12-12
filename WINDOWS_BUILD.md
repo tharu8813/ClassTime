@@ -308,3 +308,6 @@ Get-ChildItem .\\release\\private-windows\\*-Setup.exe | Get-AuthenticodeSignatu
 Java 기동, 고정 SHA-256으로 검증한 2.0.0에서 업그레이드, 사용자 프로필의 합성 파일 보존,
 레지스트리 파일 연결 및 제거를 검사한다. 창 핸들 검사는 Windows 화면 내용을 검증하지 않는다.
 Monaco, 앱 내부 Java 채점, 설정 UI의 저장·복원 및 수업 표시 내용은 별도의 격리 화면 검증이 필요하다.
+
+
+STEP 16 최종 통합 검토 브랜치 `chore/step16-final-integration`도 같은 저장소의 main 대상 Draft PR에서 기존 Windows installer review를 실행한다. 기존 codex 통합 후보의 허용 조건은 유지한다. 설치·업그레이드·연결·제거 및 패키지 검사이며 운영 배포가 아니다. 신규 CI 결과를 확인하기 전 검증 완료로 간주하지 않는다.
