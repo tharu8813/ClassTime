@@ -156,3 +156,5 @@ metadata:
   The internal byte reader must cap the read at the sealed length and use the
   immutable storage locator. Source inspection and target HEAD are separate;
   transactional reservation and conditional creation remain future gates.
+
+- 복구 예약 재생 검토: 신규 ID 순서와 원본 아카이브/관계/대상 객체 증적을 고정해 동일 작업에서 재생한다. 대상 바이트 크기/해시 검증 및 현재 권한·키 부재·예약 재확인은 쓰기 허가가 아니다. 쓰기 상태/토큰, 조건부 PUT 및 보상은 별도 게이트. DEVFLOW_STOP.
