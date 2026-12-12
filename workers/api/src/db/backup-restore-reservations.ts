@@ -225,3 +225,29 @@ export async function finishReviewArchiveRestoreCleanup(ctx:SystemDbContext,scop
   if(raw&&typeof raw==='object'&&'status' in raw&&raw.status==='conflict')throw new ApiError('state_conflict');
   throw new ApiError('upstream_unavailable');
 }
+
+const PreparedCommit = z.strictObject({status:z.literal('prepared'),jobId:Id,targetWorkspaceId:Id});
+
+/** Freeze a fully verified live hold. This is not a commit receipt, and
+ * does not authorize clients or standalone registry transfer. */
+export async function prepareReviewArchiveRestoreCommit(ctx:DbContext,job:ReviewRestoreJob,
+  claim:PutClaim,verifiedObjects:ReviewRestoreReservationPlan['objects']) {
+  if(claim.jobId!==job.jobId)throw new ApiError('state_conflict');
+  const raw=await privilegedDb(ctx).rpc<unknown>('review_prepare_archive_restore_commit',{
+    p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_environment_id:job.environmentId,
+    p_job_id:job.jobId,p_backup_id:job.backupId,p_source_workspace_id:job.sourceWorkspaceId,
+    p_billing_account_id:job.targetBillingAccountId,p_relation_sha256:claim.relationSha256,
+    p_archive_sha256:claim.archiveSha256,p_write_token:claim.writeToken,p_verified_objects:verifiedObjects,
+  },{schema:'api',readOnly:false});
+  const parsed=PreparedCommit.safeParse(raw);
+  if(parsed.success){
+    if(parsed.data.jobId!==job.jobId||parsed.data.targetWorkspaceId!==claim.targetWorkspaceId)
+      throw new ApiError('state_conflict');
+    return parsed.data;
+  }
+  const status=raw&&typeof raw==='object'&&'status' in raw?raw.status:undefined;
+  if(status==='denied')throw new ApiError('not_found');
+  if(status==='quota')throw new ApiError('quota_exceeded');
+  if(status==='conflict'||status==='invalid')throw new ApiError('state_conflict');
+  throw new ApiError('upstream_unavailable');
+}

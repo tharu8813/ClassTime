@@ -21,6 +21,7 @@ import { prepareHeldReviewRestoreObjects, prepareReviewRestoreWriteClaim, reserv
 import { stageReviewRestoreObjects } from '../../src/services/backup-restore-object-staging.ts';
 import { freezeReviewArchiveRestoreWrites } from '../../src/db/backup-restore-reservations.ts';
 import { compensateReviewRestoreObjects } from '../../src/services/backup-restore-compensation.ts';
+import { prepareReviewRestoreRegistryTransfer } from '../../src/services/backup-restore-registry-transfer.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
@@ -1183,6 +1184,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect((await bucket.head(interruptedStageKey))?.version).toBe(firstStage?.version);
  expect(sql(`select count(*) from private.review_archive_restore_put_attempts where job_id='${claimJob.jobId}' and settled_at is null;`)).toBe('1');
  expect(sql(`select count(*) from private.review_archive_restore_put_attempts where job_id='${claimJob.jobId}' and outcome='created';`)).toBe(String(stagedRows.length-1));
+ await expect(prepareReviewRestoreRegistryTransfer(evidenceContext,claimJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
+ expect(sql(`select commit_prepared_at is null from private.review_archive_restore_holds where id='${claimJob.jobId}';`)).toBe('t');
  const freezeClaim={environmentId,jobId:claimJob.jobId};
  expect(await freezeReviewArchiveRestoreWrites(evidenceContext,freezeClaim)).toEqual({status:'ineligible'});
  for(const row of stagedRows){
@@ -1319,6 +1322,72 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  sql(`delete from private.review_archive_restore_put_attempts where job_id='${lostDeleteJob.jobId}';
    delete from private.review_archive_restore_holds where id='${lostDeleteJob.jobId}';`);
  expect(sql("select not has_function_privilege('anon','api.review_claim_archive_restore_cleanup(uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_finish_archive_restore_cleanup(uuid,uuid,uuid,text[])','EXECUTE');")).toBe('t');
+
+ // Registry transfer is a transaction building block, never a standalone
+ // service operation. Exercise the real guard triggers and roll back the
+ // whole workspace/registry insert before making any partial course visible.
+ const transferJob={...holdJob,jobId:crypto.randomUUID()};
+ restoreCursor=0;
+ const transferHold=await reserveReviewRestoreObjects(evidenceContext,transferJob,storageDeps,allocateRestore);
+ await expect(prepareReviewRestoreRegistryTransfer(evidenceContext,transferJob,storageDeps))
+   .rejects.toMatchObject({code:'state_conflict'});
+ await stageReviewRestoreObjects(evidenceContext,transferJob,storageDeps);
+ const transferClaim=await prepareReviewRestoreWriteClaim(evidenceContext,transferJob,{...storageDeps,allowOwnedTargets:true});
+ const transferArgs={...claimArgs,p_job_id:transferJob.jobId,p_write_token:transferClaim.writeClaim.writeToken,
+   p_verified_objects:[]};
+ expect(await rpc('review_prepare_archive_restore_commit',transferArgs)).toEqual({status:'conflict'});
+ const transfer=await prepareReviewRestoreRegistryTransfer(evidenceContext,transferJob,storageDeps);
+ expect(transfer.receipt).toEqual({status:'prepared',jobId:transferJob.jobId,targetWorkspaceId:transferHold.targetWorkspaceId});
+ expect(transfer.canRestore).toBe(false);
+ expect(sql(`select writes_frozen_at is not null and commit_prepared_at is not null and released_at is null
+   from private.review_archive_restore_holds where id='${transferJob.jobId}';`)).toBe('t');
+ await expect(stageReviewRestoreObjects(evidenceContext,transferJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
+ expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:transferJob.jobId},bucket))
+   .toEqual({status:'ineligible'});
+ const transferWs=transfer.relations.rows.workspaces[0]!;
+ const transferCount=transfer.relations.rows.storage_objects.length;
+ sql(`begin;
+ do $transfer_test$
+ declare w public.workspaces%rowtype; used_before bigint; held_before bigint; n integer;
+ begin
+   select used_bytes into used_before from public.storage_usage where billing_account_id='${targetBillingId}';
+   select coalesce(sum(reserved_bytes),0) into held_before from private.review_archive_restore_holds
+     where billing_account_id='${targetBillingId}' and released_at is null;
+   w:=jsonb_populate_record(null::public.workspaces,$workspace_json$${JSON.stringify(transferWs)}$workspace_json$::jsonb);
+   insert into public.workspaces(id,billing_account_id,organization_id,created_by,title,description,settings,
+     source_schema_version,legacy_id,draft_revision,created_at,updated_at,deleted_at)
+     values(w.id,w.billing_account_id,w.organization_id,w.created_by,w.title,w.description,w.settings,
+       w.source_schema_version,w.legacy_id,w.draft_revision,w.created_at,w.updated_at,w.deleted_at);
+   begin
+     perform private.review_transfer_restore_registry('${transferJob.jobId}',gen_random_uuid());
+     raise exception 'Wrong token unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Restore registry transfer conflict' then raise; end if;
+   end;
+   n:=private.review_transfer_restore_registry('${transferJob.jobId}','${transfer.writeClaim.writeToken}');
+   if n<>${transferCount} or (select count(*) from public.storage_objects where workspace_id=w.id and status='ready')<>n
+     then raise exception 'Transfer count mismatch'; end if;
+   if (select used_bytes from public.storage_usage where billing_account_id='${targetBillingId}')<>used_before+${transferHold.reservedBytes}
+     or (select coalesce(sum(reserved_bytes),0) from private.review_archive_restore_holds where billing_account_id='${targetBillingId}' and released_at is null)
+       <>held_before-${transferHold.reservedBytes}
+     then raise exception 'Transfer capacity mismatch'; end if;
+   if exists(select 1 from private.review_archive_restore_holds h
+     cross join lateral jsonb_to_recordset(h.object_evidence) e(object_key text,sha256 text,size_bytes bigint,request_id uuid,purpose text)
+     left join public.storage_objects o on o.object_key=e.object_key
+     where h.id='${transferJob.jobId}' and
+       (o.request_id,o.sha256,o.size_bytes,o.purpose,o.status) is distinct from (e.request_id,e.sha256,e.size_bytes,e.purpose,'ready'::text))
+     then raise exception 'Transfer metadata mismatch'; end if;
+ end $transfer_test$;
+ rollback;`);
+ expect(sql(`select not exists(select 1 from public.workspaces where id='${transferHold.targetWorkspaceId}')
+   and not exists(select 1 from public.storage_objects where workspace_id='${transferHold.targetWorkspaceId}')
+   and exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null);`)).toBe('t');
+ expect(sql("select not has_function_privilege('service_role','private.review_transfer_restore_registry(uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_prepare_archive_restore_commit(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,jsonb)','EXECUTE');")).toBe('t');
+ // A prepared job that never commits is still eligible for expired cleanup.
+ sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${transferJob.jobId}';`);
+ expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:transferJob.jobId},bucket))
+   .toEqual({status:'complete'});
+ for(const row of transfer.relations.rows.storage_objects)expect(await bucket.head(row.object_key)).toBeNull();
 
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
