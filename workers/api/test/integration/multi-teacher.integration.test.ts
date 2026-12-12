@@ -928,6 +928,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(storageReview.provenance).toEqual({backupId,captureId,archiveSha256:archive.archiveSha256});
  expect(storageReview.canRestore).toBe(false);
  expect(archiveReads).toBe(1);
+ const backupDownloadPath='/v1/storage/objects/'+uuidToOpaqueId(storageRequestId);
+ for(const actor of [owner,teacher,student])await request(actor,backupDownloadPath,404);
  // Replace the isolated fixture with ciphertext of the same length.
  const replaced=encrypted.bytes.slice();
  replaced[replaced.length-1]=replaced[replaced.length-1]!^1;
@@ -1156,7 +1158,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await put(teacher,uploadId,404);
  await put(teacher,pending,404,pendingBytes);
  expect(await bucket.head(pendingObjectKey)).toBeNull();
- expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey].sort());
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey].sort());
  expect(new Uint8Array(await (await request(owner,objectPath,200)).arrayBuffer())).toEqual(payload);
  expect(await (await request(teacher,'/v1/workspaces',200)).json()).toMatchObject({data:[]});
  await request(teacher,root,404);
