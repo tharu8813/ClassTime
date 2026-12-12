@@ -345,3 +345,7 @@
 ## 게시·수강 등록 ID 보호 후보
 
 - #349 (1effc67) CI 5/5 통과. publication_snapshots, publications, enrollments에 기존 공유 try UUID guard 적용. 예약 해제 이후 정상 복구 삽입 순서 유지. 충돌 INSERT/ID UPDATE, 독립 offline 게시 생성 및 일반 수정, 기존 게시/수강/결제/예약/용량/inventory 불변 검증 추가. 신규 CI 대기, 로컬 실행 없음. 외부 R2 및 기타 엔티티 보호 미완료. DEVFLOW_STOP; canRestore=false.
+
+## 학생 학습 데이터 ID 보호 후보
+
+- #350 (e5551af) CI 5/5 통과. student_code_versions, problem_attempts, submissions에 기존 공유 try UUID guard 적용. 복구 예약 해제 후 정상 삽입 순서 유지. 실제 fixture 행의 ID를 예약 UUID로 바꾼 INSERT/UPDATE를 차단하고 학습 진행/기록/예약/용량/inventory 불변을 확인하는 롤백 테스트 추가. 기존 학습 RPC 및 복구 회귀 테스트 유지. request_id 변경, 기타 엔티티 및 외부 R2 보호는 별도 검토 필요. 신규 CI 대기, 로컬 실행 없음. DEVFLOW_STOP; canRestore=false.
