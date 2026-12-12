@@ -103,6 +103,26 @@ export async function captureReviewBackupClosureSource(ctx: DbContext, workspace
   return result;
 }
 
+/** Review-only server evidence reader. Do not accept actor/session from clients,
+ * do not return evidence over HTTP. The preflight checks exact response scope. */
+export async function readReviewRestoreTargetEvidence(ctx:DbContext,input:{
+  actorId:string;sessionId:string;sourceWorkspaceId:string;targetWorkspaceId:string;
+  targetBillingAccountId:string;accountIds:string[];targetIds:string[];targetKeys:string[];
+}):Promise<unknown> {
+  if(input.actorId!==ctx.actorId||input.sessionId!==ctx.sessionId)throw new ApiError('state_conflict');
+  const result=await privilegedDb(ctx).rpc<unknown>('review_restore_target_evidence',{
+    p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_source_workspace_id:input.sourceWorkspaceId,
+    p_target_workspace_id:input.targetWorkspaceId,p_target_billing_account_id:input.targetBillingAccountId,
+    p_account_ids:input.accountIds,p_target_ids:input.targetIds,p_target_keys:input.targetKeys,
+  },{schema:'api',readOnly:true});
+  if(result!==null&&typeof result==='object'&&'status' in result){
+    if(result.status==='denied')throw new ApiError('not_found');
+    if(result.status==='invalid')throw new ApiError('state_conflict');
+    throw new ApiError('upstream_unavailable');
+  }
+  return result;
+}
+
 export interface DraftSyncRow {
   draft_revision: number | string;
   updated_at: string;
