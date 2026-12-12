@@ -170,3 +170,10 @@
 - #322 (99a5b20) 실행 대상 CI 4/4 통과 확인. Cloud database replay는 SQL 변경 없는 PR이라 경로 필터에 의해 실행 대상이 아니다. `restoreReviewHistoricalArchive`는 내부 역사 복구 작업의 시작/영수증 조회/예약/스테이징/동결 준비/최종 검증 및 커밋을 연결한다. 시작과 스테이징 전 서명된 JWT/세션을 다시 확인하며 작업 ID와 대상 일치 및 객체 건수를 검증한다.
 - 이미 완료된 작업은 계획/원본/대상 객체를 읽지 않고 기존 영수증을 반환한다. 예약 응답 유실 후 미청구 hold는 같은 ID로 재개 가능하다. 기존 쓰기 청구, 만료/동결/해제된 hold는 이 경로에서 실패 폐쇄한다. 스테이징 또는 준비 응답 유실 시 자동 재시도/정리/새 작업 생성 금지. 준비된 미완료 작업의 재기동 복구는 후속 별도 정책이 필요하다. 경합에서 DB 게이트가 최종 권한이며 입구의 읽기는 잠금이 아니다.
 - 격리 통합 테스트 후보: 새 작업 전체 실행, 단일 영수증 및 정확한 10개 저장 객체, R2 없는 완료 재조회, 다른 서명 주체 차단, 기존 미청구 예약 재사용, 실제 준비 후 응답 유실, 동결 hold에서 재실행 차단 및 격리 만료 보상. 로컬 실행 없음, CI 대기. 실제 동시 복구/보상/정책 경합 및 왕복/보안 검증은 후속. 공개 HTTP/운영 SQL/배포 없음. DEVFLOW_STOP; canRestore=false.
+
+## STEP 16-6 · 동결된 준비 작업 명시적 재시작
+
+- #323 (fc4abc8) 실행 대상 CI 4/4 통과 확인. Cloud database replay는 경로 필터로 미실행. `api.review_read_prepared_archive_restore`는 service_role 전용 읽기 RPC로 현재 actor/session, 원본 owner/edit, 개인 billing, 환경/작업/백업/원본 ID, 유효한 archive seal/보존 기간 및 만료되지 않은 동결·준비 hold를 확인한다. 확정된 created 증거가 모든 키에 있어야 하고 미정산 PUT, cleanup claim, release 또는 완료 영수증이 있으면 준비 증적을 반환하지 않는다. 만료 연장이나 쓰기 권한 부여 없음.
+- `resumePreparedReviewHistoricalArchive`는 명시적 내부 재시작 경로다. 먼저 엄격한 JWT/session 및 기존 영수증을 확인하고, 미완료 작업은 봉인된 원본과 동일한 예약 ID 순서로 계획을 재구성하며 두 번의 준비 증적 조회, 계획/객체 해시 비교와 최종 R2/JWT 재검증을 거친다. 새 예약/claim/PUT/prepare/cleanup 호출 없이 기존 최종 RPC만 실행한다. 일반 복구 시작 함수는 기존 claimed/frozen 작업에서 계속 실패 폐쇄한다. 읽기 증적은 잠금이나 쓰기 권한이 아니다.
+- 격리 통합 테스트 후보: 실제 준비 응답 유실 뒤 메모리 없는 재개, 잘못된 scope/계정 거부, 만료/미준비/미정산 PUT/cleanup claim 차단, R2 put 미제공, 재개 시 동일 대상·영수증/객체 수, R2 없는 완료 재조회, 정확한 전체 bucket 목록. 이전 만료 준비 hold의 보상 검증은 transferJob에 남아 있다. 로컬 실행 없음, CI 대기.
+- 미확정 스테이징은 재개하지 않으며 보존 기간이 지나거나 파일/권한/계획이 달라지면 실패 폐쇄한다. 동시 finalization/cleanup 및 권한·정책 경합은 후속 검증. 공개 HTTP/운영 SQL/배포 없음. DEVFLOW_STOP; canRestore=false.
