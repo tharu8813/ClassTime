@@ -29,6 +29,7 @@ import { reviewStorageLookup } from '../db/storage.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey } from '../services/idempotency.ts';
 import { buildStorageObjectKey } from '../storage/keys.ts';
+import { createReservedObject } from '../storage/create-reserved.ts';
 import { opaqueIdToUuid, uuidToOpaqueId } from '../storage/opaque-id.ts';
 import type { AppEnv } from '../context.ts';
 import { readReviewSafePublicPublication } from '../services/publication-read-gate.ts';
@@ -221,22 +222,7 @@ storageRoutes.put('/v1/storage/uploads/:uploadId', requireAuth({ liveSession: tr
     throw new ApiError('upstream_unavailable', { status: 503, cause: new Error('CLASSTIME_STORAGE binding missing') });
   }
 
-  // A DB reservation cannot prove that the physical key is unused.
-  let created: R2Object | null;
-  try {
-    created = await bucket.put(record.object_key, bytes, {
-      onlyIf: new Headers({ 'If-None-Match': '*' }),
-      sha256: actualSha256,
-      httpMetadata: { contentType: 'application/octet-stream' },
-      customMetadata: { requestId: record.request_id },
-    });
-  } catch (error) {
-    throw new ApiError('upstream_unavailable', { status: 502, cause: error });
-  }
-
-  // Even matching metadata cannot settle an earlier ambiguous PUT.
-  if (created === null) throw new ApiError('state_conflict');
-
+  await createReservedObject(bucket, record, bytes, actualSha256, 'application/octet-stream');
   const completed = await completeStorageObject(ctx, {
     requestId: record.request_id,
     sizeBytes: bytes.byteLength,

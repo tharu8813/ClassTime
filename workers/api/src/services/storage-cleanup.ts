@@ -45,6 +45,13 @@ export async function runAutomaticStorageCleanup(
   if (keys.length > 0 && bucket) {
     const deletedKeys: string[] = [];
     for (const key of keys) {
+      // Retention can select a reservation whose conditional PUT lost a race.
+      // Quarantine absent, foreign and dedicated archive/restore objects.
+      // This consistency check still requires exclusive control of writers.
+      const object = await bucket.head(key);
+      const meta = object?.customMetadata;
+      if (!meta?.requestId || !key.endsWith('/' + meta.requestId) ||
+          meta.backupWriteToken || meta.restoreWriteToken || meta.restoreJobId) continue;
       await bucket.delete(key);
       deletedKeys.push(key);
     }

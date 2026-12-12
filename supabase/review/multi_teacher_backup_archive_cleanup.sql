@@ -30,9 +30,10 @@ begin
   if v_job.state <> 'cleanup_pending' or v_object.status <> 'delete_pending' then
     return jsonb_build_object('status','conflict');
   end if;
+  -- The first claimant may still be deleting, or its reply may be lost.
+  -- Neither a second worker nor a scheduled sweep may repeat that DELETE.
   if p_result is null then
-    return jsonb_build_object('status','claimed','objectKey',v_job.object_key,'workspaceId',v_job.workspace_id,
-      'requestId',v_job.request_id,'writeToken',v_job.write_token);
+    return jsonb_build_object('status','conflict');
   end if;
   update private.review_backup_archive_jobs set state='cleaned',cleanup_result=p_result where id = p_job_id;
   update public.storage_objects set status = 'deleted' where object_key = v_job.object_key;
@@ -50,8 +51,7 @@ returns jsonb language sql stable security definer set search_path = '' as $$
     join public.storage_objects o on o.object_key = j.object_key and o.workspace_id = j.workspace_id
       and o.billing_account_id = j.billing_account_id and o.request_id = j.request_id and o.purpose = 'backup'
     where j.environment_id = p_environment_id and o.reservation_expires_at <= now()
-      and ((j.state = 'reserved' and o.status = 'reserved')
-        or (j.state = 'cleanup_pending' and o.status = 'delete_pending'))
+      and j.state = 'reserved' and o.status = 'reserved'
     order by o.reservation_expires_at,j.id
     limit greatest(1,least(coalesce(p_limit,25),100))
   ) q;

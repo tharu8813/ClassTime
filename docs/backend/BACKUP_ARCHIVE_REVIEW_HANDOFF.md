@@ -398,3 +398,7 @@ from private.review_restore_operations order by expires_at, job_id;
 - inspect_put, inspect_cleanup, inspect_release는 조사 대상이다. 진행 중일 수도 있다. 작업자 중단과 요청 종료를 확인할 때까지 예약과 객체를 격리한다. DELETE 재호출, 수동 예약 해제, 만료만으로 성공 판정을 금지한다.
 - expired_held, frozen, staging, reserved는 완료 증거가 없다. prepared는 기존 재개 서비스에서 현재 계정·세션·권한·만료·객체 증거를 재검증한다. restored는 영수증, cleaned는 정리 완료 기록이 근거다. 응답 유실 시 동일 작업의 영수증부터 조회한다.
 - 관리자 화면 연결 전 기존 관리자 세션과 이메일 재확인, 환경·작업별 승인, 사유와 결과 감사 기록이 필요하다. 토큰과 객체 키를 기록하지 않는다. 이 뷰는 조회 전용이며 재시도 또는 파괴적 조치 권한을 부여하지 않는다.
+
+미봉인 백업은 private.review_backup_archive_jobs의 cleanup_pending 상태를 별도로 조회한다. 최초 선점 후에는 일괄 목록에서 제외하고 재선점을 거절한다. 객체가 이미 사라졌더라도 완료 기록이 없으면 delete_pending을 유지한다. 정상 완료된 요청은 저장된 결과를 반환한다.
+
+일반 업로드·게시·강의 버전은 createReservedObject로 조건부 생성한다. 일반 정리에서 객체가 없거나 요청 메타데이터와 키가 다르거나 전용 백업·복구 표시가 있으면 삭제와 DB 완료를 보류한다. 이 경우 delete_pending 용량이 남아 운영자 확인이 필요하다. 요청 ID는 소유권 증명이 아니며 외부 Writer 차단은 여전히 필수다.

@@ -3,7 +3,7 @@ import { listReviewExpiredArchiveJobs, runReviewBackupArchiveCleanup, type Revie
 import type { SystemDbContext } from '../db/context.ts';
 import { invalidBackupSource } from './backup-draft-source.ts';
 
-/** Review-only resume point for the compensator. Generic retention still
+/** Single claim only. An interrupted cleanup remains quarantined. Generic retention still
  * handles sealed backups after its normal retention and deletion grace. */
 export async function compensateReviewBackupArchive(
   ctx: SystemDbContext, input: { environmentId: string; jobId: string },

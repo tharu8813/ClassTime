@@ -64,6 +64,7 @@ import {
 } from '../services/publications.ts';
 import { waitUntilFor } from '../services/wait-until.ts';
 import { buildStorageObjectKey } from '../storage/keys.ts';
+import { createReservedObject } from '../storage/create-reserved.ts';
 import type { AppEnv } from '../context.ts';
 
 /**
@@ -159,15 +160,7 @@ async function uploadManifestObject(
   });
 
   if (!reserved.already_stored) {
-    try {
-      await bucket.put(reserved.object_key, input.bytes, {
-        sha256: input.sha256,
-        httpMetadata: { contentType: 'application/json' },
-        customMetadata: { requestId: reserved.request_id },
-      });
-    } catch (error) {
-      throw new ApiError('upstream_unavailable', { status: 502, cause: error });
-    }
+    await createReservedObject(bucket, reserved, input.bytes, input.sha256, 'application/json');
     await completeStorageObject(ctx, {
       requestId: reserved.request_id,
       sizeBytes: input.bytes.byteLength,

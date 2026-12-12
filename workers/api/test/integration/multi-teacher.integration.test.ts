@@ -1641,6 +1641,16 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    'requests',(select jsonb_agg(to_jsonb(r) order by r.id) from public.resubmission_requests r where r.submission_id='${pinGradedSubmission}'),
    'grades',(select jsonb_agg(to_jsonb(g) order by g.id) from public.grades g where g.submission_id='${pinGradedSubmission}'));`);
  const gradingFenceBefore=gradingFenceState();
+ // Isolate request IDs from row IDs and storage keys in the preflight.
+ for(const relation of ['problem_attempts','submissions','grading_runs']){
+   const filter=relation==='grading_runs'?`id='${pinRun}'`:`workspace_id='${otherId}'`;
+   const evidence=sql(`begin;
+     update public.${relation} set request_id='${sessionCollisionId}'
+       where id=(select id from public.${relation} where ${filter} order by id limit 1);
+     select r->>'available' from jsonb_array_elements(${sessionEvidenceCall}->'targetIds') r where r->>'id'='${sessionCollisionId}';
+     rollback;`);
+   expect(evidence.split(/\s+/).filter(x=>x==='false'),relation).toEqual(['false']);
+ }
  sql(`begin;
  do $grading_identity$
  declare statement text;
@@ -1650,6 +1660,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      format('insert into public.student_feedback(id,submission_id,author_id,body) values(%L,%L,%L,%L)','${draftFenceId}','${pinGradedSubmission}','${owner.id}','Synthetic denied feedback'),
      format('insert into public.resubmission_requests(id,submission_id,requested_by,message) values(%L,%L,%L,%L)','${draftFenceId}','${pinGradedSubmission}','${owner.id}','Synthetic denied request'),
      format('insert into public.grading_runs(id,submission_id,request_id,source,grader_user_id,outcome,score,passed,engine_version) values(gen_random_uuid(),%L,%L,%L,%L,%L,9,true,%L)','${pinGradedSubmission}','${draftFenceId}','teacher_local','${owner.id}','completed','synthetic-fence'),
+     format('insert into public.grading_runs(id,submission_id,request_id,source,grader_user_id,outcome,score,passed,engine_version) values(%L,%L,gen_random_uuid(),%L,%L,%L,9,true,%L) on conflict(id) do update set request_id=%L','${pinRun}','${pinGradedSubmission}','teacher_local','${owner.id}','completed','synthetic-fence','${draftFenceId}'),
      format('update public.grading_runs set request_id=%L where id=%L','${draftFenceId}','${pinRun}'),
      format('update public.grading_runs set id=%L where id=%L','${draftFenceId}','${pinRun}'),
      format('update public.student_feedback set id=%L where id=%L','${draftFenceId}','${pinFeedback}'),
@@ -4587,7 +4598,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
 
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
- const cleanupFixtures=['owned','foreign','absent'].map(kind=>({
+ const cleanupFixtures=['owned','foreign','absent','outage','lost-delete'].map(kind=>({
    kind,jobId:crypto.randomUUID(),requestId:crypto.randomUUID(),writeToken:crypto.randomUUID(),
  })).map(f=>({...f,key:`workspaces/${otherId}/backups/${f.requestId}`}));
  const [ownedCleanup,foreignCleanup,absentCleanup]=cleanupFixtures as
@@ -4611,11 +4622,28 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    select status from public.storage_objects where object_key='${ownedCleanup.key}';`).split('\n').at(-1)).toBe('reserved');
  const compensate=(jobId:string)=>compensateReviewBackupArchive(evidenceContext,{environmentId,jobId},bucket);
  expect(await compensate(backupJobId)).toEqual({status:'ineligible'});
- await expect(compensateReviewBackupArchive(evidenceContext,{environmentId,jobId:ownedCleanup.jobId},{
-   head:bucket.head.bind(bucket),
-   async delete(){throw new Error('Synthetic cleanup outage');},
- })).rejects.toThrow('Synthetic cleanup outage');
- expect(sql(`select state from private.review_backup_archive_jobs where id='${ownedCleanup.jobId}';`)).toBe('cleanup_pending');
+ for(const fault of cleanupFixtures.slice(3)){
+   expect(await bucket.put(fault.key,new Uint8Array([4]),{
+     onlyIf:new Headers({'If-None-Match':'*'}),customMetadata:{backupWriteToken:fault.writeToken},
+   })).not.toBeNull();
+   const scope={environmentId,jobId:fault.jobId};
+   const blocked=()=>expect(compensateReviewBackupArchive(evidenceContext,scope,{
+     async head(){throw new Error('Repeated cleanup accessed R2');},
+     async delete(){throw new Error('Repeated cleanup deleted twice');},
+   })).rejects.toMatchObject({code:'state_conflict'});
+   await expect(compensateReviewBackupArchive(evidenceContext,scope,{
+     head:bucket.head.bind(bucket),
+     async delete(key){
+       await blocked();
+       if(fault.kind==='lost-delete')await bucket.delete(key);
+       throw new Error('Synthetic cleanup outage');
+     },
+   })).rejects.toThrow('Synthetic cleanup outage');
+   await blocked();
+   expect(sql(`select j.state||':'||o.status from private.review_backup_archive_jobs j
+     join public.storage_objects o on o.object_key=j.object_key where j.id='${fault.jobId}';`)).toBe('cleanup_pending:delete_pending');
+   expect(await bucket.head(fault.key)!==null).toBe(fault.kind==='outage');
+ }
  expect(await bucket.head(ownedCleanup.key)).not.toBeNull();
  expect(await compensate(ownedCleanup.jobId)).toEqual({status:'removed'});
  expect(await compensate(ownedCleanup.jobId)).toEqual({status:'removed'});

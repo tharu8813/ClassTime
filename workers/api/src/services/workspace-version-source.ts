@@ -5,6 +5,7 @@ import { captureReviewWorkspaceVersionSource, sealReviewWorkspaceVersion } from 
 import { reserveStorageObject, completeStorageObject } from '../db/storage.ts';
 import { ApiError } from '../errors.ts';
 import { buildStorageObjectKey } from '../storage/keys.ts';
+import { createReservedObject } from '../storage/create-reserved.ts';
 import { invalidBackupSource, verifyR2ObjectBytes } from './backup-draft-source.ts';
 import { parseReviewBackupClosureSource } from './backup-closure-source.ts';
 
@@ -120,8 +121,7 @@ export async function createReviewWorkspaceVersion(ctx:DbContext,bucket:R2Bucket
     return invalidBackupSource();
   if(!reserved.already_stored) {
     if(reserved.request_id!==requestId||reserved.status!=='reserved') return invalidBackupSource();
-    await bucket.put(key,bytes,{sha256:c.sha256,httpMetadata:{contentType:'application/json'},
-      customMetadata:{requestId}});
+    await createReservedObject(bucket, reserved, bytes, c.sha256, 'application/json');
     await completeStorageObject(ctx,{requestId,sizeBytes:c.sizeBytes,sha256:c.sha256});
   } else if(reserved.status!=='ready'||reserved.sha256!==c.sha256||Number(reserved.size_bytes)!==c.sizeBytes) {
     return invalidBackupSource();
