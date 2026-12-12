@@ -261,3 +261,5 @@ metadata:
 - #344 passed 4/4. Review-only same-account registry insert identity guard candidate uses the existing billing lock and idempotency conflict; no hosted migration. Active and expired claimed hold tests plus independent rollback reservation. CI pending; DEVFLOW_STOP.
 
 - Global review registry identity fence candidate: cross-account conflicts denied, busy namespace maps to existing idempotency conflict (including unrelated inserts); no waiting on namespace lock while caller may hold billing/entity locks. CI pending; DEVFLOW_STOP.
+
+- #346 first run 4/5, snapshot POST 409 instead of 201. Parallel manifest reservations can self-conflict under exclusive ordinary try-lock; shared try-lock correction preserves Promise.all and existing success assertion. CI pending.
