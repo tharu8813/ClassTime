@@ -251,3 +251,5 @@ metadata:
 - #339 passed four triggered workflows. R2 partial-write candidate exercises six ordinary restore failures, exact PUT attempt state and absent prepare/execute/receipt, blocks ordinary/prepared retry and retains uncertain holds after expiry. Settled partial cleanup uses real compensator; uncertain fixture deletion is test-only teardown. CI pending. DEVFLOW_STOP.
 
 - #340 passed four triggered workflows after test type fixes. Cleanup transport candidate verifies lost reservation reply reuses exact allocation; lost claim, unsent finish and committed lost finish each preserve appropriate durable state without automatic write retry. Actual SQL rejects forged absence evidence/token/environment. CI pending. DEVFLOW_STOP.
+
+- Resource-limit candidate uses exact ten objects/12M payload/10M leaf and UTF-8 12M metadata boundaries, +1 rejection before storage, archive encoder/decoder caps. Existing limits unchanged; predecessor #341 Worker/DB/runtime pass, Windows shard pending at preparation. CI required; DEVFLOW_STOP.
