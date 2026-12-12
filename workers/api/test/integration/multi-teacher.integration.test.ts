@@ -2728,6 +2728,148 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    await expect(resumePreparedReviewHistoricalArchive(resumeCtx,interruptedJob,noStorage)).rejects.toMatchObject({code:'state_conflict'});
  }finally{sql(`update private.review_archive_restore_holds set expires_at='${previousExpiry}'::timestamptz where id='${interruptedJob.jobId}';`);}
  expect(recoveryExecutions).toBe(0);
+ // STEP 16-8: inject tampering into the already frozen real job before
+ // the existing successful explicit restart race. Never rewrite its hold
+ // or physical objects to manufacture a passing test.
+ const tamperScope={...interruptedJob,environmentId};
+ const tamperState=()=>sql(`select jsonb_build_object(
+   'hold',(select to_jsonb(h) from private.review_archive_restore_holds h where id='${interruptedJob.jobId}'),
+   'attempts',(select jsonb_agg(to_jsonb(a) order by a.id) from private.review_archive_restore_put_attempts a where job_id='${interruptedJob.jobId}'),
+   'receipts',(select count(*) from private.review_archive_restore_receipts where job_id='${interruptedJob.jobId}'),
+   'workspaces',(select count(*) from public.workspaces),
+   'registry',(select count(*) from public.storage_objects),
+   'usage',(select to_jsonb(u) from public.storage_usage u where billing_account_id='${targetBillingId}'));`);
+ const tamperBefore=tamperState();
+ const tamperInventory=(await bucket.list()).objects.map(o=>o.key).sort();
+ const tamperPhysical=new Map<string,{bytes:Uint8Array;metadata:unknown}>();
+ for(const key of interruptedKeys){
+   const object=await bucket.get(key);
+   expect(object).not.toBeNull();
+   tamperPhysical.set(key,{bytes:new Uint8Array(await object!.arrayBuffer()),metadata:object!.customMetadata});
+ }
+ const tamperKey=interruptedKeys[0]!;
+ const tamperSourceObject=await bucket.get(tamperKey);
+ expect(tamperSourceObject).not.toBeNull();
+ const tamperBytes=tamperPhysical.get(tamperKey)!.bytes;
+ const tamperCorrupt=tamperBytes.slice();
+ expect(tamperCorrupt.byteLength).toBeGreaterThan(0);
+ tamperCorrupt[0]=tamperCorrupt[0]!^1;
+ const tamperLong=new Uint8Array(tamperBytes.byteLength+1);
+ tamperLong.set(tamperBytes);
+ const tamperMetadata=tamperSourceObject!.customMetadata;
+ function tamperObject(bytes:Uint8Array,metadata=tamperMetadata,size=tamperBytes.byteLength){
+   return {size,customMetadata:metadata,body:new Response(new Uint8Array(bytes)).body} as R2ObjectBody;
+ }
+ const physicalTampering=[
+   {name:'missing target',get:()=>null},
+   {name:'same-size target byte corruption',get:()=>tamperObject(tamperCorrupt)},
+   {name:'wrong target declared size',get:()=>tamperObject(tamperBytes,tamperMetadata,tamperBytes.byteLength+1)},
+   {name:'short target stream',get:()=>tamperObject(tamperBytes.slice(0,-1))},
+   {name:'overlong target stream',get:()=>tamperObject(tamperLong)},
+   {name:'foreign job ownership',get:()=>tamperObject(tamperBytes,{...tamperMetadata,restoreJobId:crypto.randomUUID()})},
+   {name:'foreign write token',get:()=>tamperObject(tamperBytes,{...tamperMetadata,restoreWriteToken:crypto.randomUUID()})},
+   {name:'missing ownership metadata',get:()=>tamperObject(tamperBytes,{})},
+ ];
+ async function assertTamperUnchanged(name:string){
+   expect(tamperState(),name).toBe(tamperBefore);
+   expect((await bucket.list()).objects.map(o=>o.key).sort(),name).toEqual(tamperInventory);
+   expect(await readReviewArchiveRestoreReceipt(finalCtx,tamperScope),name).toBeNull();
+   expect(sql(`select not exists(select 1 from public.workspaces where id='${interruptedHold.targetWorkspaceId}')
+     and not exists(select 1 from public.storage_objects where workspace_id='${interruptedHold.targetWorkspaceId}');`),name).toBe('t');
+ }
+ // Exercise prepared restart, including its real held-plan reconstruction
+ // and HEAD evidence. A matching HEAD must not substitute for GET bytes.
+ for(const fault of physicalTampering){
+   let damagedReads=0,executeCalls=0;
+   const tamperCtx={...finalCtx,requestId:crypto.randomUUID(),deps:{...finalCtx.deps,
+     fetch:(async(input,init)=>{
+       const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+       if(url.pathname.endsWith('/rpc/review_execute_archive_restore'))executeCalls++;
+       if(/\/rpc\/review_(reserve_archive_restore|claim_archive_restore_write|begin_archive_restore_put|settle_archive_restore_put|prepare_archive_restore_commit|claim_archive_restore_cleanup|finish_archive_restore_cleanup)$/.test(url.pathname))
+         throw Error('Tampered restart must not acquire write or cleanup authority');
+       return localFetch(input,init);
+     }) as typeof fetch}};
+   await expect(resumePreparedReviewHistoricalArchive(tamperCtx,interruptedJob,{
+     keyring,waitUntil:finalDeps.waitUntil,bucket:{
+       head:bucket.head.bind(bucket),
+       get:(async(key:string)=>{
+         if(key!==tamperKey)return bucket.get(key);
+         damagedReads++;return fault.get();
+       }) as R2Bucket['get'],
+     },
+   }),fault.name).rejects.toMatchObject({code:'state_conflict'});
+   expect(damagedReads,fault.name).toBe(1);
+   expect(executeCalls,fault.name).toBe(0);
+   await assertTamperUnchanged(fault.name);
+ }
+ // All physical reads and identity checks are real here. Alter the
+ // final execution body only, then send it to the real database RPC.
+ // Even a mutually consistent forged plan/digest cannot change the hold.
+ type TamperExecutionBody={p_plan_text:string;p_relation_sha256:string;p_verified_objects:Row[];
+   p_write_token:string;p_archive_sha256:string;p_target_workspace_id:string};
+ const changePlan=(body:TamperExecutionBody,recompute:boolean)=>{
+   const plan=JSON.parse(body.p_plan_text) as {rows:{workspaces:Row[]}};
+   plan.rows.workspaces[0]!.title='Synthetic tampered restore title';
+   body.p_plan_text=JSON.stringify(plan);
+   if(recompute)body.p_relation_sha256=createHash('sha256').update(body.p_plan_text).digest('hex');
+ };
+ const payloadTampering:{name:string;mutate:(body:TamperExecutionBody)=>void}[]=[
+   {name:'changed relation plan',mutate:body=>changePlan(body,false)},
+   {name:'changed relation plan and matching digest',mutate:body=>changePlan(body,true)},
+   {name:'foreign target workspace',mutate:body=>{body.p_target_workspace_id=crypto.randomUUID();}},
+   {name:'foreign write token',mutate:body=>{body.p_write_token=crypto.randomUUID();}},
+   {name:'wrong archive digest',mutate:body=>{body.p_archive_sha256='0'.repeat(64);}},
+   {name:'changed verified object digest',mutate:body=>{body.p_verified_objects[0]!.sha256='0'.repeat(64);}},
+   {name:'changed verified object size',mutate:body=>{body.p_verified_objects[0]!.size_bytes=String(BigInt(String(body.p_verified_objects[0]!.size_bytes))+1n);}},
+   {name:'changed verified object key',mutate:body=>{body.p_verified_objects[0]!.object_key=tamperKey+'/foreign';}},
+   {name:'changed verified object billing',mutate:body=>{body.p_verified_objects[0]!.billing_account_id=crypto.randomUUID();}},
+   {name:'omitted verified object',mutate:body=>{body.p_verified_objects.pop();}},
+   {name:'duplicated verified object',mutate:body=>{body.p_verified_objects[1]=body.p_verified_objects[0]!;}},
+   {name:'reordered verified objects',mutate:body=>{body.p_verified_objects.reverse();}},
+ ];
+ for(const fault of payloadTampering){
+   let executeCalls=0;
+   const targetReads=new Set<string>();
+   const tamperCtx={...finalCtx,requestId:crypto.randomUUID(),deps:{...finalCtx.deps,
+     fetch:(async(input,init)=>{
+       const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+       if(!url.pathname.endsWith('/rpc/review_execute_archive_restore'))return localFetch(input,init);
+       executeCalls++;
+       expect([...targetReads].sort(),fault.name).toEqual(interruptedKeys.slice().sort());
+       expect(typeof init?.body,fault.name).toBe('string');
+       const body=JSON.parse(init!.body as string) as TamperExecutionBody;
+       expect(body.p_verified_objects).toHaveLength(10);
+       const original=JSON.stringify(body);
+       fault.mutate(body);
+       expect(JSON.stringify(body),fault.name).not.toBe(original);
+       const response=await localFetch(input,{...init,body:JSON.stringify(body)});
+       expect(response.ok,fault.name).toBe(true);
+       expect(await response.clone().json(),fault.name).toEqual({status:'conflict'});
+       return response;
+     }) as typeof fetch}};
+   await expect(resumePreparedReviewHistoricalArchive(tamperCtx,interruptedJob,{
+     keyring,waitUntil:finalDeps.waitUntil,bucket:{
+       head:bucket.head.bind(bucket),
+       get:(async(key:string)=>{
+         if(interruptedKeys.includes(key))targetReads.add(key);
+         return bucket.get(key);
+       }) as R2Bucket['get'],
+     },
+   }),fault.name).rejects.toMatchObject({code:'state_conflict'});
+   expect(executeCalls,fault.name).toBe(1);
+   await assertTamperUnchanged(fault.name);
+ }
+ for(const [key,expected] of tamperPhysical){
+   const object=await bucket.get(key);
+   expect(object).not.toBeNull();
+   expect(object!.customMetadata).toEqual(expected.metadata);
+   expect(new Uint8Array(await object!.arrayBuffer())).toEqual(expected.bytes);
+ }
+ // The unchanged fixture is used by the genuine concurrent restart below:
+ // one receipt/charge proves the rejected mutations did not poison recovery.
+ expect(await rpc('review_read_prepared_archive_restore',resumeArgs)).toEqual(frozenEvidence);
+ expect(recoveryExecutions).toBe(0);
+
  // Two independent restarts must both pass the prepared/receipt and
  // physical verification gates before either sends its real commit RPC.
  // The DB serializes the finalizers; the second gets the same receipt.
