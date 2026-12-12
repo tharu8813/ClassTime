@@ -10,10 +10,11 @@ export const restoreFilter = z.strictObject({cursor:id.optional(),phase:phase.op
 const timestamp = z.iso.datetime({offset:true});
 const operation = z.strictObject({
   jobId:id,sourceId:id,targetId:id,phase,createdAt:timestamp.nullable(),expiresAt:timestamp,
-  expired:z.boolean(),reservedBytes:z.string().regex(/^\d{1,19}$/),objectCount:z.int().min(1).max(10),
+  expired:z.boolean(),reservedBytes:z.string().regex(/^\d{1,19}$/),heldBytes:z.string().regex(/^\d{1,19}$/),objectCount:z.int().min(1).max(10),
   createdCount:z.int().nonnegative(),pendingPuts:z.int().min(0).max(100),
   conditionFailures:z.int().min(0).max(100),lastEventAt:timestamp.nullable(),
-}).refine(row=>row.createdCount<=row.objectCount);
+}).refine(row=>row.createdCount<=row.objectCount &&
+  (['cleaned','restored','inspect_release'].includes(row.phase) ? row.heldBytes==='0' : row.heldBytes===row.reservedBytes));
 const response = z.strictObject({
   status:z.literal('ok'),items:z.array(operation).max(20),nextCursor:id.nullable(),
 });
