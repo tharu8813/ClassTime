@@ -3619,7 +3619,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
          }
          return bucket.get(key);
        }) as R2Bucket['get'],
-       async put(key,value,options){
+       put:(async(key:Parameters<R2Bucket['put']>[0],value:Parameters<R2Bucket['put']>[1],options?:Parameters<R2Bucket['put']>[2])=>{
          putKeys.push(key);
          expect(key,fault.name).toBe(rows[putKeys.length-1]!.object_key);
          expect((options?.onlyIf as Headers).get('If-None-Match')).toBe('*');
@@ -3632,7 +3632,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
            }
          }
          return bucket.put(key,value,options);
-       },
+       }) as R2Bucket['put'],
      },
    } satisfies typeof orchestrationDeps;
    const failure=restoreReviewHistoricalArchive(faultCtx,job,faultStorage);
@@ -3683,7 +3683,10 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      const deleted:string[]=[];
      expect(await compensateReviewRestoreObjects(evidenceContext,scope,{
        head:bucket.head.bind(bucket),get:bucket.get.bind(bucket),
-       async delete(key){deleted.push(key);return bucket.delete(key);},
+       async delete(key){
+         if(typeof key!=='string')throw Error('Restore compensation must delete one verified key at a time');
+         deleted.push(key);return bucket.delete(key);
+       },
      })).toEqual({status:'complete'});
      expect(deleted.sort()).toEqual(presentKeys.slice().sort());
      expect(await compensateReviewRestoreObjects(evidenceContext,scope,forbiddenCleanupStorage)).toEqual({status:'complete'});
