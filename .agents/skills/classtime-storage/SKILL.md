@@ -204,3 +204,5 @@ metadata:
 - Ordinary-start and expiry tests preserve exact bucket inventory and single capacity charge. A hold expired after all final R2 reads remains charged and its objects intact until explicit cleanup; no successful commit or automatic deletion/release. Test-only expiry injection at real execution RPC, not actual DB lock-wait expiry. CI pending; DEVFLOW_STOP, canRestore=false.
 
 - Shared-hold concurrent starts must create each exact R2 key once despite conditional PUT collision; all permits must settle and one charge/receipt survive. Actual advisory-lock wait across expiry must not commit or delete/release automatically; explicit cleanup only. Exact inventory preserved. No production implementation changes. CI pending; DEVFLOW_STOP, canRestore=false.
+
+- Final authority boundary candidate must retain exact physical R2 objects and unreleased frozen hold after current permission/quota/retention denial; used bytes must not increase. Fixture-only policy mutation and restoration, no production changes. CI pending; DEVFLOW_STOP, canRestore=false.

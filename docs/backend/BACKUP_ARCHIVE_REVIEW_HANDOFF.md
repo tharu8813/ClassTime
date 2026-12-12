@@ -205,3 +205,9 @@
 - 미청구 hold 하나를 두 ordinary-start 호출이 공유하는 테스트를 추가한다. 서로 다른 호출의 첫 conditional PUT을 실제 R2 호출 직전에 rendezvous시켜 동일 키에 대한 충돌을 보장한다. 적어도 한 호출이 완료되고 나머지는 동일 영수증 또는 state_conflict여야 한다. 정확한 10개 created 키 및 최소 한 condition_failed, 미정산 permit 없음, 단일 receipt/release/ready registry, 정확한 용량 증가와 R2 없는 완료 재조회 및 전체 bucket inventory를 확인한다.
 - 기존 최종 실행 직전 만료 테스트의 변경 없는 격리 fixture에만 새 테스트 deadline을 설정한 후 별도 psql 연결이 실제 advisory xact lock 260601을 보유하도록 한다. pg_locks 및 pg_blocking_pids로 PostgREST 실행 요청의 실제 대기를 관찰하고, 유효한 hold가 대기 중 자연 만료된 것을 확인한 다음 rollback으로 잠금을 해제한다. 동일 실행 RPC는 conflict여야 하고 강의/registry/receipt 없음, 파일 및 미해제 hold 유지, 별도 정리 이후 정확한 용량 불변을 검증한다. 서버 idle timeout과 bounded polling 사용. 운영 만료 연장 기능이 아니다.
 - 테스트 후보만 변경; 운영 SQL/코드/배포 없음. 로컬 실행 없음, CI 대기. 권한·정책 변경과 최종 왕복/보안 검증은 후속이다. DEVFLOW_STOP; canRestore=false.
+
+## STEP 16-6 · 최종 실행 직전 권한 및 정책 변경 검증
+
+- #328 (fd64838) 실행 대상 CI 4/4 통과 확인. 공유 hold 동시 ordinary-start 및 실제 DB 잠금 대기 중 자연 만료 검증 성공. Cloud database replay는 SQL 미변경으로 미실행.
+- 기존 준비 완료 복구 fixture에 실제 Worker 최종 JWT/session 두 번 검증과 모든 R2 바이트 검증 이후, 실제 execution RPC 직전 격리 DB에서 각각 세션 만료, 교사 정지, 계정 storage limit 축소, 원본 backup retention 만료를 주입한다. 각 경우 not_found 또는 quota_exceeded를 기대하며 실제 PostgREST 응답을 사용한다. 강의/registry/receipt 미생성, hold 미해제 및 R2 원본 유지, used bytes 불변, 단일 실행 RPC를 검증한다. finally에서 원래 정책을 복원하고 기존 성공 커밋 및 영수증 재조회 테스트까지 유지한다.
+- 테스트 전용 변경. 최종 RPC 전 변경 검증이며 트랜잭션 내부 모든 정책 변경 순서 또는 외부 운영 writer에 대한 증명은 아니다. 로컬 실행 없음, CI 대기. 통과 후 STEP 16-6 종료 게이트 검토 및 STEP 16-7 왕복 검증. 운영 SQL/배포/공개 HTTP 없음. DEVFLOW_STOP; canRestore=false.
