@@ -1281,6 +1281,30 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  rollback;`);
  expect(identityState()).toBe(identityBefore);
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ // Concurrent ordinary reservations must not conflict with each other.
+ // Hold a shared namespace lock in a separate session (no billing lock);
+ // the existing reservation RPC must still insert, but an exclusive
+ // restore namespace acquisition must fail while these readers exist.
+ const sharedIdentityLocker=openPolicyFixtureSession();
+ try{
+   sharedIdentityLocker.start('select pg_advisory_xact_lock_shared(260601::bigint);');
+   await observeSql(`select exists(select 1 from pg_stat_activity a join pg_locks l on l.pid=a.pid
+     where a.application_name='${sharedIdentityLocker.label}' and l.locktype='advisory'
+       and l.classid=0 and l.objid=260601 and l.objsubid=1 and l.mode='ShareLock' and l.granted);`,3000);
+   sql(`begin; set local lock_timeout='500ms';
+   do $shared_identity_lock$
+   begin
+     if pg_try_advisory_xact_lock(260601::bigint) then
+       raise exception 'Shared registry namespace unexpectedly allowed exclusive restore';
+     end if;
+     perform api.reserve_storage_object('${owner.id}','${identityProbe}','workspace_file',1,repeat('b',64),
+       '${otherId}',null,'workspaces/${otherId}/student/files/${identityProbe}');
+     if not exists(select 1 from public.storage_objects where request_id='${identityProbe}' and status='reserved')
+       then raise exception 'Shared namespace prevented ordinary reservation'; end if;
+   end $shared_identity_lock$;
+   rollback;`);
+ }finally{await sharedIdentityLocker.finish();}
+ expect(identityState()).toBe(identityBefore);
  // A competing namespace owner must cause ordinary registry insertion to
  // fail immediately, not wait while holding an existing billing row lock.
  const identityLocker=openPolicyFixtureSession();
