@@ -702,10 +702,147 @@ end;
 $$;
 revoke all on function private.review_insert_restore_draft(uuid,uuid,text) from public,anon,authenticated,service_role;
 
--- Review-only composition: draft, registry, dependency edges and compatible
--- snapshots, then offline publications. Normal live guards are NOT relaxed.
--- Historical versions that no longer match the restored draft are not yet
--- supported. The enrollment and learning replay path is intentionally absent.
+
+-- Private transaction-local exact-row evidence. No client or service role can
+-- insert, update or delete permits. A session GUC is NOT a restore authority.
+create table private.review_restore_historical_rows(
+  transaction_id xid8 not null,
+  job_id uuid not null references private.review_archive_restore_holds(id) on delete restrict,
+  relation_name text not null check(relation_name in ('publication_snapshots','publication_snapshot_problems','enrollments')),
+  operation text not null check(operation in ('INSERT','UPDATE')),
+  row_key text not null,
+  expected_row jsonb not null,
+  primary key(transaction_id,relation_name,operation,row_key)
+);
+alter table private.review_restore_historical_rows enable row level security;
+revoke all on private.review_restore_historical_rows from public,anon,authenticated,service_role;
+
+-- Read-only exact match for the trigger. It cannot issue a permit or accept
+-- a row from another transaction, workspace or released-by-cleanup hold.
+create function private.review_matches_historical_row(p_relation text,p_operation text,p_key text,p_row jsonb)
+returns boolean language sql security definer set search_path='' as $$
+  select exists(select 1 from private.review_restore_historical_rows e
+    join private.review_archive_restore_holds h on h.id=e.job_id
+    where e.transaction_id=pg_current_xact_id_if_assigned()
+      and e.relation_name=p_relation and e.operation=p_operation and e.row_key=p_key
+      and e.expected_row=p_row and h.target_workspace_id::text=p_row->>'workspace_id'
+      and h.commit_prepared_at is not null and h.writes_frozen_at is not null
+      and h.released_at is not null and h.cleanup_token is null
+      and h.expires_at>clock_timestamp())
+$$;
+revoke all on function private.review_matches_historical_row(text,text,text,jsonb) from public,anon,authenticated,service_role;
+grant execute on function private.review_matches_historical_row(text,text,text,jsonb) to service_role;
+
+create or replace function private.guard_publication_snapshot() returns trigger language plpgsql security invoker set search_path='' as $$
+declare revision bigint;
+begin
+ if TG_OP='DELETE' then
+  if old.sealed_at is not null then raise exception 'Sealed snapshot is immutable'; end if;
+  return old;
+ end if;
+ if TG_OP='INSERT' then
+  if new.sealed_at is not null then raise exception 'Create unsealed snapshot first'; end if;
+ else
+  if old.sealed_at is not null or (to_jsonb(new)-'sealed_at') is distinct from (to_jsonb(old)-'sealed_at') or new.sealed_at is null then raise exception 'Snapshot is immutable except initial sealing'; end if;
+ end if;
+ -- Only the held exact historical row may use its original revision/time.
+ if private.review_matches_historical_row('publication_snapshots',TG_OP,new.id::text,to_jsonb(new)) then
+  select draft_revision into revision from public.workspaces where id=new.workspace_id and deleted_at is null for update;
+  if not found or new.source_draft_revision>revision then raise exception 'Restore snapshot revision invalid'; end if;
+  if TG_OP='UPDATE' and not exists(select 1 from public.publication_snapshot_problems where snapshot_id=new.id)
+    then raise exception 'Snapshot requires at least one problem'; end if;
+  return new;
+ end if;
+ select draft_revision into revision from public.workspaces where id=new.workspace_id and deleted_at is null for update;
+ if not found or revision<>new.source_draft_revision then raise exception 'Stale or missing draft revision'; end if;
+ if not private.can_edit_workspace(new.workspace_id,new.created_by) then raise exception 'Authorized workspace editor required'; end if;
+ if TG_OP='UPDATE' then
+  if not exists(select 1 from public.publication_snapshot_problems where snapshot_id=new.id) then raise exception 'Snapshot requires at least one problem'; end if;
+  if exists(select 1 from public.publication_snapshot_problems sp join public.problems p on p.id=sp.problem_id join public.lessons l on l.id=p.lesson_id where sp.snapshot_id=new.id and (p.deleted_at is not null or l.deleted_at is not null or p.grading_version<>sp.grading_version or p.points<>sp.max_points)) then raise exception 'Snapshot problem changed'; end if;
+  new.sealed_at:=now();
+ end if;
+ return new;
+end $$;
+
+create or replace function private.capture_snapshot_learning_settings() returns trigger language plpgsql security invoker set search_path='' as $$
+declare n numeric; lim text; action text;
+begin
+ if private.review_matches_historical_row('publication_snapshot_problems',TG_OP,
+   new.snapshot_id::text||'/'||new.problem_id::text,to_jsonb(new)) then return new; end if;
+ select p.points,coalesce(p.settings->>'attemptLimit',l.settings->>'attemptLimit',w.settings->>'attemptLimit','10'),
+ coalesce(p.settings->>'exhaustionAction',l.settings->>'exhaustionAction',w.settings->>'exhaustionAction','practice')
+ into n,lim,action from public.problems p join public.lessons l on l.id=p.lesson_id join public.workspaces w on w.id=p.workspace_id
+ where p.id=new.problem_id and p.workspace_id=new.workspace_id;
+ if not found then raise exception 'Problem missing'; end if;
+ new.max_points:=n; new.attempt_limit:=lim::integer; new.exhaustion_action:=action;
+ return new;
+end $$;
+
+create or replace function private.guard_publication_snapshot_problem() returns trigger language plpgsql security invoker set search_path='' as $$
+declare s public.publication_snapshots%rowtype; current_version bigint;
+begin
+ if TG_OP='UPDATE' then raise exception 'Snapshot problem cannot be updated'; end if;
+ if TG_OP='DELETE' then
+  select * into s from public.publication_snapshots where id=old.snapshot_id for update;
+  if s.sealed_at is not null then raise exception 'Sealed snapshot is immutable'; end if;
+  return old;
+ end if;
+ select * into s from public.publication_snapshots where id=new.snapshot_id and workspace_id=new.workspace_id for update;
+ if not found or s.sealed_at is not null then raise exception 'Unsealed snapshot required'; end if;
+ if private.review_matches_historical_row('publication_snapshot_problems',TG_OP,
+   new.snapshot_id::text||'/'||new.problem_id::text,to_jsonb(new)) then
+  if not exists(select 1 from public.problems p where p.id=new.problem_id and p.workspace_id=new.workspace_id
+      and p.grading_version>=new.grading_version) then raise exception 'Restore snapshot problem version invalid'; end if;
+  return new;
+ end if;
+ select p.grading_version into current_version from public.problems p join public.lessons l on l.id=p.lesson_id where p.id=new.problem_id and p.workspace_id=new.workspace_id and p.deleted_at is null and l.deleted_at is null;
+ if not found or current_version<>new.grading_version then raise exception 'Stale or missing problem version'; end if;
+ return new;
+end $$;
+
+create or replace function private.guard_enrollment() returns trigger language plpgsql security invoker set search_path='' as $$
+declare p public.publications%rowtype; w public.workspaces%rowtype; e record; n bigint; acquiring boolean; requesting boolean;
+begin
+ if TG_OP='UPDATE' then
+  if (new.id,new.workspace_id,new.publication_id,new.student_id,new.requested_at) is distinct from (old.id,old.workspace_id,old.publication_id,old.student_id,old.requested_at) then raise exception 'Enrollment identity is immutable'; end if;
+  if old.status=new.status then return new; end if;
+ end if;
+ if TG_OP='INSERT' and private.review_matches_historical_row('enrollments',TG_OP,new.id::text,to_jsonb(new)) then
+  if new.status not in ('pending','blocked','withdrawn','rejected') or new.approved_at is not null
+    or not exists(select 1 from public.user_roles where user_id=new.student_id and role='student')
+    or not exists(select 1 from public.publications where id=new.publication_id and workspace_id=new.workspace_id
+      and status='offline' and not join_enabled and approval_required)
+    then raise exception 'Restore enrollment policy mismatch'; end if;
+  return new;
+ end if;
+ acquiring:=new.status='active';
+ requesting:=new.status='pending';
+ if TG_OP='UPDATE' then acquiring:=acquiring and old.status<>'active'; requesting:=requesting and old.status<>'pending'; end if;
+ if not acquiring and not requesting then new.status_changed_at:=now(); return new; end if;
+ if not exists(select 1 from public.user_roles where user_id=new.student_id and role='student') then raise exception 'Student role required'; end if;
+ update public.publications set enrollment_revision=enrollment_revision+1 where id=new.publication_id and workspace_id=new.workspace_id returning * into p;
+ if not found then raise exception 'Publication missing'; end if;
+ select * into w from public.workspaces where id=p.workspace_id;
+ if not found or w.deleted_at is not null then raise exception 'Workspace unavailable'; end if;
+ update public.billing_accounts set publication_revision=publication_revision+1 where id=w.billing_account_id;
+ select * into e from public.billing_entitlements where billing_account_id=w.billing_account_id;
+ if not found or e.can_write is not true or p.status<>'published' or p.published_at>now() or (p.scheduled_end_at is not null and p.scheduled_end_at<=now()) then raise exception 'Publication not live'; end if;
+ if TG_OP='INSERT' or requesting then
+  if not p.join_enabled then raise exception 'Joining disabled'; end if;
+ end if;
+ if acquiring and TG_OP='INSERT' and p.approval_required then raise exception 'Teacher approval required'; end if;
+ if acquiring then
+  select count(*) into n from public.enrollments where publication_id=p.id and status='active' and id<>new.id;
+  if e.max_students_per_workspace is not null and n>=e.max_students_per_workspace then raise exception 'Student limit exceeded'; end if;
+  new.approved_at:=now();
+ end if;
+ new.status_changed_at:=now();
+ return new;
+end $$;
+
+-- Review-only historical composition. Exact transaction-scoped evidence is
+-- available only while inserting the held rows. Ordinary live guards stay
+-- unchanged for all operations without a matching private permit.
 -- Never commit this partial transaction independently.
 create function private.review_insert_restore_publications(p_job_id uuid,p_write_token uuid,p_plan_text text)
 returns jsonb language plpgsql security invoker set search_path='' as $$
@@ -764,6 +901,35 @@ begin
       or not coalesce(r.private_manifest_key=any(v_hold.object_keys),false))
     then raise exception 'Restore publication snapshot evidence mismatch'; end if;
 
+  if jsonb_typeof(v_rows->'enrollments') is distinct from 'array'
+    then raise exception 'Restore enrollment row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'enrollments')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'enrollments') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','publication_id','workspace_id','student_id','status','requested_at','approved_at','status_changed_at'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>8
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'student_id')::uuid=any(v_hold.account_ids),false)
+      or not coalesce((r->>'status') in ('pending','blocked','withdrawn','rejected'),false)
+      or r->'approved_at' is distinct from 'null'::jsonb)
+    then raise exception 'Restore enrollment row shape mismatch'; end if;
+  -- Register typed, exact expected rows from the already hash-checked plan.
+  -- These records cannot be created by ordinary service-role writers.
+  insert into private.review_restore_historical_rows(transaction_id,job_id,relation_name,operation,row_key,expected_row)
+    select pg_current_xact_id(),p_job_id,'publication_snapshots','INSERT',r.id::text,
+      to_jsonb(r)||jsonb_build_object('sealed_at',null)
+    from jsonb_populate_recordset(null::public.publication_snapshots,v_rows->'publication_snapshots') r
+    union all
+    select pg_current_xact_id(),p_job_id,'publication_snapshots','UPDATE',r.id::text,to_jsonb(r)
+    from jsonb_populate_recordset(null::public.publication_snapshots,v_rows->'publication_snapshots') r
+    union all
+    select pg_current_xact_id(),p_job_id,'publication_snapshot_problems','INSERT',r.snapshot_id::text||'/'||r.problem_id::text,to_jsonb(r)
+    from jsonb_populate_recordset(null::public.publication_snapshot_problems,v_rows->'publication_snapshot_problems') r
+    union all
+    select pg_current_xact_id(),p_job_id,'enrollments','INSERT',r.id::text,to_jsonb(r)
+    from jsonb_populate_recordset(null::public.enrollments,v_rows->'enrollments') r;
+
   -- Edges must precede all references that seal their manifests.
   insert into public.storage_object_dependencies(parent_key,child_key)
     select r.parent_key,r.child_key from jsonb_populate_recordset(null::public.storage_object_dependencies,v_rows->'storage_object_dependencies') r;
@@ -786,8 +952,7 @@ begin
     from jsonb_populate_recordset(null::public.publication_snapshot_problems,v_rows->'publication_snapshot_problems') r;
   get diagnostics v_count=row_count;
   if v_count<>jsonb_array_length(v_rows->'publication_snapshot_problems') then raise exception 'Restore publication row count mismatch'; end if;
-  -- Existing capture trigger derives learning settings from the current draft.
-  -- Reject historical drift instead of silently replacing captured settings.
+  -- Compare all captured settings even on the historical path.
   if exists(select 1 from jsonb_populate_recordset(null::public.publication_snapshot_problems,v_rows->'publication_snapshot_problems') r
     left join public.publication_snapshot_problems p on p.snapshot_id=r.snapshot_id and p.problem_id=r.problem_id
     where (p.workspace_id,p.grading_version,p.max_points,p.attempt_limit,p.exhaustion_action)
@@ -795,13 +960,16 @@ begin
     then raise exception 'Restore snapshot learning settings mismatch'; end if;
   v_counts:=v_counts||jsonb_build_object('publication_snapshot_problems',v_count);
 
-  -- Existing guard records the new sealing timestamp. Original seal time
-  -- remains in the exact held plan; durable historical receipt is a later gate.
+  -- The exact historical permit preserves the original sealing timestamp.
   update public.publication_snapshots p set sealed_at=r.sealed_at
     from jsonb_populate_recordset(null::public.publication_snapshots,v_rows->'publication_snapshots') r
     where p.id=r.id and p.workspace_id=v_hold.target_workspace_id;
   get diagnostics v_count=row_count;
   if v_count<>jsonb_array_length(v_rows->'publication_snapshots') then raise exception 'Restore publication row count mismatch'; end if;
+  if exists(select 1 from jsonb_populate_recordset(null::public.publication_snapshots,v_rows->'publication_snapshots') r
+    left join public.publication_snapshots p on p.id=r.id
+    where to_jsonb(p) is distinct from to_jsonb(r))
+    then raise exception 'Restore snapshot metadata mismatch'; end if;
   insert into public.publications(id,workspace_id,snapshot_id,status,approval_required,join_enabled,scheduled_start_at,scheduled_end_at,
     published_at,updated_at,enrollment_revision)
     select r.id,r.workspace_id,r.snapshot_id,r.status,r.approval_required,r.join_enabled,r.scheduled_start_at,r.scheduled_end_at,
@@ -809,11 +977,21 @@ begin
   get diagnostics v_count=row_count;
   if v_count<>jsonb_array_length(v_rows->'publications') then raise exception 'Restore publication row count mismatch'; end if;
   v_counts:=v_counts||jsonb_build_object('publications',v_count);
+  insert into public.enrollments(id,publication_id,workspace_id,student_id,status,requested_at,approved_at,status_changed_at)
+    select r.id,r.publication_id,r.workspace_id,r.student_id,r.status,r.requested_at,r.approved_at,r.status_changed_at
+    from jsonb_populate_recordset(null::public.enrollments,v_rows->'enrollments') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'enrollments') then raise exception 'Restore enrollment row count mismatch'; end if;
+  if exists(select 1 from jsonb_populate_recordset(null::public.enrollments,v_rows->'enrollments') r
+    left join public.enrollments e on e.id=r.id where to_jsonb(e) is distinct from to_jsonb(r))
+    then raise exception 'Restore enrollment metadata mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('enrollments',v_count);
+  delete from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id;
   if exists(select 1 from public.publications where workspace_id=v_hold.target_workspace_id
      and (status<>'offline' or join_enabled or not approval_required))
     or exists(select 1 from public.join_codes c join public.publications p on p.id=c.publication_id
       where p.workspace_id=v_hold.target_workspace_id)
-    or exists(select 1 from public.enrollments where workspace_id=v_hold.target_workspace_id)
+    or exists(select 1 from public.enrollments where workspace_id=v_hold.target_workspace_id and (status='active' or approved_at is not null))
     then raise exception 'Restore publication unexpectedly activated'; end if;
   return v_counts;
 end;

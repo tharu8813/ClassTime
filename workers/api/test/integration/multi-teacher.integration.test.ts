@@ -843,7 +843,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   insert into public.problem_tests(workspace_id,problem_id,test_type,visibility,official_only,weight,position,payload_object_key,sha256,size_bytes)
     values('${otherId}','${pinProblem}','console','hidden',true,1,0,'${pinTestKey}','${pinTestSha}',${pinTestBytes.byteLength});
  end $pins$;`);
- const pinRevision=sql(`select draft_revision from public.workspaces where id='${otherId}';`);
+ let pinRevision=sql(`select draft_revision from public.workspaces where id='${otherId}';`);
+ const historicalPinRevision=pinRevision;
  const pinHeaders={'If-Match':'"'+pinRevision+'"','Idempotency-Key':crypto.randomUUID()};
  const pinRoute='/v1/workspaces/'+otherId+'/snapshots';
  await request(teacher,pinRoute,404,'POST',{lessonIds:[pinLesson]},pinHeaders);
@@ -863,6 +864,12 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const [pinPublicKey,pinPrivateKey]=pinRoots;
  expect(sql(`select child_key from public.storage_object_dependencies where parent_key='${pinPrivateKey}' order by child_key;`).split('\n')).toEqual([pinAnswerKey,pinTestKey].sort());
  expect(sql(`select count(*) from public.storage_object_dependencies where parent_key='${pinPublicKey}';`)).toBe('0');
+ // Change the current draft AFTER the snapshot has been sealed. Restoring
+ // the older snapshot must not substitute the newer version/learning policy.
+ sql(`update public.problems set grading_version=2,points=20,
+   settings=settings||'{"attemptLimit":3,"exhaustionAction":"manual"}'::jsonb where id='${pinProblem}';`);
+ pinRevision=sql(`select draft_revision from public.workspaces where id='${otherId}';`);
+ expect(BigInt(pinRevision)>BigInt(historicalPinRevision)).toBe(true);
  const pinSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId});
  expect(await verifyReviewBackupPublicationManifests(bucket,otherId,pinSource)).toMatchObject({publicationManifestCount:2,publicationFileReferenceCount:2,objectCount:4});
  const integrity=await prepareReviewBackupIntegrityBundle(bucket,otherId,pinSource);
@@ -969,7 +976,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const liveProblemRow=rowPlan.problems.find(r=>r.title==='Synthetic pin problem')!;
  const deletedLessonRow=rowPlan.lessons.find(r=>r.title==='Synthetic deleted lesson')!;
  expect(liveLessonRow).toMatchObject({workspace_id:targetCourse,deleted_at:null});
- expect(liveProblemRow).toMatchObject({workspace_id:targetCourse,lesson_id:liveLessonRow.id,grading_version:'1'});
+ expect(liveProblemRow).toMatchObject({workspace_id:targetCourse,lesson_id:liveLessonRow.id,grading_version:'2',points:20});
  expect(deletedLessonRow).toMatchObject({workspace_id:targetCourse,deleted_at:expect.any(String)});
  expect(rowPlan.problems.find(r=>r.title==='Synthetic deleted problem')).toMatchObject({
    workspace_id:targetCourse,lesson_id:deletedLessonRow.id,grading_version:'9007199254740993',deleted_at:expect.any(String),
@@ -982,7 +989,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(rowPlan.enrollments).toMatchObject([{workspace_id:targetCourse,student_id:student.id,
    publication_id:rowPlan.publications[0]?.id,status:'pending',approved_at:null}]);
  expect(relationPlan.history.enrollments).toMatchObject([{id:rowPlan.enrollments[0]?.id,status:'active',approvedAt:expect.any(String)}]);
- expect(rowPlan.publication_snapshot_problems).toMatchObject([{problem_id:liveProblemRow.id}]);
+ expect(rowPlan.publication_snapshot_problems).toMatchObject([{problem_id:liveProblemRow.id,grading_version:'1',max_points:10}]);
+ expect(rowPlan.publication_snapshots).toMatchObject([{source_draft_revision:historicalPinRevision}]);
  expect(rowPlan.problem_private_materials).toMatchObject([{problem_id:liveProblemRow.id,
    answer_sha256:pinAnswerSha}]);
  expect(rowPlan.problem_tests).toMatchObject([{problem_id:liveProblemRow.id,visibility:'hidden',sha256:pinTestSha}]);
@@ -1433,8 +1441,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  rollback;`);
  expect(sql("select not has_function_privilege('service_role','private.review_insert_restore_draft(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','private.review_insert_restore_draft(uuid,uuid,text)','EXECUTE');")).toBe('t');
  // Restore immutable manifest edges before inserting/sealing snapshots.
- // The original enrollment is still represented in the plan, but cannot
- // yet be inserted into an offline classroom by the normal live guard.
+ // Exact historical permits allow the old sealed snapshot and pending
+ // enrollment to be restored without changing normal live guards.
  expect(draftRows.enrollments).toMatchObject([{status:'pending',approved_at:null}]);
  const publicationCall=`private.review_insert_restore_publications('${transferJob.jobId}','${transfer.writeClaim.writeToken}',${planLiteral})`;
  sql(`begin;
@@ -1446,6 +1454,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      or (counts->>'publication_snapshots')::integer<>${draftRows.publication_snapshots.length}
      or (counts->>'publication_snapshot_problems')::integer<>${draftRows.publication_snapshot_problems.length}
      or (counts->>'publications')::integer<>${draftRows.publications.length}
+     or (counts->>'enrollments')::integer<>${draftRows.enrollments.length}
      then raise exception 'Restore publication count mismatch'; end if;
    if (select draft_revision::text from public.workspaces where id=w)<>'${pinRevision}'
      then raise exception 'Restore final draft revision mismatch'; end if;
@@ -1454,7 +1463,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      or not exists(select 1 from public.publications where workspace_id=w and status='offline'
        and not join_enabled and approval_required)
      or exists(select 1 from public.publication_status where workspace_id=w and (is_live or can_join))
-     or exists(select 1 from public.enrollments where workspace_id=w)
+     or (select count(*) from public.enrollments where workspace_id=w and status='pending' and approved_at is null)<> ${draftRows.enrollments.length}
+     or exists(select 1 from public.enrollments where workspace_id=w and (status='active' or approved_at is not null))
      or exists(select 1 from public.join_codes c join public.publications p on p.id=c.publication_id where p.workspace_id=w)
      then raise exception 'Restore publication policy mismatch'; end if;
    if exists(select 1 from jsonb_populate_recordset(null::public.storage_object_dependencies,
@@ -1465,16 +1475,44 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      (${planLiteral}::jsonb->'rows'->'publication_snapshots')) e
      left join public.publication_snapshots p on p.id=e.id
      where (p.workspace_id,p.version_number,p.source_draft_revision,p.created_by,p.student_manifest_key,p.student_manifest_sha256,
-       p.private_manifest_key,p.private_manifest_sha256,p.created_at)
+       p.private_manifest_key,p.private_manifest_sha256,p.created_at,p.sealed_at)
      is distinct from (e.workspace_id,e.version_number,e.source_draft_revision,e.created_by,e.student_manifest_key,e.student_manifest_sha256,
-       e.private_manifest_key,e.private_manifest_sha256,e.created_at))
+       e.private_manifest_key,e.private_manifest_sha256,e.created_at,e.sealed_at))
      then raise exception 'Restore snapshot metadata mismatch'; end if;
+   if not exists(select 1 from public.publication_snapshot_problems sp join public.problems p on p.id=sp.problem_id
+     join public.publication_snapshots s on s.id=sp.snapshot_id
+     where sp.workspace_id=w and sp.grading_version=1 and p.grading_version=2 and sp.max_points=10 and p.points=20
+       and sp.attempt_limit<>3 and s.source_draft_revision='${historicalPinRevision}'::bigint)
+     then raise exception 'Historical settings not preserved'; end if;
+   if exists(select 1 from private.review_restore_historical_rows where job_id='${transferJob.jobId}')
+     then raise exception 'Historical evidence leaked after insertion'; end if;
+   -- A client-controlled GUC cannot make the normal guard permit stale
+   -- snapshots or offline enrollment inserts after the exact permits vanish.
+   perform set_config('classtime.restore_job','${transferJob.jobId}',true);
+   begin
+     insert into public.publication_snapshots(id,workspace_id,version_number,source_draft_revision,created_by,
+       student_manifest_key,student_manifest_sha256,private_manifest_key,private_manifest_sha256,created_at)
+       select id,workspace_id,version_number,source_draft_revision,created_by,
+         student_manifest_key,student_manifest_sha256,private_manifest_key,private_manifest_sha256,created_at
+         from public.publication_snapshots where workspace_id=w;
+     raise exception 'Ordinary stale snapshot unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Stale or missing draft revision' then raise; end if;
+   end;
+   begin
+     insert into public.enrollments(id,publication_id,workspace_id,student_id,status,requested_at,approved_at,status_changed_at)
+       select id,publication_id,workspace_id,student_id,status,requested_at,approved_at,status_changed_at
+       from public.enrollments where workspace_id=w;
+     raise exception 'Ordinary offline enrollment unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Publication not live' then raise; end if;
+   end;
  end $publication_restore_test$;
  rollback;`);
  expect(sql(`select not exists(select 1 from public.workspaces where id='${transferHold.targetWorkspaceId}')
    and not exists(select 1 from public.storage_objects where workspace_id='${transferHold.targetWorkspaceId}')
    and exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null);`)).toBe('t');
- expect(sql("select not has_function_privilege('service_role','private.review_insert_restore_publications(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','private.review_insert_restore_publications(uuid,uuid,text)','EXECUTE');")).toBe('t');
+ expect(sql("select not has_function_privilege('service_role','private.review_insert_restore_publications(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','private.review_insert_restore_publications(uuid,uuid,text)','EXECUTE') and not has_table_privilege('service_role','private.review_restore_historical_rows','INSERT') and not has_table_privilege('service_role','private.review_restore_historical_rows','UPDATE') and not has_table_privilege('authenticated','private.review_restore_historical_rows','SELECT');")).toBe('t');
  // A prepared job that never commits is still eligible for expired cleanup.
  sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${transferJob.jobId}';`);
  expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:transferJob.jobId},bucket))
