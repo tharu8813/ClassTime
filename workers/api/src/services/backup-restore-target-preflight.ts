@@ -149,7 +149,7 @@ export async function prepareReviewRestoreTargetPreflight(
   if(required>0n&&(used+required>limit||(q.workspaceLimitBytes!==null&&workspaceUsed+required>BigInt(q.workspaceLimitBytes))))
     throw new ApiError('quota_exceeded');
   if(q.fileLimitBytes!==null&&largest>BigInt(q.fileLimitBytes))throw new ApiError('payload_too_large');
-  return {...previous,storageQuota:{requiredBytes:required.toString(),largestObjectBytes:largest.toString(),
+  return {...previous,verifiedAccounts:request.accountIds,storageQuota:{requiredBytes:required.toString(),largestObjectBytes:largest.toString(),
     accountUsedBytes:q.accountUsedBytes,accountLimitBytes:q.accountLimitBytes,workspaceUsedBytes:q.workspaceUsedBytes,
     workspaceLimitBytes:q.workspaceLimitBytes,fileLimitBytes:q.fileLimitBytes},targetPreflight:{
     historicalAccountCount:historicalCount,checkedAccountCount:accounts.size,checkedTargetIdCount:ids.size,

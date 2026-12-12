@@ -42,5 +42,6 @@ export async function prepareCatalogReviewArchiveRestorePreflight(
     },
     readCurrentTarget: query => readReviewRestoreTargetEvidence(ctx, query),
     targetBucket: deps.bucket,
+    includeRelations: true,
   }, allocate);
 }
