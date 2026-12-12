@@ -1966,6 +1966,12 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  // simulate lost response by calling the same private function again.
  const committedJob={...holdJob,jobId:crypto.randomUUID()};
  const committedHold=await reserveReviewRestoreObjects(evidenceContext,committedJob,storageDeps,()=>crypto.randomUUID());
+ // Keep the exact verified byte/ID plan before any target objects exist.
+ const roundTripPlan=await prepareHeldReviewRestoreObjects(evidenceContext,committedJob,storageDeps);
+ const roundTripSourceArgs={...captureArgs,p_workspace_id:committedJob.sourceWorkspaceId};
+ const roundTripSourceBefore=await rpc('review_capture_backup_closure_source',roundTripSourceArgs);
+ const roundTripSourceBundle=await prepareReviewBackupIntegrityBundle(bucket,committedJob.sourceWorkspaceId,roundTripSourceBefore);
+ expect(roundTripSourceBundle.summary.objectCount).toBe(10);
  await stageReviewRestoreObjects(evidenceContext,committedJob,storageDeps);
  const committedTransfer=await prepareReviewRestoreRegistryTransfer(evidenceContext,committedJob,storageDeps);
  const committedPlan="'"+JSON.stringify(committedTransfer.relations).replaceAll("'","''")+"'";
@@ -2244,6 +2250,91 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    gradeIdMap:committedTransfer.relations.history.gradeSourceId.map(sourceId=>({sourceId,restoredId:expect.any(String)})),
    publicationTimes:expect.arrayContaining([expect.objectContaining({sourceUpdatedAt:expect.any(String),restoredUpdatedAt:expect.any(String)})]),
  });
+ // STEP 16-7: recapture persisted restored data through the real
+ // server-side closure and integrity validators, not the original plan.
+ const roundTripTarget=committedReceipt.workspaceId;
+ const targetCapture=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:roundTripTarget});
+ const targetBundle=await prepareReviewBackupIntegrityBundle(bucket,roundTripTarget,targetCapture);
+ expect(targetBundle).toMatchObject({workspaceId:roundTripTarget,draftRevision:roundTripSourceBundle.draftRevision,canRestore:false});
+ expect(targetBundle.summary).toMatchObject({
+   objectCount:roundTripSourceBundle.summary.objectCount,
+   dependencyCount:roundTripSourceBundle.summary.dependencyCount,
+   recordCount:roundTripSourceBundle.summary.recordCount,
+   studentManifestCount:roundTripSourceBundle.summary.studentManifestCount,
+   publicationManifestCount:roundTripSourceBundle.summary.publicationManifestCount,
+   workspaceVersionCount:roundTripSourceBundle.summary.workspaceVersionCount,
+   gradingDetailCount:roundTripSourceBundle.summary.gradingDetailCount,
+   physicalReadCount:10,
+ });
+ const roundTripTargetObjects=roundTripPlan.targetObjects!;
+ expect(roundTripTargetObjects).toHaveLength(10);
+ expect(targetBundle.objects.map(o=>o.key).sort()).toEqual(roundTripTargetObjects.map(o=>o.object_key).sort());
+ for(const expected of roundTripTargetObjects){
+   const actual=targetBundle.objects.find(o=>o.key===expected.object_key)!;
+   expect(actual).toMatchObject({sha256:expected.sha256,sizeBytes:Number(expected.size_bytes)});
+   expect(actual.bytes).toEqual(expected.bytes);
+ }
+ for(const mapping of roundTripPlan.plan.objects){
+   const sourceObject=roundTripSourceBundle.objects.find(o=>o.key===mapping.sourceKey)!;
+   const targetObject=targetBundle.objects.find(o=>o.key===mapping.targetKey)!;
+   expect(targetObject.objectRequestId).toBe(mapping.targetObjectId);
+   expect(targetObject.objectRequestId).not.toBe(sourceObject.objectRequestId);
+   expect(targetObject.key).not.toBe(sourceObject.key);
+   expect(sourceObject.sha256).toBe(mapping.sourceSha256);
+   if(!mapping.requiresManifestRewrite)expect(targetObject.bytes).toEqual(sourceObject.bytes);
+ }
+ // Independently compare persisted typed rows against the transformed
+ // archive plan. Scope every table to the restored workspace, including
+ // tables without a workspace_id, and compare multisets, not only counts.
+ const scopedRoundTripTables={
+   workspaces:"id",lessons:"workspace_id",problems:"workspace_id",
+   storage_objects:"workspace_id",storage_object_dependencies:"dependency",
+   problem_project_nodes:"workspace_id",problem_tests:"workspace_id",
+   workspace_libraries:"workspace_id",problem_libraries:"workspace_id",problem_private_materials:"workspace_id",
+   publication_snapshots:"workspace_id",publication_snapshot_problems:"workspace_id",
+   publications:"workspace_id",enrollments:"workspace_id",student_progress:"workspace_id",
+   student_code_versions:"workspace_id",problem_attempts:"workspace_id",submissions:"workspace_id",
+   grading_runs:"submission",grading_test_results:"grading_run",grades:"submission",
+   student_feedback:"submission",resubmission_requests:"submission",problem_deadlines:"workspace_id",
+   enrollment_problem_visibility:"workspace_id",classroom_announcements:"publication",workspace_versions:"workspace_id",
+ } as const;
+ expect(Object.keys(committedTransfer.relations.rows).sort()).toEqual(Object.keys(scopedRoundTripTables).sort());
+ for(const [table,scope] of Object.entries(scopedRoundTripTables)){
+   const planned=committedTransfer.relations.rows[table as keyof typeof scopedRoundTripTables];
+   const predicate=scope==='dependency'
+     ?`exists(select 1 from public.storage_objects o where o.object_key=t.parent_key and o.workspace_id='${roundTripTarget}')`
+     :scope==='submission'
+     ?`exists(select 1 from public.submissions s where s.id=t.submission_id and s.workspace_id='${roundTripTarget}')`
+     :scope==='grading_run'
+     ?`exists(select 1 from public.grading_runs g join public.submissions s on s.id=g.submission_id where g.id=t.grading_run_id and s.workspace_id='${roundTripTarget}')`
+     :scope==='publication'
+     ?`exists(select 1 from public.publications p where p.id=t.publication_id and p.workspace_id='${roundTripTarget}')`
+     :`t.${scope}='${roundTripTarget}'`;
+   expect(sql(`select count(*) from public.${table} t where ${predicate};`),table).toBe(String(planned.length));
+   if(!planned.length)continue;
+   // Publication updated_at is intentionally regenerated by its normal
+   // guard; the original and actual timestamps are linked in the receipt.
+   const fields=Object.keys(planned[0]!).filter(k=>!(table==='publications'&&k==='updated_at'));
+   expect(fields.every(k=>/^[a-z_]+$/.test(k)),table).toBe(true);
+   const projection=`array[${fields.map(k=>"'"+k+"'").join(',')}]::text[]`;
+   const expectedJson="'"+JSON.stringify(planned).replaceAll("'","''")+"'::jsonb";
+   const selectProjection=(alias:string)=>`(select jsonb_object_agg(k,v) from jsonb_each(to_jsonb(${alias})) e(k,v) where k=any(${projection}))`;
+   const result=sql(`with expected as (
+       select ${selectProjection('r')} as row from jsonb_populate_recordset(null::public.${table},${expectedJson}) r
+     ), actual as (
+       select ${selectProjection('t')} as row from public.${table} t where ${predicate}
+     )
+     select not exists((select row from expected except all select row from actual)
+       union all (select row from actual except all select row from expected));`);
+   expect(result,table+' exact persisted fields').toBe('t');
+ }
+ expect(await rpc('review_capture_backup_closure_source',roundTripSourceArgs)).toEqual(roundTripSourceBefore);
+ const sourceAfterBundle=await prepareReviewBackupIntegrityBundle(bucket,committedJob.sourceWorkspaceId,roundTripSourceBefore);
+ expect(sourceAfterBundle.metadataSha256).toBe(roundTripSourceBundle.metadataSha256);
+ for(const before of roundTripSourceBundle.objects){
+   expect(sourceAfterBundle.objects.find(o=>o.key===before.key)?.bytes).toEqual(before.bytes);
+ }
+
  sql(`begin;
  do $final_restore_replay$
  begin
