@@ -362,3 +362,6 @@
 ## 강의 ID 보호 후보
 
 - #353 (f828c17) CI 5/5 통과. workspaces는 registry transfer보다 먼저 생성하므로 검증된 draft 복구 함수에서만 동일 트랜잭션·정확한 행·일회용 private INSERT permit을 발급한다. 일반 UUID 충돌 및 잘못된 permit은 거부하며 기존 소유권 guard 유지. 격리 rollback fixture로 permit 부재/불일치/소비 및 권한 검증을 추가했다. 전체 복구 회귀와 신규 CI 필요. 계정/인증/기관/결제 및 R2 보호 미완료. DEVFLOW_STOP; canRestore=false.
+
+
+- #354 (65ad793) passed all five workflows. Application account identity candidate applies the existing review shared try UUID guard to profiles, billing_accounts and organizations INSERT and changed-ID UPDATE. Rollback fixture rejects held IDs and checks ordinary profile edits and unchanged account/hold/usage/inventory evidence. Profile creation is also invoked by Auth signup; contention can fail closed and requires lifecycle regression. Auth users/sessions themselves remain unfenced; provider compatibility, request IDs, higher isolation and physical R2 remain open. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
