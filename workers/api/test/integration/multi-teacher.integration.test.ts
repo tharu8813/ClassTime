@@ -2121,7 +2121,48 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  // but a lost preparation response leaves a frozen hold, never an excuse
  // to stage again, replace the job or release capacity automatically.
  const interruptedJob={...holdJob,jobId:crypto.randomUUID()};
- const interruptedHold=await reserveReviewRestoreObjects(evidenceContext,interruptedJob,storageDeps);
+ // Force two independent candidate allocations to reach the actual write
+ // RPC before either can reserve. No fake DB or sequential replay.
+ function twoRequestGate(){
+   let arrivals=0;
+   let open!:()=>void,fail!:(error:Error)=>void;
+   const ready=new Promise<void>((resolve,reject)=>{open=resolve;fail=reject;});
+   let timeout:ReturnType<typeof setTimeout>|undefined;
+   return {get arrivals(){return arrivals;},async arrive(){
+     arrivals++;
+     if(arrivals===1)timeout=setTimeout(()=>fail(new Error('Second concurrent request did not reach RPC')),4000);
+     else if(arrivals===2){clearTimeout(timeout);open();}
+     else throw new Error('Unexpected third concurrent write');
+     await ready;
+   }};
+ }
+ const reservationGate=twoRequestGate();
+ const candidateTargets:string[]=[];
+ const reservationRaceCtx={...finalCtx,deps:{...finalCtx.deps,fetch:(async(input,init)=>{
+   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+   if(url.pathname.endsWith('/rpc/review_reserve_archive_restore')&&typeof init?.body==='string'){
+     const body=JSON.parse(init.body) as {p_plan:{workspaceId:string}|null};
+     if(body.p_plan){candidateTargets.push(body.p_plan.workspaceId);await reservationGate.arrive();}
+   }
+   return finalCtx.deps.fetch(input,init);
+ }) as typeof fetch}};
+ const reservationRace=await Promise.allSettled([
+   reserveReviewRestoreObjects(reservationRaceCtx,interruptedJob,storageDeps,()=>crypto.randomUUID()),
+   reserveReviewRestoreObjects(reservationRaceCtx,interruptedJob,storageDeps,()=>crypto.randomUUID()),
+ ]);
+ expect(reservationGate.arrivals).toBe(2);
+ expect(candidateTargets).toHaveLength(2);
+ expect(new Set(candidateTargets).size).toBe(2);
+ const winningReservations=reservationRace.filter(result=>result.status==='fulfilled');
+ const losingReservations=reservationRace.filter(result=>result.status==='rejected');
+ expect(winningReservations).toHaveLength(1);
+ expect(losingReservations).toHaveLength(1);
+ expect(losingReservations[0]!.reason).toMatchObject({code:'state_conflict'});
+ const interruptedHold=winningReservations[0]!.value;
+ expect(candidateTargets).toContain(interruptedHold.targetWorkspaceId);
+ expect(sql(`select count(*) from private.review_archive_restore_holds where id='${interruptedJob.jobId}' and target_workspace_id='${interruptedHold.targetWorkspaceId}' and write_token is null and released_at is null;`)).toBe('1');
+ const losingTarget=candidateTargets.find(id=>id!==interruptedHold.targetWorkspaceId)!;
+ expect(sql(`select not exists(select 1 from public.workspaces where id in ('${losingTarget}','${interruptedHold.targetWorkspaceId}')) and not exists(select 1 from public.storage_objects where workspace_id in ('${losingTarget}','${interruptedHold.targetWorkspaceId}'));`)).toBe('t');
  const beforeInterrupted=finalExecutions;
  let preparationCalls=0;
  const lostPreparationCtx={...finalCtx,deps:{...finalCtx.deps,fetch:(async(input,init)=>{
@@ -2198,15 +2239,42 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    await expect(resumePreparedReviewHistoricalArchive(resumeCtx,interruptedJob,noStorage)).rejects.toMatchObject({code:'state_conflict'});
  }finally{sql(`update private.review_archive_restore_holds set expires_at='${previousExpiry}'::timestamptz where id='${interruptedJob.jobId}';`);}
  expect(recoveryExecutions).toBe(0);
+ // Two independent restarts must both pass the prepared/receipt and
+ // physical verification gates before either sends its real commit RPC.
+ // The DB serializes the finalizers; the second gets the same receipt.
+ const commitGate=twoRequestGate();
+ const commitBodies:string[]=[];
+ const raceCtx={...resumeCtx,deps:{...resumeCtx.deps,fetch:(async(input,init)=>{
+   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+   if(url.pathname.endsWith('/rpc/review_execute_archive_restore')){
+     if(typeof init?.body!=='string')throw Error('Expected exact restore payload');
+     commitBodies.push(init.body);await commitGate.arrive();
+   }
+   return resumeCtx.deps.fetch(input,init);
+ }) as typeof fetch}};
  // Deliberately provide no R2 put binding at all.
- const resumed=await resumePreparedReviewHistoricalArchive(resumeCtx,interruptedJob,{
-   keyring:storageDeps.keyring,bucket:{get:bucket.get.bind(bucket),head:bucket.head.bind(bucket)},waitUntil:finalDeps.waitUntil,
- });
+ const restartDeps={keyring:storageDeps.keyring,bucket:{get:bucket.get.bind(bucket),head:bucket.head.bind(bucket)},waitUntil:finalDeps.waitUntil};
+ const usedBeforeRace=BigInt(sql(`select used_bytes from public.storage_usage where billing_account_id='${targetBillingId}';`));
+ const [resumed,racedReceipt]=await Promise.all([
+   resumePreparedReviewHistoricalArchive({...raceCtx,requestId:crypto.randomUUID()},interruptedJob,restartDeps),
+   resumePreparedReviewHistoricalArchive({...raceCtx,requestId:crypto.randomUUID()},interruptedJob,restartDeps),
+ ]);
+ expect(commitGate.arrivals).toBe(2);
+ expect(commitBodies).toHaveLength(2);
+ expect(commitBodies[0]).toBe(commitBodies[1]);
+ expect(resumed).toEqual(racedReceipt);
  expect(resumed).toMatchObject({status:'complete',jobId:interruptedJob.jobId,
    workspaceId:interruptedHold.targetWorkspaceId,canRestore:false,relationCounts:{storage_objects:10,submissions:2,grades:2}});
- expect(recoveryExecutions).toBe(1);
+ expect(recoveryExecutions).toBe(2);
  expect(await resumePreparedReviewHistoricalArchive(resumeCtx,interruptedJob,noStorage)).toEqual(resumed);
- expect(recoveryExecutions).toBe(1);
+ expect(recoveryExecutions).toBe(2);
+ expect(BigInt(sql(`select used_bytes from public.storage_usage where billing_account_id='${targetBillingId}';`))-usedBeforeRace)
+   .toBe(BigInt(interruptedHold.reservedBytes));
+ expect(sql(`select (select count(*) from public.workspaces where id='${resumed.workspaceId}')=1
+   and (select count(*) from public.submissions where workspace_id='${resumed.workspaceId}')=2
+   and (select count(*) from public.grades g join public.submissions s on s.id=g.submission_id where s.workspace_id='${resumed.workspaceId}')=2
+   and exists(select 1 from private.review_archive_restore_holds where id='${interruptedJob.jobId}' and released_at is not null and cleanup_token is null)
+   and not exists(select 1 from public.workspaces where id='${losingTarget}');`)).toBe('t');
  expect(sql(`select count(*) from private.review_archive_restore_receipts where job_id='${interruptedJob.jobId}';`)).toBe('1');
  expect(sql(`select count(*) from public.storage_objects where workspace_id='${resumed.workspaceId}' and status='ready';`)).toBe('10');
  for(const key of interruptedKeys)expect(await bucket.head(key)).not.toBeNull();
