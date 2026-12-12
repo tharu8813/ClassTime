@@ -246,3 +246,5 @@ metadata:
 - Registry-first race candidate tests actual reservation transaction commit/rollback before competing restore allocation; no physical write, unchanged inventory. #346 corrected CI 5/5; new CI pending. DEVFLOW_STOP; canRestore=false.
 
 - Held storage UUIDs are also protected against lesson/problem identity writes by the review draft fence candidate. Other entity writers and external R2 remain uncertified. CI pending; canRestore=false.
+
+- Draft child guard candidate protects held storage UUIDs from node/test/library identity writes. SQL ready reference fixture does not certify physical bytes. External R2 fence remains open; CI pending; canRestore=false.
