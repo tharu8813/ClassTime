@@ -854,3 +854,21 @@ streaming archive and actual restore remain open. Unit fixture uses the real
 publication builder; disposable integration rejects existing non-JSON publication
 fixture. CI pending, no positive DB restore roundtrip or local run. canRestore=false.
 DEVFLOW_STOP.
+
+### F3f-2a-2b-3g-2 student project structure rewrite (review only)
+
+Baseline #283 at 875cd1d passed all four triggered workflows. Extend bounded
+student root rewriting to sourceEdits rename/delete and normalized studentProject
+file/folder additions. Derive permissions from the immutable historical public
+problem and starter nodes, not current draft or student metadata. Check code
+problem type, same-parent rename, authorized deletion/creation, local ID and
+case-insensitive path collisions, file/folder ancestry, limits and exact
+manifest file identity/path/origin set. Map sourceEdits starter UUID keys,
+preserve legacy and student-local IDs and unchanged raw code hashes. No inline
+added-file content accepted. Tests exercise authorized structure and denial,
+missing parents, inconsistent metadata and collisions with real builder output.
+CI pending. Quiz and external project formats remain unsupported; quiz answer
+keys are salted with the local problem ID, so changing a fallback problem UUID
+requires explicit key semantics. Full workspace-wide local ID collision checks,
+publication/DB rewrite, external account resolution and durable restore remain
+gated. Existing source/output budgets and canRestore=false remain. DEVFLOW_STOP.
