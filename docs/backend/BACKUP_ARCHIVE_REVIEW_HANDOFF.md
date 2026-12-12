@@ -31,8 +31,12 @@
 - 게시와 입장은 비활성 상태로 계획한다. 활성 수강 등록은 검토 대기로 전환하고 원래 수강 상태와 승인 시각은 이력에 남긴다. 원본의 제출 및 성적 일련번호는 이력에 두고, 대상 DB가 새 일련번호를 생성할 삽입 순서에 사용한다.
 ## STEP 16-6 · 빈 워크스페이스 복구 트랜잭션
 
-- 브랜치 `codex/feat-backup-restore-transaction`의 최신 커밋과 CI는 [비교 페이지](https://github.com/tharu8813/ClassTime/compare/codex/feat-backup-restore-relations...codex/feat-backup-restore-transaction)에서 확인한다.
+- 브랜치 `codex/feat-backup-restore-transaction`, 커밋 `160c2dae`, [Draft PR #303](https://github.com/tharu8813/ClassTime/pull/303). [격리 Worker DB 통합](https://github.com/tharu8813/ClassTime/actions/runs/48937387275)과 [Worker API](https://github.com/tharu8813/ClassTime/actions/runs/48937387285) 통과.
 - `multi_teacher_restore_empty_archive.sql`과 Worker 내부 저장소·서비스는 대상 행이 워크스페이스 하나뿐인 경우 현재 권한·카탈로그·대상 ID를 트랜잭션 안에서 확인하고, 기존 소유권·용량 트리거를 유지하면서 새 워크스페이스와 멱등성 영수증을 함께 저장한다.
 - 일회용 통합은 빈 워크스페이스의 캡처·암호화 저장·봉인·복호화·실제 삽입을 연결한다. 같은 작업의 동시 요청, 학생 거부, 원본 동일성, 공개와 수강 행 미생성, 객체가 있는 백업의 거부를 검증한다.
-- 다음 시작점은 실제 객체를 가진 복구 계획의 계정 용량 예약이다. 기존 저장 객체 FK는 대상 워크스페이스를 요구하므로, 테이블을 미리 공개하지 않고도 일반 업로드와 같은 한도를 원자적으로 공유하는 방식이 필요하다. 이어서 R2 보상 경로와 역사적 게시·수강·성적·버전 삽입 시 기존 무결성 가드를 재사용하는 경로를 검증한다. STEP 16-7 전체 데이터 왕복 및 STEP 16-8 집중 검증, STEP 17~18은 남아 있다.
+## STEP 16-6 · 객체 복구 용량과 ID 예약
+
+- 브랜치 `codex/feat-backup-restore-reservations`의 최신 커밋과 CI는 [비교 페이지](https://github.com/tharu8813/ClassTime/compare/codex/feat-backup-restore-transaction...codex/feat-backup-restore-reservations)에서 확인한다.
+- `multi_teacher_restore_reservations.sql`은 복구 관계 계획의 해시, 신규 UUID, 대상 키와 필요한 바이트를 비공개 예약으로 고정한다. 기존 저장소와 동일한 결제 행 잠금을 사용하여 다른 업로드가 확보한 용량을 다시 사용하지 못하도록 한다. 이 단계의 예약은 R2 쓰기를 허가하지 않으며 만료 시 예약 자체만 해제한다.
+- 다음 시작점은 작업별 조건부 생성과 검증이다. R2 쓰기가 허용되는 상태를 추가할 때 쓰기 중단, 키 소유 증명, 늦은 쓰기와 보상 경합을 다뤄야 한다. 최종 트랜잭션에서 예약을 기존 저장 레지스트리로 전환하고 역사적 게시·수강·성적·버전 삽입 시 기존 무결성 가드를 재사용해야 한다. STEP 16-7 전체 데이터 왕복 및 STEP 16-8 집중 검증, STEP 17~18은 남아 있다.
 - `DEVFLOW_STOP`, `canRestore=false`. 검토용 SQL만 일회용 CI에 적용한다. 운영 및 원격 개발 서비스 변경, 실제 키 설정과 배포는 별도 승인 사항이다.

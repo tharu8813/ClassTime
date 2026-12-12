@@ -17,6 +17,7 @@ import { encryptReviewBackupArchive, importReviewBackupMasterKey } from '../../s
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { buildReviewRestoreRelations } from '../../src/services/backup-restore-relations.ts';
 import { restoreReviewEmptyArchive } from '../../src/services/backup-restore-transaction.ts';
+import { reserveReviewRestoreObjects } from '../../src/services/backup-restore-reservations.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
@@ -1035,6 +1036,41 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  restoreCursor=0;
  expect(await prepareCatalogReviewArchiveRestorePreflight(evidenceContext,{...archiveRequest,backupId:backupJobId},
    restoreDependencies,allocateRestore)).toMatchObject({provenance:{backupId:backupJobId},canRestore:false});
+
+ const holdJob={...archiveRequest,backupId:backupJobId,jobId:crypto.randomUUID()};
+ restoreCursor=0;
+ const held=await reserveReviewRestoreObjects(evidenceContext,holdJob,storageDeps,allocateRestore);
+ expect(held).toEqual({targetWorkspaceId:storageReview.plan.targetWorkspaceId,
+   reservedBytes:storageReview.storageQuota.requiredBytes,canRestore:false});
+ expect(await reserveReviewRestoreObjects(evidenceContext,holdJob,storageDeps)).toEqual(held);
+ expect(sql(`select not exists(select 1 from public.workspaces where id='${held.targetWorkspaceId}')
+   and not exists(select 1 from public.storage_objects where workspace_id='${held.targetWorkspaceId}');`)).toBe('t');
+ for(const planned of storageReview.plan.objects)expect(await bucket.head(planned.targetKey)).toBeNull();
+ restoreCursor=0;
+ await expect(reserveReviewRestoreObjects(evidenceContext,{...holdJob,jobId:crypto.randomUUID()},
+   storageDeps,allocateRestore)).rejects.toMatchObject({code:'state_conflict'});
+ const overQuotaRequest=crypto.randomUUID();
+ sql(`do $held_quota$
+ declare charged bigint;
+ begin
+  select used_bytes+reserved_bytes+cleanup_pending_bytes into charged from public.storage_usage where billing_account_id='${targetBillingId}';
+  begin
+   update public.service_launch_policies set storage_bytes=charged+${held.reservedBytes},max_workspace_storage_bytes=null
+     where code='free_open_launch';
+   perform api.reserve_storage_object('${owner.id}','${overQuotaRequest}','workspace_file',1,repeat('a',64),
+     '${otherId}',null,'workspaces/${otherId}/student/files/${overQuotaRequest}');
+   raise exception 'Normal upload consumed held capacity';
+  exception when raise_exception then
+   if sqlerrm <> 'Storage quota exceeded' then raise; end if;
+  end;
+ end $held_quota$;`);
+ expect(sql(`select not exists(select 1 from public.storage_objects where request_id='${overQuotaRequest}');`)).toBe('t');
+ sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${holdJob.jobId}';`);
+ expect(await rpc('review_release_expired_archive_restore_holds',{p_environment_id:crypto.randomUUID(),p_limit:25})).toBe(0);
+ expect(await rpc('review_release_expired_archive_restore_holds',{p_environment_id:environmentId,p_limit:25})).toBe(1);
+ expect(await rpc('review_release_expired_archive_restore_holds',{p_environment_id:environmentId,p_limit:25})).toBe(0);
+ await expect(reserveReviewRestoreObjects(evidenceContext,holdJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
+ expect(sql("select not has_function_privilege('authenticated','api.review_reserve_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,jsonb)','EXECUTE') and not has_function_privilege('anon','api.review_release_expired_archive_restore_holds(uuid,integer)','EXECUTE');")).toBe('t');
 
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
