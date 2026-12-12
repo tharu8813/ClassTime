@@ -1,6 +1,7 @@
 import type { WorkspaceDraft } from '../../../../packages/api-contract/src/index.ts';
 import { ApiError } from '../errors.ts';
 import { uuidToOpaqueId } from '../storage/opaque-id.ts';
+import { isPublicationQuiz, projectPublicationQuiz } from './publication-quiz.ts';
 
 /**
  * Snapshot manifest builder and 6-digit join code cryptographic helpers
@@ -19,6 +20,7 @@ export interface SnapshotManifestBuildResult {
 
 const FORBIDDEN_STUDENT_KEYS = new Set([
   'privateMaterials',
+  'quizMaterials',
   'privateMaterial',
   'teacherNotes',
   'referenceCode',
@@ -134,6 +136,24 @@ export async function buildSnapshotManifests(
     problemRefs.push({ problemId, gradingVersion });
   }
 
+  const quizMaterials: Array<{problemId:string;problemType:string;localProblemId:string;quizPrompt:unknown}> = [];
+  const studentProblems = await Promise.all(problems.map(async raw => {
+    const p = raw as Record<string,unknown>;
+    if (!isPublicationQuiz(p.problemType)) {
+      if (p.quizPrompt != null || p.quiz != null) throw new ApiError('invalid_request',{details:[{field:'quizPrompt',issue:'unexpected_quiz'}]});
+      return p;
+    }
+    // Never copy an alternate quiz payload through the generic problem spread.
+    if (p.quiz != null) throw new ApiError('invalid_request',{details:[{field:'quizPrompt',issue:'ambiguous_quiz'}]});
+    const projected = await projectPublicationQuiz(p);
+    quizMaterials.push({problemId:String(p.id),problemType:projected.problemType,localProblemId:projected.localProblemId,quizPrompt:projected.privatePrompt});
+    const student:Record<string,unknown> = {...p,quizPrompt:projected.publicPrompt};
+    delete student['quiz'];
+    if (projected.assessmentMode==='assessment') { delete student['aiHelp']; delete student['aiTutorGuidance']; }
+    return student;
+  }));
+  quizMaterials.sort((a,b)=>a.problemId.localeCompare(b.problemId));
+
   const rawProjectNodes = Array.isArray(draft.projectNodes) ? draft.projectNodes : [];
   const rawTests = Array.isArray(draft.tests) ? draft.tests : [];
   const rawLibraries = Array.isArray(draft.libraries) ? draft.libraries : [];
@@ -223,7 +243,7 @@ export async function buildSnapshotManifests(
       sourceSchemaVersion: draft.workspace.sourceSchemaVersion,
     },
     lessons: draft.lessons,
-    problems,
+    problems: studentProblems,
     projectNodes: studentProjectNodes,
     tests: studentTests,
     libraries: studentLibraries,
@@ -243,6 +263,7 @@ export async function buildSnapshotManifests(
       createdAt,
     },
     privateMaterials: rawPrivateMaterials,
+    ...(quizMaterials.length ? {quizMaterials} : {}),
     hiddenTests: rawTests.filter((raw) => {
       const t = raw as Record<string, unknown>;
       const mode = problemAssessmentMode.get(String(t['problemId'] ?? '')) ?? 'learning';
