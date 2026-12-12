@@ -252,3 +252,5 @@ metadata:
 - Held restore UUIDs protected from publication/snapshot/enrollment identity writes by review candidate; R2 physical fencing remains open. CI pending; canRestore=false.
 
 - Learning identity guard candidate protects held UUIDs from version/attempt/submission row ID writes, not physical R2 or request_id changes. CI pending; canRestore=false.
+
+- Held UUID guard candidate covers grading runs, feedback and resubmission row IDs; request IDs and physical R2 fencing still open. CI pending; canRestore=false.
