@@ -127,6 +127,13 @@ create trigger aa_review_restore_problem_attempts_identity before insert or upda
 create trigger aa_review_restore_submissions_identity before insert or update of id on public.submissions
   for each row execute function private.review_guard_restore_draft_identity();
 
+create trigger aa_review_restore_grading_runs_identity before insert or update of id on public.grading_runs
+  for each row execute function private.review_guard_restore_draft_identity();
+create trigger aa_review_restore_student_feedback_identity before insert or update of id on public.student_feedback
+  for each row execute function private.review_guard_restore_draft_identity();
+create trigger aa_review_restore_resubmission_requests_identity before insert or update of id on public.resubmission_requests
+  for each row execute function private.review_guard_restore_draft_identity();
+
 create function api.review_reserve_archive_restore(
   p_actor_id uuid, p_session_id uuid, p_environment_id uuid, p_job_id uuid, p_backup_id uuid,
   p_source_workspace_id uuid, p_billing_account_id uuid, p_plan jsonb
