@@ -99,3 +99,5 @@ metadata:
 - F3e 승격 승인 게이트 후보는 `supabase/review/promotion-candidates/`에 보관하고 일회용 복구 DB에서 배포 승인 일치, ACL 및 철회와 롤백을 검증한다. 기존 마이그레이션 파일은 그대로 보존한다.
 
 - Review-only storage registry insert guard candidate rejects same-account unreleased restore target IDs/keys/workspace under existing billing row lock. No applied migration edited; cross-account and other entity writer serialization remain promotion gates. CI pending; DEVFLOW_STOP.
+
+- Global review storage INSERT fence candidate uses pg_try_advisory_xact_lock(260601::bigint) to avoid waiting behind restore while caller holds billing/entity locks. Global unreleased identity check, account-local quota. Contention may reject unrelated writes. No physical R2 or other entity fence. CI pending; DEVFLOW_STOP.
