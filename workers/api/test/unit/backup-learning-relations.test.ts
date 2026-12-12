@@ -143,7 +143,8 @@ describe('bounded student manifest rewrite',()=>{
   const hash='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
   const nodeId=id(40),legacyNode=id(41),starterBlob=id(42),studentBlob=id(43);
   type QuizFixture={type:string;prompt:unknown;legacyId:string|null;mode:'learning'|'assessment';values:string[];rawAnswer?:string};
-  async function rewriteFixture(mutate:(m:Record<string,unknown>)=>void=()=>{}, allowStructure=false,quiz?:QuizFixture) {
+  type IdeFixture={language:'java'|'csharp';projectName?:string;enabled?:boolean};
+  async function rewriteFixture(mutate:(m:Record<string,unknown>)=>void=()=>{}, allowStructure=false,quiz?:QuizFixture,ide?:IdeFixture) {
     const f=fixture(),scope={workspaceId:ws,enrollmentId:enrollment,problemId:problem};
     const contents=new Map<string,Uint8Array>();
     const objects:Array<{key:string;objectRequestId:string;purpose:Parameters<typeof buildStorageObjectKey>[0]['purpose'];sha256:string;sizeBytes:number}>=[];
@@ -165,6 +166,11 @@ describe('bounded student manifest rewrite',()=>{
       const draft={workspace:{id:ws,title:'Synthetic',description:'',settings:{},sourceSchemaVersion:3,draftRevision:i+1},
         lessons:[{id:lesson}],problems:[{id:problem,lessonId:lesson,gradingVersion:2,assessmentMode:'learning',problemType:'console',allowStudentCreateFile:allowStructure,allowStudentCreateFolder:allowStructure,projectSettings:{projectFolders:[]}}],
         projectNodes:nodes,libraries:[],tests:[],privateMaterials:[],problemLibraries:[]} as unknown as WorkspaceDraft;
+      if(ide){
+        Object.assign(draft.lessons[0]!,{settings:{language:ide.language}});
+        Object.assign(draft.problems[0]!,{title:'Synthetic Project',projectSettings:{projectFolders:[],
+          externalIde:{enabled:ide.enabled!==false,projectName:ide.projectName??''}}});
+      }
       const built=await buildSnapshotManifests(draft,s.id);
       // Historical fixtures deliberately model pre-security public bytes.
       // Never bypass the new producer to create real unsafe publications.
@@ -188,6 +194,16 @@ describe('bounded student manifest rewrite',()=>{
       sourceEdits:{},studentProject:{files:[],folders:[]},externalProject:null,quizAnswer:null};
     if(quiz)Object.assign(m,{files:[{fileId:'answer.'+(quiz.legacyId??problem),path:'answer.json',origin:'starter',
       objectId:uuidToOpaqueId(studentBlob),sha256:leaf.sha256,sizeBytes:leaf.sizeBytes,encoding:'utf-8'}],quizAnswer:{values:quiz.values}});
+    if(ide){
+      const prefix=ide.language==='java'?'src':ide.projectName||'Synthetic_Project';
+      const extras=ide.language==='java'?['.project','.classpath','src/Extra.java']:
+        [prefix+'.sln',prefix+'/'+prefix+'.csproj',prefix+'/Form1.Designer.cs',prefix+'/Form1.resx'];
+      Object.assign(m,{externalProject:{files:extras.map(path=>({path,content:'abc'})),
+        missing:[prefix+'/Helper.java'],skipped:[{path:'image.png',reason:'제출 대상이 아닌 파일 형식'}],
+        syncedAt:'2026-12-01T00:00:00Z'},
+        files:[...m.files,...extras.map(path=>({fileId:'project:'+path,path,origin:'external',
+          objectId:uuidToOpaqueId(studentBlob),sha256:hash,sizeBytes:3,encoding:'utf-8'}))]});
+    }
     mutate(m);
     const root=await add('submission',60,new TextEncoder().encode(JSON.stringify(m)),{submissionId:submission});
     const draftRoot=await add('student_draft',61,new TextEncoder().encode(JSON.stringify({...m,kind:'student_draft'})));
@@ -333,6 +349,57 @@ describe('bounded student manifest rewrite',()=>{
       (m:Record<string,unknown>)=>{m.sourceEdits={x:null};},
     ]){
       const f=await rewriteFixture(mutate,false,learningQuiz);
+      await expect(prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
+    }
+  });
+  it('rewrites Eclipse and Visual Studio projects with exact inline content and path-derived IDs',async()=>{
+    for(const ide of [{language:'java'},{language:'csharp',projectName:'FormsApp'},{language:'csharp'}] as IdeFixture[]){
+      const f=await rewriteFixture(()=>{},false,undefined,ide),before=structuredClone(f.raw);
+      const out=await prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw);
+      expect(f.raw).toEqual(before);
+      expect(out.rewritten).toHaveLength(2);
+      const target=out.plan.ids.find(x=>x.kind==='projectNode'&&x.sourceId===nodeId)!.targetId;
+      const child=out.plan.objects.find(x=>x.sourceKey===f.leaf.key)!;
+      for(const rewrite of out.rewritten){
+        const m=JSON.parse(new TextDecoder().decode(rewrite.bytes));
+        expect(m.files[0].fileId).toBe(target);
+        expect(m.files[1].fileId).toBe('local-helper');
+        expect(m.externalProject.missing).toEqual([(ide.language==='java'?'src':ide.projectName||'Synthetic_Project')+'/Helper.java']);
+        expect(m.externalProject.skipped).toEqual([{path:'image.png',reason:'제출 대상이 아닌 파일 형식'}]);
+        expect(m.files.slice(2)).toEqual(m.externalProject.files.map((x:{path:string})=>({
+          fileId:'project:'+x.path,path:x.path,origin:'external',objectId:child.targetOpaqueId,
+          sha256:hash,sizeBytes:3,encoding:'utf-8'})));
+        expect(m.externalProject.files.every((x:{content:string})=>x.content==='abc')).toBe(true);
+        expect(rewrite.sha256).not.toBe(out.plan.objects.find(o=>o.sourceKey===rewrite.sourceKey)!.sourceSha256);
+      }
+      expect(out.unchangedStudentFiles).toEqual([{sourceKey:f.leaf.key,targetKey:child.targetKey,sha256:hash,sizeBytes:3}]);
+    }
+  });
+  it('rejects external project on disabled policy, conflicting paths, inconsistent inline bytes and mixed edits',async()=>{
+    const disabled=await rewriteFixture(()=>{},false,undefined,{language:'java',enabled:false});
+    await expect(prepareReviewStudentManifestRewrites(disabled.bucket,ws,disabled.raw)).rejects.toMatchObject({code:'state_conflict'});
+    const ext=(m:Record<string,unknown>)=>m.externalProject as {files:{path:string;content:string}[];missing:string[];skipped:unknown[]};
+    const rename=(m:Record<string,unknown>,path:string)=>{
+      ext(m).files[0]!.path=path;
+      Object.assign((m.files as Record<string,unknown>[])[2]!,{fileId:'project:'+path,path});
+    };
+    for(const mutate of [
+      (m:Record<string,unknown>)=>{ext(m).files[0]!.content='abd';},
+      (m:Record<string,unknown>)=>{rename(m,'../Main.java');},
+      (m:Record<string,unknown>)=>{rename(m,'src/Main.java');},
+      (m:Record<string,unknown>)=>{rename(m,'src/helper.java');},
+      (m:Record<string,unknown>)=>{rename(m,'bin/Extra.java');},
+      (m:Record<string,unknown>)=>{rename(m,'src/CON.java');},
+      (m:Record<string,unknown>)=>{rename(m,'src/Extra.exe');},
+      (m:Record<string,unknown>)=>{ext(m).missing=['src/Unknown.java'];},
+      (m:Record<string,unknown>)=>{ext(m).missing=['src/Helper.java','src/Helper.java'];},
+      (m:Record<string,unknown>)=>{ext(m).skipped=[{path:'C:/private.txt',reason:'링크'}];},
+      (m:Record<string,unknown>)=>{m.sourceEdits={[nodeId]:null};},
+      (m:Record<string,unknown>)=>{(m.files as Record<string,unknown>[])[2]!.fileId='project:other.java';},
+      (m:Record<string,unknown>)=>{(m.files as Record<string,unknown>[])[2]!.origin='student';},
+      (m:Record<string,unknown>)=>{(m.files as Record<string,unknown>[]).pop();},
+    ]){
+      const f=await rewriteFixture(mutate,false,undefined,{language:'java'});
       await expect(prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
     }
   });
