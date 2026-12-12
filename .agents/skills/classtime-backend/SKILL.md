@@ -162,3 +162,5 @@ metadata:
 - F3f-2a-2b-3h-1: `prepareReviewRestoreTargetPreflight` is an internal evidence-consumer contract for same-account personal courses. Only a server-owned current DB reader may supply evidence; never client/archive data or JWT roles. Require exact coverage and current actor/source/target scope; no role/grant activation. Synthetic reader only; live SQL and transactional recheck remain blocked. CI pending; DEVFLOW_STOP.
 
 - F3f-2a-2b-3h-2: `api.review_restore_target_evidence` and `readReviewRestoreTargetEvidence` collect current DB evidence only in review; bind verified actor/session, require current owner/edit and personal billing, service_role only. Disposable integration coverage; no client-facing route or restore writes. CI pending; transactional recheck and full preflight composition remain gated. DEVFLOW_STOP.
+
+- F3f-2a-2b-3h-3: target evidence quota fields are exact integer strings; compare with BigInt, mirror current reservation guard (ready/reserved/delete_pending, including expired reservations), free-launch workspace/file limits. No source deletion credit. This is not a reservation or service-wide budget guarantee; CI pending. DEVFLOW_STOP.
