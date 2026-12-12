@@ -225,3 +225,10 @@
 - STEP 16-7 첫 후보는 실제 저장·봉인된 백업에서 생성한 복구 작업의 바이트/ID 계획을 파일 생성 전에 확보한다. 원본 강의를 실제 closure capture RPC와 integrity bundle로 다시 읽고, 복구 완료 후 대상 강의를 같은 경로로 재캡처한다. 모든 객체의 실제 bytes/hash/size/key 및 새 object ID, raw leaf 바이트 동일성, dependency/manifest/version/grading record 요약을 검증한다.
 - 전체 관계 테이블을 명시적인 workspace scope로 조회하고 계획된 행의 필드들을 실제 SQL 타입으로 정규화한 뒤 EXCEPT ALL 양방향 비교한다. 관계 수뿐 아니라 내용 및 참조 ID를 비교하며, publication.updated_at만 기존 정상 트리거가 재생성하는 필드로 제외한다. 기존 receipt history 검사와 전체 bucket inventory 유지. 원본 closure 및 실제 원본 바이트 불변 확인.
 - 로컬 실행 없음, 신규 CI 대기. 재캡처 자체가 실패하면 검증 조건을 약화시키지 말고 원인을 수정한다. 이후 재백업/2세대 복구, 실제 접근 경계와 복구 데이터 사용 검증, STEP 16-8 보안 집중 검증은 후속이다. 운영 SQL/배포/공개 HTTP 없음.
+
+## STEP 16-7 · 재백업 및 2세대 복구 후보
+
+- #331 (0c0f152) 실행 대상 CI 4/4 통과 확인. 실제 복구 강의 재캡처, 전체 관계 행의 양방향 비교, 10개 파일 바이트와 원본 불변 검증 통과. Cloud database replay는 SQL 미변경으로 미실행.
+- 1세대 강의를 실제 backup writer로 다시 백업하고 동일 job 재호출을 검증한다. 신규 seal에서 선택한 R2 암호문을 직접 읽어 SHA-256/크기, 복호화된 archive의 원본 capture 및 모든 payload를 비교한다. 신규 backup만으로 별도 2세대 hold/ID/byte plan을 만들고 실제 Worker 전체 복구를 실행한다.
+- 2세대의 새 ID가 원본/1세대 ID와 겹치지 않으며 이전 ID를 정확히 매핑하는지, 26개 관계 테이블의 typed multiset 및 10개 파일의 실제 바이트/키/해시/크기, closure/manifest 요약 count가 일치하는지 확인한다. 자동 게시/수강 활성화/입장 코드 없음, 단일 receipt 및 storage-free replay, 새 백업 크기+복구 크기만큼 정확한 used bytes 증가, 원본/1세대 closure 및 파일 불변, 전체 bucket inventory 확인.
+- 테스트 전용 후보, 로컬 실행 없음, 신규 CI 대기. 2세대 성공을 아직 확정하지 않는다. 이후 실제 교사·학생 접근 경계 및 학습/채점 기록 사용 검증, STEP 16-8 집중 검증과 승격 게이트가 남아 있다. DEVFLOW_STOP; canRestore=false. 운영 SQL/공개 HTTP/배포/main 병합 없음.
