@@ -1043,3 +1043,8 @@ canRestore=false. DEVFLOW_STOP.
 - STEP 16-6 grade history review: restore ordered historical grades using fresh identity sequence IDs and exact private transaction evidence, preserve original timestamps and verified-run matching, restore line feedback and open/fulfilled resubmission rows under original FK/replacement guards. No new verification receipts or student activation. Rollback-only; CI pending, DEVFLOW_STOP.
 
 - STEP 16-6 remaining classroom history review: restore deadline, per-enrollment problem visibility, announcement/withdrawal, older workspace version rows using exact transaction-local evidence, ordinary guards, current retention policy and ready object scope. Compare every planned relation count in both directions and require no leftover permits. Rollback-only; final authority, durable historical receipt, publication timestamp fidelity and atomic commit remain gated. CI pending, DEVFLOW_STOP.
+
+
+### STEP 16-6 final authority candidate (not promoted)
+
+The private `review_validate_restore_final_authority` helper rechecks a frozen prepared hold, current owner/edit/session/account evidence, sealed archive binding, exact relation text digest, settled PUT evidence, target namespace and current quota. It returns no reusable permit and mutates no restore data. The eventual finalizer must invoke it inside the same transaction as all inserts and the durable receipt, after fresh Worker JWT and R2 byte verification. Missing quota evidence fails closed. Concurrent role additions, entitlement/policy changes and lock ordering still require focused testing; no claim of complete concurrency isolation. Local execution not run; isolated CI pending. No hosted SQL, HTTP route, independent commit, or promotion. DEVFLOW_STOP; canRestore=false.
