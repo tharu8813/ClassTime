@@ -143,7 +143,7 @@ describe('bounded student manifest rewrite',()=>{
   const hash='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
   const nodeId=id(40),legacyNode=id(41),starterBlob=id(42),studentBlob=id(43);
   type QuizFixture={type:string;prompt:unknown;legacyId:string|null;mode:'learning'|'assessment';values:string[];rawAnswer?:string};
-  type IdeFixture={language:'java'|'csharp';projectName?:string;enabled?:boolean};
+  type IdeFixture={language:'java'|'csharp';projectName?:string;enabled?:boolean;readOnly?:boolean};
   async function rewriteFixture(mutate:(m:Record<string,unknown>)=>void=()=>{}, allowStructure=false,quiz?:QuizFixture,ide?:IdeFixture) {
     const f=fixture(),scope={workspaceId:ws,enrollmentId:enrollment,problemId:problem};
     const contents=new Map<string,Uint8Array>();
@@ -158,8 +158,8 @@ describe('bounded student manifest rewrite',()=>{
     const starter=quiz?null:await add('workspace_file',42,new TextEncoder().encode('abc'));
     const leaf=await add('student_draft',43,new TextEncoder().encode(quiz?(quiz.rawAnswer??JSON.stringify({values:quiz.values})):'abc'));
     const nodes=quiz?[]:[
-      {id:nodeId,problemId:problem,nodeType:'file',path:'Main.java',legacyId:null,objectRequestId:starterBlob,sha256:hash,sizeBytes:3,allowStudentRename:allowStructure},
-      {id:legacyNode,problemId:problem,nodeType:'file',path:'Helper.java',legacyId:'local-helper',objectRequestId:starterBlob,sha256:hash,sizeBytes:3,allowStudentDelete:allowStructure},
+      {id:nodeId,problemId:problem,nodeType:'file',path:ide?.language==='csharp'?'Main.cs':'Main.java',legacyId:null,objectRequestId:starterBlob,sha256:hash,sizeBytes:3,allowStudentRename:allowStructure},
+      {id:legacyNode,problemId:problem,nodeType:'file',path:ide?.language==='csharp'?'Helper.cs':'Helper.java',legacyId:'local-helper',objectRequestId:starterBlob,sha256:hash,sizeBytes:3,allowStudentDelete:allowStructure,readOnly:ide?.readOnly===true},
     ];
     const snapshots=[];
     for(const [i,s] of f.records.publication_snapshots.entries()) {
@@ -199,7 +199,7 @@ describe('bounded student manifest rewrite',()=>{
       const extras=ide.language==='java'?['.project','.classpath','src/Extra.java']:
         [prefix+'.sln',prefix+'/'+prefix+'.csproj',prefix+'/Form1.Designer.cs',prefix+'/Form1.resx'];
       Object.assign(m,{externalProject:{files:extras.map(path=>({path,content:'abc'})),
-        missing:[prefix+'/Helper.java'],skipped:[{path:'image.png',reason:'제출 대상이 아닌 파일 형식'}],
+        missing:[prefix+(ide.language==='csharp'?'/Helper.cs':'/Helper.java')],skipped:[{path:'image.png',reason:'제출 대상이 아닌 파일 형식'}],
         syncedAt:'2026-12-01T00:00:00Z'},
         files:[...m.files,...extras.map(path=>({fileId:'project:'+path,path,origin:'external',
           objectId:uuidToOpaqueId(studentBlob),sha256:hash,sizeBytes:3,encoding:'utf-8'}))]});
@@ -364,7 +364,7 @@ describe('bounded student manifest rewrite',()=>{
         const m=JSON.parse(new TextDecoder().decode(rewrite.bytes));
         expect(m.files[0].fileId).toBe(target);
         expect(m.files[1].fileId).toBe('local-helper');
-        expect(m.externalProject.missing).toEqual([(ide.language==='java'?'src':ide.projectName||'Synthetic_Project')+'/Helper.java']);
+        expect(m.externalProject.missing).toEqual([(ide.language==='java'?'src':ide.projectName||'Synthetic_Project')+(ide.language==='csharp'?'/Helper.cs':'/Helper.java')]);
         expect(m.externalProject.skipped).toEqual([{path:'image.png',reason:'제출 대상이 아닌 파일 형식'}]);
         expect(m.files.slice(2)).toEqual(m.externalProject.files.map((x:{path:string})=>({
           fileId:'project:'+x.path,path:x.path,origin:'external',objectId:child.targetOpaqueId,
@@ -378,6 +378,8 @@ describe('bounded student manifest rewrite',()=>{
   it('rejects external project on disabled policy, conflicting paths, inconsistent inline bytes and mixed edits',async()=>{
     const disabled=await rewriteFixture(()=>{},false,undefined,{language:'java',enabled:false});
     await expect(prepareReviewStudentManifestRewrites(disabled.bucket,ws,disabled.raw)).rejects.toMatchObject({code:'state_conflict'});
+    const protectedFile=await rewriteFixture(()=>{},false,undefined,{language:'java',readOnly:true});
+    await expect(prepareReviewStudentManifestRewrites(protectedFile.bucket,ws,protectedFile.raw)).rejects.toMatchObject({code:'state_conflict'});
     const ext=(m:Record<string,unknown>)=>m.externalProject as {files:{path:string;content:string}[];missing:string[];skipped:unknown[]};
     const rename=(m:Record<string,unknown>,path:string)=>{
       ext(m).files[0]!.path=path;
