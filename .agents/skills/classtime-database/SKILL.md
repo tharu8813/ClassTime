@@ -121,3 +121,6 @@ metadata:
 - #352 passed 5/5. Classroom announcement/workspace version UUID guard candidate reuses shared try fence after own hold release. Workspace insert precedes release and remains excluded. CI pending.
 
 - #353 passed 5/5. Workspace identity guard candidate uses private xid8-scoped exact-row single-use permit before registry transfer, not a caller GUC or role bypass. Existing owner guards retained. CI pending.
+
+
+- #354 (65ad793) passed all five workflows. Application account identity candidate applies the existing review shared try UUID guard to profiles, billing_accounts and organizations INSERT and changed-ID UPDATE. Rollback fixture rejects held IDs and checks ordinary profile edits and unchanged account/hold/usage/inventory evidence. Profile creation is also invoked by Auth signup; contention can fail closed and requires lifecycle regression. Auth users/sessions themselves remain unfenced; provider compatibility, request IDs, higher isolation and physical R2 remain open. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
