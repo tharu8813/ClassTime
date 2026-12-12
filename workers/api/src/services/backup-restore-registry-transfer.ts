@@ -26,7 +26,7 @@ export async function prepareReviewRestoreRegistryTransfer(
 /** Verify the signed token again, not merely the identity captured at route
  * entry. The normal asymmetric verifier and uncached live-session dependency
  * are used; the final SQL transaction also checks current authority. */
-async function verifyFinalRestoreIdentity(ctx:DbContext,waitUntil:(promise:Promise<unknown>)=>void) {
+export async function verifyFinalRestoreIdentity(ctx:DbContext,waitUntil:(promise:Promise<unknown>)=>void) {
   const claims=await ctx.deps.verifyAccessToken(ctx.accessToken,ctx.env,waitUntil);
   if(claims.sub!==ctx.actorId||claims.sessionId!==ctx.sessionId)
     throw new ApiError('unauthorized');

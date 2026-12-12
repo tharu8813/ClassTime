@@ -18,7 +18,7 @@ import { encryptReviewBackupArchive, importReviewBackupMasterKey } from '../../s
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { buildReviewRestoreRelations } from '../../src/services/backup-restore-relations.ts';
 import { executeReviewArchiveRestore, readReviewArchiveRestoreReceipt } from '../../src/db/backup-restore-transaction.ts';
-import { restoreReviewEmptyArchive } from '../../src/services/backup-restore-transaction.ts';
+import { restoreReviewEmptyArchive, restoreReviewHistoricalArchive } from '../../src/services/backup-restore-transaction.ts';
 import { prepareHeldReviewRestoreObjects, prepareReviewRestoreWriteClaim, reserveReviewRestoreObjects } from '../../src/services/backup-restore-reservations.ts';
 import { stageReviewRestoreObjects } from '../../src/services/backup-restore-object-staging.ts';
 import { freezeReviewArchiveRestoreWrites } from '../../src/db/backup-restore-reservations.ts';
@@ -2095,6 +2095,61 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql("select has_function_privilege('service_role','api.review_read_archive_restore_receipt(uuid,uuid,uuid,uuid,uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('anon','api.review_read_archive_restore_receipt(uuid,uuid,uuid,uuid,uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_read_archive_restore_receipt(uuid,uuid,uuid,uuid,uuid,uuid,uuid)','EXECUTE');")).toBe('t');
  expect(sql(`select count(*) from private.review_archive_restore_receipts where job_id='${committedJob.jobId}';`)).toBe('1');
 
+ // Full Worker orchestration, starting from a new job with no prepared
+ // payload. The second invocation has no access to archive or target bytes.
+ const orchestratedJob={...holdJob,jobId:crypto.randomUUID()};
+ const orchestrationDeps={...storageDeps,waitUntil:finalDeps.waitUntil};
+ const beforeOrchestration=finalExecutions;
+ const orchestratedReceipt=await restoreReviewHistoricalArchive(finalCtx,orchestratedJob,orchestrationDeps);
+ expect(orchestratedReceipt).toMatchObject({status:'complete',jobId:orchestratedJob.jobId,
+   canRestore:false,relationCounts:{storage_objects:10,submissions:2,grades:2}});
+ expect(finalExecutions-beforeOrchestration).toBe(1);
+ const orchestratedKeys=JSON.parse(sql(`select to_json(object_keys) from private.review_archive_restore_holds where id='${orchestratedJob.jobId}';`)) as string[];
+ expect(orchestratedKeys).toHaveLength(10);
+ expect(new Set(orchestratedKeys).size).toBe(10);
+ expect(sql(`select count(*) from public.storage_objects where workspace_id='${orchestratedReceipt.workspaceId}' and status='ready';`)).toBe('10');
+ expect(sql(`select count(*) from private.review_archive_restore_receipts where job_id='${orchestratedJob.jobId}';`)).toBe('1');
+ for(const key of orchestratedKeys)expect(await bucket.head(key)).not.toBeNull();
+ const forbiddenStorage=async()=>{throw new Error('Receipt replay or denied request must not touch R2');};
+ const noStorage={...orchestrationDeps,bucket:{get:forbiddenStorage,head:forbiddenStorage,put:forbiddenStorage}};
+ expect(await restoreReviewHistoricalArchive(finalCtx,orchestratedJob,noStorage)).toEqual(orchestratedReceipt);
+ expect(finalExecutions-beforeOrchestration).toBe(1);
+ await expect(restoreReviewHistoricalArchive({...finalCtx,accessToken:wrongActorToken},orchestratedJob,noStorage))
+   .rejects.toMatchObject({code:'unauthorized'});
+
+ // An unclaimed hold can be resumed after a lost reservation response,
+ // but a lost preparation response leaves a frozen hold, never an excuse
+ // to stage again, replace the job or release capacity automatically.
+ const interruptedJob={...holdJob,jobId:crypto.randomUUID()};
+ const interruptedHold=await reserveReviewRestoreObjects(evidenceContext,interruptedJob,storageDeps);
+ const beforeInterrupted=finalExecutions;
+ let preparationCalls=0;
+ const lostPreparationCtx={...finalCtx,deps:{...finalCtx.deps,fetch:(async(input,init)=>{
+   const response=await finalCtx.deps.fetch(input,init);
+   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+   if(url.pathname.endsWith('/rpc/review_prepare_archive_restore_commit')){
+     preparationCalls++;expect(response.status).toBe(200);
+     await response.body?.cancel();throw new Error('Synthetic lost preparation reply');
+   }
+   return response;
+ }) as typeof fetch}};
+ await expect(restoreReviewHistoricalArchive(lostPreparationCtx,interruptedJob,orchestrationDeps))
+   .rejects.toMatchObject({code:'upstream_unavailable'});
+ expect(preparationCalls).toBe(1);
+ expect(finalExecutions).toBe(beforeInterrupted);
+ expect(sql(`select exists(select 1 from private.review_archive_restore_holds where id='${interruptedJob.jobId}'
+   and target_workspace_id='${interruptedHold.targetWorkspaceId}' and commit_prepared_at is not null
+   and writes_frozen_at is not null and released_at is null and cleanup_token is null)
+   and not exists(select 1 from public.workspaces where id='${interruptedHold.targetWorkspaceId}');`)).toBe('t');
+ await expect(restoreReviewHistoricalArchive(finalCtx,interruptedJob,noStorage)).rejects.toMatchObject({code:'state_conflict'});
+ expect(finalExecutions).toBe(beforeInterrupted);
+ expect(await readReviewArchiveRestoreReceipt(finalCtx,{...interruptedJob,environmentId})).toBeNull();
+ const interruptedKeys=JSON.parse(sql(`select to_json(object_keys) from private.review_archive_restore_holds where id='${interruptedJob.jobId}';`)) as string[];
+ for(const key of interruptedKeys)expect(await bucket.head(key)).not.toBeNull();
+ sql(`update private.review_archive_restore_holds set expires_at=clock_timestamp()-interval '1 second' where id='${interruptedJob.jobId}';`);
+ expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:interruptedJob.jobId},bucket)).toEqual({status:'complete'});
+ for(const key of interruptedKeys)expect(await bucket.head(key)).toBeNull();
+
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
  const cleanupFixtures=['owned','foreign','absent'].map(kind=>({
@@ -2340,7 +2395,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const committedRestoreKeys=committedTransfer.relations.rows.storage_objects.map(row=>row.object_key);
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([
    objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey,jobObjectKey,foreignCleanup.key,
-   ...committedRestoreKeys,
+   ...committedRestoreKeys,...orchestratedKeys,
  ].sort());
  expect(new Uint8Array(await (await request(owner,objectPath,200)).arrayBuffer())).toEqual(payload);
  expect(await (await request(teacher,'/v1/workspaces',200)).json()).toMatchObject({data:[]});
