@@ -4,7 +4,8 @@ import { launchAdminBrowser, launchTeacherBrowser } from './teacher-browser-revi
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { getPlatformProxy,unstable_dev } from 'wrangler';
-import { generateKeyPair,exportJWK,SignJWT } from 'jose';
+import { createLocalJWKSet,generateKeyPair,exportJWK,SignJWT } from 'jose';
+import { verifyWithKeySet } from '../../src/auth/jwt.ts';
 import { fileURLToPath } from 'node:url';
 import { createStorageRoutes } from '../../src/routes/storage.ts';
 import { createEnrollmentRoutes } from '../../src/routes/enrollments.ts';
@@ -22,7 +23,7 @@ import { prepareHeldReviewRestoreObjects, prepareReviewRestoreWriteClaim, reserv
 import { stageReviewRestoreObjects } from '../../src/services/backup-restore-object-staging.ts';
 import { freezeReviewArchiveRestoreWrites } from '../../src/db/backup-restore-reservations.ts';
 import { compensateReviewRestoreObjects } from '../../src/services/backup-restore-compensation.ts';
-import { prepareReviewRestoreRegistryTransfer } from '../../src/services/backup-restore-registry-transfer.ts';
+import { finalizePreparedReviewArchiveRestore, prepareReviewRestoreRegistryTransfer } from '../../src/services/backup-restore-registry-transfer.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
@@ -1946,8 +1947,80 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    and exists(select 1 from private.review_archive_restore_holds where id='${committedJob.jobId}' and released_at is null);`)).toBe('t');
  expect(await readReviewArchiveRestoreReceipt(evidenceContext,receiptJob)).toBeNull();
  expect(sql("select has_function_privilege('service_role','api.review_execute_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('anon','api.review_execute_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('authenticated','api.review_execute_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,jsonb)','EXECUTE');")).toBe('t');
- // Commit through the real PostgREST transport, not privileged psql.
- const committedReceipt=await executeReviewArchiveRestore(evidenceContext,receiptJob,executionEvidence);
+ // Exercise the actual asymmetric JWT verifier with disposable keys and
+ // real session liveness, plus actual R2 reads after the hold was frozen.
+ const finalKeys=await generateKeyPair('ES256');
+ const finalJwk={...await exportJWK(finalKeys.publicKey),kid:'restore-final-fixture',alg:'ES256'};
+ const finalKeySet=createLocalJWKSet({keys:[finalJwk]});
+ const signFinal=async(subject:string,session:string,expiry:number)=>new SignJWT({role:'authenticated',session_id:session})
+   .setProtectedHeader({alg:'ES256',kid:finalJwk.kid}).setSubject(subject)
+   .setIssuer(base+'/auth/v1').setAudience('authenticated').setIssuedAt().setExpirationTime(expiry).sign(finalKeys.privateKey);
+ const finalNow=Math.floor(Date.now()/1000);
+ const finalToken=await signFinal(owner.id,owner.sessionId,finalNow+300);
+ let finalVerifications=0,finalExecutions=0,finalReads=0;
+ const finalCtx={...evidenceContext,accessToken:finalToken,deps:{...evidenceContext.deps,
+   async verifyAccessToken(token:string){finalVerifications++;return verifyWithKeySet(token,finalKeySet,base+'/auth/v1');},
+   fetch:(async(input,init)=>{
+     const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+     if(url.pathname.endsWith('/rpc/review_execute_archive_restore'))finalExecutions++;
+     return localFetch(input,init);
+   }) as typeof fetch,
+ }};
+ const finalDeps={bucket:{get:(async(key:string)=>{finalReads++;return bucket.get(key);}) as R2Bucket['get']},
+   waitUntil:(p:Promise<unknown>)=>{void p.catch(()=>undefined);}};
+ const finalize=(ctx=finalCtx,deps=finalDeps)=>finalizePreparedReviewArchiveRestore(ctx,receiptJob,committedTransfer,deps);
+ const wrongActorToken=await signFinal(teacher.id,teacher.sessionId,finalNow+300);
+ const wrongSessionToken=await signFinal(owner.id,crypto.randomUUID(),finalNow+300);
+ const expiredToken=await signFinal(owner.id,owner.sessionId,finalNow-1);
+ const tokenParts=finalToken.split('.');
+ const invalidSignature=tokenParts[0]+'.'+tokenParts[1]+'.'+(tokenParts[2]!.startsWith('A')?'B':'A')+tokenParts[2]!.slice(1);
+ for(const token of [wrongActorToken,wrongSessionToken,invalidSignature])
+   await expect(finalize({...finalCtx,accessToken:token})).rejects.toMatchObject({code:'unauthorized'});
+ await expect(finalize({...finalCtx,accessToken:expiredToken})).rejects.toMatchObject({code:'token_expired'});
+ expect(finalReads).toBe(0);expect(finalExecutions).toBe(0);
+ // Return same-size corrupt bytes with unchanged metadata from a local GET.
+ const corruptBucket={get:(async(key:string)=>{
+   const object=await bucket.get(key);if(!object)return null;
+   const bytes=new Uint8Array(await object.arrayBuffer());
+   if(bytes.length)bytes[0]=bytes[0]!^1;
+   return {size:object.size,customMetadata:object.customMetadata,body:new Response(bytes).body} as R2ObjectBody;
+ }) as R2Bucket['get']};
+ await expect(finalize(finalCtx,{...finalDeps,bucket:corruptBucket})).rejects.toMatchObject({code:'state_conflict'});
+ await expect(finalize(finalCtx,{...finalDeps,bucket:{get:(async()=>null) as R2Bucket['get']}})).rejects.toMatchObject({code:'state_conflict'});
+ const wrongMetadataBucket={get:(async(key:string)=>{
+   const object=await bucket.get(key);if(!object)return null;
+   return {size:object.size,customMetadata:{...object.customMetadata,restoreWriteToken:crypto.randomUUID()},body:object.body} as R2ObjectBody;
+ }) as R2Bucket['get']};
+ await expect(finalize(finalCtx,{...finalDeps,bucket:wrongMetadataBucket})).rejects.toMatchObject({code:'state_conflict'});
+ // Revoke the real disposable session during physical verification.
+ let revokedDuringRead=false;
+ const revokeBucket={get:(async(key:string)=>{
+   if(!revokedDuringRead){revokedDuringRead=true;sql(`update auth.sessions set not_after=now()-interval '1 second' where id='${owner.sessionId}';`);}
+   return bucket.get(key);
+ }) as R2Bucket['get']};
+ try{
+   await expect(finalize(finalCtx,{...finalDeps,bucket:revokeBucket})).rejects.toMatchObject({code:'session_revoked'});
+ }finally{sql(`update auth.sessions set not_after=null where id='${owner.sessionId}';`);}
+ expect(finalExecutions).toBe(0);
+ expect(await readReviewArchiveRestoreReceipt(evidenceContext,receiptJob)).toBeNull();
+ expect(sql(`select not exists(select 1 from public.workspaces where id='${committedHold.targetWorkspaceId}') and exists(select 1 from private.review_archive_restore_holds where id='${committedJob.jobId}' and released_at is null);`)).toBe('t');
+ // Lose the response AFTER a real successful commit. No automatic write
+ // retry. The next explicit invocation returns the existing receipt.
+ const lostCtx={...finalCtx,deps:{...finalCtx.deps,fetch:(async(input,init)=>{
+   const response=await finalCtx.deps.fetch(input,init);
+   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+   if(url.pathname.endsWith('/rpc/review_execute_archive_restore')){
+     expect(response.status).toBe(200);await response.body?.cancel();throw new Error('Synthetic lost commit response');
+   }
+   return response;
+ }) as typeof fetch}};
+ const verificationBefore=finalVerifications,readsBefore=finalReads;
+ await expect(finalize(lostCtx)).rejects.toMatchObject({code:'upstream_unavailable'});
+ expect(finalVerifications-verificationBefore).toBe(2);
+ expect(finalReads-readsBefore).toBe(executionEvidence.verifiedObjects.length);
+ expect(finalExecutions).toBe(1);
+ const committedReceipt=await finalize(finalCtx,{...finalDeps,bucket:{get:(async()=>{throw new Error('Completed receipt must not read R2');}) as R2Bucket['get']}});
+ expect(finalExecutions).toBe(1);
  expect(await executeReviewArchiveRestore(evidenceContext,receiptJob,executionEvidence)).toEqual(committedReceipt);
 
  expect(committedReceipt).toMatchObject({status:'complete',jobId:committedJob.jobId,
