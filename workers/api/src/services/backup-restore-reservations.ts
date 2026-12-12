@@ -39,7 +39,7 @@ type HeldObject = ReviewHeldRestorePlan['objects'][number];
 /** Only a matching DB-owned job token and actual byte/hash evidence permit
  * replay. HEAD metadata alone is insufficient; inspect the same GET body. */
 export async function verifyReviewStagedRestoreObject(bucket:Pick<R2Bucket,'get'>,
-  row:HeldObject, jobId:string, writeToken:string) {
+  row:Pick<HeldObject,'object_key'|'size_bytes'|'sha256'>, jobId:string, writeToken:string) {
   await verifyR2ObjectBytes({
     get:(async(key:string)=>{
       if(key!==row.object_key)return invalidBackupSource();
