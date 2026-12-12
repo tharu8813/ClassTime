@@ -864,6 +864,33 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const [pinPublicKey,pinPrivateKey]=pinRoots;
  expect(sql(`select child_key from public.storage_object_dependencies where parent_key='${pinPrivateKey}' order by child_key;`).split('\n')).toEqual([pinAnswerKey,pinTestKey].sort());
  expect(sql(`select count(*) from public.storage_object_dependencies where parent_key='${pinPublicKey}';`)).toBe('0');
+ // Use real learner APIs to capture code, two version records and an attempt.
+ const pinEnrollment=sql(`select id from public.enrollments where workspace_id='${otherId}' and student_id='${student.id}';`);
+ const pinStudentFile=crypto.randomUUID(),pinStudentManifest=crypto.randomUUID();
+ const pinStudentFileKey='student-progress/'+otherId+'/'+pinEnrollment+'/'+pinProblem+'/'+pinStudentFile;
+ const pinStudentManifestKey='student-progress/'+otherId+'/'+pinEnrollment+'/'+pinProblem+'/'+pinStudentManifest;
+ const pinStudentFileBytes=new TextEncoder().encode('print(42)');
+ const pinStudentFileSha=createHash('sha256').update(pinStudentFileBytes).digest('hex');
+ const pinStudentManifestBytes=new TextEncoder().encode(JSON.stringify({
+   format:'classtime.manifest',version:1,kind:'student_draft',workspaceId:otherId,enrollmentId:pinEnrollment,problemId:pinProblem,snapshotId:pinSnapshot,
+   gradingVersion:1,createdAt:new Date().toISOString(),
+   files:[{fileId:'synthetic-code',path:'main.py',origin:'starter',objectId:uuidToOpaqueId(pinStudentFile),
+     sha256:pinStudentFileSha,sizeBytes:pinStudentFileBytes.byteLength,encoding:'utf-8'}],
+   sourceEdits:{},studentProject:{files:[],folders:[]},externalProject:null,quizAnswer:null,
+ }));
+ const pinStudentManifestSha=createHash('sha256').update(pinStudentManifestBytes).digest('hex');
+ await bucket.put(pinStudentFileKey,pinStudentFileBytes);
+ await bucket.put(pinStudentManifestKey,pinStudentManifestBytes);
+ sql(`do $pin_learning$
+ begin
+   perform api.reserve_storage_object('${student.id}','${pinStudentFile}','student_draft',${pinStudentFileBytes.byteLength},'${pinStudentFileSha}','${otherId}',null,'${pinStudentFileKey}');
+   perform api.complete_storage_object('${student.id}','${pinStudentFile}',${pinStudentFileBytes.byteLength},'${pinStudentFileSha}');
+   perform api.reserve_storage_object('${student.id}','${pinStudentManifest}','student_draft',${pinStudentManifestBytes.byteLength},'${pinStudentManifestSha}','${otherId}',null,'${pinStudentManifestKey}');
+   perform api.complete_storage_object('${student.id}','${pinStudentManifest}',${pinStudentManifestBytes.byteLength},'${pinStudentManifestSha}');
+   perform api.upsert_student_progress('${student.id}','${pinEnrollment}','${pinProblem}','${pinSnapshot}',null,'in_progress',0,'${pinStudentManifest}',array['${pinStudentFile}'::uuid],true);
+   perform api.upsert_student_progress('${student.id}','${pinEnrollment}','${pinProblem}','${pinSnapshot}',null,'in_progress',1,null,null,true);
+   perform api.record_problem_attempt('${student.id}','${pinEnrollment}','${pinProblem}','${pinSnapshot}',gen_random_uuid(),'failed',false,2,500);
+ end $pin_learning$;`);
  // Change the current draft AFTER the snapshot has been sealed. Restoring
  // the older snapshot must not substitute the newer version/learning policy.
  sql(`update public.problems set grading_version=2,points=20,
@@ -871,10 +898,10 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  pinRevision=sql(`select draft_revision from public.workspaces where id='${otherId}';`);
  expect(BigInt(pinRevision)>BigInt(historicalPinRevision)).toBe(true);
  const pinSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId});
- expect(await verifyReviewBackupPublicationManifests(bucket,otherId,pinSource)).toMatchObject({publicationManifestCount:2,publicationFileReferenceCount:2,objectCount:4});
+ expect(await verifyReviewBackupPublicationManifests(bucket,otherId,pinSource)).toMatchObject({publicationManifestCount:2,publicationFileReferenceCount:2,objectCount:6});
  const integrity=await prepareReviewBackupIntegrityBundle(bucket,otherId,pinSource);
  expect(integrity.canRestore).toBe(false);
- expect(integrity.summary).toMatchObject({objectCount:4,publicationManifestCount:2,physicalReadCount:4});
+ expect(integrity.summary).toMatchObject({objectCount:6,publicationManifestCount:2,physicalReadCount:6});
  expect(JSON.parse(new TextDecoder().decode(integrity.metadataBytes))).toEqual(pinSource);
  expect(integrity.metadataSha256).toBe(createHash('sha256').update(integrity.metadataBytes).digest('hex'));
  for(const object of integrity.objects)expect(createHash('sha256').update(object.bytes).digest('hex')).toBe(object.sha256);
@@ -967,7 +994,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    await expect(prepareCatalogReviewArchiveRestorePreflight(evidenceContext,archiveRequest,restoreDependencies))
      .rejects.toMatchObject({code:'state_conflict'});
  } finally { await bucket.put(storedKey,encrypted.bytes); }
- expect(storageReview.bucketPreflight.checkedTargetKeyCount).toBe(4);
+ expect(storageReview.bucketPreflight.checkedTargetKeyCount).toBe(6);
  const relationPlan=storageReview.relations!;
  const rowPlan=relationPlan.rows;
  const targetCourse=storageReview.plan.targetWorkspaceId;
@@ -994,16 +1021,19 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(rowPlan.problem_private_materials).toMatchObject([{problem_id:liveProblemRow.id,
    answer_sha256:pinAnswerSha}]);
  expect(rowPlan.problem_tests).toMatchObject([{problem_id:liveProblemRow.id,visibility:'hidden',sha256:pinTestSha}]);
- expect(rowPlan.storage_objects).toHaveLength(4);
- expect(rowPlan.storage_object_dependencies).toHaveLength(2);
+ expect(rowPlan.storage_objects).toHaveLength(6);
+ expect(rowPlan.storage_object_dependencies).toHaveLength(3);
+ expect(rowPlan.student_progress).toHaveLength(1);
+ expect(rowPlan.student_code_versions).toHaveLength(2);
+ expect(rowPlan.problem_attempts).toMatchObject([{outcome:'failed',counted:true,reported_score:2}]);
  const extra=structuredClone(pinSource) as {learningSource:{records:{draft_lessons:Row[]}}};
  extra.learningSource.records.draft_lessons[0]!.unexpected_authority='synthetic';
  expect(()=>buildReviewRestoreRelations(otherId,extra,{
    plan:storageReview.plan,verifiedAccounts:storageReview.verifiedAccounts,
-   rewrites:[...storageReview.publicationRewrites],
+   rewrites:[...storageReview.rewritten,...storageReview.publicationRewrites],
  },restoreContext)).toThrow();
- expect(storageReview.storageQuota.requiredBytes).toBe(String(pinAnswerBytes.byteLength+pinTestBytes.byteLength+
-   storageReview.publicationRewrites.reduce((sum,x)=>sum+x.bytes.byteLength,0)));
+ expect(storageReview.storageQuota.requiredBytes).toBe(String(pinAnswerBytes.byteLength+pinTestBytes.byteLength+pinStudentFileBytes.byteLength+
+   [...storageReview.rewritten,...storageReview.publicationRewrites].reduce((sum,x)=>sum+x.bytes.byteLength,0)));
  const orphanTarget=storageReview.plan.objects.find(x=>x.purpose==='private_material')!.targetKey;
  expect(await bucket.head(orphanTarget)).toBeNull();
  // An unregistered physical object must still block the exact same plan.
@@ -1513,6 +1543,42 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    and not exists(select 1 from public.storage_objects where workspace_id='${transferHold.targetWorkspaceId}')
    and exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null);`)).toBe('t');
  expect(sql("select not has_function_privilege('service_role','private.review_insert_restore_publications(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','private.review_insert_restore_publications(uuid,uuid,text)','EXECUTE') and not has_table_privilege('service_role','private.review_restore_historical_rows','INSERT') and not has_table_privilege('service_role','private.review_restore_historical_rows','UPDATE') and not has_table_privilege('authenticated','private.review_restore_historical_rows','SELECT');")).toBe('t');
+ // The learning composition preserves actual stored student code versions,
+ // original attempt time/score and progress, without authorizing new writes.
+ const learningCall=`private.review_insert_restore_learning('${transferJob.jobId}','${transfer.writeClaim.writeToken}',${planLiteral})`;
+ sql(`begin;
+ do $learning_restore_test$
+ declare counts jsonb; w uuid:='${transferHold.targetWorkspaceId}';
+ begin
+   counts:=${learningCall};
+   if (counts->>'student_progress')::integer<>1 or (counts->>'student_code_versions')::integer<>2
+      or (counts->>'problem_attempts')::integer<>1 then raise exception 'Restore learning count mismatch'; end if;
+   if exists(select 1 from jsonb_populate_recordset(null::public.student_progress,(${planLiteral}::jsonb->'rows'->'student_progress')) e
+     left join public.student_progress r on r.enrollment_id=e.enrollment_id and r.problem_id=e.problem_id
+     where to_jsonb(r) is distinct from to_jsonb(e))
+     or exists(select 1 from jsonb_populate_recordset(null::public.student_code_versions,(${planLiteral}::jsonb->'rows'->'student_code_versions')) e
+     left join public.student_code_versions r on r.id=e.id where to_jsonb(r) is distinct from to_jsonb(e))
+     or exists(select 1 from jsonb_populate_recordset(null::public.problem_attempts,(${planLiteral}::jsonb->'rows'->'problem_attempts')) e
+     left join public.problem_attempts r on r.id=e.id where to_jsonb(r) is distinct from (to_jsonb(e)||jsonb_build_object('request_id',e.id)))
+     then raise exception 'Restore learning metadata mismatch'; end if;
+   if exists(select 1 from private.review_restore_historical_rows where job_id='${transferJob.jobId}')
+     or exists(select 1 from public.enrollments where workspace_id=w and status='active')
+     then raise exception 'Restore learning authority leak'; end if;
+   begin
+     insert into public.problem_attempts(id,workspace_id,enrollment_id,problem_id,snapshot_id,request_id,outcome,counted,reported_score,duration_ms,recorded_at,practice)
+       select gen_random_uuid(),workspace_id,enrollment_id,problem_id,snapshot_id,gen_random_uuid(),outcome,counted,reported_score,duration_ms,recorded_at,practice
+       from public.problem_attempts where workspace_id=w;
+     raise exception 'New offline attempt unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Current visible live problem required' then raise; end if;
+   end;
+ end $learning_restore_test$;
+ rollback;`);
+ expect(sql(`select not exists(select 1 from public.student_progress where workspace_id='${transferHold.targetWorkspaceId}')
+   and not exists(select 1 from public.student_code_versions where workspace_id='${transferHold.targetWorkspaceId}')
+   and not exists(select 1 from public.problem_attempts where workspace_id='${transferHold.targetWorkspaceId}')
+   and exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null);`)).toBe('t');
+ expect(sql("select not has_function_privilege('service_role','private.review_insert_restore_learning(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','private.review_insert_restore_learning(uuid,uuid,text)','EXECUTE');")).toBe('t');
  // A prepared job that never commits is still eligible for expired cleanup.
  sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${transferJob.jobId}';`);
  expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:transferJob.jobId},bucket))
@@ -1659,7 +1725,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  ]));
  expect(deletedPlan.canRestore).toBe(false);
  expect(await verifyReviewBackupWorkspaceVersions(bucket,otherId,deletedSource)).toMatchObject({workspaceVersionCount:1,versionFileReferenceCount:2});
- historicalKeys.push(pinAnswerKey,pinTestKey,...pinRoots,versionKey);
+ historicalKeys.push(pinAnswerKey,pinTestKey,pinStudentFileKey,pinStudentManifestKey,...pinRoots,versionKey);
  // Real review publication route: assessment quiz plaintext must never enter
  // public R2 bytes; the immutable teacher copy remains separately protected.
  const quizLesson=crypto.randomUUID(),quizProblem=crypto.randomUUID();
