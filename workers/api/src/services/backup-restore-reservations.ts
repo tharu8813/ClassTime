@@ -1,5 +1,5 @@
 import { Uuid } from '../../../../packages/api-contract/src/index.ts';
-import { claimReviewArchiveRestoreWrite, reserveReviewArchiveRestore, type ReviewHeldRestorePlan } from '../db/backup-restore-reservations.ts';
+import { claimReviewArchiveRestoreWrite, readPreparedReviewArchiveRestore, reserveReviewArchiveRestore, type ReviewHeldRestorePlan } from '../db/backup-restore-reservations.ts';
 import type { ReviewRestoreJob } from '../db/backup-restore-transaction.ts';
 import type { DbContext } from '../db/context.ts';
 import type { ReviewBackupKeyring } from './backup-archive-encryption.ts';
@@ -85,9 +85,19 @@ export async function prepareHeldReviewRestoreObjects(
   ctx:DbContext, request:Omit<ReviewRestoreJob,'environmentId'>,
   deps:{keyring:ReviewBackupKeyring;bucket:Pick<R2Bucket,'get'|'head'>;allowOwnedTargets?:true},
 ) {
+  const {review}=await rebuildHeldRestoreObjects(ctx,request,deps,false);
+  return {...review,canRestore:false as const};
+}
+
+async function rebuildHeldRestoreObjects(
+  ctx:DbContext,request:Omit<ReviewRestoreJob,'environmentId'>,
+  deps:{keyring:ReviewBackupKeyring;bucket:Pick<R2Bucket,'get'|'head'>;allowOwnedTargets?:true},
+  preparedOnly:boolean,
+) {
   const job={...request,environmentId:deps.keyring.environmentId};
   if (Object.values(job).some(id=>!Uuid.safeParse(id).success||id!==id.toLowerCase())) return invalidBackupSource();
-  const held=await reserveReviewArchiveRestore(ctx,job);
+  const readHeld=preparedOnly?readPreparedReviewArchiveRestore:reserveReviewArchiveRestore;
+  const held=await readHeld(ctx,job);
   if (!held) return invalidBackupSource();
   let cursor=0;
   const expected=new Map(held.objects.map(o=>[o.object_key,o]));
@@ -111,10 +121,26 @@ export async function prepareHeldReviewRestoreObjects(
   await verifyHeldPlan(held,review);
   // Re-read after all async verification; a release or revocation must fail.
   // This is still a point-in-time check, not a lock for a future PUT.
-  const current=await reserveReviewArchiveRestore(ctx,job);
+  const current=await readHeld(ctx,job);
   if (!current || (token!==null&&current.writeToken!==token)) return invalidBackupSource();
   await verifyHeldPlan(current,review);
-  return {...review,canRestore:false as const};
+  return {review,current};
+}
+
+/** Rebuild the exact frozen plan after process loss. Never call the claim,
+ * stage, or prepare RPCs here; both snapshots must describe a prepared job. */
+export async function rebuildPreparedReviewRestore(
+  ctx:DbContext,request:Omit<ReviewRestoreJob,'environmentId'>,
+  deps:{keyring:ReviewBackupKeyring;bucket:Pick<R2Bucket,'get'|'head'>},
+) {
+  const {review,current}=await rebuildHeldRestoreObjects(ctx,request,{...deps,allowOwnedTargets:true},true);
+  if(!review.relations||!current.writeToken)return invalidBackupSource();
+  return {
+    receipt:{status:'prepared' as const,jobId:request.jobId,targetWorkspaceId:current.targetWorkspaceId},
+    writeClaim:{status:'claimed' as const,jobId:request.jobId,targetWorkspaceId:current.targetWorkspaceId,
+      writeToken:current.writeToken,relationSha256:current.relationSha256,archiveSha256:current.archiveSha256},
+    relations:review.relations,canRestore:false as const,
+  };
 }
 
 /** Review-only transition into write intent. Recompute the exact held payload
