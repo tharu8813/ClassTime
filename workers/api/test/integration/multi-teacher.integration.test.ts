@@ -2991,6 +2991,94 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(accessInventoryBefore);
  expect(await rpc('review_capture_backup_closure_source',roundTripSourceArgs)).toEqual(roundTripSourceBefore);
 
+ // STEP 16-7: mutate only the second-generation workspace through the
+ // existing reviewed HTTP routes, using its actual current revisions.
+ const writeTarget=generationTwoReceipt.workspaceId;
+ const writeCourse='/v1/workspaces/'+writeTarget;
+ const writeMapped=(kind:typeof roundTripPlan.plan.ids[number]['kind'],id:string)=>
+   mappedRoundTripId(generationTwoPlan.plan,kind,mappedRoundTripId(roundTripPlan.plan,kind,id));
+ const writeLesson=writeMapped('lesson',pinLesson);
+ const writeProblem=writeMapped('problem',pinProblem);
+ const writeSnapshot=writeMapped('snapshot',pinSnapshot);
+ const writeSubmission=writeMapped('submission',pinGradedSubmission);
+ const writeEnrollment=writeMapped('enrollment',pinEnrollment);
+ const writeDetail=writeCourse+'/submissions/'+writeSubmission;
+ const writeStudentDetail='/v1/enrollments/'+writeEnrollment+'/submissions/'+writeSubmission;
+ const writeDraftBefore=await (await request(owner,writeCourse+'/draft',200)).json() as {data:{workspace:{draftRevision:number};lessons:Row[];problems:Row[]}};
+ const writeRevision=writeDraftBefore.data.workspace.draftRevision;
+ const editTitle='Synthetic second generation edited lesson';
+ const restoredEdit={changes:[{op:'upsert',entity:'lesson',id:writeLesson,fields:{title:editTitle}}]};
+ const editHeaders={'If-Match':'"'+writeRevision+'"','Idempotency-Key':crypto.randomUUID()};
+ const gradeBefore=await (await request(owner,writeDetail,200)).json() as {data:{gradeRevision:string}};
+ const gradeRowsBefore=JSON.parse(sql(`select coalesce(jsonb_agg(to_jsonb(g) order by id),'[]'::jsonb) from public.grades g where submission_id='${writeSubmission}';`)) as Row[];
+ expect(gradeRowsBefore).toHaveLength(2);
+ const newGradeBody={score:7,passed:true,reason:'Synthetic second generation grade adjustment',expectedRevision:gradeBefore.data.gradeRevision};
+ const newGradeKey={'Idempotency-Key':crypto.randomUUID()};
+ const historyBefore=sql(`select coalesce(jsonb_agg(to_jsonb(t) order by t.problem_id),'[]'::jsonb)
+   from public.publication_snapshot_problems t where snapshot_id='${writeSnapshot}';`);
+ const receiptBefore=sql(`select to_jsonb(r) from private.review_archive_restore_receipts r where job_id='${generationTwoJob.jobId}';`);
+ for(const actor of [teacher,student]){
+   await request(actor,writeCourse+'/draft',404,'PATCH',restoredEdit,editHeaders);
+   await request(actor,writeDetail+'/grades',404,'POST',newGradeBody,newGradeKey);
+ }
+ await request(owner,writeCourse+'/submissions/'+pinGradedSubmission+'/grades',404,'POST',newGradeBody,newKey());
+ expect(await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:writeTarget})).toEqual(secondGenerationCapture);
+ const editResult=await (await request(owner,writeCourse+'/draft',200,'PATCH',restoredEdit,editHeaders)).json() as {data:{draftRevision:number}};
+ expect(editResult.data.draftRevision).toBeGreaterThan(writeRevision);
+ const staleEdit=await request(owner,writeCourse+'/draft',409,'PATCH',restoredEdit,newKeyWithRevision(writeRevision));
+ expect(await staleEdit.json()).toMatchObject({error:{code:'revision_conflict'}});
+ function newKeyWithRevision(revision:number){
+   return {...newKey(),'If-Match':'"'+revision+'"'};
+ }
+ const writeDraftAfter=await (await request(owner,writeCourse+'/draft',200)).json();
+ expect(writeDraftAfter).toMatchObject({data:{workspace:{draftRevision:editResult.data.draftRevision},
+   lessons:expect.arrayContaining([expect.objectContaining({id:writeLesson,title:editTitle})]),
+   problems:writeDraftBefore.data.problems}});
+ expect(sql(`select draft_revision::text from public.workspaces where id='${writeTarget}';`)).toBe(String(editResult.data.draftRevision));
+ // Grade bounds and current revision belong to the historical submission
+ // cell, not the edited draft's 20-point problem.
+ const newGrade=await (await request(owner,writeDetail+'/grades',201,'POST',newGradeBody,newGradeKey)).json();
+ expect(newGrade).toMatchObject({data:{submissionId:writeSubmission,score:7,recordedBy:owner.id}});
+ expect(await (await request(owner,writeDetail+'/grades',200,'POST',newGradeBody,newGradeKey)).json()).toEqual(newGrade);
+ expect(await (await request(owner,writeDetail+'/grades',409,'POST',{...newGradeBody,score:6},newGradeKey)).json())
+   .toMatchObject({error:{code:'idempotency_conflict'}});
+ expect(await (await request(owner,writeDetail+'/grades',409,'POST',newGradeBody,newKey())).json())
+   .toMatchObject({error:{code:'revision_conflict'}});
+ const gradeAfter=await (await request(owner,writeDetail,200)).json() as {data:{gradeRevision:string}};
+ expect(BigInt(gradeAfter.data.gradeRevision)).toBeGreaterThan(BigInt(gradeBefore.data.gradeRevision));
+ expect(gradeAfter).toMatchObject({data:{id:writeSubmission,problemId:writeProblem,snapshotId:writeSnapshot,
+   gradingVersion:1,maxPoints:10,gradeCellOfficial:{submissionId:writeSubmission,score:7,maxPoints:10},
+   officialGrade:{score:7,maxPoints:10,source:'manual'},grades:expect.arrayContaining([
+     expect.objectContaining({score:8}),expect.objectContaining({score:9}),expect.objectContaining({score:7})
+   ])}});
+ const gradeRowsAfter=JSON.parse(sql(`select coalesce(jsonb_agg(to_jsonb(g) order by id),'[]'::jsonb) from public.grades g where submission_id='${writeSubmission}';`)) as Row[];
+ expect(gradeRowsAfter).toHaveLength(gradeRowsBefore.length+1);
+ expect(gradeRowsAfter.slice(0,gradeRowsBefore.length)).toEqual(gradeRowsBefore);
+ expect(sql(`select count(*) from private.review_manual_grade_receipts where submission_id='${writeSubmission}';`)).toBe('1');
+ expect(sql(`select count(*) from public.audit_logs where target_id='${writeSubmission}' and actor_user_id='${owner.id}' and action='grade.manual_override' and result='success';`)).toBe('1');
+ const updatedStudent=await (await request(student,writeStudentDetail,200)).json();
+ expect(updatedStudent).toMatchObject({data:{officialGrade:{score:7,maxPoints:10},publicTests:[]}});
+ expect(JSON.stringify(updatedStudent)).not.toContain('hidden-fixture');
+ await request(student,'/v1/enrollments/'+writeEnrollment+'/lesson',403);
+ expect(sql(`select coalesce(jsonb_agg(to_jsonb(t) order by t.problem_id),'[]'::jsonb)
+   from public.publication_snapshot_problems t where snapshot_id='${writeSnapshot}';`)).toBe(historyBefore);
+ expect(sql(`select to_jsonb(r) from private.review_archive_restore_receipts r where job_id='${generationTwoJob.jobId}';`)).toBe(receiptBefore);
+ expect(await restoreReviewHistoricalArchive(finalCtx,generationTwoJob,noStorage)).toEqual(generationTwoReceipt);
+ const editedCapture=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:writeTarget});
+ const editedBundle=await prepareReviewBackupIntegrityBundle(bucket,writeTarget,editedCapture);
+ expect(editedBundle.draftRevision).toBe(String(editResult.data.draftRevision));
+ expect(editedBundle.summary.recordCount).toBe(secondGenerationBundle.summary.recordCount+1);
+ expect(editedBundle.objects).toEqual(secondGenerationBundle.objects);
+ expect(await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:roundTripTarget})).toEqual(firstGenerationBefore);
+ expect(await rpc('review_capture_backup_closure_source',roundTripSourceArgs)).toEqual(roundTripSourceBefore);
+ expect(sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`)).toBe(accessUsedBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(accessInventoryBefore);
+ for(const object of [...roundTripSourceBundle.objects,...targetBundle.objects,...secondGenerationBundle.objects]){
+   const stored=await bucket.get(object.key);
+   expect(stored).not.toBeNull();
+   expect(new Uint8Array(await stored!.arrayBuffer())).toEqual(object.bytes);
+ }
+
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
  const cleanupFixtures=['owned','foreign','absent'].map(kind=>({
