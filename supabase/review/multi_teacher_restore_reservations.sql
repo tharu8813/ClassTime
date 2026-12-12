@@ -86,9 +86,11 @@ create trigger aa_review_restore_held_capacity before insert on public.storage_o
 -- Do not apply to workspaces here: that insert precedes registry transfer.
 -- No caller-controlled bypass and no wait behind an exclusive restore.
 create function private.review_guard_restore_draft_identity() returns trigger
-language plpgsql security definer set search_path='' as $
+language plpgsql security definer set search_path='' as $draft_identity_guard$
 begin
-  if tg_op='UPDATE' and new.id is not distinct from old.id then return new; end if;
+  if tg_op='UPDATE' then
+    if new.id is not distinct from old.id then return new; end if;
+  end if;
   if not pg_try_advisory_xact_lock_shared(260601::bigint) then
     raise exception 'Idempotency parameter mismatch';
   end if;
@@ -97,7 +99,7 @@ begin
   then raise exception 'Idempotency parameter mismatch'; end if;
   return new;
 end;
-$;
+$draft_identity_guard$;
 revoke all on function private.review_guard_restore_draft_identity() from public,anon,authenticated,service_role;
 create trigger aa_review_restore_lesson_identity before insert or update of id on public.lessons
   for each row execute function private.review_guard_restore_draft_identity();
