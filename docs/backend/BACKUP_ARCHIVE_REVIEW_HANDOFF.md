@@ -184,3 +184,10 @@
 - 격리 통합 테스트에서 같은 job에 서로 다른 대상 ID를 할당한 두 예약 요청을 실제 PostgREST 쓰기 직전 rendezvous에 모아 동시에 전송한다. 한 요청만 성공하고 다른 요청은 state_conflict여야 한다. 단일 hold와 대상 namespace, 생성되지 않은 강의/registry를 검증한다.
 - 기존 실제 준비 응답 유실 fixture에 독립적인 두 prepared restart를 실행한다. 둘 모두 최종 RPC 직전까지 새 JWT/session, frozen evidence, 정확한 plan 및 R2 실제 바이트 검증을 완료한 뒤 동일 payload를 실제 DB에 동시에 전송한다. 두 영수증 일치, 한 번의 복구 결과, 10개 ready 객체/2개 제출/2개 채점, 단일 hold release/receipt, 정확한 용량 증가 및 R2 없는 완료 재조회 검증. 4초 bounded rendezvous는 테스트 전용으로 운영 코드와 자동 재시도에는 영향 없음.
 - 로컬 실행 없음, CI 대기. 실제 요청 중첩 검증 후보이며 아직 결과를 확정하지 않는다. 최종화와 실패 보상 간 경합, fresh ordinary-start 전체 경합, 권한·정책 변경/보존 기간과 round-trip/security gates는 후속이다. 운영 SQL/배포/공개 HTTP 없음. DEVFLOW_STOP; canRestore=false.
+
+## STEP 16-6 · 복구 커밋과 실패 보상 경합 검증
+
+- #325 (93afecb) 실행 대상 CI 4/4 통과 확인. SQL 미변경으로 Cloud database replay는 경로 필터 대상 아님. #324 (db64e8c)도 최종 CI 5/5 통과 확인.
+- 살아 있는 준비 hold의 두 독립 복구 재시작과 보상 claim 요청을 실제 PostgREST 전송 직전 3자 rendezvous에 모은다. 정리 요청은 ineligible이며 R2 GET/HEAD/DELETE를 호출하면 테스트 실패. 두 복구 결과는 동일한 영수증, 단일 대상·정확한 관계/객체 수·용량 증가를 유지해야 한다. 완료 hold의 과거 만료 이후에도 보상은 불가능하며 R2와 영수증이 유지되어야 한다.
+- 만료된 별도 준비 hold에서는 정확한 기존 실행 payload와 실제 보상 claim을 2자 rendezvous로 겹쳐 전송한다. 복구는 state_conflict, 보상은 complete여야 한다. 최초 실제 DELETE 직전 cleanup token의 영속성과 미해제 상태를 확인하고 독립 실행 RPC를 다시 호출해 차단을 검증한다. 정확한 삭제 키 집합, registry/강의/영수증 미생성, used bytes 불변, 최종 hold release, 완료 보상의 R2 없는 재조회와 이후 복구 거부를 확인한다.
+- 격리 테스트 코드만 변경; 실제 PostgreSQL 잠금 획득 순서까지 강제하지는 않는다. 만료 경계의 잠금/권한·정책 변경, ordinary-start 전체 동시성, 왕복 및 보안 검증은 후속이다. 로컬 실행 없음, 신규 CI 대기. 공개 HTTP/운영 SQL/배포 없음. DEVFLOW_STOP; canRestore=false.

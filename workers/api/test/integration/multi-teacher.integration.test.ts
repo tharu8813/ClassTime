@@ -1904,9 +1904,62 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  commit;`);
  expect(sql("select not has_table_privilege('service_role','private.review_archive_restore_receipts','SELECT') and not has_table_privilege('authenticated','private.review_archive_restore_receipts','INSERT') and not has_table_privilege('anon','private.review_archive_restore_receipts','SELECT') and not has_function_privilege('service_role','private.review_finalize_archive_restore(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('authenticated','private.review_finalize_archive_restore(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('anon','private.review_finalize_archive_restore(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE');")).toBe('t');
  // A prepared job that never commits is still eligible for expired cleanup.
+ // Race a stale but otherwise exact execution payload against the actual
+ // cleanup claim RPC. No mock SQL outcome and no new object creation.
+ const expiredTransferJob={...transferJob,environmentId};
+ const expiredTransferEvidence={...transfer.writeClaim,planText:JSON.stringify(transfer.relations),
+   verifiedObjects:transfer.relations.rows.storage_objects};
+ const expiredScope={environmentId,jobId:transferJob.jobId};
+ const expiredGate=twoRequestGate();
+ const expiredRpcCalls:string[]=[];
+ const expiredRaceCtx={...evidenceContext,deps:{...evidenceContext.deps,fetch:(async(input,init)=>{
+   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+   if(/\/rpc\/review_(execute_archive_restore|claim_archive_restore_cleanup)$/.test(url.pathname)){
+     expiredRpcCalls.push(url.pathname);await expiredGate.arrive();
+   }
+   return evidenceContext.deps.fetch(input,init);
+ }) as typeof fetch}};
+ const expiredUsedBefore=sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`);
  sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${transferJob.jobId}';`);
- expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:transferJob.jobId},bucket))
-   .toEqual({status:'complete'});
+ const expiredDeleted:string[]=[];
+ const [expiredCommit,expiredCleanup]=await Promise.allSettled([
+   executeReviewArchiveRestore(expiredRaceCtx,expiredTransferJob,expiredTransferEvidence),
+   compensateReviewRestoreObjects(expiredRaceCtx,expiredScope,{
+     get:bucket.get.bind(bucket),head:bucket.head.bind(bucket),
+     async delete(key){
+       if(typeof key!=='string')throw Error('Expected single-key cleanup');
+       if(expiredDeleted.length===0){
+         // Actual cleanup ownership is durable before the first DELETE.
+         // Independently re-enter the finalizer while deletion is pending.
+         expect(sql(`select cleanup_token is not null and released_at is null and cleanup_completed_at is null
+           from private.review_archive_restore_holds where id='${transferJob.jobId}';`)).toBe('t');
+         await expect(executeReviewArchiveRestore(evidenceContext,expiredTransferJob,expiredTransferEvidence))
+           .rejects.toMatchObject({code:'state_conflict'});
+         expect(await readReviewArchiveRestoreReceipt(evidenceContext,expiredTransferJob)).toBeNull();
+         expect(sql(`select not exists(select 1 from public.workspaces where id='${transferHold.targetWorkspaceId}')
+           and not exists(select 1 from public.storage_objects where workspace_id='${transferHold.targetWorkspaceId}');`)).toBe('t');
+       }
+       expiredDeleted.push(key);
+       return bucket.delete(key);
+     },
+   }),
+ ]);
+ expect(expiredGate.arrivals).toBe(2);
+ expect(expiredRpcCalls.sort()).toEqual(['/rest/v1/rpc/review_claim_archive_restore_cleanup','/rest/v1/rpc/review_execute_archive_restore'].sort());
+ expect(expiredCommit).toMatchObject({status:'rejected',reason:{code:'state_conflict'}});
+ expect(expiredCleanup).toEqual({status:'fulfilled',value:{status:'complete'}});
+ expect(expiredDeleted.sort()).toEqual(transfer.relations.rows.storage_objects.map(row=>row.object_key).sort());
+ expect(sql(`select released_at is not null and cleanup_completed_at is not null and cleanup_token is not null
+   from private.review_archive_restore_holds where id='${transferJob.jobId}';`)).toBe('t');
+ expect(sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`)).toBe(expiredUsedBefore);
+ expect(await readReviewArchiveRestoreReceipt(evidenceContext,expiredTransferJob)).toBeNull();
+ await expect(executeReviewArchiveRestore(evidenceContext,expiredTransferJob,expiredTransferEvidence))
+   .rejects.toMatchObject({code:'state_conflict'});
+ expect(await compensateReviewRestoreObjects(evidenceContext,expiredScope,{
+   get:async()=>{throw Error('Completed cleanup must not read');},
+   head:async()=>{throw Error('Completed cleanup must not inspect');},
+   delete:async()=>{throw Error('Completed cleanup must not delete');},
+ })).toEqual({status:'complete'});
  for(const row of transfer.relations.rows.storage_objects)expect(await bucket.head(row.object_key)).toBeNull();
 
  // A fresh job uses distinct target IDs. Commit in the disposable DB, then
@@ -2123,16 +2176,17 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const interruptedJob={...holdJob,jobId:crypto.randomUUID()};
  // Force two independent candidate allocations to reach the actual write
  // RPC before either can reserve. No fake DB or sequential replay.
- function twoRequestGate(){
+ function twoRequestGate(expected=2){
    let arrivals=0;
    let open!:()=>void,fail!:(error:Error)=>void;
    const ready=new Promise<void>((resolve,reject)=>{open=resolve;fail=reject;});
    let timeout:ReturnType<typeof setTimeout>|undefined;
    return {get arrivals(){return arrivals;},async arrive(){
      arrivals++;
-     if(arrivals===1)timeout=setTimeout(()=>fail(new Error('Second concurrent request did not reach RPC')),4000);
-     else if(arrivals===2){clearTimeout(timeout);open();}
-     else throw new Error('Unexpected third concurrent write');
+     if(arrivals===1)timeout=setTimeout(()=>fail(new Error('Concurrent requests did not all reach RPC')),4000);
+     if(arrivals===expected){clearTimeout(timeout);open();}
+     else if(arrivals>expected)throw new Error('Unexpected extra concurrent write');
+     // Intermediate arrivals must wait too (e.g. participant 2 of 3).
      await ready;
    }};
  }
@@ -2242,7 +2296,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  // Two independent restarts must both pass the prepared/receipt and
  // physical verification gates before either sends its real commit RPC.
  // The DB serializes the finalizers; the second gets the same receipt.
- const commitGate=twoRequestGate();
+ // A third concurrent request tries cleanup on the same still-live hold.
+ const commitGate=twoRequestGate(3);
  const commitBodies:string[]=[];
  const raceCtx={...resumeCtx,deps:{...resumeCtx.deps,fetch:(async(input,init)=>{
    const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
@@ -2255,11 +2310,28 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  // Deliberately provide no R2 put binding at all.
  const restartDeps={keyring:storageDeps.keyring,bucket:{get:bucket.get.bind(bucket),head:bucket.head.bind(bucket)},waitUntil:finalDeps.waitUntil};
  const usedBeforeRace=BigInt(sql(`select used_bytes from public.storage_usage where billing_account_id='${targetBillingId}';`));
- const [resumed,racedReceipt]=await Promise.all([
+ const liveCleanupScope={environmentId,jobId:interruptedJob.jobId};
+ let liveCleanupClaims=0;
+ const liveCleanupCtx={...finalCtx,deps:{...finalCtx.deps,fetch:(async(input,init)=>{
+   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+   if(url.pathname.endsWith('/rpc/review_claim_archive_restore_cleanup')){
+     liveCleanupClaims++;await commitGate.arrive();
+   }
+   return finalCtx.deps.fetch(input,init);
+ }) as typeof fetch}};
+ const forbiddenCleanupStorage={
+   get:async()=>{throw Error('Live cleanup must not read');},
+   head:async()=>{throw Error('Live cleanup must not inspect');},
+   delete:async()=>{throw Error('Live cleanup must not delete');},
+ };
+ const [resumed,racedReceipt,liveCleanup]=await Promise.all([
    resumePreparedReviewHistoricalArchive({...raceCtx,requestId:crypto.randomUUID()},interruptedJob,restartDeps),
    resumePreparedReviewHistoricalArchive({...raceCtx,requestId:crypto.randomUUID()},interruptedJob,restartDeps),
+   compensateReviewRestoreObjects(liveCleanupCtx,liveCleanupScope,forbiddenCleanupStorage),
  ]);
- expect(commitGate.arrivals).toBe(2);
+ expect(commitGate.arrivals).toBe(3);
+ expect(liveCleanupClaims).toBe(1);
+ expect(liveCleanup).toEqual({status:'ineligible'});
  expect(commitBodies).toHaveLength(2);
  expect(commitBodies[0]).toBe(commitBodies[1]);
  expect(resumed).toEqual(racedReceipt);
@@ -2277,6 +2349,12 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    and not exists(select 1 from public.workspaces where id='${losingTarget}');`)).toBe('t');
  expect(sql(`select count(*) from private.review_archive_restore_receipts where job_id='${interruptedJob.jobId}';`)).toBe('1');
  expect(sql(`select count(*) from public.storage_objects where workspace_id='${resumed.workspaceId}' and status='ready';`)).toBe('10');
+ for(const key of interruptedKeys)expect(await bucket.head(key)).not.toBeNull();
+ // Even after the committed reservation's old deadline passes, cleanup
+ // cannot touch the now-registered objects or alter the receipt.
+ sql(`update private.review_archive_restore_holds set expires_at=clock_timestamp()-interval '1 second' where id='${interruptedJob.jobId}';`);
+ expect(await compensateReviewRestoreObjects(finalCtx,liveCleanupScope,forbiddenCleanupStorage)).toEqual({status:'ineligible'});
+ expect(await resumePreparedReviewHistoricalArchive(resumeCtx,interruptedJob,noStorage)).toEqual(resumed);
  for(const key of interruptedKeys)expect(await bucket.head(key)).not.toBeNull();
 
  // Seed only synthetic expired reservations. The existing registry guards
