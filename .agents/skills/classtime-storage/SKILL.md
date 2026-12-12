@@ -182,3 +182,5 @@ metadata:
 - 성적·피드백·재제출 역사 행은 이미 검증한 복구 제출 및 채점 실행만 참조한다. 기존 private 상세 파일과 hidden 테스트 접근 제한 유지, 새 검증 영수증 및 운영 승격 금지. DEVFLOW_STOP.
 
 - 과거 워크스페이스 버전은 예약된 ready workspace_version 객체, 현재 보존 정책과 과거 리비전 상한에 한해 원래 생성/만료 시각을 복원한다. 보존 연장 및 일반 현재 리비전 가드 우회 금지. 전체 관계 삽입 건수 검증은 격리 롤백용이며 최종 커밋 미완료. DEVFLOW_STOP.
+
+- Review-only final restore authority helper checks frozen holds, settled PUT records, exact object/plan evidence, source catalog and fresh target quota without releasing capacity. DB evidence is not a fresh R2 byte read. Future finalizer must run the helper and all relation writes/receipt in one transaction; race tests and promotion remain gated. CI pending. DEVFLOW_STOP, canRestore=false.
