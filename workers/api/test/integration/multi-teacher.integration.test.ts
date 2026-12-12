@@ -18,6 +18,7 @@ import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-in
 import { buildReviewRestoreRelations } from '../../src/services/backup-restore-relations.ts';
 import { restoreReviewEmptyArchive } from '../../src/services/backup-restore-transaction.ts';
 import { prepareHeldReviewRestoreObjects, prepareReviewRestoreWriteClaim, reserveReviewRestoreObjects } from '../../src/services/backup-restore-reservations.ts';
+import { stageReviewRestoreObjects } from '../../src/services/backup-restore-object-staging.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
@@ -1133,13 +1134,70 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  for(const object of claimReview.targetObjects!)expect(await bucket.head(object.object_key)).toBeNull();
  expect(sql(`select not exists(select 1 from public.workspaces where id='${held.targetWorkspaceId}')
    and not exists(select 1 from public.storage_objects where workspace_id='${held.targetWorkspaceId}');`)).toBe('t');
+ // A foreign object at any planned key must stop staging before a PUT.
+ const stagedRows=claimReview.targetObjects!;
+ const foreignStage=stagedRows.at(-1)!;
+ await bucket.put(foreignStage.object_key,new Uint8Array([99]));
+ try {
+   await expect(stageReviewRestoreObjects(evidenceContext,claimJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
+   expect(new Uint8Array(await (await bucket.get(foreignStage.object_key))!.arrayBuffer())).toEqual(new Uint8Array([99]));
+   for(const row of stagedRows.slice(0,-1))expect(await bucket.head(row.object_key)).toBeNull();
+ } finally { await bucket.delete(foreignStage.object_key); }
+ // Lose the response after successful conditional PUT, then resume using
+ // the original token and target plan, not another allocation.
+ let interruptedStageKey='';
+ await expect(stageReviewRestoreObjects(evidenceContext,claimJob,{
+   ...storageDeps,bucket:{
+     get:bucket.get.bind(bucket),head:bucket.head.bind(bucket),
+     async put(key,value,options){
+       interruptedStageKey=key;
+       expect(await bucket.put(key,value,options)).not.toBeNull();
+       throw new Error('Synthetic restore PUT interruption');
+     },
+   },
+ })).rejects.toThrow('Synthetic restore PUT interruption');
+ expect(interruptedStageKey).toBe(stagedRows[0]!.object_key);
+ const firstStage=await bucket.head(interruptedStageKey);
+ expect(firstStage?.customMetadata).toMatchObject({
+   restoreJobId:claimJob.jobId,restoreWriteToken:claimReview.writeClaim.writeToken,
+ });
+ await expect(prepareHeldReviewRestoreObjects(evidenceContext,claimJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
+ // Even correct ownership metadata cannot substitute for byte verification.
+ const corruptStage=stagedRows[1]!;
+ await bucket.put(corruptStage.object_key,new Uint8Array([77]),{
+   customMetadata:{restoreJobId:claimJob.jobId,restoreWriteToken:claimReview.writeClaim.writeToken},
+ });
+ try {
+   await expect(stageReviewRestoreObjects(evidenceContext,claimJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
+   expect(new Uint8Array(await (await bucket.get(corruptStage.object_key))!.arrayBuffer())).toEqual(new Uint8Array([77]));
+ } finally { await bucket.delete(corruptStage.object_key); }
+ const staged=await stageReviewRestoreObjects(evidenceContext,claimJob,storageDeps);
+ expect(staged).toEqual({targetWorkspaceId:held.targetWorkspaceId,stagedObjectCount:stagedRows.length,
+   createdObjectCount:stagedRows.length-1,reusedObjectCount:1,canRestore:false});
+ expect(await stageReviewRestoreObjects(evidenceContext,claimJob,storageDeps)).toEqual({
+   ...staged,createdObjectCount:0,reusedObjectCount:stagedRows.length,
+ });
+ expect((await bucket.head(interruptedStageKey))?.version).toBe(firstStage?.version);
+ for(const row of stagedRows){
+   const stored=await bucket.get(row.object_key);
+   expect(stored?.customMetadata).toMatchObject({restoreJobId:claimJob.jobId,
+     restoreWriteToken:claimReview.writeClaim.writeToken});
+   expect(createHash('sha256').update(new Uint8Array(await stored!.arrayBuffer())).digest('hex')).toBe(row.sha256);
+ }
+ expect(sql(`select not exists(select 1 from public.workspaces where id='${held.targetWorkspaceId}')
+   and not exists(select 1 from public.storage_objects where workspace_id='${held.targetWorkspaceId}');`)).toBe('t');
  sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${claimJob.jobId}';`);
  expect(await rpc('review_release_expired_archive_restore_holds',{p_environment_id:environmentId,p_limit:25})).toBe(0);
  expect(await rpc('review_claim_archive_restore_write',claimArgs)).toEqual({status:'conflict'});
  expect(sql(`select released_at is null from private.review_archive_restore_holds where id='${claimJob.jobId}';`)).toBe('t');
  expect(sql("select not has_function_privilege('anon','api.review_claim_archive_restore_write(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text)','EXECUTE') and not has_function_privilege('authenticated','api.review_claim_archive_restore_write(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text)','EXECUTE');")).toBe('t');
- // This disposable test has never written a target object. Remove the
- // synthetic hold fixture so it cannot affect subsequent quota tests.
+ await expect(stageReviewRestoreObjects(evidenceContext,claimJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
+ // Explicit fixture teardown only: the test owns these isolated keys.
+ // No production cleanup/release function is provided by this stage.
+ for(const row of stagedRows){
+   expect(await bucket.head(row.object_key)).not.toBeNull();
+   await bucket.delete(row.object_key);
+ }
  sql(`delete from private.review_archive_restore_holds where id='${claimJob.jobId}';`);
 
  // Seed only synthetic expired reservations. The existing registry guards
