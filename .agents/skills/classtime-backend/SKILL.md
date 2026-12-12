@@ -245,3 +245,5 @@ metadata:
 - #336 passed all four triggered workflows. Scope/catalog candidate adds 12 actual DB authorization cases through ordinary and prepared restart plus 20 mutated real seal responses, asserting no target IO, reservation or commit; valid receipt replay stays storage-free. CI pending; no claim of security against a compromised privileged DB. DEVFLOW_STOP.
 
 - #337 all four triggered workflows passed. Prepared payload tampering candidate adds eight physical GET faults before execution and twelve actual SQL execution-body conflict cases after verified reconstruction, including recomputed forged digest. Full hold/attempt/state unchanged; existing successful same-job restart checks recovery. CI pending. DEVFLOW_STOP.
+
+- #338 passed four triggered workflows. DB transport candidate tests nine frozen-job transport failures with exact read retry/write no-retry boundaries, independent SQL proof of lost-response successful commit, and completed receipt transient retry without storage/extra RPC. CI pending; transport injection only, no hosted outage. DEVFLOW_STOP.
