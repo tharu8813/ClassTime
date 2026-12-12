@@ -177,3 +177,5 @@ metadata:
   catalog reader and a separate current target evidence reader. Validate the owner,
   session, environment and bound checksum before interpreting archive metadata.
   Legacy catalog rows and client evidence cannot establish provenance. DEVFLOW_STOP.
+
+- 복구 예약 재생은 신뢰된 DB의 기존 ID 할당 순서/계정/아카이브/관계/객체 증적을 사용한다. 다른 계획과 만료·해제된 예약을 거부하고 관계 해시를 재검증한다. 내부 검토 전용, HTTP 노출 및 쓰기 권한 부여 금지. CI 대기. DEVFLOW_STOP.
