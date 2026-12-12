@@ -282,3 +282,10 @@
 - 기존 실제 frozen hold에서 receipt/준비 evidence/catalog/target evidence 조회의 네트워크·timeout·503·JSON 장애와 최종 실행의 네트워크·timeout·503·statement timeout 응답 등 9개 전송 장애를 주입한다. 조회의 network/5xx 최대 2회 시도, 잘못된 JSON 1회, 쓰기 1회 시도, 실행 요청 DB 전달 0회, 새 예약/쓰기/정리 없음. hold/attempt/DB/usage/inventory 및 receipt absence 확인. 기존 정상 동시 재시작으로 같은 hold 성공 검증.
 - 기존 실제 commit 후 응답 유실 테스트에 독립 SQL 완료 증명을 추가한다. 실제 완료 작업의 receipt 조회 첫 network/503 실패 후 정상 DB 응답으로 2회 조회만 허용, 동일 receipt, storage-free, 추가 복구 RPC/용량 변경 없음. 물리 파일/metadata/inventory 불변.
 - 로컬 실행 없음, 신규 CI 대기. 전송 경계 fault injection이며 실제 hosted DB 중단이나 실제 SQL statement timeout 실행을 의미하지 않는다. R2 쓰기/재시작 및 정리/한도/최종 검증 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/main 병합 없음.
+
+## STEP 16-8 · R2 부분 쓰기 및 응답 유실 검증 후보
+
+- #339 (546c64a) 실행 대상 CI 4/4 통과 확인. DB 전송 장애 및 성공 후 응답 유실 경계 검증 완료.
+- 실제 봉인 백업과 신규 hold/일반 복구 전체 경로에서 6개 R2 fault를 주입한다: 첫/중간 PUT 전 실패, 중간/마지막 PUT 성공 후 응답 유실, 객체 없는 conditional 실패, 확정 PUT 이후 검증 GET 실패. 10개 대상 중 실제 존재 객체 수, 확정 created/condition_failed/미확정 attempt 수, 정확한 파일 bytes/소유 metadata 및 후속 PUT 중단을 검증한다. 최종 prepare/execute 호출 없음, 대상 DB workspace/registry/receipt 없음, 용량 hold 유지 및 사용량 불변.
+- 일반 재호출 및 prepared restart 거부, 만료 전 정리 금지. 만료 후 미확정 PUT은 freeze blocked 및 cleanup blocked_writes, 확정 결과만 있는 경우 실제 compensator로 정확히 존재하는 파일만 삭제하고 hold 해제/반복 호출 확인. 미확정 fixture는 모든 주입 promise 종료 후 격리 테스트 teardown으로만 삭제하며 제품 복구 경로가 아니다. 전체 inventory/DB counts/원본 closure 불변.
+- 신규 CI 대기, 로컬 실행 없음. 메모리 R2 binding fault injection이며 실제 Cloudflare 장애 검증 또는 외부 writer fencing을 보장하지 않는다. 장애 재시작/정리, 리소스 제한, 최종 보안 및 승격 조건 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/main 병합 없음.
