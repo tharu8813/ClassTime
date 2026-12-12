@@ -259,3 +259,5 @@ metadata:
 - #343 passed all four workflows, completing tracked STEP 16-8 isolated tests. Follow-up staged-object HTTP isolation candidate retains 404 before registry transfer for all three roles. Hosted writer inventory/fencing and uncertain operation policy remain open. CI pending; DEVFLOW_STOP.
 
 - #344 passed 4/4. Review-only same-account registry insert identity guard candidate uses the existing billing lock and idempotency conflict; no hosted migration. Active and expired claimed hold tests plus independent rollback reservation. CI pending; DEVFLOW_STOP.
+
+- Global review registry identity fence candidate: cross-account conflicts denied, busy namespace maps to existing idempotency conflict (including unrelated inserts); no waiting on namespace lock while caller may hold billing/entity locks. CI pending; DEVFLOW_STOP.
