@@ -113,3 +113,6 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 
 
 - STEP 16 오프라인 증거 점검 후보: scripts/check-step16-evidence.cjs는 정확한 커밋·환경과 필수 증거 항목의 구조·기한을 검토한다. 모든 증거가 완전해도 배포 권한과 canRestore는 false다. 실제 증거 진위·승인·외부 권한 검증을 대체하거나 배포 경로에 연결하지 않는다. #362 CI 5/5 통과, 신규 CI 미확인.
+
+
+- STEP 16 최종 통합 검토는 #365 이후 기존 이력을 보존하며 정확한 chore/step16-final-integration 브랜치에서 설치 검토를 실행한다. 운영 승인은 분리, DEVFLOW_STOP 유지. 새 통합 CI 미확인.
