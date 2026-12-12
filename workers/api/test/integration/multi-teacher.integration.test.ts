@@ -3634,7 +3634,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
          return bucket.put(key,value,options);
        }) as R2Bucket['put'],
      },
-   } satisfies typeof orchestrationDeps;
+   } satisfies Parameters<typeof restoreReviewHistoricalArchive>[2];
    const failure=restoreReviewHistoricalArchive(faultCtx,job,faultStorage);
    if(fault.mode==='conditional')await expect(failure,fault.name).rejects.toMatchObject({code:'state_conflict'});
    else await expect(failure,fault.name).rejects.toThrow(
