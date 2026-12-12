@@ -2174,7 +2174,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    if (${resumeCall})->>'status' is distinct from 'conflict' then raise exception 'Expired prepared recovery accepted'; end if;
    update private.review_archive_restore_holds set expires_at=old_expiry,commit_prepared_at=null where id='${interruptedJob.jobId}';
    if (${resumeCall})->>'status' is distinct from 'conflict' then raise exception 'Unprepared recovery accepted'; end if;
-   update private.review_archive_restore_holds set commit_prepared_at=old_prepared where id='${interruptedJob.jobId}';
+   update private.review_archive_restore_holds set commit_prepared_at=old_prepared,cleanup_token=gen_random_uuid(),cleanup_claimed_at=clock_timestamp() where id='${interruptedJob.jobId}';
+   if (${resumeCall})->>'status' is distinct from 'conflict' then raise exception 'Cleanup claimed recovery accepted'; end if;
+   update private.review_archive_restore_holds set cleanup_token=null,cleanup_claimed_at=null where id='${interruptedJob.jobId}';
    insert into private.review_archive_restore_put_attempts(id,job_id,session_id,object_key)
      select gen_random_uuid(),id,'${owner.sessionId}',object_keys[1] from private.review_archive_restore_holds where id='${interruptedJob.jobId}';
    if (${resumeCall})->>'status' is distinct from 'conflict' then raise exception 'Unsettled write recovery accepted'; end if;
