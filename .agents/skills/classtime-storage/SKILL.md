@@ -184,3 +184,5 @@ metadata:
 - 과거 워크스페이스 버전은 예약된 ready workspace_version 객체, 현재 보존 정책과 과거 리비전 상한에 한해 원래 생성/만료 시각을 복원한다. 보존 연장 및 일반 현재 리비전 가드 우회 금지. 전체 관계 삽입 건수 검증은 격리 롤백용이며 최종 커밋 미완료. DEVFLOW_STOP.
 
 - Review-only final restore authority helper checks frozen holds, settled PUT records, exact object/plan evidence, source catalog and fresh target quota without releasing capacity. DB evidence is not a fresh R2 byte read. Future finalizer must run the helper and all relation writes/receipt in one transaction; race tests and promotion remain gated. CI pending. DEVFLOW_STOP, canRestore=false.
+
+- Private historical restore receipt is atomic with registry and all relation inserts; completed hold is not cleanup-eligible. Exact replay does not repeat physical writes. Disposable real commit/rollback tests pending CI. Fresh R2 verification, concurrent commit/cleanup, receipt-only recovery and policy races remain gates. No hosted changes. DEVFLOW_STOP, canRestore=false.

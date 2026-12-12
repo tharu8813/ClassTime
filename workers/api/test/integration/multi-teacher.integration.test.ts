@@ -1876,11 +1876,86 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  end $final_authority_test$;
  rollback;`);
  expect(sql("select not has_function_privilege('service_role','private.review_validate_restore_final_authority(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('authenticated','private.review_validate_restore_final_authority(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('anon','private.review_validate_restore_final_authority(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE');")).toBe('t');
+ // A failure after the receipt is produced must roll back the entire
+ // transaction, not merely delete the receipt or the workspace.
+ const finalizeCall=`private.review_finalize_archive_restore(${finalAuthorityArgs}${planLiteral},${verifiedObjectsLiteral})`;
+ sql(`begin;
+ do $final_restore_rollback$
+ declare result jsonb;
+ begin
+   begin
+     result:=${finalizeCall};
+     if result->>'status' is distinct from 'complete'
+       or result->'canRestore' is distinct from 'false'::jsonb
+       or not exists(select 1 from private.review_archive_restore_receipts where job_id='${transferJob.jobId}')
+       then raise exception 'Final receipt mismatch'; end if;
+     raise exception 'Synthetic failure after receipt';
+   exception when raise_exception then
+     if sqlerrm<>'Synthetic failure after receipt' then raise; end if;
+   end;
+   if exists(select 1 from private.review_archive_restore_receipts where job_id='${transferJob.jobId}')
+     or exists(select 1 from public.workspaces where id='${transferHold.targetWorkspaceId}')
+     or exists(select 1 from public.storage_objects where workspace_id='${transferHold.targetWorkspaceId}')
+     or not exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null)
+     then raise exception 'Partial restore survived rollback'; end if;
+ end $final_restore_rollback$;
+ commit;`);
+ expect(sql("select not has_table_privilege('service_role','private.review_archive_restore_receipts','SELECT') and not has_table_privilege('authenticated','private.review_archive_restore_receipts','INSERT') and not has_table_privilege('anon','private.review_archive_restore_receipts','SELECT') and not has_function_privilege('service_role','private.review_finalize_archive_restore(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('authenticated','private.review_finalize_archive_restore(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('anon','private.review_finalize_archive_restore(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE');")).toBe('t');
  // A prepared job that never commits is still eligible for expired cleanup.
  sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${transferJob.jobId}';`);
  expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:transferJob.jobId},bucket))
    .toEqual({status:'complete'});
  for(const row of transfer.relations.rows.storage_objects)expect(await bucket.head(row.object_key)).toBeNull();
+
+ // A fresh job uses distinct target IDs. Commit in the disposable DB, then
+ // simulate lost response by calling the same private function again.
+ const committedJob={...holdJob,jobId:crypto.randomUUID()};
+ const committedHold=await reserveReviewRestoreObjects(evidenceContext,committedJob,storageDeps,()=>crypto.randomUUID());
+ await stageReviewRestoreObjects(evidenceContext,committedJob,storageDeps);
+ const committedTransfer=await prepareReviewRestoreRegistryTransfer(evidenceContext,committedJob,storageDeps);
+ const committedPlan="'"+JSON.stringify(committedTransfer.relations).replaceAll("'","''")+"'";
+ const committedObjects="'"+JSON.stringify(committedTransfer.relations.rows.storage_objects).replaceAll("'","''")+"'::jsonb";
+ const committedArgs=`'${owner.id}','${owner.sessionId}','${environmentId}','${committedJob.jobId}','${committedTransfer.writeClaim.writeToken}',`;
+ const committedCall=`private.review_finalize_archive_restore(${committedArgs}${committedPlan},${committedObjects})`;
+ const committedReceipt=JSON.parse(sql(`select ${committedCall};`)) as Row;
+ expect(committedReceipt).toMatchObject({status:'complete',jobId:committedJob.jobId,
+   workspaceId:committedHold.targetWorkspaceId,canRestore:false,relationCounts:{storage_objects:10,grades:2,submissions:2}});
+ expect(JSON.parse(sql(`select ${committedCall};`))).toEqual(committedReceipt);
+ expect(sql(`select count(*) from private.review_archive_restore_receipts where job_id='${committedJob.jobId}';`)).toBe('1');
+ expect(sql(`select exists(select 1 from public.workspaces where id='${committedHold.targetWorkspaceId}')
+   and (select count(*) from public.storage_objects where workspace_id='${committedHold.targetWorkspaceId}' and status='ready')=10
+   and exists(select 1 from private.review_archive_restore_holds where id='${committedJob.jobId}' and released_at is not null and cleanup_token is null)
+   and not exists(select 1 from public.enrollments where workspace_id='${committedHold.targetWorkspaceId}' and status='active')
+   and not exists(select 1 from public.publication_status where workspace_id='${committedHold.targetWorkspaceId}' and (is_live or can_join));`)).toBe('t');
+ const persistedHistory=JSON.parse(sql(`select history from private.review_archive_restore_receipts where job_id='${committedJob.jobId}';`)) as Row;
+ expect(persistedHistory).toMatchObject({
+   publications:committedTransfer.relations.history.publications,enrollments:committedTransfer.relations.history.enrollments,
+   submissionOrderMap:committedTransfer.relations.history.submissionSourceOrder.map(sourceOrder=>({sourceOrder,restoredOrder:expect.any(String)})),
+   gradeIdMap:committedTransfer.relations.history.gradeSourceId.map(sourceId=>({sourceId,restoredId:expect.any(String)})),
+   publicationTimes:expect.arrayContaining([expect.objectContaining({sourceUpdatedAt:expect.any(String),restoredUpdatedAt:expect.any(String)})]),
+ });
+ sql(`begin;
+ do $final_restore_replay$
+ begin
+   begin
+     perform private.review_finalize_archive_restore(${committedArgs}${committedPlan}||' ',${committedObjects});
+     raise exception 'Changed replay unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Restore final authority conflict' then raise; end if;
+   end;
+   begin
+     perform private.review_finalize_archive_restore('${owner.id}',gen_random_uuid(),'${environmentId}','${committedJob.jobId}','${committedTransfer.writeClaim.writeToken}',${committedPlan},${committedObjects});
+     raise exception 'Revoked replay unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Restore final authority denied' then raise; end if;
+   end;
+ end $final_restore_replay$;
+ rollback;`);
+ sql(`update private.review_archive_restore_holds set expires_at=clock_timestamp()-interval '1 second' where id='${committedJob.jobId}';`);
+ expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:committedJob.jobId},bucket))
+   .toEqual({status:'ineligible'});
+ for(const row of committedTransfer.relations.rows.storage_objects)expect(await bucket.head(row.object_key)).not.toBeNull();
+ expect(JSON.parse(sql(`select ${committedCall};`))).toEqual(committedReceipt);
 
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
@@ -2122,7 +2197,13 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await put(teacher,uploadId,404);
  await put(teacher,pending,404,pendingBytes);
  expect(await bucket.head(pendingObjectKey)).toBeNull();
- expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey,jobObjectKey,foreignCleanup.key].sort());
+ // The committed restore deliberately retains its ten registered objects.
+ // Keep an exact whole-bucket assertion: unknown extra writes still fail.
+ const committedRestoreKeys=committedTransfer.relations.rows.storage_objects.map(row=>row.object_key);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([
+   objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey,jobObjectKey,foreignCleanup.key,
+   ...committedRestoreKeys,
+ ].sort());
  expect(new Uint8Array(await (await request(owner,objectPath,200)).arrayBuffer())).toEqual(payload);
  expect(await (await request(teacher,'/v1/workspaces',200)).json()).toMatchObject({data:[]});
  await request(teacher,root,404);

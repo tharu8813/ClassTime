@@ -205,3 +205,5 @@ metadata:
 - 마감·가시성·공지·워크스페이스 버전 역사 삽입은 정확 행 증적 및 현재 교사/대상 범위를 유지한다. 전체 계획의 관계 테이블별 건수를 양방향 대조하고 임시 증적이 남으면 실패한다. 최종 현재 권한 및 영수증 전 독립 커밋 금지, CI 대기, DEVFLOW_STOP.
 
 - Review-only final restore authority helper rechecks live owner/edit/session/account and sealed archive/plan/object/quota evidence under transaction locks. No reusable permit, no standalone commit, no HTTP exposure. Fresh Worker JWT and R2 byte verification and final durable receipt/concurrency gates remain. CI pending. DEVFLOW_STOP.
+
+- Review-only private historical finalizer composes final authority, registry, all relation inserts and durable receipt in one DB transaction. Exact replay rechecks source/target authorization and session; no new writes or public RPC. Original publication time is receipt evidence, not a live-row override. Actual concurrency, Worker JWT/R2 and receipt-only recovery remain gated; isolated CI pending. DEVFLOW_STOP.

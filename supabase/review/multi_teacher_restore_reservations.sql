@@ -1778,3 +1778,153 @@ end;
 $$;
 revoke all on function private.review_validate_restore_final_authority(uuid,uuid,uuid,uuid,uuid,text,jsonb)
   from public,anon,authenticated,service_role;
+
+-- REVIEW ONLY: durable database receipt for the historical restore candidate.
+-- Historical metadata is evidence, not live authority. No public or service
+-- role entry point; only the disposable privileged SQL fixture may invoke it.
+create table private.review_archive_restore_receipts (
+  job_id uuid primary key references private.review_archive_restore_holds(id) on delete restrict,
+  target_workspace_id uuid not null unique,
+  environment_id uuid not null,
+  actor_id uuid not null,
+  backup_id uuid not null,
+  source_workspace_id uuid not null,
+  billing_account_id uuid not null,
+  archive_sha256 text not null check(archive_sha256 ~ '^[a-f0-9]{64}$'),
+  relation_sha256 text not null check(relation_sha256 ~ '^[a-f0-9]{64}$'),
+  relation_counts jsonb not null check(jsonb_typeof(relation_counts)='object'),
+  history jsonb not null check(jsonb_typeof(history)='object'),
+  completed_at timestamptz not null,
+  check(source_workspace_id<>target_workspace_id)
+);
+alter table private.review_archive_restore_receipts enable row level security;
+revoke all on private.review_archive_restore_receipts from public,anon,authenticated,service_role;
+
+create function private.review_finalize_archive_restore(
+  p_actor_id uuid,p_session_id uuid,p_environment_id uuid,p_job_id uuid,
+  p_write_token uuid,p_plan_text text,p_verified_objects jsonb
+) returns jsonb language plpgsql security invoker set search_path='' as $$
+declare
+  h private.review_archive_restore_holds%rowtype;
+  receipt private.review_archive_restore_receipts%rowtype;
+  plan jsonb;
+  counts jsonb;
+  history jsonb;
+  publication_times jsonb;
+  submission_ids jsonb;
+  grade_ids jsonb;
+  seal jsonb;
+begin
+  if p_actor_id is null or p_session_id is null or p_environment_id is null
+    or p_job_id is null or p_write_token is null then
+    raise exception 'Restore final authority denied';
+  end if;
+  -- Serialize with reservation, registry transfer and cleanup. The helper
+  -- takes the remaining locks in the established order before any writes.
+  perform pg_advisory_xact_lock(260601::bigint);
+  select * into h from private.review_archive_restore_holds where id=p_job_id;
+  if not found or (h.actor_id,h.environment_id,h.write_token)
+    is distinct from (p_actor_id,p_environment_id,p_write_token)
+    then raise exception 'Restore final authority denied'; end if;
+  if p_plan_text is null or octet_length(p_plan_text)>12000000
+    or encode(sha256(convert_to(p_plan_text,'UTF8')),'hex') is distinct from h.relation_sha256
+    or p_verified_objects is distinct from h.object_evidence
+    then raise exception 'Restore final authority conflict'; end if;
+
+  select * into receipt from private.review_archive_restore_receipts where job_id=p_job_id;
+  if found then
+    -- Receipt replay is not a new restore. It cannot re-create missing rows
+    -- or rely on stale authorization, and does not require the old archive
+    -- to remain retained. Both current course scopes must still be valid.
+    if (receipt.target_workspace_id,receipt.environment_id,receipt.actor_id,receipt.backup_id,
+        receipt.source_workspace_id,receipt.billing_account_id,receipt.archive_sha256,receipt.relation_sha256)
+      is distinct from (h.target_workspace_id,h.environment_id,h.actor_id,h.backup_id,
+        h.source_workspace_id,h.billing_account_id,h.archive_sha256,h.relation_sha256)
+      or h.released_at is null or h.cleanup_token is not null
+      then raise exception 'Restore final authority conflict'; end if;
+    if private.review_worker_staff_access(p_actor_id,p_session_id,h.source_workspace_id,'owner') is distinct from true
+      or private.review_worker_staff_access(p_actor_id,p_session_id,h.source_workspace_id,'edit') is distinct from true
+      or not exists(select 1 from auth.sessions where id=p_session_id and user_id=p_actor_id
+        and (not_after is null or not_after>clock_timestamp()))
+      or private.review_worker_staff_access(p_actor_id,p_session_id,h.target_workspace_id,'owner') is distinct from true
+      or private.review_worker_staff_access(p_actor_id,p_session_id,h.target_workspace_id,'edit') is distinct from true
+      or not exists(select 1 from public.workspaces w where w.id=h.target_workspace_id
+        and w.billing_account_id=h.billing_account_id and w.created_by=p_actor_id
+        and w.deleted_at is null and w.organization_id is null)
+      then raise exception 'Restore final authority denied'; end if;
+    return jsonb_build_object('status','complete','jobId',receipt.job_id,'workspaceId',receipt.target_workspace_id,
+      'completedAt',receipt.completed_at,'relationCounts',receipt.relation_counts,'canRestore',false);
+  end if;
+
+  perform private.review_validate_restore_final_authority(p_actor_id,p_session_id,p_environment_id,p_job_id,
+    p_write_token,p_plan_text,p_verified_objects);
+  plan:=p_plan_text::jsonb;
+  if jsonb_typeof(plan->'history') is distinct from 'object'
+    or jsonb_typeof(plan->'history'->'publications') is distinct from 'array'
+    or jsonb_typeof(plan->'history'->'enrollments') is distinct from 'array'
+    then raise exception 'Restore receipt history mismatch'; end if;
+  counts:=private.review_insert_restore_classroom_history(p_job_id,p_write_token,p_plan_text);
+  select * into strict h from private.review_archive_restore_holds where id=p_job_id for update;
+  if h.released_at is null or h.cleanup_token is not null
+    or exists(select 1 from private.review_restore_historical_rows where job_id=h.id)
+    or exists(select 1 from public.publications where workspace_id=h.target_workspace_id
+      and (status<>'offline' or join_enabled or not approval_required))
+    or exists(select 1 from public.enrollments where workspace_id=h.target_workspace_id
+      and (status='active' or approved_at is not null))
+    or exists(select 1 from public.join_codes c join public.publications p on p.id=c.publication_id
+      where p.workspace_id=h.target_workspace_id)
+    then raise exception 'Restore receipt state mismatch'; end if;
+
+  -- Record original publication timestamps separately from the live guard's
+  -- generated updated_at. Original activation state is never re-applied.
+  select coalesce(jsonb_agg(jsonb_build_object('id',r.id,'sourceUpdatedAt',r.updated_at,
+    'restoredUpdatedAt',p.updated_at) order by r.id),'[]'::jsonb)
+    into publication_times
+    from jsonb_populate_recordset(null::public.publications,plan->'rows'->'publications') r
+    join public.publications p on p.id=r.id and p.workspace_id=h.target_workspace_id;
+  select coalesce(jsonb_agg(jsonb_build_object('id',s.id,'sourceOrder',o.value,
+    'restoredOrder',s.submission_order::text) order by r.ord),'[]'::jsonb)
+    into submission_ids
+    from jsonb_array_elements(plan->'rows'->'submissions') with ordinality r(value,ord)
+    join jsonb_array_elements_text(plan->'history'->'submissionSourceOrder') with ordinality o(value,ord) on o.ord=r.ord
+    join public.submissions s on s.id=(r.value->>'id')::uuid and s.workspace_id=h.target_workspace_id;
+  -- The grade helper inserts in ascending new identity order. The target
+  -- workspace is new, so no pre-existing grade can enter this mapping.
+  select coalesce(jsonb_agg(jsonb_build_object('sourceId',o.value,'restoredId',g.id::text)
+    order by o.ord),'[]'::jsonb) into grade_ids
+    from jsonb_array_elements_text(plan->'history'->'gradeSourceId') with ordinality o(value,ord)
+    join (select g.id,row_number() over(order by g.id) as ord from public.grades g
+      join public.submissions s on s.id=g.submission_id where s.workspace_id=h.target_workspace_id) g on g.ord=o.ord;
+  if jsonb_array_length(publication_times) is distinct from (counts->>'publications')::integer
+    or jsonb_array_length(submission_ids) is distinct from (counts->>'submissions')::integer
+    or jsonb_array_length(grade_ids) is distinct from (counts->>'grades')::integer
+    or jsonb_array_length(plan->'history'->'publications') is distinct from (counts->>'publications')::integer
+    or jsonb_array_length(plan->'history'->'enrollments') is distinct from (counts->>'enrollments')::integer
+    then raise exception 'Restore receipt history mismatch'; end if;
+  history:=jsonb_build_object('publications',plan->'history'->'publications',
+    'enrollments',plan->'history'->'enrollments','publicationTimes',publication_times,
+    'submissionOrderMap',submission_ids,'gradeIdMap',grade_ids);
+
+  -- Time may have elapsed during insertion. Never issue a receipt after
+  -- hold, session or source archive expiry, even within a long transaction.
+  seal:=api.review_read_backup_archive_seal(p_actor_id,p_session_id,h.source_workspace_id,h.backup_id,p_environment_id);
+  if h.expires_at<=clock_timestamp()
+    or seal->'evidence'->>'archiveSha256' is distinct from h.archive_sha256
+    or (seal->>'retainUntil')::timestamptz is null
+    or (seal->>'retainUntil')::timestamptz<=clock_timestamp()
+    or not exists(select 1 from auth.sessions where id=p_session_id and user_id=p_actor_id
+      and (not_after is null or not_after>clock_timestamp()))
+    or private.review_worker_staff_access(p_actor_id,p_session_id,h.source_workspace_id,'owner') is distinct from true
+    or private.review_worker_staff_access(p_actor_id,p_session_id,h.source_workspace_id,'edit') is distinct from true
+    then raise exception 'Restore final authority denied'; end if;
+  insert into private.review_archive_restore_receipts(job_id,target_workspace_id,environment_id,actor_id,
+    backup_id,source_workspace_id,billing_account_id,archive_sha256,relation_sha256,relation_counts,history,completed_at)
+    values(h.id,h.target_workspace_id,h.environment_id,h.actor_id,h.backup_id,h.source_workspace_id,
+      h.billing_account_id,h.archive_sha256,h.relation_sha256,counts,history,clock_timestamp())
+    returning * into receipt;
+  return jsonb_build_object('status','complete','jobId',receipt.job_id,'workspaceId',receipt.target_workspace_id,
+    'completedAt',receipt.completed_at,'relationCounts',receipt.relation_counts,'canRestore',false);
+end;
+$$;
+revoke all on function private.review_finalize_archive_restore(uuid,uuid,uuid,uuid,uuid,text,jsonb)
+  from public,anon,authenticated,service_role;
