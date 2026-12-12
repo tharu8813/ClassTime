@@ -48,13 +48,19 @@ create function private.review_guard_restore_held_capacity() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare held bigint; available bigint;
 begin
+  -- Some existing callers may already hold billing or entity row locks.
+  -- Never wait for the namespace lock here: a restore can own it while
+  -- waiting for those rows. Fail closed rather than invert the lock order.
+  -- The lock is reentrant for the atomic restore registry transfer.
+  if not pg_try_advisory_xact_lock(260601::bigint) then
+    raise exception 'Idempotency parameter mismatch';
+  end if;
   perform 1 from public.billing_accounts where id = new.billing_account_id for update;
-  -- Same-account registry insertions must not consume a held identity.
-  -- The existing billing row lock serializes this with restore reservation.
+  -- Identity protection is global; quota remains account scoped.
   -- Released holds are excluded, including the atomic registry transfer.
-  -- This is not a cross-account or physical R2 writer fence.
+  -- This is a DB registry fence, not a physical R2 writer fence.
   if exists(select 1 from private.review_archive_restore_holds h
-    where h.billing_account_id = new.billing_account_id and h.released_at is null
+    where h.released_at is null
       and (new.request_id = any(h.target_ids) or new.object_key = any(h.object_keys)
         or new.workspace_id = h.target_workspace_id))
   then raise exception 'Idempotency parameter mismatch'; end if;
