@@ -203,3 +203,5 @@ metadata:
 - 역사적 공식 성적은 원본 gradeSourceId 순서대로 새 identity ID를 발급하고 정확 행 증적 및 기존 verified_run 점수/통과 일치 가드를 유지한다. 피드백/재제출은 기존 대체 제출 범위 및 제약을 유지한다. 새로운 채점 영수증 발급 금지, 독립 커밋 금지, CI 대기, DEVFLOW_STOP.
 
 - 마감·가시성·공지·워크스페이스 버전 역사 삽입은 정확 행 증적 및 현재 교사/대상 범위를 유지한다. 전체 계획의 관계 테이블별 건수를 양방향 대조하고 임시 증적이 남으면 실패한다. 최종 현재 권한 및 영수증 전 독립 커밋 금지, CI 대기, DEVFLOW_STOP.
+
+- Review-only final restore authority helper rechecks live owner/edit/session/account and sealed archive/plan/object/quota evidence under transaction locks. No reusable permit, no standalone commit, no HTTP exposure. Fresh Worker JWT and R2 byte verification and final durable receipt/concurrency gates remain. CI pending. DEVFLOW_STOP.
