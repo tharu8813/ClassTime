@@ -254,3 +254,5 @@ metadata:
 - Learning identity guard candidate protects held UUIDs from version/attempt/submission row ID writes, not physical R2 or request_id changes. CI pending; canRestore=false.
 
 - Held UUID guard candidate covers grading runs, feedback and resubmission row IDs; request IDs and physical R2 fencing still open. CI pending; canRestore=false.
+
+- Held UUID guard candidate includes workspace version and announcement IDs; tests preserve storage dependency history. Physical R2 fencing remains open; CI pending; canRestore=false.
