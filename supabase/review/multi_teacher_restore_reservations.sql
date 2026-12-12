@@ -139,6 +139,52 @@ create trigger aa_review_restore_classroom_announcements_identity before insert 
 create trigger aa_review_restore_workspace_versions_identity before insert or update of id on public.workspace_versions
   for each row execute function private.review_guard_restore_draft_identity();
 
+-- Workspace creation must precede registry transfer. Authorize only the
+-- exact validated workspace row in the same transaction, once, without
+-- caller-set GUCs or role-based bypasses. All normal owner guards still run.
+create table private.review_restore_workspace_insert_permits(
+  transaction_id xid8 not null,
+  job_id uuid not null references private.review_archive_restore_holds(id) on delete restrict,
+  expected_row jsonb not null,
+  primary key(transaction_id,job_id)
+);
+alter table private.review_restore_workspace_insert_permits enable row level security;
+revoke all on private.review_restore_workspace_insert_permits from public,anon,authenticated,service_role;
+
+create function private.review_guard_restore_workspace_identity() returns trigger
+language plpgsql security definer set search_path='' as $workspace_identity$
+declare allowed_job uuid;
+begin
+  if tg_op='UPDATE' then
+    if new.id is not distinct from old.id then return new; end if;
+  end if;
+  if not pg_try_advisory_xact_lock_shared(260601::bigint) then
+    raise exception 'Idempotency parameter mismatch';
+  end if;
+  if not exists(select 1 from private.review_archive_restore_holds h
+    where h.released_at is null and new.id=any(h.target_ids)) then return new; end if;
+  if tg_op<>'INSERT' then raise exception 'Idempotency parameter mismatch'; end if;
+  delete from private.review_restore_workspace_insert_permits p
+    using private.review_archive_restore_holds h
+    where p.transaction_id=pg_current_xact_id_if_assigned() and p.job_id=h.id
+      and p.expected_row=to_jsonb(new)
+      and h.target_workspace_id=new.id and h.actor_id=new.created_by
+      and h.billing_account_id=new.billing_account_id
+      and new.organization_id is null and new.deleted_at is null
+      and h.released_at is null and h.write_token is not null
+      and h.commit_prepared_at is not null and h.writes_frozen_at is not null
+      and h.cleanup_token is null and h.expires_at>clock_timestamp()
+      and not exists(select 1 from private.review_archive_restore_holds other
+        where other.id<>h.id and other.released_at is null and new.id=any(other.target_ids))
+    returning p.job_id into allowed_job;
+  if allowed_job is null then raise exception 'Idempotency parameter mismatch'; end if;
+  return new;
+end;
+$workspace_identity$;
+revoke all on function private.review_guard_restore_workspace_identity() from public,anon,authenticated,service_role;
+create trigger aa_review_restore_workspace_identity before insert or update of id on public.workspaces
+  for each row execute function private.review_guard_restore_workspace_identity();
+
 create function api.review_reserve_archive_restore(
   p_actor_id uuid, p_session_id uuid, p_environment_id uuid, p_job_id uuid, p_backup_id uuid,
   p_source_workspace_id uuid, p_billing_account_id uuid, p_plan jsonb
@@ -731,8 +777,13 @@ begin
   if v_ws.draft_revision is null or v_ws.draft_revision<=v_child_count
     then raise exception 'Restore draft revision cannot be preserved'; end if;
   v_insert_revision:=v_ws.draft_revision-v_child_count;
+  insert into private.review_restore_workspace_insert_permits(transaction_id,job_id,expected_row)
+    values(pg_current_xact_id(),p_job_id,to_jsonb(v_ws)||jsonb_build_object('draft_revision',v_insert_revision));
   insert into public.workspaces(id,billing_account_id,organization_id,created_by,title,description,settings,source_schema_version,legacy_id,draft_revision,created_at,updated_at,deleted_at)
     values(v_ws.id,v_ws.billing_account_id,v_ws.organization_id,v_ws.created_by,v_ws.title,v_ws.description,v_ws.settings,v_ws.source_schema_version,v_ws.legacy_id,v_insert_revision,v_ws.created_at,v_ws.updated_at,v_ws.deleted_at);
+  if exists(select 1 from private.review_restore_workspace_insert_permits
+    where transaction_id=pg_current_xact_id() and job_id=p_job_id)
+    then raise exception 'Restore workspace insert permit not consumed'; end if;
   v_counts:=jsonb_build_object('workspaces',1,'storage_objects',private.review_transfer_restore_registry(p_job_id,p_write_token));
   insert into public.lessons(id,workspace_id,legacy_id,title,settings,position,created_at,updated_at,deleted_at)
     select r.id,r.workspace_id,r.legacy_id,r.title,r.settings,r.position,r.created_at,r.updated_at,r.deleted_at from jsonb_populate_recordset(null::public.lessons,v_rows->'lessons') r;
