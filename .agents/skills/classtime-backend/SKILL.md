@@ -247,3 +247,5 @@ metadata:
 - #337 all four triggered workflows passed. Prepared payload tampering candidate adds eight physical GET faults before execution and twelve actual SQL execution-body conflict cases after verified reconstruction, including recomputed forged digest. Full hold/attempt/state unchanged; existing successful same-job restart checks recovery. CI pending. DEVFLOW_STOP.
 
 - #338 passed four triggered workflows. DB transport candidate tests nine frozen-job transport failures with exact read retry/write no-retry boundaries, independent SQL proof of lost-response successful commit, and completed receipt transient retry without storage/extra RPC. CI pending; transport injection only, no hosted outage. DEVFLOW_STOP.
+
+- #339 passed four triggered workflows. R2 partial-write candidate exercises six ordinary restore failures, exact PUT attempt state and absent prepare/execute/receipt, blocks ordinary/prepared retry and retains uncertain holds after expiry. Settled partial cleanup uses real compensator; uncertain fixture deletion is test-only teardown. CI pending. DEVFLOW_STOP.
