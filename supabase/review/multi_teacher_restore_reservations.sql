@@ -122,6 +122,9 @@ begin
       then return jsonb_build_object('status','invalid'); end if;
     select array_agg(id::uuid order by ord) into v_ids from jsonb_array_elements_text(p_plan->'targetIds') with ordinality as t(id,ord);
     select array_agg(id::uuid order by ord) into v_accounts from jsonb_array_elements_text(p_plan->'accountIds') with ordinality as t(id,ord);
+    if v_ids[1] is distinct from v_target or p_job_id=any(v_ids) or p_backup_id=any(v_ids) then
+      return jsonb_build_object('status','invalid');
+    end if;
     if exists(select 1 from jsonb_to_recordset(v_objects) o(object_key text,request_id uuid,sha256 text,size_bytes bigint,purpose text)
       where o.object_key is null or o.request_id is null or not(o.request_id=any(v_ids))
       or right(o.object_key,37) <> '/'||o.request_id::text
