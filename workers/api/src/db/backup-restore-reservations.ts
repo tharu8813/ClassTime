@@ -71,3 +71,40 @@ export async function reserveReviewArchiveRestore(ctx: DbContext, job: ReviewRes
   if (status === 'invalid' || status === 'conflict') throw new ApiError('state_conflict');
   throw new ApiError('upstream_unavailable');
 }
+
+const WriteClaim = z.strictObject({
+  status: z.literal('claimed'),
+  jobId: Id,
+  targetWorkspaceId: Id,
+  writeToken: Id,
+  relationSha256: Hash,
+  archiveSha256: Hash,
+});
+
+/** Internal only. This records durable write intent, not permission to PUT. */
+export async function claimReviewArchiveRestoreWrite(ctx: DbContext, job: ReviewRestoreJob,
+  evidence: Pick<ReviewHeldRestorePlan, 'targetWorkspaceId' | 'relationSha256' | 'archiveSha256'>) {
+  const raw = await privilegedDb(ctx).rpc<unknown>('review_claim_archive_restore_write', {
+    p_actor_id: ctx.actorId,
+    p_session_id: ctx.sessionId,
+    p_environment_id: job.environmentId,
+    p_job_id: job.jobId,
+    p_backup_id: job.backupId,
+    p_source_workspace_id: job.sourceWorkspaceId,
+    p_billing_account_id: job.targetBillingAccountId,
+    p_relation_sha256: evidence.relationSha256,
+    p_archive_sha256: evidence.archiveSha256,
+  }, { schema: 'api', readOnly: false });
+  const claim = WriteClaim.safeParse(raw);
+  if (claim.success) {
+    if (claim.data.jobId !== job.jobId || claim.data.targetWorkspaceId !== evidence.targetWorkspaceId ||
+        claim.data.relationSha256 !== evidence.relationSha256 ||
+        claim.data.archiveSha256 !== evidence.archiveSha256) throw new ApiError('state_conflict');
+    return claim.data;
+  }
+  const status = raw && typeof raw === 'object' && 'status' in raw ? raw.status : undefined;
+  if (status === 'denied') throw new ApiError('not_found');
+  if (status === 'quota') throw new ApiError('quota_exceeded');
+  if (status === 'conflict' || status === 'invalid') throw new ApiError('state_conflict');
+  throw new ApiError('upstream_unavailable');
+}

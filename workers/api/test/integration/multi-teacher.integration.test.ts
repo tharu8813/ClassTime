@@ -17,7 +17,7 @@ import { encryptReviewBackupArchive, importReviewBackupMasterKey } from '../../s
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { buildReviewRestoreRelations } from '../../src/services/backup-restore-relations.ts';
 import { restoreReviewEmptyArchive } from '../../src/services/backup-restore-transaction.ts';
-import { prepareHeldReviewRestoreObjects, reserveReviewRestoreObjects } from '../../src/services/backup-restore-reservations.ts';
+import { prepareHeldReviewRestoreObjects, prepareReviewRestoreWriteClaim, reserveReviewRestoreObjects } from '../../src/services/backup-restore-reservations.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
@@ -1105,6 +1105,42 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await expect(reserveReviewRestoreObjects(evidenceContext,holdJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
  await expect(prepareHeldReviewRestoreObjects(evidenceContext,holdJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
  expect(sql("select not has_function_privilege('authenticated','api.review_reserve_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,jsonb)','EXECUTE') and not has_function_privilege('anon','api.review_release_expired_archive_restore_holds(uuid,integer)','EXECUTE');")).toBe('t');
+
+ // A claimed restore retains the capacity and namespace even after expiry.
+ // The dedicated compensator (a later gate) must settle any possible writes.
+ const claimJob={...holdJob,jobId:crypto.randomUUID()};
+ restoreCursor=0;
+ await reserveReviewRestoreObjects(evidenceContext,claimJob,storageDeps,allocateRestore);
+ const claimArgs={...retryArgs,p_job_id:claimJob.jobId,
+   p_relation_sha256:originalRelationHash,p_archive_sha256:heldReplay.provenance.archiveSha256};
+ expect(await rpc('review_claim_archive_restore_write',{...claimArgs,p_environment_id:crypto.randomUUID()}))
+   .toEqual({status:'denied'});
+ expect(await rpc('review_claim_archive_restore_write',{...claimArgs,p_relation_sha256:'0'.repeat(64)}))
+   .toEqual({status:'conflict'});
+ expect(await rpc('review_claim_archive_restore_write',{...claimArgs,p_actor_id:student.id,p_session_id:student.sessionId}))
+   .toEqual({status:'denied'});
+ expect(sql(`select write_token is null from private.review_archive_restore_holds where id='${claimJob.jobId}';`)).toBe('t');
+ const claimReview=await prepareReviewRestoreWriteClaim(evidenceContext,claimJob,storageDeps);
+ expect(claimReview.canRestore).toBe(false);
+ expect(claimReview.writeClaim).toMatchObject({status:'claimed',jobId:claimJob.jobId,
+   targetWorkspaceId:held.targetWorkspaceId,relationSha256:originalRelationHash,
+   archiveSha256:heldReplay.provenance.archiveSha256});
+ expect(await rpc('review_claim_archive_restore_write',claimArgs)).toEqual(claimReview.writeClaim);
+ expect((await prepareReviewRestoreWriteClaim(evidenceContext,claimJob,storageDeps)).writeClaim)
+   .toEqual(claimReview.writeClaim);
+ expect(sql(`select write_token::text from private.review_archive_restore_holds where id='${claimJob.jobId}';`))
+   .toBe(claimReview.writeClaim.writeToken);
+ for(const object of claimReview.targetObjects!)expect(await bucket.head(object.object_key)).toBeNull();
+ expect(sql(`select not exists(select 1 from public.workspaces where id='${held.targetWorkspaceId}')
+   and not exists(select 1 from public.storage_objects where workspace_id='${held.targetWorkspaceId}');`)).toBe('t');
+ sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${claimJob.jobId}';`);
+ expect(await rpc('review_release_expired_archive_restore_holds',{p_environment_id:environmentId,p_limit:25})).toBe(0);
+ expect(await rpc('review_claim_archive_restore_write',claimArgs)).toEqual({status:'conflict'});
+ expect(sql(`select released_at is null from private.review_archive_restore_holds where id='${claimJob.jobId}';`)).toBe('t');
+ expect(sql("select not has_function_privilege('anon','api.review_claim_archive_restore_write(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text)','EXECUTE') and not has_function_privilege('authenticated','api.review_claim_archive_restore_write(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text)','EXECUTE');")).toBe('t');
+ // This disposable test has never written a target object. Remove the
+ // synthetic hold fixture so it cannot affect subsequent quota tests.
+ sql(`delete from private.review_archive_restore_holds where id='${claimJob.jobId}';`);
 
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.

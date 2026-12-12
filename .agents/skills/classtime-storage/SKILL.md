@@ -158,3 +158,5 @@ metadata:
   transactional reservation and conditional creation remain future gates.
 
 - 복구 예약 재생 검토: 신규 ID 순서와 원본 아카이브/관계/대상 객체 증적을 고정해 동일 작업에서 재생한다. 대상 바이트 크기/해시 검증 및 현재 권한·키 부재·예약 재확인은 쓰기 허가가 아니다. 쓰기 상태/토큰, 조건부 PUT 및 보상은 별도 게이트. DEVFLOW_STOP.
+
+- 복구 쓰기 의도는 DB 발급 작업 소유권 토큰을 예약에 고정한다. 미청구 만료 예약만 일반 해제하며 청구된 만료 작업은 전용 보상 전까지 용량을 유지한다. 토큰은 아직 실제 PUT 권한이 아니다. CI 대기, DEVFLOW_STOP.
