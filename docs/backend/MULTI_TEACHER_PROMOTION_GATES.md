@@ -970,3 +970,25 @@ No execution, interpretation of build configuration, IDE installation, disk
 materialization, or actual restore. Build safety, historical publication and
 DB reference rewrites, account binding, durable archive and restore remain
 gated. canRestore=false. DEVFLOW_STOP.
+
+### F3f-2a-2b-3g-5 paired publication manifest rewrite (review only)
+
+Baseline #288 at 4216c1c passed all four triggered workflows. Share one typed
+allocation plan between verified student roots and public/private publication
+root visitors. Rewrite explicit workspace/snapshot/lesson/problem/project-node,
+library/test and dependency object identities; preserve legacy IDs, revisions,
+selection and ordering. Remap recognized private referenceCode keys and inline
+public test IDs, preserve sealed learning quiz salt identity and private quiz
+originals (require originals for quiz restore candidates), remap eligible
+assessment fallback local ID. Enforce public read safety and cross-entity local
+ID uniqueness per public snapshot. Unknown row fields, unmapped historical
+entities, nested identity-bearing payloads and attachment references fail
+closed; no arbitrary textual substitution. Raw leaf bytes remain untouched;
+private test/material payload semantics, historical-only allocation and full
+nested reference handling require additional review. Unit fixtures exercise
+real builder, shared student IDs, paired roots, target publication closure
+verification in memory and rejection cases. Existing 20-object/25 MB source
+cap and combined 10 MB output cap apply. CI pending. Workspace-version and
+grading-detail rewrites, full DB/account mapping, archive persistence and
+actual restore remain gated. No disk/R2 writes, HTTP exposure or deployment.
+canRestore=false. DEVFLOW_STOP.
