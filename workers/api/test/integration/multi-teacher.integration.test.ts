@@ -954,11 +954,13 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  sql(`select * from api.set_publication_state('${owner.id}','${otherId}','publish','${quizPublished.data.id}',true,true,null,null,null);`);
  await request(student,quizLessonPath,200);
  // Revocation must precede content verification and conditional response.
+ // get_student_lesson already maps inactive enrollment to 403; storage
+ // intentionally hides the object behind 404. Neither may return 200/304.
  sql(`select * from api.update_enrollment_status('${owner.id}','${otherId}','${quizEnrollment}','blocked');`);
- for(const url of [quizLessonPath,quizPublicPath]){
-   await request(student,url,404);
-   await request(student,url,404,'GET',undefined,conditional);
- }
+ await request(student,quizLessonPath,403);
+ await request(student,quizLessonPath,403,'GET',undefined,conditional);
+ await request(student,quizPublicPath,404);
+ await request(student,quizPublicPath,404,'GET',undefined,conditional);
  await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
  await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');
