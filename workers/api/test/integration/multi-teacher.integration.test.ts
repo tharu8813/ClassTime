@@ -2230,6 +2230,11 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(finalVerifications-verificationBefore).toBe(2);
  expect(finalReads-readsBefore).toBe(executionEvidence.verifiedObjects.length);
  expect(finalExecutions).toBe(1);
+ // Prove that the lost response above followed a real committed
+ // transaction, independently of the next Worker receipt read.
+ expect(sql(`select exists(select 1 from private.review_archive_restore_receipts where job_id='${committedJob.jobId}')
+   and exists(select 1 from public.workspaces where id='${committedHold.targetWorkspaceId}')
+   and (select count(*) from public.storage_objects where workspace_id='${committedHold.targetWorkspaceId}' and status='ready')=10;`)).toBe('t');
  const committedReceipt=await finalize(finalCtx,{...finalDeps,bucket:{get:(async()=>{throw new Error('Completed receipt must not read R2');}) as R2Bucket['get']}});
  expect(finalExecutions).toBe(1);
  expect(await executeReviewArchiveRestore(evidenceContext,receiptJob,executionEvidence)).toEqual(committedReceipt);
@@ -2870,6 +2875,56 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(await rpc('review_read_prepared_archive_restore',resumeArgs)).toEqual(frozenEvidence);
  expect(recoveryExecutions).toBe(0);
 
+ // STEP 16-8: distinguish transport failure before a write from a
+ // committed write whose response was lost. The existing genuine lost
+ // commit case above covers the latter; this frozen job covers the former.
+ // Read-only RPCs retry network/5xx once; an execution write never retries.
+ type DbTransportFault={name:string;rpcName:string;mode:'network'|'timeout'|'503'|'invalid-json'|'statement-timeout';attempts:number;code:string};
+ const dbTransportFaults:DbTransportFault[]=[
+   {name:'receipt network unavailable',rpcName:'review_read_archive_restore_receipt',mode:'network',attempts:2,code:'upstream_unavailable'},
+   {name:'receipt connection timeout',rpcName:'review_read_archive_restore_receipt',mode:'timeout',attempts:2,code:'upstream_timeout'},
+   {name:'prepared evidence service unavailable',rpcName:'review_read_prepared_archive_restore',mode:'503',attempts:2,code:'upstream_unavailable'},
+   {name:'catalog network unavailable',rpcName:'review_read_backup_archive_seal',mode:'network',attempts:2,code:'upstream_unavailable'},
+   {name:'target evidence invalid JSON',rpcName:'review_restore_target_evidence',mode:'invalid-json',attempts:1,code:'upstream_unavailable'},
+   {name:'execution connection unavailable',rpcName:'review_execute_archive_restore',mode:'network',attempts:1,code:'upstream_unavailable'},
+   {name:'execution connection timeout',rpcName:'review_execute_archive_restore',mode:'timeout',attempts:1,code:'upstream_timeout'},
+   {name:'execution service unavailable',rpcName:'review_execute_archive_restore',mode:'503',attempts:1,code:'upstream_unavailable'},
+   {name:'execution statement-timeout response',rpcName:'review_execute_archive_restore',mode:'statement-timeout',attempts:1,code:'upstream_timeout'},
+ ];
+ function injectedDbFailure(mode:DbTransportFault['mode']):Response{
+   if(mode==='network')throw new Error('Synthetic database connection failure');
+   if(mode==='timeout'){const error=new Error('Synthetic database timeout');error.name='TimeoutError';throw error;}
+   if(mode==='invalid-json')return new Response('{',{status:200,headers:{'Content-Type':'application/json'}});
+   if(mode==='statement-timeout')return new Response(JSON.stringify({code:'57014',message:'Synthetic statement timeout'}),{status:500,headers:{'Content-Type':'application/json'}});
+   return new Response('{}',{status:503,headers:{'Content-Type':'application/json'}});
+ }
+ for(const fault of dbTransportFaults){
+   let attempts=0,executionAttempts=0,forwardedExecutions=0;
+   const dbFaultCtx={...finalCtx,requestId:crypto.randomUUID(),deps:{...finalCtx.deps,
+     fetch:(async(input,init)=>{
+       const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+       const isExecute=url.pathname.endsWith('/rpc/review_execute_archive_restore');
+       if(isExecute)executionAttempts++;
+       if(url.pathname.endsWith('/rpc/'+fault.rpcName)){
+         attempts++;
+         return injectedDbFailure(fault.mode);
+       }
+       if(isExecute){forwardedExecutions++;throw Error('Unexpected execution after database fault');}
+       if(/\/rpc\/review_(reserve_archive_restore|claim_archive_restore_write|begin_archive_restore_put|settle_archive_restore_put|prepare_archive_restore_commit|claim_archive_restore_cleanup|finish_archive_restore_cleanup)$/.test(url.pathname))
+         throw Error('Database outage must not trigger a new write or cleanup');
+       return localFetch(input,init);
+     }) as typeof fetch}};
+   await expect(resumePreparedReviewHistoricalArchive(dbFaultCtx,interruptedJob,{
+     keyring,waitUntil:finalDeps.waitUntil,bucket:{get:bucket.get.bind(bucket),head:bucket.head.bind(bucket)},
+   }),fault.name).rejects.toMatchObject({code:fault.code});
+   expect(attempts,fault.name).toBe(fault.attempts);
+   expect(executionAttempts,fault.name).toBe(fault.rpcName==='review_execute_archive_restore'?1:0);
+   expect(forwardedExecutions,fault.name).toBe(0);
+   await assertTamperUnchanged(fault.name);
+ }
+ expect(await rpc('review_read_prepared_archive_restore',resumeArgs)).toEqual(frozenEvidence);
+ expect(recoveryExecutions).toBe(0);
+
  // Two independent restarts must both pass the prepared/receipt and
  // physical verification gates before either sends its real commit RPC.
  // The DB serializes the finalizers; the second gets the same receipt.
@@ -2927,6 +2982,34 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql(`select count(*) from private.review_archive_restore_receipts where job_id='${interruptedJob.jobId}';`)).toBe('1');
  expect(sql(`select count(*) from public.storage_objects where workspace_id='${resumed.workspaceId}' and status='ready';`)).toBe('10');
  for(const key of interruptedKeys)expect(await bucket.head(key)).not.toBeNull();
+ // A transient receipt read failure can be retried, but the completed
+ // result must never fall back to staging or executing a second write.
+ const afterTransportCommit=tamperState();
+ for(const mode of ['network','503'] as const){
+   let readAttempts=0,otherRestoreCalls=0;
+   const receiptRetryCtx={...finalCtx,requestId:crypto.randomUUID(),deps:{...finalCtx.deps,
+     fetch:(async(input,init)=>{
+       const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+       if(url.pathname.endsWith('/rpc/review_read_archive_restore_receipt')){
+         if(++readAttempts===1)return injectedDbFailure(mode);
+       }else if(url.pathname.includes('/rpc/review_')){
+         otherRestoreCalls++;
+         throw Error('Completed receipt retry must not execute another restore RPC');
+       }
+       return localFetch(input,init);
+     }) as typeof fetch}};
+   expect(await restoreReviewHistoricalArchive(receiptRetryCtx,interruptedJob,noStorage)).toEqual(resumed);
+   expect(readAttempts).toBe(2);
+   expect(otherRestoreCalls).toBe(0);
+   expect(tamperState()).toBe(afterTransportCommit);
+ }
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(tamperInventory);
+ for(const [key,expected] of tamperPhysical){
+   const object=await bucket.get(key);
+   expect(object).not.toBeNull();
+   expect(object!.customMetadata).toEqual(expected.metadata);
+   expect(new Uint8Array(await object!.arrayBuffer())).toEqual(expected.bytes);
+ }
  // Even after the committed reservation's old deadline passes, cleanup
  // cannot touch the now-registered objects or alter the receipt.
  sql(`update private.review_archive_restore_holds set expires_at=clock_timestamp()-interval '1 second' where id='${interruptedJob.jobId}';`);
