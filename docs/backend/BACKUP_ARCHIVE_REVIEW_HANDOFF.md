@@ -358,3 +358,7 @@
 ## 공지사항·강의 버전 ID 보호 후보
 
 - #352 (7d7dfcb) CI 5/5 통과. classroom_announcements와 workspace_versions INSERT 및 ID 변경 UPDATE에 기존 공유 try UUID guard 적용. 복구 예약 해제 후 정상 삽입 순서 유지. 충돌 INSERT/UPDATE, 독립 공지 생성 및 기존 공지/버전/의존성/예약/용량/inventory 불변 검증 추가. 신규 CI 대기, 로컬 실행 없음. workspaces 및 계정/인증/결제/기관 ID 보호, 외부 R2 fence 별도 검토 필요. DEVFLOW_STOP; canRestore=false.
+
+## 강의 ID 보호 후보
+
+- #353 (f828c17) CI 5/5 통과. workspaces는 registry transfer보다 먼저 생성하므로 검증된 draft 복구 함수에서만 동일 트랜잭션·정확한 행·일회용 private INSERT permit을 발급한다. 일반 UUID 충돌 및 잘못된 permit은 거부하며 기존 소유권 guard 유지. 격리 rollback fixture로 permit 부재/불일치/소비 및 권한 검증을 추가했다. 전체 복구 회귀와 신규 CI 필요. 계정/인증/기관/결제 및 R2 보호 미완료. DEVFLOW_STOP; canRestore=false.
