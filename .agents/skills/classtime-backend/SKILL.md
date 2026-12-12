@@ -179,3 +179,5 @@ metadata:
   Legacy catalog rows and client evidence cannot establish provenance. DEVFLOW_STOP.
 
 - 복구 예약 재생은 신뢰된 DB의 기존 ID 할당 순서/계정/아카이브/관계/객체 증적을 사용한다. 다른 계획과 만료·해제된 예약을 거부하고 관계 해시를 재검증한다. 내부 검토 전용, HTTP 노출 및 쓰기 권한 부여 금지. CI 대기. DEVFLOW_STOP.
+
+- 내부 복구 쓰기 의도 RPC는 잠금 아래 현재 계정·카탈로그·대상·용량 및 예약 해시를 대조한다. 기존 작업에는 동일 소유권 토큰을 사용한다. 클라이언트 노출 금지, 실제 쓰기/보상/최종 트랜잭션은 후속 게이트. CI 대기, DEVFLOW_STOP.
