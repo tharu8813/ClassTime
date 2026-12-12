@@ -109,3 +109,5 @@ metadata:
 - Draft identity fence candidate protects lessons/problems INSERT and changed-ID UPDATE against all unreleased restore UUIDs with shared try advisory lock. No-op ID updates and normal content edits unaffected. Workspace insertion precedes hold release and is excluded. CI pending; DEVFLOW_STOP.
 
 - When editing SQL remotely through JavaScript, use slicing or a replacement callback rather than a replacement string for dollar-quoted bodies. #348 first CI failed due to `$$` collapsing to `$`; explicit tagged quote correction requires new CI. Keep OLD access inside UPDATE branch.
+
+- #348 corrected head passed 5/5 after Docker retry. Review draft UUID guard extension candidate attaches to project nodes, tests and libraries; INSERT/changed-ID UPDATE only, restore after hold release. CI pending; workspace excluded.
