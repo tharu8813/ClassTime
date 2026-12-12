@@ -3701,6 +3701,146 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  }
  expect(await rpc('review_capture_backup_closure_source',roundTripSourceArgs)).toEqual(faultSourceBefore);
 
+ // STEP 16-8: cleanup authorization and completion have separate
+ // durable boundaries. Losing either reply must never issue another
+ // delete permit or release an uncertain namespace.
+ const cleanupTransportModes=['lost-claim','finish-not-sent','lost-finish'] as const;
+ for(const mode of cleanupTransportModes){
+   const job={...holdJob,jobId:crypto.randomUUID()};
+   const scope={environmentId,jobId:job.jobId};
+   // Lose a real reservation write response, then recover exactly the
+   // same unclaimed allocation without invoking another allocator.
+   let reservationWrites=0;
+   const lostReserveCtx={...evidenceContext,requestId:crypto.randomUUID(),deps:{...evidenceContext.deps,
+     fetch:(async(input,init)=>{
+       const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+       const response=await localFetch(input,init);
+       if(url.pathname.endsWith('/rpc/review_reserve_archive_restore')&&typeof init?.body==='string'&&
+         (JSON.parse(init.body) as {p_plan:unknown}).p_plan!=null){
+         reservationWrites++;
+         expect(response.ok).toBe(true);
+         expect(await response.clone().json()).toMatchObject({status:'held'});
+         await response.body?.cancel();
+         throw Error('Synthetic lost reservation response');
+       }
+       return response;
+     }) as typeof fetch}};
+   await expect(reserveReviewRestoreObjects(lostReserveCtx,job,storageDeps)).rejects.toMatchObject({code:'upstream_unavailable'});
+   expect(reservationWrites).toBe(1);
+   const originalTarget=sql(`select target_workspace_id::text from private.review_archive_restore_holds where id='${job.jobId}' and write_token is null and released_at is null;`);
+   expect(originalTarget).toMatch(uuid);
+   const held=await reserveReviewRestoreObjects(evidenceContext,job,storageDeps,()=>{throw Error('Lost reservation must reuse existing allocation');});
+   expect(held.targetWorkspaceId).toBe(originalTarget);
+   const plan=await prepareHeldReviewRestoreObjects(evidenceContext,job,storageDeps);
+   const rows=plan.targetObjects!;
+   const allKeys=rows.map(row=>row.object_key).sort();
+   // Two real, definitively settled PUTs, then a read failure. A partial
+   // but drained job can be cleaned after expiry; it cannot be committed.
+   const written:string[]=[];
+   await expect(stageReviewRestoreObjects(evidenceContext,job,{
+     ...storageDeps,bucket:{
+       head:bucket.head.bind(bucket),
+       get:(async(key:string)=>{
+         if(written.length===2&&key===written[1])throw Error('Synthetic cleanup fixture verification outage');
+         return bucket.get(key);
+       }) as R2Bucket['get'],
+       put:(async(key:string,value:Parameters<R2Bucket['put']>[1],options?:R2PutOptions)=>{
+         const result=await bucket.put(key,value,options);
+         expect(result).not.toBeNull();
+         written.push(key);return result;
+       }) as R2Bucket['put'],
+     },
+   })).rejects.toThrow('Synthetic cleanup fixture verification outage');
+   expect(written).toEqual(rows.slice(0,2).map(row=>row.object_key));
+   expect(sql(`select count(*) from private.review_archive_restore_put_attempts where job_id='${job.jobId}' and outcome='created' and settled_at is not null;`)).toBe('2');
+   const beforeCleanupUsed=sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`);
+   sql(`update private.review_archive_restore_holds set expires_at=clock_timestamp()-interval '1 second' where id='${job.jobId}';`);
+   expect(await freezeReviewArchiveRestoreWrites(evidenceContext,scope)).toEqual({status:'drained',pendingAttemptCount:0});
+   let claimCalls=0,finishCalls=0,forwardedFinishes=0,inspectionCalls=0;
+   const deleted:string[]=[];
+   const cleanupCtx={...evidenceContext,requestId:crypto.randomUUID(),deps:{...evidenceContext.deps,
+     fetch:(async(input,init)=>{
+       const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+       if(url.pathname.endsWith('/rpc/review_claim_archive_restore_cleanup')){
+         claimCalls++;
+         const response=await localFetch(input,init);
+         expect(await response.clone().json()).toMatchObject({status:'claimed',jobId:job.jobId});
+         if(mode==='lost-claim'){await response.body?.cancel();throw Error('Synthetic lost cleanup claim response');}
+         return response;
+       }
+       if(url.pathname.endsWith('/rpc/review_finish_archive_restore_cleanup')){
+         finishCalls++;
+         expect(deleted.slice().sort()).toEqual(written.slice().sort());
+         const body=JSON.parse(init!.body as string) as Row;
+         expect(body).toMatchObject({p_job_id:job.jobId,p_environment_id:environmentId,p_cleanup_token:expect.stringMatching(uuid)});
+         expect((body.p_absent_keys as string[]).slice().sort()).toEqual(allKeys);
+         for(const key of allKeys)expect(await bucket.head(key)).toBeNull();
+         // Actual DB rejects incomplete, duplicate, foreign absence
+         // evidence and wrong tokens; never release based on a subset.
+         for(const mutation of [
+           {p_absent_keys:allKeys.slice(1)},
+           {p_absent_keys:[...allKeys.slice(1),allKeys[1]]},
+           {p_absent_keys:[...allKeys.slice(1),'foreign-key']},
+           {p_cleanup_token:crypto.randomUUID()},
+           {p_environment_id:crypto.randomUUID()},
+         ])expect(await rpc('review_finish_archive_restore_cleanup',{...body,...mutation})).toEqual({status:'conflict'});
+         expect(sql(`select released_at is null and cleanup_completed_at is null from private.review_archive_restore_holds where id='${job.jobId}';`)).toBe('t');
+         if(mode==='finish-not-sent')throw Error('Synthetic cleanup finish connection failure');
+         forwardedFinishes++;
+         const response=await localFetch(input,init);
+         expect(await response.clone().json()).toEqual({status:'complete'});
+         await response.body?.cancel();
+         throw Error('Synthetic lost cleanup finish response');
+       }
+       return localFetch(input,init);
+     }) as typeof fetch}};
+   await expect(compensateReviewRestoreObjects(cleanupCtx,scope,{
+     head:async(key:string)=>{inspectionCalls++;return bucket.head(key);},
+     get:(async(key:string)=>{inspectionCalls++;return bucket.get(key);}) as R2Bucket['get'],
+     async delete(key){
+       if(typeof key!=='string')throw Error('Cleanup must delete one verified key');
+       expect(written).toContain(key);
+       expect(deleted).not.toContain(key);
+       deleted.push(key);return bucket.delete(key);
+     },
+   }),mode).rejects.toMatchObject({code:'upstream_unavailable'});
+   expect(claimCalls,mode).toBe(1);
+   expect(finishCalls,mode).toBe(mode==='lost-claim'?0:1);
+   expect(forwardedFinishes,mode).toBe(mode==='lost-finish'?1:0);
+   if(mode==='lost-claim'){
+     expect(inspectionCalls).toBe(0);
+     expect(deleted).toEqual([]);
+     for(const row of rows.slice(0,2)){
+       const object=await bucket.get(row.object_key);
+       expect(object).not.toBeNull();
+       expect(new Uint8Array(await object!.arrayBuffer())).toEqual(row.bytes);
+     }
+   }else{
+     expect(deleted.slice().sort()).toEqual(written.slice().sort());
+     for(const key of allKeys)expect(await bucket.head(key)).toBeNull();
+   }
+   const completed=mode==='lost-finish';
+   expect(sql(`select cleanup_token is not null and (released_at is not null)=${completed}
+     and (cleanup_completed_at is not null)=${completed}
+     and not exists(select 1 from public.workspaces where id='${held.targetWorkspaceId}')
+     and not exists(select 1 from public.storage_objects where workspace_id='${held.targetWorkspaceId}')
+     from private.review_archive_restore_holds where id='${job.jobId}';`)).toBe('t');
+   expect(await compensateReviewRestoreObjects(evidenceContext,scope,forbiddenCleanupStorage))
+     .toEqual({status:completed?'complete':'blocked_cleanup'});
+   expect(await readReviewArchiveRestoreReceipt(finalCtx,{...job,environmentId})).toBeNull();
+   await expect(restoreReviewHistoricalArchive(finalCtx,job,noStorage)).rejects.toMatchObject({code:'state_conflict'});
+   await expect(resumePreparedReviewHistoricalArchive(finalCtx,job,noStorage)).rejects.toMatchObject({code:'state_conflict'});
+   expect(sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`)).toBe(beforeCleanupUsed);
+   // Only disposable fixture teardown, not a retry or product recovery.
+   // All injected requests have terminated; no external writer exists.
+   if(mode==='lost-claim')for(const key of written)await bucket.delete(key);
+   sql(`delete from private.review_archive_restore_put_attempts where job_id='${job.jobId}';
+     delete from private.review_archive_restore_holds where id='${job.jobId}';`);
+   expect(faultBaseline(),mode).toBe(faultStateBefore);
+   expect((await bucket.list()).objects.map(o=>o.key).sort(),mode).toEqual(faultInventoryBefore);
+ }
+ expect(await rpc('review_capture_backup_closure_source',roundTripSourceArgs)).toEqual(faultSourceBefore);
+
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
  const cleanupFixtures=['owned','foreign','absent'].map(kind=>({
