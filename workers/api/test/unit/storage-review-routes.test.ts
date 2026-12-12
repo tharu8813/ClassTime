@@ -8,11 +8,18 @@ import { makeTestApp,bearer } from '../helpers/app.ts';
 import { validClaims,TEST_USER_ID,TEST_SESSION_ID } from '../helpers/tokens.ts';
 const ws='22222222-3333-4444-8555-666666666666';
 const other='33333333-4444-4555-8666-777777777777';
-async function fixture(){
- const id=crypto.randomUUID(),key='workspaces/'+ws+'/student/files/'+id;
- const payload=new TextEncoder().encode('review file');
+async function fixture(publication=false){
+ const id=crypto.randomUUID(),snapshotId=crypto.randomUUID(),lessonId=crypto.randomUUID(),problemId=crypto.randomUUID();
+ const key=publication?'published/'+ws+'/'+snapshotId+'/student/'+id:'workspaces/'+ws+'/student/files/'+id;
+ const payload=new TextEncoder().encode(publication?JSON.stringify({
+  format:'classtime.manifest',version:1,kind:'publication_student',
+  meta:{workspaceId:ws,snapshotId,sourceDraftRevision:1,createdAt:'2026-12-01T00:00:00Z'},
+  workspace:{id:ws},lessons:[{id:lessonId}],
+  problems:[{id:problemId,lessonId,problemType:'console',assessmentMode:'learning',quizPrompt:null}],
+  projectNodes:[],libraries:[],tests:[],problemLibraries:[],
+ }):'review file');
  const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',payload))].map(b=>b.toString(16).padStart(2,'0')).join('');
- let purpose='private_material',allowed=true,staff=true,status='ready',lookups=0,denyAt=Infinity;
+ let purpose=publication?'publication_student':'private_material',allowed=true,staff=true,status='ready',lookups=0,denyAt=Infinity;
  const db=fakeDb({ownerAgreement:false},{
   'POST /rest/v1/rpc/review_storage_lookup':call=>{
     expect(call.body).toMatchObject({p_actor_id:TEST_USER_ID,p_session_id:TEST_SESSION_ID,p_request_id:id});
@@ -40,10 +47,17 @@ describe('review storage mixed access (local bucket only)',()=>{
   f.denyStaff();expect((await f.get({'If-None-Match':'"'+f.hash+'"'})).status).toBe(404);
  });
  it('preserves independently DB-authorized student access without teacher approval',async()=>{
-  const f=await fixture();f.setPurpose('publication_student');f.denyStaff();
-  expect((await f.get({'If-None-Match':'"'+f.hash+'"'})).status).toBe(304);
+  const f=await fixture(true);f.denyStaff();
+  const conditional={'If-None-Match':'"'+f.hash+'"'};
+  // Registry authorization alone must not produce 304 without verified bytes.
+  expect((await f.get(conditional)).status).toBe(404);
+  await env.CLASSTIME_STORAGE.put(f.key,f.payload);
+  const response=await f.get();
+  expect(response.status).toBe(200);
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(f.payload);
+  expect((await f.get(conditional)).status).toBe(304);
   expect(f.count('review_worker_staff_access')).toBe(0);
-  f.deny();expect((await f.get({'If-None-Match':'"'+f.hash+'"'})).status).toBe(404);
+  f.deny();expect((await f.get(conditional)).status).toBe(404);
  });
  it('rechecks upload scope after body read before writing R2',async()=>{
   const f=await fixture();f.reserve();f.denySecond();

@@ -123,3 +123,5 @@ metadata:
 - Sealed quiz rewrite validates historical quiz mode, preserved legacy salt identity and exact pinned answer.json values; never derive keys from student answers. Unsafe plaintext prompts fail closed; current producer requires separate security review. No writes. DEVFLOW_STOP.
 
 - New quiz publication builder seals learning prompts before R2 and withholds assessment keys/answers; originals remain inline in private quizMaterials. Review verifier rejects plaintext public roots and reconciles private projection when present. Historical objects are not revoked or rewritten; historical grading remains gated. DEVFLOW_STOP.
+
+- Review public publication read gate verifies canonical authorized registry scope, bounded bytes and SHA-256 before full or conditional public download. Reject unsafe quiz shapes/private fields with generic 404. No historical object mutation, cache purge or production scan. DEVFLOW_STOP.

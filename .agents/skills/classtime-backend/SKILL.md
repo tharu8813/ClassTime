@@ -148,3 +148,5 @@ metadata:
 - Quiz backup rewrite is limited to safe sealed/withheld forms. Existing builder copies quizPrompt before desktop redaction; producer/private answer retention security gate remains open. Preserve legacy quiz ID, reject unsafe sources and never infer teacher answers. CI pending. DEVFLOW_STOP.
 
 - Server quiz publication projection is shared by both route modes and fails closed on incomplete/ambiguous/pre-sealed teacher prompts. Learning hashes match core local-ID digest; assessment removes keys and AI guidance. Private quiz originals are not yet consumed by historical grading. Audit historical public objects before promotion. CI pending. DEVFLOW_STOP.
+
+- Review enrollment lesson metadata and storage download both use the public quiz read gate before 304. Explicit review router injection; default deployment unchanged. Existing account/enrollment authorization remains mandatory. CI pending; production exposure assessment and cached-client behavior remain gated. DEVFLOW_STOP.

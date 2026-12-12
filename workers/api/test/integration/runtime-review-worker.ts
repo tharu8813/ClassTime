@@ -7,6 +7,7 @@ import { issuerFor,verifyWithKeySet } from '../../src/auth/jwt.ts';
 import { supabaseLiveSessionVerifier } from '../../src/db/live-session.ts';
 import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
 import { createStorageRoutes } from '../../src/routes/storage.ts';
+import { createEnrollmentRoutes } from '../../src/routes/enrollments.ts';
 import { createGradingRoutes } from '../../src/routes/grading.ts';
 import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 type ReviewEnv=Env & {REVIEW_FIXTURE:string;REVIEW_PUBLIC_JWK:string};
@@ -51,7 +52,7 @@ export default {
      throw error;
     }
    }
-  },createWorkspaceRoutes(true),{storage:createStorageRoutes(true),grading:createGradingRoutes(true)});
+  },createWorkspaceRoutes(true),{storage:createStorageRoutes(true),enrollment:createEnrollmentRoutes(true),grading:createGradingRoutes(true)});
   // Approval/challenge flow was already exercised against real local Auth.
   // The runtime phase has no mail capability at all.
   app.route('/',createMultiTeacherReviewRoutes({enabled:true,secretHex:'01'.repeat(32),send:async()=>false}));

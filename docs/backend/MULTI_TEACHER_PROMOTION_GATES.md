@@ -923,3 +923,26 @@ local execution or live exposure inspection. Before promotion, audit old
 snapshots, define incident remediation/access gate, verify enrolled-student
 access and packaged Student/Editor and historical quiz grading. No hosted
 changes or deployment. DEVFLOW_STOP.
+
+### F3f-2a-2b-3g-3b historical public quiz read gate (review only)
+
+Baseline #286 at 13ea89c passed all four triggered workflows. Review storage
+and enrollment lesson routes now verify the authorized registry row, canonical
+key, workspace/snapshot scope, bounded bytes and SHA-256 before sending public
+publication bytes or lesson metadata, including conditional 304 responses.
+A bounded structural classifier accepts supported flat v1 roots and known
+problem types, rejects forbidden private fields and unsealed/incompatible
+quiz prompts, and returns only a fixed category/reason, not answer content.
+Learning fallback UUIDs are accepted for unchanged reads, not for restore
+rekeying. Unsafe/unverified roots return generic 404; existing authorization
+remains mandatory. Review metadata responses use private, no-store. No remote
+scan, repair, mutation, quarantine flag or cached-client deletion is performed.
+The gate checks quiz shapes and selected private fields, not arbitrary semantic
+secrets in free text or other referenced artifacts. Repeated metadata/download
+reads are bounded to 10 MB per root; runtime cost and large classes need review.
+Unit and isolated HTTP/DB/R2 tests cover authorized safe student access,
+correctly hashed historical plaintext, invalid legacy bytes, corruption,
+conditional requests, and revocation. CI pending. Default deployed route is
+not enabled by this review change. Existing local copies cannot be revoked;
+production audit/remediation and packaged Student behavior remain blockers.
+DEVFLOW_STOP.

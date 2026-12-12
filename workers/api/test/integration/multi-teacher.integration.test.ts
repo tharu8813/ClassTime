@@ -7,6 +7,7 @@ import { getPlatformProxy,unstable_dev } from 'wrangler';
 import { generateKeyPair,exportJWK,SignJWT } from 'jose';
 import { fileURLToPath } from 'node:url';
 import { createStorageRoutes } from '../../src/routes/storage.ts';
+import { createEnrollmentRoutes } from '../../src/routes/enrollments.ts';
 import { createApp } from '../../src/app.ts';
 import { ApiError } from '../../src/errors.ts';
 import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
@@ -99,7 +100,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    }
    return {sub,sessionId,exp,...(passwordAuthenticatedAt===undefined?{}:{passwordAuthenticatedAt})};
   },
- },createWorkspaceRoutes(true),{grading:createGradingRoutes(true),submission:createSubmissionRoutes(true),storage:createStorageRoutes(true),publication:createPublicationRoutes(true)});
+ },createWorkspaceRoutes(true),{grading:createGradingRoutes(true),submission:createSubmissionRoutes(true),storage:createStorageRoutes(true),enrollment:createEnrollmentRoutes(true),publication:createPublicationRoutes(true)});
  app.route('/',createMultiTeacherReviewRoutes({enabled:true,secretHex:'01'.repeat(32),send:async input=>{
   if(input.recipient!==admin.email||!uuid.test(input.challengeId))throw Error('Unexpected local mail fixture');
   const sessionId=sql(`select session_id from private.review_admin_email_challenges where id='${input.challengeId}' and user_id='${admin.id}';`);
@@ -331,6 +332,15 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(uuid.test(enrollmentId)).toBe(true);
  const snapshotId=sql(`select id from public.publication_snapshots where workspace_id='${ws.id}';`);
  expect(uuid.test(snapshotId)).toBe(true);
+ // Existing authorized enrollment with a non-JSON historical root fails
+ // closed for metadata and direct download, including conditional requests.
+ const oldPublicKey=historicalKeys.find(k=>k.includes('/student/'))!;
+ const oldPublicPath='/v1/storage/objects/'+uuidToOpaqueId(oldPublicKey.split('/').at(-1)!);
+ const oldLessonPath='/v1/enrollments/'+enrollmentId+'/lesson';
+ for(const url of [oldPublicPath,oldLessonPath]){
+   await request(student,url,404);
+   await request(student,url,404,'GET',undefined,{'If-None-Match':'"'+historicalSha+'"'});
+ }
  const studentFileId=crypto.randomUUID(),manifestId=crypto.randomUUID();
  const studentFileKey='student-progress/'+ws.id+'/'+enrollmentId+'/'+problemId+'/'+studentFileId;
  const studentFileBytes=new TextEncoder().encode('print(42)');
@@ -873,6 +883,84 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const quizSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId});
  expect(await verifyReviewBackupPublicationManifests(bucket,otherId,quizSource)).toMatchObject({publicationManifestCount:4,publicationFileReferenceCount:2});
  historicalKeys.push(...quizRoots);
+ // Enroll the real synthetic student in the new safe publication.
+ const quizEnrollment=sql(`do $quiz$
+ declare e uuid;
+ begin
+  perform * from api.set_publication_state('${owner.id}','${otherId}','publish','${quizPublished.data.id}',true,true,null,null,null);
+  perform * from api.issue_join_code('${owner.id}','${otherId}',repeat('c',64),null,true);
+  e:=(api.join_publication('${student.id}',repeat('c',64))->'enrollment'->>'id')::uuid;
+  perform * from api.update_enrollment_status('${owner.id}','${otherId}',e,'active');
+ end $quiz$;
+ select id from public.enrollments where workspace_id='${otherId}' and student_id='${student.id}';`).split('\n').at(-1)!;
+ expect(uuid.test(quizEnrollment)).toBe(true);
+ const quizLessonPath='/v1/enrollments/'+quizEnrollment+'/lesson';
+ const quizPublicPath='/v1/storage/objects/'+uuidToOpaqueId(quizRoots[0]!.split('/').at(-1)!);
+ const quizPublicBytes=new Uint8Array(await (await bucket.get(quizRoots[0]!))!.arrayBuffer());
+ const quizPublicSha=createHash('sha256').update(quizPublicBytes).digest('hex');
+ const conditional={'If-None-Match':'"'+quizPublicSha+'"'};
+ const lessonResponse=await request(student,quizLessonPath,200);
+ expect(lessonResponse.headers.get('Cache-Control')).toBe('private, no-store');
+ expect(await lessonResponse.json()).toMatchObject({data:{snapshotId:quizPublished.data.id,manifestSha256:quizPublicSha}});
+ expect(new Uint8Array(await (await request(student,quizPublicPath,200)).arrayBuffer())).toEqual(quizPublicBytes);
+ await request(student,quizLessonPath,304,'GET',undefined,conditional);
+ await request(student,quizPublicPath,304,'GET',undefined,conditional);
+ await request(student,'/v1/storage/objects/'+uuidToOpaqueId(quizPrivateId),404);
+ // Same-size corruption must not be returned or acknowledged with a 304.
+ await bucket.put(quizRoots[0]!,new Uint8Array(quizPublicBytes.byteLength));
+ try {
+  for(const url of [quizLessonPath,quizPublicPath]){
+    await request(student,url,404);
+    await request(student,url,404,'GET',undefined,conditional);
+  }
+ } finally { await bucket.put(quizRoots[0]!,quizPublicBytes); }
+ await request(student,quizLessonPath,200);
+ await request(student,quizPublicPath,200);
+ // Simulate an old, correctly hashed plaintext publication without
+ // changing the immutable safe snapshot or using the new producer.
+ const unsafeSnap=crypto.randomUUID(),unsafePublicId=crypto.randomUUID(),unsafePrivateId=crypto.randomUUID();
+ const unsafePublicKey='published/'+otherId+'/'+unsafeSnap+'/student/'+unsafePublicId;
+ const unsafePrivateKey='published/'+otherId+'/'+unsafeSnap+'/private/'+unsafePrivateId;
+ const unsafe=structuredClone(publicQuiz);
+ unsafe.meta.snapshotId=unsafeSnap;
+ unsafe.problems[0].quizPrompt=privateQuiz.quizMaterials[0].quizPrompt;
+ const unsafePrivate=structuredClone(privateQuiz);unsafePrivate.meta.snapshotId=unsafeSnap;
+ const unsafePublicBytes=new TextEncoder().encode(JSON.stringify(unsafe));
+ const unsafePrivateBytes=new TextEncoder().encode(JSON.stringify(unsafePrivate));
+ const unsafePublicSha=createHash('sha256').update(unsafePublicBytes).digest('hex');
+ const unsafePrivateSha=createHash('sha256').update(unsafePrivateBytes).digest('hex');
+ await bucket.put(unsafePublicKey,unsafePublicBytes);
+ await bucket.put(unsafePrivateKey,unsafePrivateBytes);
+ sql(`do $unsafe$
+ declare refs jsonb;
+ begin
+  select jsonb_build_array(jsonb_build_object('problemId',id,'gradingVersion',grading_version))
+   into refs from public.problems where id='${quizProblem}';
+  perform api.reserve_storage_object('${owner.id}','${unsafePublicId}','publication_student',${unsafePublicBytes.byteLength},'${unsafePublicSha}','${otherId}',null,'${unsafePublicKey}');
+  perform api.complete_storage_object('${owner.id}','${unsafePublicId}',${unsafePublicBytes.byteLength},'${unsafePublicSha}');
+  perform api.reserve_storage_object('${owner.id}','${unsafePrivateId}','publication_private',${unsafePrivateBytes.byteLength},'${unsafePrivateSha}','${otherId}',null,'${unsafePrivateKey}');
+  perform api.complete_storage_object('${owner.id}','${unsafePrivateId}',${unsafePrivateBytes.byteLength},'${unsafePrivateSha}');
+  perform * from api.create_publication_snapshot('${owner.id}','${otherId}',${quizRevision},'${unsafePublicKey}','${unsafePublicSha}','${unsafePrivateKey}','${unsafePrivateSha}',refs,array[]::text[]);
+  perform * from api.set_publication_state('${owner.id}','${otherId}','publish','${unsafeSnap}',true,true,null,null,null);
+ end $unsafe$;`);
+ const unsafePath='/v1/storage/objects/'+uuidToOpaqueId(unsafePublicId);
+ // Confirm DB authorizes the student independently of the content gate.
+ expect(sql(`select count(*) from api.get_storage_object_for_actor('${student.id}','${unsafePublicId}',false);`)).toBe('1');
+ for(const url of [quizLessonPath,unsafePath]){
+   await request(student,url,404);
+   await request(student,url,404,'GET',undefined,{'If-None-Match':'"'+unsafePublicSha+'"'});
+ }
+ historicalKeys.push(unsafePublicKey,unsafePrivateKey);
+ sql(`select * from api.set_publication_state('${owner.id}','${otherId}','publish','${quizPublished.data.id}',true,true,null,null,null);`);
+ await request(student,quizLessonPath,200);
+ // Revocation must precede content verification and conditional response.
+ // get_student_lesson already maps inactive enrollment to 403; storage
+ // intentionally hides the object behind 404. Neither may return 200/304.
+ sql(`select * from api.update_enrollment_status('${owner.id}','${otherId}','${quizEnrollment}','blocked');`);
+ await request(student,quizLessonPath,403);
+ await request(student,quizLessonPath,403,'GET',undefined,conditional);
+ await request(student,quizPublicPath,404);
+ await request(student,quizPublicPath,404,'GET',undefined,conditional);
  await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
  await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');
