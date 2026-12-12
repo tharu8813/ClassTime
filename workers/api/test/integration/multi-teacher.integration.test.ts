@@ -12,7 +12,7 @@ import { createApp } from '../../src/app.ts';
 import { defaultDeps } from '../../src/deps.ts';
 import { createReviewBackupArchive } from '../../src/services/backup-archive.ts';
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
-import { prepareReviewArchiveRestorePreflight } from '../../src/services/backup-archive-restore-preflight.ts';
+import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
 import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
@@ -854,28 +854,73 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const restoreContext={actorId:owner.id,sessionId:owner.sessionId,targetBillingAccountId:targetBillingId};
  const restoreAllocated:string[]=[];let restoreCursor=0;
  const allocateRestore=()=>restoreAllocated[restoreCursor++]??(restoreAllocated.push(crypto.randomUUID()),restoreAllocated[restoreCursor-1]!);
- const restoreReader=(q:Parameters<typeof readReviewRestoreTargetEvidence>[1])=>readReviewRestoreTargetEvidence(evidenceContext,q);
  const archiveCreatedAt=new Date().toISOString();
  const archive=await createReviewBackupArchive(integrity,archiveCreatedAt);
  const archiveRequest={...restoreContext,backupId:crypto.randomUUID(),sourceWorkspaceId:otherId};
- // Synthetic catalog record. Current account and collision evidence comes
- // from the existing disposable Auth/PostgREST and R2 integrations.
- const catalogEvidence={
-   format:'classtime.review.archive-provenance.v1',archiveFormat:'CTBK0001',state:'sealed',
-   environmentId:crypto.randomUUID(),backupId:archiveRequest.backupId,sourceWorkspaceId:otherId,
-   captureId:crypto.randomUUID(),ownerId:owner.id,sessionId:owner.sessionId,
-   draftRevision:integrity.draftRevision,createdAt:archiveCreatedAt,byteLength:archive.bytes.length,
-   metadataSha256:integrity.metadataSha256,archiveSha256:archive.archiveSha256,
+ const {backupId}=archiveRequest;
+ const captureId=crypto.randomUUID(),environmentId=crypto.randomUUID(),storageRequestId=crypto.randomUUID();
+ const storedKey=`workspaces/${otherId}/backups/${storageRequestId}`;
+ // Seed a registry and seal fixture through the disposable DB owner. The byte
+ // callback below supplies the inspected archive in memory until CTBE exists.
+ const storedSize=archive.bytes.byteLength+40;
+ const storedSha=createHash('sha256').update('opaque storage fixture').digest('hex');
+ const sealArgs={p_actor_id:owner.id,p_session_id:owner.sessionId,p_workspace_id:otherId,
+   p_backup_id:backupId,p_environment_id:environmentId};
+ expect(await rpc('review_read_backup_archive_seal',sealArgs)).toEqual({status:'denied'});
+ sql(`begin;
+ insert into public.storage_objects(object_key,billing_account_id,workspace_id,request_id,purpose,reserved_bytes,reservation_expires_at)
+ values('${storedKey}','${targetBillingId}','${otherId}','${storageRequestId}','backup',${storedSize},now()+interval '1 hour');
+ update public.storage_objects set status='ready',size_bytes=${storedSize},sha256='${storedSha}' where object_key='${storedKey}';
+ insert into public.workspace_backups(id,workspace_id,draft_revision,object_key,kind,retain_until)
+ values('${backupId}','${otherId}','${integrity.draftRevision}','${storedKey}','manual',now());
+ insert into private.review_backup_archive_seals(backup_id,capture_id,environment_id,creator_id,owner_id,billing_account_id,
+   storage_request_id,archive_format,archive_created_at,archive_bytes,metadata_sha256,archive_internal_sha256,
+   stored_bytes,stored_sha256,encryption_format,key_version)
+ values('${backupId}','${captureId}','${environmentId}','${owner.id}','${owner.id}','${targetBillingId}','${storageRequestId}',
+   'CTBK0001','${archiveCreatedAt}',${archive.bytes.byteLength},'${integrity.metadataSha256}','${archive.archiveSha256}',
+   ${storedSize},'${storedSha}','CTBE0001',1);
+ commit;`);
+ for(const args of [
+   {...sealArgs,p_actor_id:teacher.id,p_session_id:teacher.sessionId},
+   {...sealArgs,p_actor_id:student.id,p_session_id:student.sessionId},
+   {...sealArgs,p_session_id:teacher.sessionId},
+   {...sealArgs,p_environment_id:crypto.randomUUID()},
+   {...sealArgs,p_workspace_id:ws.id},
+   {...sealArgs,p_backup_id:backupIds[0]},
+ ])expect(await rpc('review_read_backup_archive_seal',args)).toEqual({status:'denied'});
+ const sealSignature='api.review_read_backup_archive_seal(uuid,uuid,uuid,uuid,uuid)';
+ expect(sql(`select not has_function_privilege('anon','${sealSignature}','EXECUTE')
+   and not has_function_privilege('authenticated','${sealSignature}','EXECUTE')
+   and has_function_privilege('service_role','${sealSignature}','EXECUTE')
+   and not has_table_privilege('service_role','private.review_backup_archive_seals','INSERT,UPDATE,DELETE')
+   and not has_table_privilege('authenticated','private.review_backup_archive_seals','SELECT');`)).toBe('t');
+ const sealCall=`api.review_read_backup_archive_seal('${owner.id}','${owner.sessionId}','${otherId}','${backupId}','${environmentId}')->>'status'`;
+ for(const mutation of [
+   `update auth.sessions set not_after=now()-interval '1 day' where id='${owner.sessionId}'`,
+   `update auth.users set banned_until=now()+interval '1 day' where id='${owner.id}'`,
+   `update private.approved_teachers set status='suspended' where user_id='${owner.id}'`,
+   `update private.review_backup_archive_seals set stored_sha256=repeat('0',64) where backup_id='${backupId}'`,
+   `update private.review_backup_archive_seals set creator_id='${teacher.id}' where backup_id='${backupId}'`,
+   `update public.workspace_backups set retain_until=now()-interval '1 second' where id='${backupId}'`,
+ ])expect(sql(`begin; ${mutation}; select ${sealCall}; rollback;`).split('\n')).toContain('denied');
+ let archiveReads=0;
+ const restoreDependencies:Parameters<typeof prepareCatalogReviewArchiveRestorePreflight>[2]={
+   environmentId,
+   async readArchive(seal,byteLength){
+     archiveReads++;
+     expect(seal).toMatchObject({objectKey:storedKey,storageRequestId,storedBytes:storedSize,
+       storedSha256:storedSha,billingAccountId:targetBillingId,creatorId:owner.id,keyVersion:1});
+     expect(byteLength).toBe(archive.bytes.byteLength);
+     return archive.bytes;
+   },
+   targetBucket:bucket,
  };
- const restoreDependencies:Parameters<typeof prepareReviewArchiveRestorePreflight>[1]={
-   environmentId:catalogEvidence.environmentId,
-   async readSealedArchive(){return catalogEvidence;},
-   async readArchiveBytes(){return archive.bytes;},
-   readCurrentTarget:restoreReader,targetBucket:bucket,
- };
- const storageReview=await prepareReviewArchiveRestorePreflight(archiveRequest,restoreDependencies,allocateRestore);
- expect(storageReview.provenance).toEqual({backupId:catalogEvidence.backupId,
-   captureId:catalogEvidence.captureId,archiveSha256:catalogEvidence.archiveSha256});
+ await expect(prepareCatalogReviewArchiveRestorePreflight(evidenceContext,archiveRequest,{
+   ...restoreDependencies,environmentId:crypto.randomUUID(),
+ })).rejects.toMatchObject({code:'state_conflict'});
+ expect(archiveReads).toBe(0);
+ const storageReview=await prepareCatalogReviewArchiveRestorePreflight(evidenceContext,archiveRequest,restoreDependencies,allocateRestore);
+ expect(storageReview.provenance).toEqual({backupId,captureId,archiveSha256:archive.archiveSha256});
  expect(storageReview.canRestore).toBe(false);
  expect(storageReview.bucketPreflight.checkedTargetKeyCount).toBe(4);
  expect(storageReview.storageQuota.requiredBytes).toBe(String(pinAnswerBytes.byteLength+pinTestBytes.byteLength+
@@ -886,7 +931,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await bucket.put(orphanTarget,new Uint8Array([42]));
  try {
    restoreCursor=0;
-   await expect(prepareReviewArchiveRestorePreflight(archiveRequest,restoreDependencies,allocateRestore))
+   await expect(prepareCatalogReviewArchiveRestorePreflight(evidenceContext,archiveRequest,restoreDependencies,allocateRestore))
      .rejects.toMatchObject({code:'state_conflict'});
    expect(await bucket.head(orphanTarget)).not.toBeNull();
  } finally { await bucket.delete(orphanTarget); }
