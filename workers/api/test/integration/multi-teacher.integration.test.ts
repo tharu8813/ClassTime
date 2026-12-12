@@ -1810,6 +1810,72 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    and not exists(select 1 from public.workspace_versions where workspace_id='${transferHold.targetWorkspaceId}')
    and exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null);`)).toBe('t');
  expect(sql("select not has_function_privilege('service_role','private.review_insert_restore_classroom_history(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','private.review_insert_restore_classroom_history(uuid,uuid,text)','EXECUTE');")).toBe('t');
+ // The final-authority helper is private and must share the future insert
+ // transaction. It must not release capacity or grant a reusable permit.
+ const finalAuthorityArgs=`'${owner.id}','${owner.sessionId}','${environmentId}','${transferJob.jobId}','${transfer.writeClaim.writeToken}',`;
+ const verifiedObjectsLiteral="'"+JSON.stringify(transfer.relations.rows.storage_objects).replaceAll("'","''")+"'::jsonb";
+ const finalAuthorityCall=`private.review_validate_restore_final_authority(${finalAuthorityArgs}${planLiteral},${verifiedObjectsLiteral})`;
+ sql(`begin;
+ do $final_authority_test$
+ begin
+   perform ${finalAuthorityCall};
+   begin
+     perform private.review_validate_restore_final_authority(${finalAuthorityArgs}${planLiteral}||' ',${verifiedObjectsLiteral});
+     raise exception 'Changed final plan unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Restore final authority conflict' then raise; end if;
+   end;
+   begin
+     perform private.review_validate_restore_final_authority(${finalAuthorityArgs}${planLiteral},'[]'::jsonb);
+     raise exception 'Missing object evidence unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Restore final authority conflict' then raise; end if;
+   end;
+   begin
+     perform private.review_validate_restore_final_authority('${owner.id}',gen_random_uuid(),'${environmentId}','${transferJob.jobId}','${transfer.writeClaim.writeToken}',${planLiteral},${verifiedObjectsLiteral});
+     raise exception 'Invalid session unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Restore final authority denied' then raise; end if;
+   end;
+   begin
+     update private.review_archive_restore_holds set expires_at=clock_timestamp()-interval '1 second'
+       where id='${transferJob.jobId}';
+     perform ${finalAuthorityCall};
+     raise exception 'Expired final hold unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Restore final authority conflict' then raise; end if;
+   end;
+   begin
+     update private.review_archive_restore_holds set archive_sha256=repeat('0',64)
+       where id='${transferJob.jobId}';
+     perform ${finalAuthorityCall};
+     raise exception 'Changed archive binding unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Restore final authority denied' then raise; end if;
+   end;
+   begin
+     update private.review_archive_restore_holds set account_evidence='[]'::jsonb
+       where id='${transferJob.jobId}';
+     perform ${finalAuthorityCall};
+     raise exception 'Changed account evidence unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Restore final authority conflict' then raise; end if;
+   end;
+   begin
+     update private.review_archive_restore_holds set reserved_bytes=reserved_bytes+1
+       where id='${transferJob.jobId}';
+     perform ${finalAuthorityCall};
+     raise exception 'Changed reservation size unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Restore final authority quota' then raise; end if;
+   end;
+   perform ${finalAuthorityCall};
+   if not exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null)
+     or exists(select 1 from public.workspaces where id='${transferHold.targetWorkspaceId}')
+     then raise exception 'Final authority unexpectedly mutated restore state'; end if;
+ end $final_authority_test$;
+ rollback;`);
+ expect(sql("select not has_function_privilege('service_role','private.review_validate_restore_final_authority(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('authenticated','private.review_validate_restore_final_authority(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('anon','private.review_validate_restore_final_authority(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE');")).toBe('t');
  // A prepared job that never commits is still eligible for expired cleanup.
  sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${transferJob.jobId}';`);
  expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:transferJob.jobId},bucket))
