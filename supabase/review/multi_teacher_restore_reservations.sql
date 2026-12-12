@@ -708,7 +708,7 @@ revoke all on function private.review_insert_restore_draft(uuid,uuid,text) from 
 create table private.review_restore_historical_rows(
   transaction_id xid8 not null,
   job_id uuid not null references private.review_archive_restore_holds(id) on delete restrict,
-  relation_name text not null check(relation_name in ('publication_snapshots','publication_snapshot_problems','enrollments','student_progress','student_code_versions','problem_attempts')),
+  relation_name text not null check(relation_name in ('publication_snapshots','publication_snapshot_problems','enrollments','student_progress','student_code_versions','problem_attempts','submissions','grading_runs')),
   operation text not null check(operation in ('INSERT','UPDATE')),
   row_key text not null,
   expected_row jsonb not null,
@@ -1036,6 +1036,17 @@ begin
     then raise exception 'Restore attempt context mismatch'; end if;
   return new;
  end if;
+ if TG_TABLE_NAME='submissions' and TG_OP='INSERT' and
+    private.review_matches_historical_row('submissions',TG_OP,new.id::text,to_jsonb(new)-'submission_order') then
+  if not exists(select 1 from public.student_progress st join public.enrollments e on e.id=st.enrollment_id
+    join public.publications p on p.id=e.publication_id
+    join public.publication_snapshots sn on sn.workspace_id=st.workspace_id and sn.id=new.snapshot_id
+    join public.publication_snapshot_problems sp on sp.snapshot_id=sn.id and sp.problem_id=new.problem_id
+    where st.workspace_id=new.workspace_id and st.enrollment_id=new.enrollment_id and st.problem_id=new.problem_id
+      and e.status<>'active' and p.status='offline' and not p.join_enabled and p.approval_required and sn.sealed_at is not null)
+    then raise exception 'Restore submission context mismatch'; end if;
+  return new;
+ end if;
  perform 1 from public.student_progress where enrollment_id=new.enrollment_id and problem_id=new.problem_id and snapshot_id=new.snapshot_id for update;
  if not found or not private.learning_context_ok(new.workspace_id,new.enrollment_id,new.problem_id,new.snapshot_id) then raise exception 'Current visible live problem required'; end if;
  if TG_TABLE_NAME='problem_attempts' then
@@ -1202,3 +1213,148 @@ begin
 end;
 $$;
 revoke all on function private.review_insert_restore_learning(uuid,uuid,text) from public,anon,authenticated,service_role;
+
+create or replace function private.guard_grading_record() returns trigger language plpgsql security invoker set search_path='' as $$
+declare s public.submissions%rowtype; mx numeric; r public.grading_runs%rowtype;
+begin
+ select * into s from public.submissions where id=new.submission_id;
+ if not found then raise exception 'Submission missing'; end if;
+ select max_points into mx from public.publication_snapshot_problems where snapshot_id=s.snapshot_id and problem_id=s.problem_id;
+ if new.score>mx then raise exception 'Score exceeds published maximum'; end if;
+ if TG_TABLE_NAME='grading_runs' and TG_OP='INSERT' then
+  if private.review_matches_historical_row('grading_runs',TG_OP,new.id::text,to_jsonb(new)||jsonb_build_object('workspace_id',s.workspace_id)) then
+   if mx is null or (new.grader_user_id is not null and not exists(
+     select 1 from public.user_roles where user_id=new.grader_user_id and role='teacher'))
+     or not exists(select 1 from public.enrollments e join public.publications p on p.id=e.publication_id
+        where e.id=s.enrollment_id and e.workspace_id=s.workspace_id and e.status<>'active'
+          and p.status='offline' and not p.join_enabled and p.approval_required)
+     then raise exception 'Restore grading context mismatch'; end if;
+   return new;
+  end if;
+ end if;
+ if TG_TABLE_NAME='grading_runs' then
+  if new.grader_user_id is not null and not private.can_grade_workspace(s.workspace_id,new.grader_user_id) then raise exception 'Authorized grader required'; end if;
+  new.graded_at:=now();
+ else
+  if not private.can_grade_workspace(s.workspace_id,new.recorded_by) then raise exception 'Authorized grader required'; end if;
+  if new.source='verified_run' then
+   select * into r from public.grading_runs where id=new.grading_run_id and submission_id=s.id;
+   if not found or r.outcome<>'completed' or r.score is distinct from new.score or r.passed is distinct from new.passed then raise exception 'Grade must match completed grading run'; end if;
+  end if;
+  new.recorded_at:=now();
+ end if;
+ return new;
+end $$;
+
+-- Private assessment composition. Preserve submission order using fresh
+-- identity values; the original sequence is held in plan.history.
+-- No official grade, receipt, or standalone commit at this stage.
+create function private.review_insert_restore_assessment(p_job_id uuid,p_write_token uuid,p_plan_text text)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare v_hold private.review_archive_restore_holds%rowtype; v_plan jsonb; v_rows jsonb;
+  v_counts jsonb; v_count integer; v_item record; v_previous bigint:=0; v_order bigint;
+begin
+  v_counts:=private.review_insert_restore_learning(p_job_id,p_write_token,p_plan_text);
+  select * into strict v_hold from private.review_archive_restore_holds where id=p_job_id for update;
+  v_plan:=p_plan_text::jsonb;
+  v_rows:=v_plan->'rows';
+  if jsonb_typeof(v_rows->'submissions') is distinct from 'array' then raise exception 'Restore assessment row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'submissions')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'submissions') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','workspace_id','enrollment_id','problem_id','snapshot_id','manifest_object_key','manifest_sha256','size_bytes','submitted_at'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>9
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'enrollment_id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'problem_id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'snapshot_id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'manifest_object_key')=any(v_hold.object_keys),false)
+    ) then raise exception 'Restore assessment row shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'grading_runs') is distinct from 'array' then raise exception 'Restore assessment row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'grading_runs')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'grading_runs') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','submission_id','source','grader_user_id','outcome','score','passed','engine_version','details_object_key','details_sha256','graded_at'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>11
+      
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'submission_id')::uuid=any(v_hold.target_ids),false)
+      or (r->>'details_object_key' is not null and not coalesce((r->>'details_object_key')=any(v_hold.object_keys),false))
+      or (r->>'grader_user_id' is not null and not coalesce((r->>'grader_user_id')::uuid=any(v_hold.account_ids),false))
+    ) then raise exception 'Restore assessment row shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'grading_test_results') is distinct from 'array' then raise exception 'Restore assessment row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'grading_test_results')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'grading_test_results') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['grading_run_id','test_ref','visibility','outcome','earned_points','max_points','duration_ms'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>7
+      
+      or not coalesce((r->>'grading_run_id')::uuid=any(v_hold.target_ids),false)
+      
+    ) then raise exception 'Restore assessment row shape mismatch'; end if;
+
+  if jsonb_typeof(v_plan->'history'->'submissionSourceOrder') is distinct from 'array'
+    then raise exception 'Restore submission order mismatch'; end if;
+  if jsonb_array_length(v_plan->'history'->'submissionSourceOrder')<>jsonb_array_length(v_rows->'submissions')
+    or exists(select 1 from jsonb_array_elements_text(v_plan->'history'->'submissionSourceOrder') with ordinality a(val,ord)
+      left join jsonb_array_elements_text(v_plan->'history'->'submissionSourceOrder') with ordinality b(val,ord) on b.ord=a.ord-1
+      where a.val is null or a.val::bigint<=0 or (b.val is not null and a.val::bigint<=b.val::bigint))
+    then raise exception 'Restore submission order mismatch'; end if;
+  insert into private.review_restore_historical_rows(transaction_id,job_id,relation_name,operation,row_key,expected_row)
+    select pg_current_xact_id(),p_job_id,'submissions','INSERT',r.id::text,
+      (to_jsonb(r)-'submission_order')||jsonb_build_object('request_id',r.id)
+    from jsonb_populate_recordset(null::public.submissions,v_rows->'submissions') r;
+  -- Insert individually in the held order to make sequence allocation
+  -- explicit. Sequence gaps on rollback are normal and never rewound.
+  for v_item in select value from jsonb_array_elements(v_rows->'submissions') with ordinality a(value,ord) order by ord loop
+    insert into public.submissions(id,workspace_id,enrollment_id,problem_id,snapshot_id,request_id,manifest_object_key,manifest_sha256,size_bytes,submitted_at)
+      select r.id,r.workspace_id,r.enrollment_id,r.problem_id,r.snapshot_id,r.id,r.manifest_object_key,r.manifest_sha256,r.size_bytes,r.submitted_at
+      from jsonb_populate_record(null::public.submissions,v_item.value) r returning submission_order into v_order;
+    if v_order<=v_previous then raise exception 'Restore submission order mismatch'; end if;
+    v_previous:=v_order;
+  end loop;
+  if exists(select 1 from private.review_restore_historical_rows e
+    left join public.submissions r on r.id::text=e.row_key
+    where e.transaction_id=pg_current_xact_id() and e.job_id=p_job_id and e.relation_name='submissions'
+      and (to_jsonb(r)-'submission_order') is distinct from e.expected_row)
+    then raise exception 'Restore submission metadata mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('submissions',jsonb_array_length(v_rows->'submissions'));
+  delete from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id and relation_name='submissions';
+
+  if exists(select 1 from jsonb_populate_recordset(null::public.grading_runs,v_rows->'grading_runs') r
+    where not exists(select 1 from public.submissions x where x.id=r.submission_id and x.workspace_id=v_hold.target_workspace_id))
+    then raise exception 'Restore grading submission scope mismatch'; end if;
+  insert into private.review_restore_historical_rows(transaction_id,job_id,relation_name,operation,row_key,expected_row)
+    select pg_current_xact_id(),p_job_id,'grading_runs','INSERT',r.id::text,
+      to_jsonb(r)||jsonb_build_object('request_id',r.id,'workspace_id',v_hold.target_workspace_id)
+    from jsonb_populate_recordset(null::public.grading_runs,v_rows->'grading_runs') r;
+  insert into public.grading_runs(id,submission_id,request_id,source,grader_user_id,outcome,score,passed,engine_version,details_object_key,details_sha256,graded_at)
+    select r.id,r.submission_id,r.id,r.source,r.grader_user_id,r.outcome,r.score,r.passed,r.engine_version,r.details_object_key,r.details_sha256,r.graded_at
+    from jsonb_populate_recordset(null::public.grading_runs,v_rows->'grading_runs') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'grading_runs') then raise exception 'Restore grading count mismatch'; end if;
+  if exists(select 1 from private.review_restore_historical_rows e
+    left join public.grading_runs r on r.id::text=e.row_key
+    where e.transaction_id=pg_current_xact_id() and e.job_id=p_job_id and e.relation_name='grading_runs'
+      and (to_jsonb(r)||jsonb_build_object('workspace_id',v_hold.target_workspace_id)) is distinct from e.expected_row)
+    then raise exception 'Restore grading metadata mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('grading_runs',v_count);
+  delete from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id and relation_name='grading_runs';
+  if exists(select 1 from jsonb_populate_recordset(null::public.grading_test_results,v_rows->'grading_test_results') r
+    where not exists(select 1 from public.grading_runs g join public.submissions x on x.id=g.submission_id
+      where g.id=r.grading_run_id and x.workspace_id=v_hold.target_workspace_id))
+    then raise exception 'Restore test run scope mismatch'; end if;
+  insert into public.grading_test_results(grading_run_id,test_ref,visibility,outcome,earned_points,max_points,duration_ms)
+    select r.grading_run_id,r.test_ref,r.visibility,r.outcome,r.earned_points,r.max_points,r.duration_ms
+    from jsonb_populate_recordset(null::public.grading_test_results,v_rows->'grading_test_results') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'grading_test_results') then raise exception 'Restore test count mismatch'; end if;
+  if exists(select 1 from jsonb_populate_recordset(null::public.grading_test_results,v_rows->'grading_test_results') e
+    left join public.grading_test_results r on r.grading_run_id=e.grading_run_id and r.test_ref=e.test_ref
+    where to_jsonb(r) is distinct from to_jsonb(e))
+    then raise exception 'Restore test metadata mismatch'; end if;
+  return v_counts||jsonb_build_object('grading_test_results',v_count);
+end;
+$$;
+revoke all on function private.review_insert_restore_assessment(uuid,uuid,text) from public,anon,authenticated,service_role;
