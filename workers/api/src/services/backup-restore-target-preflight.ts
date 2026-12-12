@@ -27,6 +27,7 @@ const Context=z.strictObject({actorId:Id,sessionId:Id,targetBillingAccountId:Id}
 type Context=z.infer<typeof Context>;
 const Role=z.enum(['teacher','student']);
 type Role=z.infer<typeof Role>;
+const ByteCount=z.string().regex(/^(0|[1-9][0-9]{0,29})$/);
 const Evidence=z.strictObject({
   format:z.literal('classtime.review.restore-target-evidence.v1'),
   actorId:Id,sessionId:Id,sourceWorkspaceId:Id,targetWorkspaceId:Id,
@@ -37,6 +38,8 @@ const Evidence=z.strictObject({
   accounts:z.array(AccountRow.extend({active:z.boolean(),roles:z.array(Role).max(2),teacherApproved:z.boolean()}).strict()).max(10001),
   targetIds:z.array(z.strictObject({id:Id,available:z.boolean()})).max(20000),
   targetKeys:z.array(z.strictObject({key:z.string().max(1024),registryAvailable:z.boolean()})).max(5000),
+  quota:z.strictObject({accountLimitBytes:ByteCount,accountUsedBytes:ByteCount,workspaceUsedBytes:ByteCount,
+    workspaceLimitBytes:ByteCount.nullable(),fileLimitBytes:ByteCount.nullable()}),
 });
 type Request={
   actorId:string;sessionId:string;sourceWorkspaceId:string;targetWorkspaceId:string;targetBillingAccountId:string;
@@ -113,7 +116,42 @@ export async function prepareReviewRestoreTargetPreflight(
   const ids=exact(e.targetIds,request.targetIds,x=>x.id);
   const keys=exact(e.targetKeys,request.targetKeys,x=>x.key);
   if([...ids.values()].some(x=>!x.available)||[...keys.values()].some(x=>!x.registryAvailable))return invalidBackupSource();
-  return {...previous,targetPreflight:{
+  // Count each target object once. Manifest roots use their new actual
+  // byte lengths, while verified raw leaves retain original sizes. No
+  // cross-workspace deduplication or credit for deleting the source.
+  const rewrites=[...previous.rewritten,...previous.publicationRewrites,...previous.workspaceVersionRewrites,...previous.gradingDetailRewrites];
+  const rewritten= new Map(rewrites.map(x=>[x.sourceKey,x]));
+  const leaves=new Map(previous.unchangedStudentFiles.map(x=>[x.sourceKey,x]));
+  if(rewritten.size!==rewrites.length||leaves.size!==previous.unchangedStudentFiles.length)return invalidBackupSource();
+  let required=0n,largest=0n;
+  for(const o of plan.objects){
+    const rewrite=rewritten.get(o.sourceKey),leaf=leaves.get(o.sourceKey);
+    if(rewrite&&leaf)return invalidBackupSource();
+    let size:number;
+    if(rewrite){
+      if(!o.requiresManifestRewrite||rewrite.targetKey!==o.targetKey||rewrite.sizeBytes!==rewrite.bytes.byteLength)
+        return invalidBackupSource();
+      size=rewrite.sizeBytes;rewritten.delete(o.sourceKey);
+    }else if(leaf){
+      if(o.purpose!=='student_draft'||leaf.targetKey!==o.targetKey||leaf.sizeBytes!==o.sourceSizeBytes||leaf.sha256!==o.sourceSha256)
+        return invalidBackupSource();
+      size=leaf.sizeBytes;leaves.delete(o.sourceKey);
+    }else{
+      if(o.requiresManifestRewrite)return invalidBackupSource();
+      size=o.sourceSizeBytes;
+    }
+    if(!Number.isSafeInteger(size)||size<0||size>10_000_000)return invalidBackupSource();
+    const bytes=BigInt(size);required+=bytes;if(bytes>largest)largest=bytes;
+  }
+  if(rewritten.size||leaves.size)return invalidBackupSource();
+  const q=e.quota,used=BigInt(q.accountUsedBytes),limit=BigInt(q.accountLimitBytes),workspaceUsed=BigInt(q.workspaceUsedBytes);
+  if(workspaceUsed>used)return invalidBackupSource();
+  if(required>0n&&(used+required>limit||(q.workspaceLimitBytes!==null&&workspaceUsed+required>BigInt(q.workspaceLimitBytes))))
+    throw new ApiError('quota_exceeded');
+  if(q.fileLimitBytes!==null&&largest>BigInt(q.fileLimitBytes))throw new ApiError('payload_too_large');
+  return {...previous,storageQuota:{requiredBytes:required.toString(),largestObjectBytes:largest.toString(),
+    accountUsedBytes:q.accountUsedBytes,accountLimitBytes:q.accountLimitBytes,workspaceUsedBytes:q.workspaceUsedBytes,
+    workspaceLimitBytes:q.workspaceLimitBytes,fileLimitBytes:q.fileLimitBytes},targetPreflight:{
     historicalAccountCount:historicalCount,checkedAccountCount:accounts.size,checkedTargetIdCount:ids.size,
     checkedRegistryKeyCount:keys.size,accountPolicy:'same_account_only' as const,
     publicationPolicy:'offline_join_disabled' as const,enrollmentPolicy:'fresh_review_required' as const,
