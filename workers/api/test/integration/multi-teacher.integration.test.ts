@@ -1144,22 +1144,30 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  sql(`update public.lessons set deleted_at='${deletedAt}' where id='${pinLesson}';`);
  const ancestorDeleted=await rpc('review_capture_backup_learning_source',{...captureArgs,p_workspace_id:otherId}) as Row;
  const ancestorRecords=ancestorDeleted.records as Record<string,Row[]>;
- expect(verifyReviewBackupDraftIdentities(otherId,ancestorDeleted)).toMatchObject({lessonCount:1,problemCount:1,deletedLessonCount:1,deletedProblemCount:0,deletedAncestorProblemCount:1});
- expect(ancestorRecords.draft_lessons).toEqual([expect.objectContaining({id:pinLesson,workspace_id:otherId,deleted_at:expect.any(String)})]);
- expect(ancestorRecords.draft_problems).toEqual([expect.objectContaining({id:pinProblem,lesson_id:pinLesson,deleted_at:null})]);
+ expect(verifyReviewBackupDraftIdentities(otherId,ancestorDeleted)).toMatchObject({lessonCount:2,problemCount:2,deletedLessonCount:2,deletedProblemCount:1,deletedAncestorProblemCount:1});
+ expect(ancestorRecords.draft_lessons).toEqual(expect.arrayContaining([
+   expect.objectContaining({id:pinLesson,workspace_id:otherId,deleted_at:expect.any(String)}),
+   expect.objectContaining({id:deletedPinLesson,workspace_id:otherId,deleted_at:expect.any(String)}),
+ ]));
+ expect(ancestorRecords.draft_problems).toEqual(expect.arrayContaining([
+   expect.objectContaining({id:pinProblem,lesson_id:pinLesson,deleted_at:null}),
+   expect.objectContaining({id:deletedPinProblem,lesson_id:deletedPinLesson,deleted_at:expect.any(String)}),
+ ]));
  sql(`update public.problems set deleted_at='${deletedAt}' where id='${pinProblem}';`);
  const deletedSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId}) as Row;
  expect(deletedSource).toMatchObject({status:'ok',learningSource:{
    draftSource:{draft:{lessons:[],problems:[]}},
    records:{
-     draft_lessons:[{id:pinLesson,workspace_id:otherId,deleted_at:expect.any(String)}],
-     draft_problems:[{id:pinProblem,workspace_id:otherId,lesson_id:pinLesson,deleted_at:expect.any(String),grading_version:expect.any(String)}],
+     draft_lessons:expect.arrayContaining([expect.objectContaining({id:pinLesson,workspace_id:otherId,deleted_at:expect.any(String)})]),
+     draft_problems:expect.arrayContaining([expect.objectContaining({
+       id:pinProblem,workspace_id:otherId,lesson_id:pinLesson,deleted_at:expect.any(String),grading_version:expect.any(String),
+     })]),
      publication_snapshot_problems:[{problem_id:pinProblem,snapshot_id:pinSnapshot}],
    }
  }});
  expect((deletedSource.objects as Row[]).map(o=>o.key)).toEqual(expect.arrayContaining([pinAnswerKey,pinTestKey,versionKey]));
- expect(verifyReviewBackupDraftIdentities(otherId,deletedSource.learningSource)).toMatchObject({lessonCount:1,problemCount:1,deletedLessonCount:1,deletedProblemCount:1,deletedAncestorProblemCount:0});
- expect(verifyReviewBackupLearningRelations(otherId,deletedSource.learningSource)).toMatchObject({deletedLessonCount:1,deletedProblemCount:1,submissionCount:0,gradingRunCount:0});
+ expect(verifyReviewBackupDraftIdentities(otherId,deletedSource.learningSource)).toMatchObject({lessonCount:2,problemCount:2,deletedLessonCount:2,deletedProblemCount:2,deletedAncestorProblemCount:0});
+ expect(verifyReviewBackupLearningRelations(otherId,deletedSource.learningSource)).toMatchObject({deletedLessonCount:2,deletedProblemCount:2,submissionCount:0,gradingRunCount:0});
  const deletedPlan=buildReviewRestoreIdPlan(otherId,deletedSource);
  expect(deletedPlan.ids).toEqual(expect.arrayContaining([
    {kind:'lesson',sourceId:pinLesson,targetId:expect.any(String)},

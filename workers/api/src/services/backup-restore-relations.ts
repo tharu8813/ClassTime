@@ -268,8 +268,8 @@ export function buildReviewRestoreRelations(workspaceId: string, raw: unknown, r
         'problemId teacherNotes answerObjectRequestId answerSha256 gradingSettings', undefined, 'private_material', 'answer_object_key'),
       publication_snapshots: rewriteTable('publication_snapshots'),
       publication_snapshot_problems: rewriteTable('publication_snapshot_problems'),
-      publications: publications.map(row => ({ ...row, status: 'offline', join_enabled: false, approval_required: true })),
-      enrollments: enrollments.map(row => ({
+      publications: publications.map((row): Row => ({ ...row, status: 'offline', join_enabled: false, approval_required: true })),
+      enrollments: enrollments.map((row): Row => ({
         ...row, status: row.status === 'active' ? 'pending' : row.status, approved_at: null,
       })),
       student_progress: rewriteTable('student_progress'), student_code_versions: rewriteTable('student_code_versions'),
@@ -283,7 +283,7 @@ export function buildReviewRestoreRelations(workspaceId: string, raw: unknown, r
     history: {
       publications: publications.map(row => ({ id: row.id, status: row.status,
         joinEnabled: row.join_enabled, approvalRequired: row.approval_required })),
-      enrollments: enrollments.map(row => ({ id: row.id, status: row.status, approvedAt: row.approved_at })),
+      enrollments: enrollments.map((row): Row => ({ id: row.id, status: row.status, approvedAt: row.approved_at })),
       submissionSourceOrder: submissions.map(item => item.sourceOrder),
       gradeSourceId: grades.map(item => item.sourceGradeId),
     },
