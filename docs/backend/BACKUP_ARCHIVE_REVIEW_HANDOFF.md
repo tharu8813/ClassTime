@@ -296,3 +296,10 @@
 - 신규 hold의 실제 예약 응답 유실 후 동일 작업/동일 target을 재사용하고 새 allocator가 호출되지 않는지 확인한다. 실제 PUT 두 건 확정 후 검증 GET 장애로 부분 작업을 만들고, 만료/쓰기 drain 이후 정리 경계 세 가지(정리 권한 응답 유실, 완료 RPC 전송 실패, 실제 완료 후 응답 유실)를 검증한다. 각 claim/finish 쓰기는 자동 재시도 없이 한 번만 호출한다.
 - 권한 응답 유실은 R2 검사/삭제 0회와 원래 bytes 보존, 완료 RPC 전송 실패는 정확한 대상 파일 삭제 후에도 hold/cleanup token 유지 및 재호출 차단, 실제 완료 응답 유실은 DB 해제/완료 기록 및 storage-free complete 재조회 요구. 실제 finish RPC에 누락/중복/외부 key 및 잘못된 token/environment를 전달하여 conflict 확인. 모두 restore receipt 없음, ordinary/prepared restart 거부, 사용량 불변, 원본 closure 및 전체 inventory/counts 유지. 미확정 cleanup fixture의 직접 삭제는 격리 테스트 teardown 전용이며 운영 복구가 아니다.
 - 로컬 실행 없음, 신규 CI 대기. 실제 외부 writer fencing 및 미확정 정리의 운영 해소 절차는 미승격 상태. 리소스 제한/최종 보안 회귀/승격 조건 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/main 병합 없음.
+
+## STEP 16-8 · 백업 리소스 한도 경계 검증 후보
+
+- #341 (e749bf1) Worker API/DB integration/runtime contracts 통과 확인, ClassTime Windows shard 마지막 결과 대기 상태에서 독립 단위 테스트 후보를 작성한다. 최종 선행 CI 확인 전 완료 판정/승격 금지.
+- synthetic library-only fixture로 정확히 10 objects, 합계 12,000,000 bytes, 단일 10,000,000-byte leaf를 실제 해시/stream 검증 및 archive encode/decode까지 확인한다. 11번째 객체, 합계 +1 byte, 단일 객체 +1 byte는 R2 GET 없이 거부한다 (closure schema 위반은 state_conflict).
+- UTF-8 한글 padding으로 metadata 정확히 12,000,000 bytes 허용 및 round trip, +1 byte는 GET 이전 차단. Encoder metadata 및 decoder archive 전체 크기 초과도 거부한다. Padding은 synthetic metadata 경계 테스트 전용이며 공개 DB 필드가 아니다. 기존 정확한 quota/암호화 envelope 테스트와 상호 보완한다.
+- 신규 CI 대기, 로컬 실행 없음. 실제 Worker 메모리/CPU 동시 부하 측정이나 서비스 한도 확대가 아니다. 최종 보안 회귀 및 운영 승격 조건 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/main 병합 없음.
