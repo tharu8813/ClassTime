@@ -102,3 +102,5 @@ metadata:
 - Final archive security regression candidate checks actual effective privileges for tracked archive RPC overloads and private tables, exact metadata-only catalog projection, disabled public archive creation/restore and storage-free internal receipt replay. Isolated CI pending; no hosted authorization change. DEVFLOW_STOP; canRestore=false.
 
 - Inspection acknowledgement is append-only and does not authorize restore, deletion or quota release. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)
+
+- 복구 관리자 환경 매핑 변경은 검토 SQL의 공유 행 잠금으로 조회 및 조사 확인과 직렬화한다. 권한 범위 변경 진행 중에는 거부한다. 조사 확인은 삭제·해제·복구 권한이 아니다. 후속 CI 미확인.
