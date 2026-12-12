@@ -121,3 +121,5 @@ metadata:
 - Student structure rewrite: validate edits and normalized additions against immutable publication permissions, path/parent collisions, limits and exact manifest file set; remap starter edit keys and retain student-local IDs/raw hashes. Quiz and external IDE remain gated. No writes. DEVFLOW_STOP.
 
 - Sealed quiz rewrite validates historical quiz mode, preserved legacy salt identity and exact pinned answer.json values; never derive keys from student answers. Unsafe plaintext prompts fail closed; current producer requires separate security review. No writes. DEVFLOW_STOP.
+
+- New quiz publication builder seals learning prompts before R2 and withholds assessment keys/answers; originals remain inline in private quizMaterials. Review verifier rejects plaintext public roots and reconciles private projection when present. Historical objects are not revoked or rewritten; historical grading remains gated. DEVFLOW_STOP.

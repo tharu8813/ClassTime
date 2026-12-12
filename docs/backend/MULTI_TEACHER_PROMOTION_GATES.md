@@ -897,3 +897,29 @@ and gradeability before enabling quiz publication/restore; do not rewrite sealed
 historical production data or infer correct answers. Existing producer unchanged.
 External IDE, target publication rewrite preserving legacy ID, full account/DB
 binding, archive and restore remain blocked. canRestore=false. DEVFLOW_STOP.
+
+### F3f-2a-2b-3g-3a quiz publication security prerequisite
+
+Baseline #285 at 5922d5b passed all four triggered workflows. Fix the shared
+new-snapshot builder (both route modes) to project normalized teacher quiz
+prompts before either R2 upload. Learning choice/blank/short uses the existing
+core quiz digest with local legacy ID or server UUID fallback; theory remains
+learning-only. Assessment exposes withheld prompts with neither plaintext nor
+verification keys and removes AI guidance. Teacher quiz originals are retained
+inline as optional quizMaterials in the immutable private root; no extra R2
+leaf, SQL change, or new HTTP DTO required. Invalid, incomplete, ambiguous or
+pre-sealed teacher input fails closed before upload. Existing review publication
+verifier checks public sealed shapes and, when quizMaterials exists, exact
+problem/local ID correspondence and deterministic public projection. Historical
+sealed snapshots without private originals remain distinguishable and do not
+establish historical gradeability. Unsafe historical plaintext fails review
+validation, but this does not revoke or rewrite deployed historical objects.
+Current Editor official grading still uses current teacher criteria; private
+quizMaterials is not yet consumed by a historical grading path. Learning-mode
+hashes preserve existing offline behavior, not strong secrecy against answer
+guessing. Add unit digest vectors, malformed/legacy cases and isolated actual
+review HTTP/R2 publication test with private access denial. CI pending; no
+local execution or live exposure inspection. Before promotion, audit old
+snapshots, define incident remediation/access gate, verify enrolled-student
+access and packaged Student/Editor and historical quiz grading. No hosted
+changes or deployment. DEVFLOW_STOP.

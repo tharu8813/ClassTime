@@ -165,10 +165,17 @@ describe('bounded student manifest rewrite',()=>{
       const draft={workspace:{id:ws,title:'Synthetic',description:'',settings:{},sourceSchemaVersion:3,draftRevision:i+1},
         lessons:[{id:lesson}],problems:[{id:problem,lessonId:lesson,gradingVersion:2,assessmentMode:'learning',problemType:'console',allowStudentCreateFile:allowStructure,allowStudentCreateFolder:allowStructure,projectSettings:{projectFolders:[]}}],
         projectNodes:nodes,libraries:[],tests:[],privateMaterials:[],problemLibraries:[]} as unknown as WorkspaceDraft;
-      if(quiz)Object.assign(draft.problems[0]!,{problemType:quiz.type,legacyId:quiz.legacyId,
-        assessmentMode:quiz.mode,quizPrompt:quiz.prompt});
       const built=await buildSnapshotManifests(draft,s.id);
-      const a=await add('publication_student',50+i*2,built.studentBytes,{snapshotId:s.id});
+      // Historical fixtures deliberately model pre-security public bytes.
+      // Never bypass the new producer to create real unsafe publications.
+      let studentBytes=built.studentBytes;
+      if(quiz){
+        const historical=JSON.parse(new TextDecoder().decode(studentBytes));
+        Object.assign(historical.problems[0],{problemType:quiz.type,legacyId:quiz.legacyId,
+          assessmentMode:quiz.mode,quizPrompt:quiz.prompt});
+        studentBytes=new TextEncoder().encode(JSON.stringify(historical));
+      }
+      const a=await add('publication_student',50+i*2,studentBytes,{snapshotId:s.id});
       const b=await add('publication_private',51+i*2,built.privateBytes,{snapshotId:s.id});
       if(starter)dependencies.push({parent:a.key,child:starter.key});
       snapshots.push({...s,student_manifest_key:a.key,student_manifest_sha256:a.sha256,

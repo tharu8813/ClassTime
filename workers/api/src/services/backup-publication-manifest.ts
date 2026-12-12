@@ -4,6 +4,8 @@ import { uuidToOpaqueId } from '../storage/opaque-id.ts';
 import { buildStorageObjectKey } from '../storage/keys.ts';
 import { invalidBackupSource, verifyR2ObjectBytes } from './backup-draft-source.ts';
 import { parseReviewBackupClosureSource } from './backup-closure-source.ts';
+import { isPublicationQuiz, projectPublicationQuiz } from './publication-quiz.ts';
+import { verifyReviewQuizIdentity } from './backup-quiz-rewrite.ts';
 
 const Hash=z.string().regex(/^[0-9a-f]{64}$/);
 const Revision=z.string().regex(/^[1-9][0-9]{0,18}$/);
@@ -37,6 +39,7 @@ const Student=z.strictObject({
 const Private=z.strictObject({
   ...Header,kind:z.literal('publication_private'),
   privateMaterials:z.array(z.object({problemId:Uuid,answerObjectRequestId:Uuid.nullable(),answerSha256:Hash.nullable()}).passthrough()).max(5_000),
+  quizMaterials:z.array(z.strictObject({problemId:Uuid,problemType:z.enum(['choice','blank','short','theory']),localProblemId:z.string().min(1).max(100),quizPrompt:z.record(z.string(),z.unknown())})).max(5000).optional(),
   hiddenTests:z.array(z.object({id:Uuid,problemId:Uuid,objectRequestId:Uuid,sha256:Hash,sizeBytes:Size,
     visibility:z.enum(['public','hidden']),officialOnly:z.boolean()}).passthrough()).max(5_000),
 });
@@ -45,7 +48,7 @@ type CapturedObject=ReturnType<typeof parseReviewBackupClosureSource>['objects']
 
 // Match the producer's private-key guard, without exposing private paths in errors.
 // Iterative and bounded; arbitrary nested config must not exhaust the stack.
-const forbidden=new Set(['privateMaterials','privateMaterial','teacherNotes','referenceCode',
+const forbidden=new Set(['quizMaterials','privateMaterials','privateMaterial','teacherNotes','referenceCode',
   'answerObjectRequestId','answerSha256','gradingSettings','officialOnly']);
 function assertPublic(node:unknown) {
   const pending=[node];let count=0;
@@ -109,6 +112,8 @@ export async function verifyReviewBackupPublicationManifests(
     if((o.purpose==='publication_student'||o.purpose==='publication_private')&&!roots.has(o.key)) return invalidBackupSource();
   }
   const publicProblems=new Map<string,Map<string,string>>();
+  const publicQuizzes=new Map<string,Map<string,{id:string;legacyId:string;problemType:string;assessmentMode:string;quizPrompt:unknown}>>();
+  const canonical=(value:unknown):string=>JSON.stringify(value,(_key,v:unknown)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a<b?-1:a>b?1:0)):v);
   let publicationFileReferenceCount=0;
   function compareRef(actual:Set<string>,object:CapturedObject|undefined,purpose:CapturedObject['purpose'],sha:string,size?:number) {
     if(!object||object.purpose!==purpose||object.sha256!==sha||
@@ -146,11 +151,20 @@ export async function verifyReviewBackupPublicationManifests(
       if(!matchesMeta(m.meta)||m.workspace.id!==workspaceId||m.problems.length!==expected.size) return invalidBackupSource();
       const lessons=unique(m.lessons.map(l=>l.id)),problems=unique(m.problems.map(p=>p.id));
       const modes=new Map<string,string>();
+      const quizzes=new Map<string,{id:string;legacyId:string;problemType:string;assessmentMode:string;quizPrompt:unknown}>();
       for(const p of m.problems) {
         if(!lessons.has(p.lessonId)||expected.get(p.id)!==String(p.gradingVersion??1)) return invalidBackupSource();
         modes.set(p.id,p.assessmentMode??'learning');
+        if(isPublicationQuiz(p.problemType)) {
+          const legacy=p.legacyId??p.id;
+          if(typeof legacy!=='string'||! /^[A-Za-z0-9_-]{1,100}$/.test(legacy)||p.quiz!=null)return invalidBackupSource();
+          const quiz={id:p.id,legacyId:legacy,problemType:p.problemType,assessmentMode:p.assessmentMode??'learning',quizPrompt:p.quizPrompt};
+          verifyReviewQuizIdentity({...quiz,targetProblemId:p.id});
+          quizzes.set(p.id,quiz);
+        } else if(p.quizPrompt!=null||p.quiz!=null)return invalidBackupSource();
       }
       publicProblems.set(claim.snapshot.id,modes);
+      publicQuizzes.set(claim.snapshot.id,quizzes);
       unique(m.projectNodes.map(n=>n.id));unique(m.tests.map(t=>t.id));
       const libraries=unique(m.libraries.map(l=>l.id));
       for(const n of m.projectNodes) {
@@ -169,6 +183,21 @@ export async function verifyReviewBackupPublicationManifests(
       if(!r.success) return invalidBackupSource();
       const m=r.data,modes=publicProblems.get(claim.snapshot.id);
       if(!matchesMeta(m.meta)||!modes) return invalidBackupSource();
+      const quizzes=publicQuizzes.get(claim.snapshot.id)!;
+      // Historical sealed roots may lack the new private quiz originals.
+      // Such evidence does not establish historical regrading readiness.
+      if(m.quizMaterials!==undefined) {
+        if(m.quizMaterials.length!==quizzes.size)return invalidBackupSource();
+        unique(m.quizMaterials.map(q=>q.problemId));
+        for(const q of m.quizMaterials){
+          const pub=quizzes.get(q.problemId);
+          if(!pub||q.problemType!==pub.problemType||q.localProblemId!==pub.legacyId)return invalidBackupSource();
+          try {
+            const rebuilt=await projectPublicationQuiz({...pub,quizPrompt:q.quizPrompt});
+            if(canonical(rebuilt.publicPrompt)!==canonical(pub.quizPrompt))return invalidBackupSource();
+          } catch {return invalidBackupSource();}
+        }
+      }
       unique(m.privateMaterials.map(p=>p.problemId));unique(m.hiddenTests.map(t=>t.id));
       for(const p of m.privateMaterials) {
         if(!expected.has(p.problemId)) return invalidBackupSource();

@@ -146,3 +146,5 @@ metadata:
 - Review student structure rewrite uses historical publication permissions, not current draft; preserves local IDs and validates normalized project metadata. Quiz keys bind the local problem ID and need separate handling. Full cross-problem identity checks, publication/DB rewrite and actual restore remain blocked. CI pending. DEVFLOW_STOP.
 
 - Quiz backup rewrite is limited to safe sealed/withheld forms. Existing builder copies quizPrompt before desktop redaction; producer/private answer retention security gate remains open. Preserve legacy quiz ID, reject unsafe sources and never infer teacher answers. CI pending. DEVFLOW_STOP.
+
+- Server quiz publication projection is shared by both route modes and fails closed on incomplete/ambiguous/pre-sealed teacher prompts. Learning hashes match core local-ID digest; assessment removes keys and AI guidance. Private quiz originals are not yet consumed by historical grading. Audit historical public objects before promotion. CI pending. DEVFLOW_STOP.
