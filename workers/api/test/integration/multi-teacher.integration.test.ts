@@ -10,6 +10,7 @@ import { createStorageRoutes } from '../../src/routes/storage.ts';
 import { createEnrollmentRoutes } from '../../src/routes/enrollments.ts';
 import { createApp } from '../../src/app.ts';
 import { defaultDeps } from '../../src/deps.ts';
+import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { prepareReviewRestoreStoragePreflight } from '../../src/services/backup-restore-storage-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
@@ -840,6 +841,13 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql(`select count(*) from public.storage_object_dependencies where parent_key='${pinPublicKey}';`)).toBe('0');
  const pinSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId});
  expect(await verifyReviewBackupPublicationManifests(bucket,otherId,pinSource)).toMatchObject({publicationManifestCount:2,publicationFileReferenceCount:2,objectCount:4});
+ const integrity=await prepareReviewBackupIntegrityBundle(bucket,otherId,pinSource);
+ expect(integrity.canRestore).toBe(false);
+ expect(integrity.summary).toMatchObject({objectCount:4,publicationManifestCount:2,physicalReadCount:4});
+ expect(JSON.parse(new TextDecoder().decode(integrity.metadataBytes))).toEqual(pinSource);
+ expect(integrity.metadataSha256).toBe(createHash('sha256').update(integrity.metadataBytes).digest('hex'));
+ for(const object of integrity.objects)expect(createHash('sha256').update(object.bytes).digest('hex')).toBe(object.sha256);
+
  // Compose the actual review producer, ID rewrite, live DB evidence and R2
  // HEAD against the disposable bucket. Reuse the same allocation on retry.
  const restoreContext={actorId:owner.id,sessionId:owner.sessionId,targetBillingAccountId:targetBillingId};
