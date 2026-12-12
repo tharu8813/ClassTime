@@ -1800,6 +1800,60 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    expect(identityState()).toBe(registryRaceBefore);
    expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
  }
+ // Establish the old snapshot BEFORE a separate PostgREST transaction
+ // commits a real hold. The stale reader must see zero holds but cannot
+ // allocate the held identity after the namespace lock becomes available.
+ for(const isolation of ['repeatable read','serializable']){
+   const staleJobId=crypto.randomUUID();
+   const staleReader=openPolicyFixtureSession();
+   let staleFinished=false;
+   try{
+     staleReader.start(`set transaction isolation level ${isolation};
+       do $stale_snapshot_before$
+       begin
+         if exists(select 1 from private.review_archive_restore_holds where id='${staleJobId}')
+           then raise exception 'Unexpected initial hold'; end if;
+       end $stale_snapshot_before$;`);
+     await observeSql(`select exists(select 1 from pg_stat_activity
+       where application_name='${staleReader.label}' and state='idle in transaction'
+         and backend_xmin is not null and query like 'do $stale_snapshot_before$%');`,3000);
+     expect(await rpc('review_reserve_archive_restore',{...retryArgs,p_job_id:staleJobId,p_plan:registryRacePlan}))
+       .toMatchObject({status:'held',targetWorkspaceId:held.targetWorkspaceId,writeToken:null});
+     expect(sql(`select count(*) from private.review_archive_restore_holds where id='${staleJobId}' and released_at is null;`)).toBe('1');
+     staleReader.write(`do $stale_snapshot_after$
+     begin
+       if exists(select 1 from private.review_archive_restore_holds where id='${staleJobId}')
+         then raise exception 'Fixture did not retain old snapshot'; end if;
+       -- Prove the lock itself is free; the isolation policy must reject.
+       if not pg_try_advisory_xact_lock_shared(260601::bigint)
+         then raise exception 'Fixture namespace unexpectedly busy'; end if;
+       begin
+         perform api.reserve_storage_object('${owner.id}','${registryRaceId}',
+           'workspace_file',1,repeat('b',64),'${otherId}',null,'${registryRaceKey}');
+         raise exception 'Stale snapshot allowed held registry UUID';
+       exception when raise_exception then
+         if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+       end;
+       begin
+         insert into public.lessons(id,workspace_id,title,position)
+           values('${registryRaceId}','${otherId}','Synthetic stale identity',100);
+         raise exception 'Stale snapshot allowed held lesson UUID';
+       exception when raise_exception then
+         if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+       end;
+     end $stale_snapshot_after$;`);
+     staleFinished=true;
+     await staleReader.finish();
+     expect(sql(`select not exists(select 1 from public.storage_objects where request_id='${registryRaceId}')
+       and not exists(select 1 from public.lessons where id='${registryRaceId}')
+       and exists(select 1 from private.review_archive_restore_holds where id='${staleJobId}' and released_at is null and write_token is null);`)).toBe('t');
+   }finally{
+     if(!staleFinished)await staleReader.finish();
+     sql(`delete from private.review_archive_restore_holds where id='${staleJobId}' and write_token is null;`);
+   }
+   expect(identityState()).toBe(registryRaceBefore);
+   expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ }
  // A claimed restore retains the capacity and namespace even after expiry.
  // The dedicated compensator (a later gate) must settle any possible writes.
  const claimJob={...holdJob,jobId:crypto.randomUUID()};
@@ -2761,6 +2815,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      start(statement:string){
        child.stdin.write(`set application_name='${label}'; set idle_in_transaction_session_timeout='12s'; begin;\n${statement}\n`);
      },
+     write(statement:string){child.stdin.write(statement+'\n');},
      async finish(commit=false){
        child.stdin.end(commit?'commit;\n':'rollback;\n');
        expect(await closed).toBe(0);
