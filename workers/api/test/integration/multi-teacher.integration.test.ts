@@ -3171,6 +3171,99 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([...accessInventoryBefore,resumedSubmissionKey].sort());
  expect(await restoreReviewHistoricalArchive(finalCtx,generationTwoJob,noStorage)).toEqual(generationTwoReceipt);
 
+ // STEP 16-8: inject source archive faults at the full orchestration
+ // boundary, not just the standalone archive parser. Use the actual
+ // writer-sealed source and keep its physical bytes untouched.
+ const faultArchive=await bucket.get(jobObjectKey);
+ expect(faultArchive).not.toBeNull();
+ const faultCiphertext=new Uint8Array(await faultArchive!.arrayBuffer());
+ const faultOtherKey=await importReviewBackupMasterKey(crypto.getRandomValues(new Uint8Array(32)));
+ const faultForeignCiphertext=encrypted.bytes;
+ const faultBaseline=()=>sql(`select jsonb_build_object(
+   'workspaces',(select count(*) from public.workspaces),
+   'registry',(select count(*) from public.storage_objects),
+   'holds',(select count(*) from private.review_archive_restore_holds),
+   'attempts',(select count(*) from private.review_archive_restore_put_attempts),
+   'receipts',(select count(*) from private.review_archive_restore_receipts),
+   'usage',(select to_jsonb(u) from public.storage_usage u where billing_account_id='${targetBillingId}')); `);
+ const faultStateBefore=faultBaseline();
+ const faultInventoryBefore=(await bucket.list()).objects.map(o=>o.key).sort();
+ const faultSourceBefore=await rpc('review_capture_backup_closure_source',roundTripSourceArgs);
+ const faultCipherHash=createHash('sha256').update(faultCiphertext).digest('hex');
+ function faultResponse(bytes:Uint8Array,size=faultCiphertext.byteLength){
+   return {size,body:new Response(new Uint8Array(bytes)).body} as R2ObjectBody;
+ }
+ const flipped=faultCiphertext.slice();
+ flipped[flipped.length-1]=flipped[flipped.length-1]!^1;
+ const oversized=new Uint8Array(faultCiphertext.byteLength+1);
+ oversized.set(faultCiphertext);
+ const archiveFaults=[
+   {name:'missing object',get:async()=>null,code:'state_conflict'},
+   {name:'same-size corrupted ciphertext',get:async()=>faultResponse(flipped),code:'state_conflict'},
+   {name:'foreign sealed ciphertext',get:async()=>faultResponse(faultForeignCiphertext,faultForeignCiphertext.byteLength),code:'state_conflict'},
+   {name:'incorrect declared object size',get:async()=>faultResponse(faultCiphertext,faultCiphertext.byteLength+1),code:'state_conflict'},
+   {name:'truncated stream with original declared size',get:async()=>faultResponse(faultCiphertext.slice(0,-1)),code:'state_conflict'},
+   {name:'overlong stream with original declared size',get:async()=>faultResponse(oversized),code:'state_conflict'},
+   {name:'GET outage',get:async()=>{throw new Error('Synthetic source archive GET outage');},message:'Synthetic source archive GET outage'},
+   {name:'interrupted body stream',get:async()=>({
+     size:faultCiphertext.byteLength,
+     body:new ReadableStream<Uint8Array>({
+       start(controller){controller.enqueue(faultCiphertext.slice(0,24));},
+       pull(controller){controller.error(new Error('Synthetic source archive body outage'));},
+     }),
+   } as R2ObjectBody),message:'Synthetic source archive body outage'},
+   {name:'missing historical key version',get:async()=>bucket.get(jobObjectKey),
+     keys:new Map([[2,faultOtherKey]]),code:'state_conflict'},
+   {name:'incorrect master key at historical version',get:async()=>bucket.get(jobObjectKey),
+     keys:new Map([[1,faultOtherKey]]),code:'state_conflict'},
+ ];
+ for(const fault of archiveFaults){
+   const faultJob={...holdJob,jobId:crypto.randomUUID()};
+   const faultScope={...faultJob,environmentId};
+   const faultReads:string[]=[];
+   let targetHeads=0,puts=0,writeReservations=0,executions=0;
+   const faultCtx={...finalCtx,requestId:crypto.randomUUID(),deps:{...finalCtx.deps,
+     fetch:(async(input,init)=>{
+       const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+       if(url.pathname.endsWith('/rpc/review_reserve_archive_restore')&&typeof init?.body==='string'){
+         if((JSON.parse(init.body) as {p_plan:unknown}).p_plan!=null)writeReservations++;
+       }
+       if(url.pathname.endsWith('/rpc/review_execute_archive_restore'))executions++;
+       return localFetch(input,init);
+     }) as typeof fetch}};
+   const faultDeps={...orchestrationDeps,keyring:{...keyring,keys:fault.keys??keyring.keys},
+     bucket:{
+       get:(async(key:string)=>{
+         faultReads.push(key);expect(key,fault.name).toBe(jobObjectKey);
+         return fault.get();
+       }) as R2Bucket['get'],
+       head:(async()=>{targetHeads++;throw new Error('Unexpected target HEAD before source verification');}) as R2Bucket['head'],
+       put:(async()=>{puts++;throw new Error('Unexpected restore PUT before source verification');}) as R2Bucket['put'],
+     }};
+   const result=restoreReviewHistoricalArchive(faultCtx,faultJob,faultDeps);
+   if(fault.message)await expect(result,fault.name).rejects.toThrow(fault.message);
+   else await expect(result,fault.name).rejects.toMatchObject({code:fault.code});
+   expect(faultReads,fault.name).toEqual([jobObjectKey]);
+   expect({targetHeads,puts,writeReservations,executions},fault.name).toEqual({targetHeads:0,puts:0,writeReservations:0,executions:0});
+   expect(await readReviewArchiveRestoreReceipt(finalCtx,faultScope),fault.name).toBeNull();
+   expect(faultBaseline(),fault.name).toBe(faultStateBefore);
+   expect((await bucket.list()).objects.map(o=>o.key).sort(),fault.name).toEqual(faultInventoryBefore);
+ }
+ // Key rotation retains old-key readability when the historical version
+ // remains present. A completed receipt needs no archive/key at all.
+ const rotatedKeyring={...keyring,keys:new Map([[1,archiveKey],[2,faultOtherKey]])};
+ const rotatedReview=await prepareCatalogReviewArchiveRestorePreflight(evidenceContext,{...archiveRequest,backupId:backupJobId},
+   {...storageDeps,keyring:rotatedKeyring});
+ expect(rotatedReview.provenance.backupId).toBe(backupJobId);
+ expect(rotatedReview.canRestore).toBe(false);
+ expect(await restoreReviewHistoricalArchive(finalCtx,generationTwoJob,{...noStorage,keyring:{...keyring,keys:new Map()}})).toEqual(generationTwoReceipt);
+ expect(faultBaseline()).toBe(faultStateBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(faultInventoryBefore);
+ expect(await rpc('review_capture_backup_closure_source',roundTripSourceArgs)).toEqual(faultSourceBefore);
+ const unchangedFaultArchive=await bucket.get(jobObjectKey);
+ expect(unchangedFaultArchive).not.toBeNull();
+ expect(createHash('sha256').update(new Uint8Array(await unchangedFaultArchive!.arrayBuffer())).digest('hex')).toBe(faultCipherHash);
+
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
  const cleanupFixtures=['owned','foreign','absent'].map(kind=>({
