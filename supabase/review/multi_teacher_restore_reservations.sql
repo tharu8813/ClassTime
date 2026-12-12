@@ -11,6 +11,7 @@ create table private.review_archive_restore_holds (
   -- Preserve the deterministic allocation sequence for replay.
   target_ids uuid[] not null,
   account_ids uuid[] not null,
+  account_evidence jsonb not null,
   archive_sha256 text not null check(archive_sha256 ~ '^[a-f0-9]{64}$'),
   object_keys text[] not null,
   object_evidence jsonb not null,
@@ -18,6 +19,9 @@ create table private.review_archive_restore_holds (
   reserved_bytes bigint not null check (reserved_bytes >= 0),
   expires_at timestamptz not null,
   released_at timestamptz,
+  write_token uuid unique,
+  write_claimed_at timestamptz,
+  check((write_token is null) = (write_claimed_at is null)),
   check(source_workspace_id <> target_workspace_id),
   check(cardinality(target_ids) between 1 and 20000),
   check(cardinality(account_ids) between 1 and 10001),
@@ -169,9 +173,9 @@ begin
       return jsonb_build_object('status','quota');
     end if;
     insert into private.review_archive_restore_holds(id,environment_id,backup_id,source_workspace_id,actor_id,
-      billing_account_id,target_workspace_id,target_ids,account_ids,archive_sha256,object_keys,object_evidence,relation_sha256,reserved_bytes,expires_at)
+      billing_account_id,target_workspace_id,target_ids,account_ids,account_evidence,archive_sha256,object_keys,object_evidence,relation_sha256,reserved_bytes,expires_at)
       values(p_job_id,p_environment_id,p_backup_id,p_source_workspace_id,p_actor_id,p_billing_account_id,
-        v_target,v_ids,v_accounts,p_plan->>'archiveSha256',v_keys,v_objects,p_plan->>'relationSha256',v_total,now()+interval '30 minutes')
+        v_target,v_ids,v_accounts,v_evidence->'accounts',p_plan->>'archiveSha256',v_keys,v_objects,p_plan->>'relationSha256',v_total,now()+interval '30 minutes')
       returning * into v_hold;
   end if;
   return jsonb_build_object('status','held','targetWorkspaceId',v_hold.target_workspace_id,'reservedBytes',v_hold.reserved_bytes::text,
@@ -183,13 +187,13 @@ revoke all on function api.review_reserve_archive_restore(uuid,uuid,uuid,uuid,uu
   from public, anon, authenticated, service_role;
 grant execute on function api.review_reserve_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,jsonb) to service_role;
 
--- No object writers use these holds at this stage. Release only private
--- reservation rows; no storage objects or workspace rows are touched.
+-- Only never-claimed holds may expire automatically. A claimed job may
+-- have written objects in a future stage; require dedicated compensation.
 create function api.review_release_expired_archive_restore_holds(p_environment_id uuid,p_limit integer)
 returns integer language sql security definer set search_path = '' as $$
   with candidates as (
     select id from private.review_archive_restore_holds
-    where environment_id = p_environment_id and released_at is null and expires_at <= now()
+    where environment_id = p_environment_id and released_at is null and write_token is null and expires_at <= now()
     order by expires_at,id limit greatest(1,least(coalesce(p_limit,25),100)) for update skip locked
   ), released as (
     update private.review_archive_restore_holds h set released_at = now()
@@ -199,3 +203,71 @@ returns integer language sql security definer set search_path = '' as $$
 $$;
 revoke all on function api.review_release_expired_archive_restore_holds(uuid,integer) from public, anon, authenticated, service_role;
 grant execute on function api.review_release_expired_archive_restore_holds(uuid,integer) to service_role;
+
+-- Review-only write intent. A token binds future object ownership to this
+-- immutable hold. It is not yet a PUT lease or a completed restore.
+create function api.review_claim_archive_restore_write(
+  p_actor_id uuid,p_session_id uuid,p_environment_id uuid,p_job_id uuid,p_backup_id uuid,
+  p_source_workspace_id uuid,p_billing_account_id uuid,p_relation_sha256 text,p_archive_sha256 text
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hold private.review_archive_restore_holds%rowtype;
+  v_seal jsonb;
+  v_evidence jsonb;
+  v_quota jsonb;
+  v_held numeric;
+  v_largest bigint;
+begin
+  if p_job_id is null or p_environment_id is null then
+    return jsonb_build_object('status','denied');
+  end if;
+  -- Match the namespace and billing lock order of reservation creation.
+  perform pg_advisory_xact_lock(260601::bigint);
+  perform 1 from auth.users where id=p_actor_id for share;
+  perform 1 from auth.sessions where id=p_session_id for share;
+  perform 1 from private.approved_teachers where user_id=p_actor_id for share;
+  perform 1 from public.workspaces where id=p_source_workspace_id for share;
+  perform 1 from public.billing_accounts where id=p_billing_account_id for update;
+  if private.review_worker_staff_access(p_actor_id,p_session_id,p_source_workspace_id,'owner') is distinct from true
+     or private.review_worker_staff_access(p_actor_id,p_session_id,p_source_workspace_id,'edit') is distinct from true
+  then return jsonb_build_object('status','denied'); end if;
+  select * into v_hold from private.review_archive_restore_holds where id=p_job_id for update;
+  if not found or (v_hold.environment_id,v_hold.backup_id,v_hold.source_workspace_id,v_hold.actor_id,v_hold.billing_account_id)
+     is distinct from (p_environment_id,p_backup_id,p_source_workspace_id,p_actor_id,p_billing_account_id)
+  then return jsonb_build_object('status','denied'); end if;
+  if v_hold.released_at is not null or v_hold.expires_at<=clock_timestamp()
+    or v_hold.relation_sha256 is distinct from p_relation_sha256
+    or v_hold.archive_sha256 is distinct from p_archive_sha256
+  then return jsonb_build_object('status','conflict'); end if;
+  v_seal:=api.review_read_backup_archive_seal(p_actor_id,p_session_id,p_source_workspace_id,p_backup_id,p_environment_id);
+  if v_seal->'evidence'->>'archiveSha256' is distinct from v_hold.archive_sha256
+  then return jsonb_build_object('status','denied'); end if;
+  v_evidence:=api.review_restore_target_evidence(p_actor_id,p_session_id,p_source_workspace_id,v_hold.target_workspace_id,
+    p_billing_account_id,v_hold.account_ids,v_hold.target_ids,v_hold.object_keys);
+  if v_evidence->>'format' is distinct from 'classtime.review.restore-target-evidence.v1'
+    or v_evidence->'accounts' is distinct from v_hold.account_evidence
+    or exists(select 1 from jsonb_array_elements(v_evidence->'accounts') r where r->>'active' is distinct from 'true')
+    or exists(select 1 from jsonb_array_elements(v_evidence->'targetIds') r where r->>'available' is distinct from 'true')
+    or exists(select 1 from jsonb_array_elements(v_evidence->'targetKeys') r where r->>'registryAvailable' is distinct from 'true')
+  then return jsonb_build_object('status','conflict'); end if;
+  select coalesce(sum(reserved_bytes),0) into v_held from private.review_archive_restore_holds
+    where billing_account_id=p_billing_account_id and released_at is null;
+  select max(size_bytes) into v_largest from jsonb_to_recordset(v_hold.object_evidence) o(size_bytes bigint);
+  v_quota:=v_evidence->'quota';
+  -- The account sum already includes this hold. Do not charge it twice.
+  if (v_quota->>'accountUsedBytes')::numeric+v_held>(v_quota->>'accountLimitBytes')::numeric
+    or (v_quota->>'workspaceUsedBytes')::numeric+v_hold.reserved_bytes>(v_quota->>'workspaceLimitBytes')::numeric
+    or v_largest>(v_quota->>'fileLimitBytes')::numeric
+  then return jsonb_build_object('status','quota'); end if;
+  if v_hold.write_token is null then
+    update private.review_archive_restore_holds
+      set write_token=gen_random_uuid(),write_claimed_at=clock_timestamp()
+      where id=p_job_id returning * into v_hold;
+  end if;
+  return jsonb_build_object('status','claimed','jobId',v_hold.id,'targetWorkspaceId',v_hold.target_workspace_id,
+    'writeToken',v_hold.write_token,'relationSha256',v_hold.relation_sha256,'archiveSha256',v_hold.archive_sha256);
+end;
+$$;
+revoke all on function api.review_claim_archive_restore_write(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text)
+  from public,anon,authenticated,service_role;
+grant execute on function api.review_claim_archive_restore_write(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text) to service_role;
