@@ -9,6 +9,7 @@ import { prepareReviewWorkspaceVersionManifestRewrites } from '../../src/service
 import { verifyReviewBackupWorkspaceVersions } from '../../src/services/workspace-version-source.ts';
 import { prepareReviewGradingDetailManifestRewrites } from '../../src/services/backup-grading-detail-rewrite.ts';
 import { verifyReviewBackupGradingDetails } from '../../src/services/backup-grading-details.ts';
+import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { prepareReviewRestoreStoragePreflight } from '../../src/services/backup-restore-storage-preflight.ts';
 import { prepareReviewRestoreTargetPreflight, type ReadReviewRestoreTargetEvidence } from '../../src/services/backup-restore-target-preflight.ts';
 import { buildSnapshotManifests } from '../../src/services/publications.ts';
@@ -667,6 +668,67 @@ describe('bounded student manifest rewrite',()=>{
     f.raw.objects.push(extra);f.raw.objectCount++;f.raw.totalBytes+=extra.sizeBytes;
     await expect(prepareReviewGradingDetailManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'payload_too_large'});
     expect(f.reads).toEqual([]);
+  });
+  async function integrityFixture(withDetail=true){
+    const f=await gradingFixture(withDetail);
+    const objects=f.raw.objects.filter(o=>o.purpose==='workspace_file');
+    Object.assign(f.raw.learningSource.draftSource,{objects:structuredClone(objects),objectCount:objects.length,
+      totalBytes:objects.reduce((n,o)=>n+o.sizeBytes,0)});
+    return f;
+  }
+  it('binds all supported roots and reads each physical source exactly once',async()=>{
+    const f=await integrityFixture(),before=structuredClone(f.raw);
+    const result=await prepareReviewBackupIntegrityBundle(f.bucket,ws,f.raw);
+    expect(result.canRestore).toBe(false);
+    expect(f.raw).toEqual(before);
+    expect(result.summary).toMatchObject({objectCount:f.raw.objectCount,totalBytes:f.raw.totalBytes,
+      dependencyCount:f.raw.dependencyCount,recordCount:f.raw.learningSource.recordCount,
+      studentManifestCount:2,publicationManifestCount:4,workspaceVersionCount:1,gradingDetailCount:1,
+      physicalReadCount:f.raw.objectCount});
+    expect(f.reads).toEqual(f.raw.objects.map(o=>o.key));
+    expect(JSON.parse(new TextDecoder().decode(result.metadataBytes))).toEqual(before);
+    const sha=async(bytes:Uint8Array)=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(bytes)))]
+      .map(x=>x.toString(16).padStart(2,'0')).join('');
+    expect(result.metadataSha256).toBe(await sha(result.metadataBytes));
+    for(const o of result.objects){
+      expect(o.bytes).toEqual(f.contents.get(o.key));
+      expect(await sha(o.bytes)).toBe(o.sha256);
+    }
+  });
+  it('rejects draft inventory mismatches and non-leaf draft references before R2 reads',async()=>{
+    for(const mutate of [
+      (f:Awaited<ReturnType<typeof integrityFixture>>)=>{f.raw.learningSource.draftSource.draft.projectNodes[0]!.sha256='0'.repeat(64);},
+      (f:Awaited<ReturnType<typeof integrityFixture>>)=>{Object.assign(f.raw.learningSource.draftSource,{objects:[],objectCount:0,totalBytes:0});},
+      (f:Awaited<ReturnType<typeof integrityFixture>>)=>{f.raw.dependencies.push({parent:f.raw.objects.find(o=>o.purpose==='workspace_file')!.key,child:f.leaf.key});f.raw.dependencyCount++;},
+    ]){
+      const f=await integrityFixture();mutate(f);
+      await expect(prepareReviewBackupIntegrityBundle(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
+      expect(f.reads).toEqual([]);
+    }
+  });
+  it('rejects unclaimed objects and corrupt bytes even when other root checks pass',async()=>{
+    const f=await integrityFixture(false);
+    const orphan={key:buildStorageObjectKey({purpose:'workspace_file',workspaceId:ws,objectUuid:id(80)}),
+      objectRequestId:id(80),purpose:'workspace_file' as const,sha256:hash,sizeBytes:3};
+    f.raw.objects.push(orphan);f.raw.objectCount++;f.raw.totalBytes+=3;
+    f.contents.set(orphan.key,new TextEncoder().encode('abc'));
+    await expect(prepareReviewBackupIntegrityBundle(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
+    const g=await integrityFixture();g.contents.set(g.leaf.key,new TextEncoder().encode('bad'));
+    await expect(prepareReviewBackupIntegrityBundle(g.bucket,ws,g.raw)).rejects.toMatchObject({code:'state_conflict'});
+  });
+  it('uses the captured metadata and immutable verified streams for all later validators',async()=>{
+    const f=await integrityFixture(),original=structuredClone(f.raw);
+    const bucket={async get(key:string){
+      const result=await f.bucket.get(key);
+      // Change caller-owned metadata and the physical backing map after read.
+      f.raw.learningSource.records.grading_runs[0]!.score=0;
+      f.contents.delete(key);
+      return result;
+    }} as Pick<R2Bucket,'get'>;
+    const result=await prepareReviewBackupIntegrityBundle(bucket,ws,f.raw);
+    expect(JSON.parse(new TextDecoder().decode(result.metadataBytes))).toEqual(original);
+    expect(f.reads).toHaveLength(original.objectCount);
+    expect(result.objects).toHaveLength(original.objectCount);
   });
   const targetContext={actorId:teacher,sessionId:id(90),targetBillingAccountId:id(91)};
   function targetEvidence(q:Parameters<ReadReviewRestoreTargetEvidence>[0]) {
