@@ -1843,6 +1843,9 @@ begin
       or h.released_at is null or h.cleanup_token is not null
       then raise exception 'Restore final authority conflict'; end if;
     if private.review_worker_staff_access(p_actor_id,p_session_id,h.source_workspace_id,'owner') is distinct from true
+      or private.review_worker_staff_access(p_actor_id,p_session_id,h.source_workspace_id,'edit') is distinct from true
+      or not exists(select 1 from auth.sessions where id=p_session_id and user_id=p_actor_id
+        and (not_after is null or not_after>clock_timestamp()))
       or private.review_worker_staff_access(p_actor_id,p_session_id,h.target_workspace_id,'owner') is distinct from true
       or private.review_worker_staff_access(p_actor_id,p_session_id,h.target_workspace_id,'edit') is distinct from true
       or not exists(select 1 from public.workspaces w where w.id=h.target_workspace_id
