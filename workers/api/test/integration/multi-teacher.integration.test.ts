@@ -945,7 +945,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    p_passed:true,p_reason:'Synthetic restored manual adjustment',p_expected_revision:pinGradeRevision.revision}))
    .toMatchObject({status:'created'});
  sql(`insert into public.student_feedback(id,submission_id,author_id,body,file_path,line_start,line_end)
-   values('${pinFeedback}','${pinGradedSubmission}','${owner.id}','Synthetic line feedback','main.py',1,1');
+   values('${pinFeedback}','${pinGradedSubmission}','${owner.id}','Synthetic line feedback','main.py',1,1);
    insert into public.resubmission_requests(id,submission_id,requested_by,message)
    values('${pinOpenRequest}','${pinGradedSubmission}','${owner.id}','Synthetic open request');`);
  // Change the current draft AFTER the snapshot has been sealed. Restoring
