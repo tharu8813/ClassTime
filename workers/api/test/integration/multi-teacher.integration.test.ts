@@ -1280,7 +1280,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const detail=(await (await request(admin,restoreDetailPath,200)).json() as {data:Row}).data;
  expect(directory.data.items).toContainEqual(detail);
  expect(detail).toMatchObject({jobId:holdJob.jobId,phase:'reserved',sourceId:otherId,
-   targetId:heldReplay.plan.targetWorkspaceId,objectCount:heldIdentityIds.length,createdCount:0,pendingPuts:0});
+   targetId:heldReplay.plan.targetWorkspaceId,objectCount:heldIdentityIds.length,createdCount:0,pendingPuts:0,
+   reservedBytes:String(held.reservedBytes),heldBytes:String(held.reservedBytes)});
  expect(JSON.stringify(detail)).not.toMatch(/token|object.key|session|actor|sha256|email/i);
  sql(`update private.review_restore_operator_scope set environment_id=gen_random_uuid();`);
  try{
@@ -1345,6 +1346,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      values('${holdJob.jobId}','${owner.id}','${owner.sessionId}','expired_hold') returning id into r;
    insert into private.review_inspection_requests(job_id,requester,requester_session,reason,requested_at,expires_at)
      values('${holdJob.jobId}','${owner.id}','${owner.sessionId}','expired_hold',now()-interval '6 minutes',now()-interval '1 minute') returning id into stale;
+   if (api.review_admin_restore_operations('${admin.id}','${admin.sessionId}','${holdJob.jobId}',null,null)->'items'->0->>'heldBytes') is distinct from '${held.reservedBytes}'
+     then raise exception 'Expired hold lost its reserved capacity'; end if;
    if private.review_acknowledge_inspection(stale,'${admin.id}','${admin.sessionId}') then raise exception 'Expired approval'; end if;
    if private.review_acknowledge_inspection(r,'${teacher.id}','${teacher.sessionId}') then raise exception 'Non-admin approval'; end if;
    begin
@@ -1360,6 +1363,11 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    if not exists(select 1 from private.review_inspection_receipts where request_id=r and approver='${admin.id}')
      or not exists(select 1 from private.review_archive_restore_holds where id='${holdJob.jobId}' and released_at is null)
      then raise exception 'Invalid inspection result'; end if;
+   -- Rehearse the real safe unclaimed-expiry release, then roll everything back.
+   perform api.review_release_expired_archive_restore_holds('${environmentId}',25);
+   if (api.review_admin_restore_operations('${admin.id}','${admin.sessionId}','${holdJob.jobId}',null,null)->'items'->0->>'heldBytes') is distinct from '0'
+     or (api.review_admin_restore_operations('${admin.id}','${admin.sessionId}','${holdJob.jobId}',null,null)->'items'->0->>'reservedBytes') is distinct from '${held.reservedBytes}'
+     then raise exception 'Released hold confused current and historical capacity'; end if;
  end $inspection$;
  rollback;`);
  sql(`begin;
