@@ -336,3 +336,8 @@
 - 격리 롤백 SQL에서 예약된 저장소 UUID를 수업/문제 ID로 사용하거나 문제 ID를 변경하는 시도를 거부하고 독립 삽입/일반 수정 및 revision/hold/usage/inventory 불변을 확인한다. CI 대기, 로컬 실행 없음. 다른 엔티티와 외부 R2 fence 미완료. DEVFLOW_STOP; canRestore=false.
 
 - #348 최초 CI 4/5: 검토 SQL 적용에서 새 트리거의 `$$` 구분자가 코드 삽입 과정에서 `$`로 축소되어 문법 오류. 태그 달러 인용으로 수정하고 저장된 SQL을 재조회해 구분자 일치 확인. OLD 접근도 UPDATE 분기 내부로 제한. 기존 충돌 테스트 유지, 수정 후 CI 확인 필요.
+
+## 프로젝트 노드·테스트·라이브러리 ID 보호 후보
+
+- #348 (6ff585c) Docker 포트 충돌 재실행 후 CI 5/5 통과. 기존 검토용 공유 try UUID guard를 problem_project_nodes, problem_tests, workspace_libraries의 INSERT 및 ID 변경 UPDATE에 적용한다. 정상 복구 삽입은 배타 트랜잭션 내 예약 해제 후 수행된다.
+- 일회용 롤백 fixture에서 예약 UUID 충돌, 독립 생성 및 수정, 리비전/예약/용량/inventory 불변 검증을 추가했다. SQL ready 참조는 실제 R2 바이트 검증을 의미하지 않는다. 나머지 엔티티와 외부 R2 fence 미완료, 신규 CI 대기. DEVFLOW_STOP; canRestore=false.
