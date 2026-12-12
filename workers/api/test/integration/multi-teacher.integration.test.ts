@@ -1223,6 +1223,37 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  restoreCursor=0;
  await expect(reserveReviewRestoreObjects(evidenceContext,{...holdJob,jobId:crypto.randomUUID()},
    storageDeps,allocateRestore)).rejects.toMatchObject({code:'state_conflict'});
+ // Ordinary authorized reservation must not consume a same-account held
+ // request UUID, even under a different existing workspace's canonical key.
+ const heldIdentityIds=heldReplay.targetObjects!.map(row=>row.request_id);
+ const identityProbe=crypto.randomUUID();
+ const identityInventory=(await bucket.list()).objects.map(o=>o.key).sort();
+ const identityState=()=>sql(`select jsonb_build_object(
+   'hold',(select to_jsonb(h) from private.review_archive_restore_holds h where id='${holdJob.jobId}'),
+   'usage',(select to_jsonb(u) from public.storage_usage u where billing_account_id='${targetBillingId}'),
+   'registry',(select count(*) from public.storage_objects));`);
+ const identityBefore=identityState();
+ sql(`begin;
+ do $held_identity$
+ declare candidate uuid;
+ begin
+   foreach candidate in array array[${heldIdentityIds.map(id=>"'"+id+"'::uuid").join(',')}] loop
+     begin
+       perform api.reserve_storage_object('${owner.id}',candidate,'workspace_file',1,repeat('b',64),
+         '${otherId}',null,'workspaces/${otherId}/student/files/'||candidate::text);
+       raise exception 'Held identity unexpectedly reserved';
+     exception when raise_exception then
+       if sqlerrm <> 'Idempotency parameter mismatch' then raise; end if;
+     end;
+   end loop;
+   perform api.reserve_storage_object('${owner.id}','${identityProbe}','workspace_file',1,repeat('b',64),
+     '${otherId}',null,'workspaces/${otherId}/student/files/${identityProbe}');
+   if not exists(select 1 from public.storage_objects where request_id='${identityProbe}' and status='reserved')
+   then raise exception 'Independent reservation did not create its row'; end if;
+ end $held_identity$;
+ rollback;`);
+ expect(identityState()).toBe(identityBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
  const overQuotaRequest=crypto.randomUUID();
  sql(`do $held_quota$
  declare charged bigint;
@@ -1363,6 +1394,18 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    and not exists(select 1 from public.storage_objects where workspace_id='${held.targetWorkspaceId}');`)).toBe('t');
  sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${claimJob.jobId}';`);
  expect(await rpc('review_release_expired_archive_restore_holds',{p_environment_id:environmentId,p_limit:25})).toBe(0);
+ // Claimed expired holds still protect the same-account request IDs.
+ sql(`do $expired_identity$
+ begin
+   begin
+     perform api.reserve_storage_object('${owner.id}','${stagedRows[0]!.request_id}','workspace_file',1,repeat('b',64),
+       '${otherId}',null,'workspaces/${otherId}/student/files/${stagedRows[0]!.request_id}');
+     raise exception 'Expired claimed identity unexpectedly reserved';
+   exception when raise_exception then
+     if sqlerrm <> 'Idempotency parameter mismatch' then raise; end if;
+   end;
+ end $expired_identity$;`);
+ expect(sql(`select count(*) from public.storage_objects where request_id='${stagedRows[0]!.request_id}';`)).toBe('0');
  expect(await rpc('review_claim_archive_restore_write',claimArgs)).toEqual({status:'conflict'});
  expect(sql(`select released_at is null from private.review_archive_restore_holds where id='${claimJob.jobId}';`)).toBe('t');
  expect(sql("select not has_function_privilege('anon','api.review_claim_archive_restore_write(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text)','EXECUTE') and not has_function_privilege('authenticated','api.review_claim_archive_restore_write(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text)','EXECUTE');")).toBe('t');
