@@ -15,6 +15,7 @@ import { storeReviewBackupArchive } from '../../src/services/backup-archive-stor
 import { compensateExpiredReviewBackups, compensateReviewBackupArchive } from '../../src/services/backup-archive-cleanup.ts';
 import { encryptReviewBackupArchive, importReviewBackupMasterKey } from '../../src/services/backup-archive-encryption.ts';
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
+import { buildReviewRestoreRelations } from '../../src/services/backup-restore-relations.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
@@ -809,6 +810,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  // Positive roundtrip: the actual review publication route seals both
  // manifests and pins private answer/test bytes before the snapshot exists.
  const pinLesson=crypto.randomUUID(),pinProblem=crypto.randomUUID(),pinAnswer=crypto.randomUUID(),pinTest=crypto.randomUUID();
+ const deletedPinLesson=crypto.randomUUID(),deletedPinProblem=crypto.randomUUID();
  const pinAnswerKey='workspaces/'+otherId+'/private/materials/'+pinAnswer;
  const pinTestKey='workspaces/'+otherId+'/private/tests/'+pinTest;
  const pinAnswerBytes=new TextEncoder().encode('synthetic answer');
@@ -822,6 +824,10 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   insert into public.lessons(id,workspace_id,title,position) values('${pinLesson}','${otherId}','Synthetic pin lesson',0);
   insert into public.problems(id,workspace_id,lesson_id,title,problem_type,language,points,position)
     values('${pinProblem}','${otherId}','${pinLesson}','Synthetic pin problem','console','python',10,0);
+  insert into public.lessons(id,workspace_id,title,position,deleted_at)
+    values('${deletedPinLesson}','${otherId}','Synthetic deleted lesson',4,now());
+  insert into public.problems(id,workspace_id,lesson_id,title,problem_type,language,points,position,grading_version,deleted_at)
+    values('${deletedPinProblem}','${otherId}','${deletedPinLesson}','Synthetic deleted problem','console','python',1,0,9007199254740993,now());
   perform api.reserve_storage_object('${owner.id}','${pinAnswer}','private_material',${pinAnswerBytes.byteLength},'${pinAnswerSha}','${otherId}',null,'${pinAnswerKey}');
   perform api.complete_storage_object('${owner.id}','${pinAnswer}',${pinAnswerBytes.byteLength},'${pinAnswerSha}');
   perform api.reserve_storage_object('${owner.id}','${pinTest}','test',${pinTestBytes.byteLength},'${pinTestSha}','${otherId}',null,'${pinTestKey}');
@@ -941,6 +947,36 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      .rejects.toMatchObject({code:'state_conflict'});
  } finally { await bucket.put(storedKey,encrypted.bytes); }
  expect(storageReview.bucketPreflight.checkedTargetKeyCount).toBe(4);
+ const relationPlan=storageReview.relations!;
+ const rowPlan=relationPlan.rows;
+ const targetCourse=storageReview.plan.targetWorkspaceId;
+ expect(rowPlan.workspaces).toMatchObject([{id:targetCourse,created_by:owner.id,draft_revision:pinRevision}]);
+ const liveLessonRow=rowPlan.lessons.find(r=>r.title==='Synthetic pin lesson')!;
+ const liveProblemRow=rowPlan.problems.find(r=>r.title==='Synthetic pin problem')!;
+ const deletedLessonRow=rowPlan.lessons.find(r=>r.title==='Synthetic deleted lesson')!;
+ expect(liveLessonRow).toMatchObject({workspace_id:targetCourse,deleted_at:null});
+ expect(liveProblemRow).toMatchObject({workspace_id:targetCourse,lesson_id:liveLessonRow.id,grading_version:'1'});
+ expect(deletedLessonRow).toMatchObject({workspace_id:targetCourse,deleted_at:expect.any(String)});
+ expect(rowPlan.problems.find(r=>r.title==='Synthetic deleted problem')).toMatchObject({
+   workspace_id:targetCourse,lesson_id:deletedLessonRow.id,grading_version:'9007199254740993',deleted_at:expect.any(String),
+ });
+ expect(rowPlan.publications).toMatchObject([{
+   workspace_id:targetCourse,snapshot_id:rowPlan.publication_snapshots[0]?.id,join_enabled:false,
+   approval_required:true,status:'offline',
+ }]);
+ expect(relationPlan.history.publications).toMatchObject([{status:'published'}]);
+ expect(rowPlan.publication_snapshot_problems).toMatchObject([{problem_id:liveProblemRow.id}]);
+ expect(rowPlan.problem_private_materials).toMatchObject([{problem_id:liveProblemRow.id,
+   answer_sha256:pinAnswerSha}]);
+ expect(rowPlan.problem_tests).toMatchObject([{problem_id:liveProblemRow.id,visibility:'hidden',sha256:pinTestSha}]);
+ expect(rowPlan.storage_objects).toHaveLength(4);
+ expect(rowPlan.storage_object_dependencies).toHaveLength(2);
+ const extra=structuredClone(pinSource) as {learningSource:{records:{draft_lessons:Row[]}}};
+ extra.learningSource.records.draft_lessons[0]!.unexpected_authority='synthetic';
+ expect(()=>buildReviewRestoreRelations(otherId,extra,{
+   plan:storageReview.plan,verifiedAccounts:storageReview.verifiedAccounts,
+   rewrites:[...storageReview.publicationRewrites],
+ },restoreContext)).toThrow();
  expect(storageReview.storageQuota.requiredBytes).toBe(String(pinAnswerBytes.byteLength+pinTestBytes.byteLength+
    storageReview.publicationRewrites.reduce((sum,x)=>sum+x.bytes.byteLength,0)));
  const orphanTarget=storageReview.plan.objects.find(x=>x.purpose==='private_material')!.targetKey;

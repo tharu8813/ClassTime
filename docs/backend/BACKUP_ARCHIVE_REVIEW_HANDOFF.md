@@ -21,8 +21,13 @@
 - `backup-archive-storage.ts`는 캡처·인코딩 후 DB가 할당한 경로에 `If-None-Match: *`로 생성한다. 작성된 객체의 작업 소속·크기·해시와 복호화 결과를 확인하고 최종 트랜잭션에서 권한·리비전·용량을 재검사한다. 통합 픽스처는 PUT 직후 중단과 동일 UUID 재시도를 포함한다.
 ## STEP 16-4 · 미봉인 예약 보상
 
-- 브랜치 `codex/feat-backup-archive-cleanup`의 최신 커밋과 CI는 [비교 페이지](https://github.com/tharu8813/ClassTime/compare/codex/feat-backup-archive-storage...codex/feat-backup-archive-cleanup)에서 확인한다.
+- 브랜치 `codex/feat-backup-archive-cleanup`, 커밋 `26f18d05`, [Draft PR #301](https://github.com/tharu8813/ClassTime/pull/301). Worker 577개 통과, 9개 건너뜀. [격리 Worker DB 통합](https://github.com/tharu8813/ClassTime/actions/runs/48934892352)과 [DB 재생](https://github.com/tharu8813/ClassTime/actions/runs/48934892318) 통과.
 - `multi_teacher_backup_archive_cleanup.sql`, `backup-archive-cleanup.ts`는 만료된 작업을 봉인과 직렬화하여 `cleanup_pending`으로 옮긴다. 레지스트리와 R2에 기록한 작업별 쓰기 토큰이 일치하는 객체만 삭제한다. 바이트가 없거나 다른 객체가 있으면 해당 작업의 예약만 닫는다. R2 장애 후 동일 작업을 재실행한다. 이미 봉인된 백업은 기존 보존 정책과 삭제 유예 기간을 사용한다.
 - 업로드 성공 이후 의심스러운 응답은 동일 작업으로 읽어 봉인을 재시도할 수 있다. R2 생성 전 중단으로 바이트가 없으면 만료 시 해당 작업을 종료한다. 이후 백업을 다시 만들 때 새 작업 UUID를 사용한다. 최대 25개의 만료 작업을 찾는 내부 보상 진입점을 제공한다. 호스팅 환경 실행 시간 상한과 지연 PUT·정리 경합 검증은 남아 있다. 사용자 API와 예약 자동화에 연결하지 않았다.
-- 다음 시작점은 STEP 16-5의 검증된 복구 ID·매니페스트를 기반으로 한 관계 행 재작성이다.
+## STEP 16-5 · 관계 행 재작성
+
+- 브랜치 `codex/feat-backup-restore-relations`의 최신 커밋과 CI는 [비교 페이지](https://github.com/tharu8813/ClassTime/compare/codex/feat-backup-archive-cleanup...codex/feat-backup-restore-relations)에서 확인한다.
+- `backup-restore-relations.ts`는 검증된 원본 행, 신규 UUID, 현재 계정 확인 및 매니페스트 변경을 동일한 대상 관계 계획으로 결합한다. 보존된 삭제 시각과 bigint 문자열, 재작성된 매니페스트 해시와 크기, 기존 학생·교사 계정 참조를 명시적으로 처리한다. 캡처 외 필드와 관계가 나타나면 검증을 종료한다.
+- 게시와 입장은 비활성 상태로 계획한다. 활성 수강 등록은 검토 대기로 전환하고 원래 수강 상태와 승인 시각은 이력에 남긴다. 원본의 제출 및 성적 일련번호는 이력에 두고, 대상 DB가 새 일련번호를 생성할 삽입 순서에 사용한다.
+- 다음 시작점은 STEP 16-6에서 이 행 계획, 객체 예약 및 조건부 생성 결과를 하나의 검토 DB 트랜잭션으로 확정하는 작업이다. 캡처가 의도적으로 제외한 운영 권한, 비밀 및 공유는 행 계획에 포함하지 않는다. 실제 삽입과 전체 관계 왕복은 남아 있다.
 - `DEVFLOW_STOP`, `canRestore=false`. 검토용 SQL만 일회용 CI에 적용한다. 운영 및 원격 개발 서비스 변경, 실제 키 설정과 배포는 별도 승인 사항이다.

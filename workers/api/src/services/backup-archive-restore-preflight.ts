@@ -3,6 +3,7 @@ import { Uuid } from '../../../../packages/api-contract/src/index.ts';
 import { MAX_REVIEW_BACKUP_ARCHIVE_BYTES, verifyReviewBackupArchive } from './backup-archive.ts';
 import { invalidBackupSource } from './backup-draft-source.ts';
 import { prepareReviewRestoreStoragePreflight } from './backup-restore-storage-preflight.ts';
+import { buildReviewRestoreRelations } from './backup-restore-relations.ts';
 import type { ReadReviewRestoreTargetEvidence } from './backup-restore-target-preflight.ts';
 
 const Id = Uuid.refine(id => id === id.toLowerCase());
@@ -45,6 +46,7 @@ type Dependencies = {
   readArchiveBytes: (key: ArchiveKey & { byteLength: number }) => Promise<Uint8Array | null>;
   readCurrentTarget: ReadReviewRestoreTargetEvidence;
   targetBucket: Pick<R2Bucket, 'head'>;
+  includeRelations?: true;
 };
 
 /** Read-only review composition. Trusted provenance is checked before bytes
@@ -73,8 +75,12 @@ export async function prepareReviewArchiveRestorePreflight(
   const sourceAndTarget = { get: archive.bucket.get, head: deps.targetBucket.head.bind(deps.targetBucket) };
   const review = await prepareReviewRestoreStoragePreflight(sourceAndTarget, sourceWorkspaceId,
     archive.source, { actorId, sessionId, targetBillingAccountId }, deps.readCurrentTarget, allocate);
+  const relations = deps.includeRelations ? buildReviewRestoreRelations(sourceWorkspaceId, archive.source, {
+    plan: review.plan, verifiedAccounts: review.verifiedAccounts,
+    rewrites: [...review.rewritten, ...review.publicationRewrites, ...review.workspaceVersionRewrites, ...review.gradingDetailRewrites],
+  }, { actorId, targetBillingAccountId }) : undefined;
   return {
-    ...review, provenance: { backupId, captureId: evidence.captureId, archiveSha256: evidence.archiveSha256 },
+    ...review, ...(relations ? { relations } : {}), provenance: { backupId, captureId: evidence.captureId, archiveSha256: evidence.archiveSha256 },
     canRestore: false as const,
   };
 }
