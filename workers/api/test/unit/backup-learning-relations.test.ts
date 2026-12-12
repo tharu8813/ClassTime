@@ -580,7 +580,8 @@ describe('bounded student manifest rewrite',()=>{
     // UUID-shaped test labels are not typed foreign keys; preserve them too.
     const second={testRef:id(99),visibility:'public',outcome:'failed',earnedPoints:0,maxPoints:0,durationMs:null};
     const detail={format:'classtime.review.grading-detail.v1',workspaceId:ws,submissionId:submission,gradingRunId:run,
-      outcome:'completed',score:9,passed:true,engineVersion:'synthetic-v1',tests:[test,second]};
+      outcome:'completed',score:9,passed:true,engineVersion:'synthetic-v1',tests:structuredClone([test,second])};
+    // The captured DB rows are independent evidence, not mutable manifest aliases.
     mutate(detail);
     async function add(purpose:'workspace_version'|'grading',objectRequestId:string,value:unknown) {
       const bytes=new TextEncoder().encode(JSON.stringify(value));
@@ -656,6 +657,7 @@ describe('bounded student manifest rewrite',()=>{
       (m:Record<string,any>)=>{m.stdout='private raw log';},
     ]){
       const f=await gradingFixture(true,mutate);
+      expect(f.raw.learningSource.records.grading_test_results[0]).toMatchObject({visibility:'hidden',duration_ms:'9007199254740993'});
       await expect(prepareReviewGradingDetailManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
     }
     const f=await gradingFixture();
