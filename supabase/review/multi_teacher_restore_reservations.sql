@@ -708,7 +708,7 @@ revoke all on function private.review_insert_restore_draft(uuid,uuid,text) from 
 create table private.review_restore_historical_rows(
   transaction_id xid8 not null,
   job_id uuid not null references private.review_archive_restore_holds(id) on delete restrict,
-  relation_name text not null check(relation_name in ('publication_snapshots','publication_snapshot_problems','enrollments','student_progress','student_code_versions','problem_attempts','submissions','grading_runs')),
+  relation_name text not null check(relation_name in ('publication_snapshots','publication_snapshot_problems','enrollments','student_progress','student_code_versions','problem_attempts','submissions','grading_runs','grades','student_feedback','resubmission_requests')),
   operation text not null check(operation in ('INSERT','UPDATE')),
   row_key text not null,
   expected_row jsonb not null,
@@ -1236,12 +1236,19 @@ begin
   if new.grader_user_id is not null and not private.can_grade_workspace(s.workspace_id,new.grader_user_id) then raise exception 'Authorized grader required'; end if;
   new.graded_at:=now();
  else
-  if not private.can_grade_workspace(s.workspace_id,new.recorded_by) then raise exception 'Authorized grader required'; end if;
+  if private.review_matches_historical_row('grades',TG_OP,new.id::text,to_jsonb(new)||jsonb_build_object('workspace_id',s.workspace_id)) then
+   if mx is null or not exists(select 1 from public.user_roles where user_id=new.recorded_by and role='teacher')
+     or not exists(select 1 from public.enrollments e join public.publications p on p.id=e.publication_id
+        where e.id=s.enrollment_id and e.workspace_id=s.workspace_id and e.status<>'active'
+          and p.status='offline' and not p.join_enabled and p.approval_required)
+     then raise exception 'Restore grade context mismatch'; end if;
+  elsif not private.can_grade_workspace(s.workspace_id,new.recorded_by) then raise exception 'Authorized grader required'; end if;
   if new.source='verified_run' then
    select * into r from public.grading_runs where id=new.grading_run_id and submission_id=s.id;
    if not found or r.outcome<>'completed' or r.score is distinct from new.score or r.passed is distinct from new.passed then raise exception 'Grade must match completed grading run'; end if;
   end if;
-  new.recorded_at:=now();
+  if not private.review_matches_historical_row('grades',TG_OP,new.id::text,to_jsonb(new)||jsonb_build_object('workspace_id',s.workspace_id))
+    then new.recorded_at:=now(); end if;
  end if;
  return new;
 end $$;
@@ -1358,3 +1365,143 @@ begin
 end;
 $$;
 revoke all on function private.review_insert_restore_assessment(uuid,uuid,text) from public,anon,authenticated,service_role;
+
+create or replace function private.guard_feedback_request() returns trigger language plpgsql security invoker set search_path='' as $$
+declare s public.submissions%rowtype; f public.submissions%rowtype; historical boolean:=false; actor uuid;
+begin
+ select * into s from public.submissions where id=new.submission_id;
+ if not found then raise exception 'Submission missing'; end if;
+ if TG_OP='INSERT' then
+  historical:=private.review_matches_historical_row(TG_TABLE_NAME,TG_OP,new.id::text,to_jsonb(new)||jsonb_build_object('workspace_id',s.workspace_id));
+  if historical then
+   if TG_TABLE_NAME='student_feedback' then actor:=new.author_id; else actor:=new.requested_by; end if;
+   if not exists(select 1 from public.user_roles where user_id=actor and role='teacher')
+     or not exists(select 1 from public.enrollments e join public.publications p on p.id=e.publication_id
+       where e.id=s.enrollment_id and e.workspace_id=s.workspace_id and e.status<>'active'
+         and p.status='offline' and not p.join_enabled and p.approval_required)
+     then raise exception 'Restore feedback context mismatch'; end if;
+  end if;
+ end if;
+ if TG_TABLE_NAME='student_feedback' then
+  if not historical and not private.can_grade_workspace(s.workspace_id,new.author_id) then raise exception 'Authorized grader required'; end if;
+ else
+  if TG_OP='UPDATE' and (new.id,new.submission_id,new.requested_by,new.requested_at) is distinct from (old.id,old.submission_id,old.requested_by,old.requested_at) then raise exception 'Resubmission request identity is immutable'; end if;
+  if TG_OP='INSERT' and not historical and not private.can_grade_workspace(s.workspace_id,new.requested_by) then raise exception 'Authorized grader required'; end if;
+  if new.fulfilled_by is not null then
+   select * into f from public.submissions where id=new.fulfilled_by;
+   if not found or (f.workspace_id,f.enrollment_id,f.problem_id) is distinct from (s.workspace_id,s.enrollment_id,s.problem_id) or f.id=s.id or f.submitted_at<new.requested_at then raise exception 'Invalid replacement submission'; end if;
+  end if;
+ end if;
+ return new;
+end $$;
+
+-- Private historical grade/feedback composition, never a standalone commit.
+-- New sequence IDs preserve the original order without rewriting old IDs.
+-- Original request/verification receipts are not replayed as new actions.
+create function private.review_insert_restore_grade_history(p_job_id uuid,p_write_token uuid,p_plan_text text)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare v_hold private.review_archive_restore_holds%rowtype; v_plan jsonb; v_rows jsonb;
+  v_counts jsonb; v_count integer; v_item record; v_grade public.grades%rowtype;
+  v_previous bigint:=0; v_id bigint; v_expected jsonb;
+begin
+  v_counts:=private.review_insert_restore_assessment(p_job_id,p_write_token,p_plan_text);
+  select * into strict v_hold from private.review_archive_restore_holds where id=p_job_id for update;
+  v_plan:=p_plan_text::jsonb;
+  v_rows:=v_plan->'rows';
+  if jsonb_typeof(v_rows->'grades') is distinct from 'array' then raise exception 'Restore grade history shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'grades')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'grades') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['submission_id','grading_run_id','source','recorded_by','score','passed','reason','recorded_at'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>8
+      or not coalesce((r->>'recorded_by')::uuid=any(v_hold.account_ids),false)
+      
+      or not exists(select 1 from public.submissions x where x.id=(r->>'submission_id')::uuid and x.workspace_id=v_hold.target_workspace_id)
+      or (r->>'grading_run_id' is not null and not exists(select 1 from public.grading_runs g where g.id=(r->>'grading_run_id')::uuid and g.submission_id=(r->>'submission_id')::uuid))
+    ) then raise exception 'Restore grade history shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'student_feedback') is distinct from 'array' then raise exception 'Restore grade history shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'student_feedback')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'student_feedback') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','submission_id','author_id','body','file_path','line_start','line_end','created_at'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>8
+      or not coalesce((r->>'author_id')::uuid=any(v_hold.account_ids),false)
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+      or not exists(select 1 from public.submissions x where x.id=(r->>'submission_id')::uuid and x.workspace_id=v_hold.target_workspace_id)
+      
+    ) then raise exception 'Restore grade history shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'resubmission_requests') is distinct from 'array' then raise exception 'Restore grade history shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'resubmission_requests')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'resubmission_requests') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','submission_id','requested_by','message','requested_at','expires_at','fulfilled_by','closed_at'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>8
+      or not coalesce((r->>'requested_by')::uuid=any(v_hold.account_ids),false)
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+      or not exists(select 1 from public.submissions x where x.id=(r->>'submission_id')::uuid and x.workspace_id=v_hold.target_workspace_id)
+      or (r->>'fulfilled_by' is not null and not exists(select 1 from public.submissions x where x.id=(r->>'fulfilled_by')::uuid and x.workspace_id=v_hold.target_workspace_id))
+    ) then raise exception 'Restore grade history shape mismatch'; end if;
+
+  if jsonb_typeof(v_plan->'history'->'gradeSourceId') is distinct from 'array'
+    then raise exception 'Restore grade order mismatch'; end if;
+  if jsonb_array_length(v_plan->'history'->'gradeSourceId')<>jsonb_array_length(v_rows->'grades')
+    or exists(select 1 from jsonb_array_elements_text(v_plan->'history'->'gradeSourceId') with ordinality a(val,ord)
+      left join jsonb_array_elements_text(v_plan->'history'->'gradeSourceId') with ordinality b(val,ord) on b.ord=a.ord-1
+      where a.val is null or a.val::bigint<=0 or (b.val is not null and a.val::bigint<=b.val::bigint))
+    then raise exception 'Restore grade order mismatch'; end if;
+  -- Preallocate from the ordinary identity sequence so the exact typed
+  -- permit includes the actual new grade ID. Never use an original ID.
+  for v_item in select value from jsonb_array_elements(v_rows->'grades') with ordinality a(value,ord) order by ord loop
+    v_grade:=jsonb_populate_record(null::public.grades,v_item.value);
+    v_id:=nextval('public.grades_id_seq'::regclass);
+    if v_id<=v_previous then raise exception 'Restore grade order mismatch'; end if;
+    v_grade.id:=v_id;
+    v_expected:=to_jsonb(v_grade)||jsonb_build_object('workspace_id',v_hold.target_workspace_id);
+    insert into private.review_restore_historical_rows(transaction_id,job_id,relation_name,operation,row_key,expected_row)
+      values(pg_current_xact_id(),p_job_id,'grades','INSERT',v_id::text,v_expected);
+    insert into public.grades(id,submission_id,grading_run_id,source,recorded_by,score,passed,reason,recorded_at)
+      overriding system value values(v_id,v_grade.submission_id,v_grade.grading_run_id,v_grade.source,v_grade.recorded_by,
+        v_grade.score,v_grade.passed,v_grade.reason,v_grade.recorded_at);
+    if (select to_jsonb(g)||jsonb_build_object('workspace_id',v_hold.target_workspace_id) from public.grades g where g.id=v_id)
+      is distinct from v_expected then raise exception 'Restore grade metadata mismatch'; end if;
+    delete from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id
+      and relation_name='grades' and row_key=v_id::text;
+    v_previous:=v_id;
+  end loop;
+  v_counts:=v_counts||jsonb_build_object('grades',jsonb_array_length(v_rows->'grades'));
+
+  insert into private.review_restore_historical_rows(transaction_id,job_id,relation_name,operation,row_key,expected_row)
+    select pg_current_xact_id(),p_job_id,'student_feedback','INSERT',r.id::text,
+      to_jsonb(r)||jsonb_build_object('workspace_id',v_hold.target_workspace_id)
+    from jsonb_populate_recordset(null::public.student_feedback,v_rows->'student_feedback') r;
+  insert into public.student_feedback(id,submission_id,author_id,body,file_path,line_start,line_end,created_at)
+    select r.id,r.submission_id,r.author_id,r.body,r.file_path,r.line_start,r.line_end,r.created_at from jsonb_populate_recordset(null::public.student_feedback,v_rows->'student_feedback') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'student_feedback') then raise exception 'Restore grade history count mismatch'; end if;
+  if exists(select 1 from private.review_restore_historical_rows e
+    left join public.student_feedback r on r.id::text=e.row_key
+    where e.transaction_id=pg_current_xact_id() and e.job_id=p_job_id and e.relation_name='student_feedback'
+      and (to_jsonb(r)||jsonb_build_object('workspace_id',v_hold.target_workspace_id)) is distinct from e.expected_row)
+    then raise exception 'Restore grade history metadata mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('student_feedback',v_count);
+  delete from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id and relation_name='student_feedback';
+
+  insert into private.review_restore_historical_rows(transaction_id,job_id,relation_name,operation,row_key,expected_row)
+    select pg_current_xact_id(),p_job_id,'resubmission_requests','INSERT',r.id::text,
+      to_jsonb(r)||jsonb_build_object('workspace_id',v_hold.target_workspace_id)
+    from jsonb_populate_recordset(null::public.resubmission_requests,v_rows->'resubmission_requests') r;
+  insert into public.resubmission_requests(id,submission_id,requested_by,message,requested_at,expires_at,fulfilled_by,closed_at)
+    select r.id,r.submission_id,r.requested_by,r.message,r.requested_at,r.expires_at,r.fulfilled_by,r.closed_at from jsonb_populate_recordset(null::public.resubmission_requests,v_rows->'resubmission_requests') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'resubmission_requests') then raise exception 'Restore grade history count mismatch'; end if;
+  if exists(select 1 from private.review_restore_historical_rows e
+    left join public.resubmission_requests r on r.id::text=e.row_key
+    where e.transaction_id=pg_current_xact_id() and e.job_id=p_job_id and e.relation_name='resubmission_requests'
+      and (to_jsonb(r)||jsonb_build_object('workspace_id',v_hold.target_workspace_id)) is distinct from e.expected_row)
+    then raise exception 'Restore grade history metadata mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('resubmission_requests',v_count);
+  delete from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id and relation_name='resubmission_requests';
+  return v_counts;
+end;
+$$;
+revoke all on function private.review_insert_restore_grade_history(uuid,uuid,text) from public,anon,authenticated,service_role;

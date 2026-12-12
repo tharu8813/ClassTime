@@ -900,6 +900,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  }));
  const pinSubmitSha=createHash('sha256').update(pinSubmitBytes).digest('hex');
  const pinSubmissionKeys:string[]=[];
+ const pinClosedRequest=crypto.randomUUID(),pinOpenRequest=crypto.randomUUID(),pinFeedback=crypto.randomUUID();
  for(const sub of pinSubmissions){
    const key='submissions/'+otherId+'/'+pinEnrollment+'/'+pinProblem+'/'+sub.id+'/'+sub.manifestId;
    pinSubmissionKeys.push(key);
@@ -911,7 +912,12 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      perform api.submit('${student.id}','${pinEnrollment}','${pinProblem}','${pinSnapshot}',gen_random_uuid(),
        '${sub.manifestId}','${pinSubmitSha}',${pinSubmitBytes.byteLength},array['${pinStudentFile}'::uuid]);
    end $pin_submit$;`);
+   if(sub.id===pinSubmissions[0]!.id){
+     sql(`insert into public.resubmission_requests(id,submission_id,requested_by,message)
+       values('${pinClosedRequest}','${sub.id}','${owner.id}','Synthetic replacement request');`);
+   }
  }
+ expect(sql(`select fulfilled_by::text from public.resubmission_requests where id='${pinClosedRequest}';`)).toBe(pinSubmissions[1]!.id);
  const pinRun=crypto.randomUUID(),pinDetail=crypto.randomUUID(),pinGradedSubmission=pinSubmissions[1]!.id;
  const pinDetailKey='grading/'+pinGradedSubmission+'/'+pinRun+'/private/'+pinDetail;
  const pinDetailBytes=new TextEncoder().encode(JSON.stringify({
@@ -930,8 +936,18 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    p_actor_id:owner.id,p_session_id:owner.sessionId,p_workspace_id:otherId,p_submission_id:pinGradedSubmission,
    p_request_id:crypto.randomUUID(),p_outcome:'completed',p_score:9,p_passed:true,p_engine_version:'f3f-verified-fixture',
    p_details_request_id:pinDetail,p_tests_json:[{testRef:'hidden-fixture',visibility:'hidden',outcome:'passed',earnedPoints:9,maxPoints:10}],
-   p_record_official_grade:false,p_expected_revision:'0',
- })).toMatchObject({status:'created',result:{officialGrade:null,gradingRun:{id:pinRun}}});
+   p_record_official_grade:true,p_expected_revision:'0',
+ })).toMatchObject({status:'created',result:{officialGrade:{score:9},gradingRun:{id:pinRun}}});
+ const pinGradeScope={p_actor_id:owner.id,p_session_id:owner.sessionId,p_workspace_id:otherId,p_submission_id:pinGradedSubmission};
+ const pinGradeRevision=await rpc('review_read_grade_revision',pinGradeScope) as {status:string;revision:string};
+ expect(pinGradeRevision.status).toBe('ok');
+ expect(await rpc('review_record_manual_grade',{...pinGradeScope,p_request_id:crypto.randomUUID(),p_score:8,
+   p_passed:true,p_reason:'Synthetic restored manual adjustment',p_expected_revision:pinGradeRevision.revision}))
+   .toMatchObject({status:'created'});
+ sql(`insert into public.student_feedback(id,submission_id,author_id,body,file_path,line_start,line_end)
+   values('${pinFeedback}','${pinGradedSubmission}','${owner.id}','Synthetic line feedback','main.py',1,1);
+   insert into public.resubmission_requests(id,submission_id,requested_by,message)
+   values('${pinOpenRequest}','${pinGradedSubmission}','${owner.id}','Synthetic open request');`);
  // Change the current draft AFTER the snapshot has been sealed. Restoring
  // the older snapshot must not substitute the newer version/learning policy.
  sql(`update public.problems set grading_version=2,points=20,
@@ -1067,6 +1083,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(rowPlan.submissions).toHaveLength(2);
  expect(rowPlan.grading_runs).toMatchObject([{score:9,grader_user_id:owner.id,engine_version:'f3f-verified-fixture'}]);
  expect(rowPlan.grading_test_results).toMatchObject([{visibility:'hidden',test_ref:'hidden-fixture',earned_points:9}]);
+ expect(rowPlan.grades).toMatchObject([{source:'verified_run',score:9},{source:'manual',score:8}]);
+ expect(rowPlan.student_feedback).toMatchObject([{body:'Synthetic line feedback',file_path:'main.py',line_start:1,line_end:1}]);
+ expect(rowPlan.resubmission_requests).toHaveLength(2);
  expect(rowPlan.student_progress).toHaveLength(1);
  expect(rowPlan.student_code_versions).toHaveLength(2);
  expect(rowPlan.problem_attempts).toMatchObject([{outcome:'failed',counted:true,reported_score:2}]);
@@ -1662,6 +1681,55 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql(`select not exists(select 1 from public.submissions where workspace_id='${transferHold.targetWorkspaceId}')
    and exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null);`)).toBe('t');
  expect(sql("select not has_function_privilege('service_role','private.review_insert_restore_assessment(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','private.review_insert_restore_assessment(uuid,uuid,text)','EXECUTE');")).toBe('t');
+ // Verify the complete ordered grade history and fulfilled/open requests.
+ const gradeHistoryCall=`private.review_insert_restore_grade_history('${transferJob.jobId}','${transfer.writeClaim.writeToken}',${planLiteral})`;
+ sql(`begin;
+ do $grade_history_restore_test$
+ declare counts jsonb; w uuid:='${transferHold.targetWorkspaceId}';
+ begin
+   counts:=${gradeHistoryCall};
+   if (counts->>'grades')::integer<>2 or (counts->>'student_feedback')::integer<>1
+      or (counts->>'resubmission_requests')::integer<>2 then raise exception 'Restore grade history count mismatch'; end if;
+   if (select jsonb_agg(to_jsonb(g)-'id' order by g.id) from public.grades g
+      join public.submissions x on x.id=g.submission_id where x.workspace_id=w)
+     is distinct from (select jsonb_agg(to_jsonb(e)-'id' order by a.ord)
+       from jsonb_array_elements(${planLiteral}::jsonb->'rows'->'grades') with ordinality a(value,ord)
+       cross join lateral jsonb_populate_record(null::public.grades,a.value) e)
+     then raise exception 'Restore grade order or metadata mismatch'; end if;
+   if not exists(select 1 from public.current_official_grades where workspace_id=w and score=8 and source='manual')
+     or not exists(select 1 from public.grades g join public.grading_runs r on r.id=g.grading_run_id
+       join public.submissions x on x.id=g.submission_id
+       where x.workspace_id=w and g.source='verified_run' and g.score=r.score and g.passed=r.passed)
+     then raise exception 'Restore official grade mismatch'; end if;
+   if exists(select 1 from jsonb_populate_recordset(null::public.student_feedback,${planLiteral}::jsonb->'rows'->'student_feedback') e
+     left join public.student_feedback r on r.id=e.id where to_jsonb(r) is distinct from to_jsonb(e))
+     or exists(select 1 from jsonb_populate_recordset(null::public.resubmission_requests,${planLiteral}::jsonb->'rows'->'resubmission_requests') e
+       left join public.resubmission_requests r on r.id=e.id where to_jsonb(r) is distinct from to_jsonb(e))
+     then raise exception 'Restore feedback or request metadata mismatch'; end if;
+   if (select count(*) from public.resubmission_requests r join public.submissions x on x.id=r.submission_id
+       where x.workspace_id=w and r.fulfilled_by is not null and r.closed_at is not null)<>1
+     or (select count(*) from public.resubmission_requests r join public.submissions x on x.id=r.submission_id
+       where x.workspace_id=w and r.closed_at is null and r.fulfilled_by is null)<>1
+     then raise exception 'Restore resubmission state mismatch'; end if;
+   if exists(select 1 from private.review_restore_historical_rows where job_id='${transferJob.jobId}')
+     or exists(select 1 from private.review_verified_grade_receipts r join public.submissions x on x.id=r.submission_id where x.workspace_id=w)
+     or exists(select 1 from public.enrollments where workspace_id=w and status='active')
+     then raise exception 'Restore grade history authority leak'; end if;
+   -- The ordinary verified grade guard still rejects a mismatched score.
+   begin
+     insert into public.grades(submission_id,grading_run_id,source,recorded_by,score,passed,reason)
+       select g.submission_id,g.grading_run_id,g.source,g.recorded_by,7,g.passed,'invalid'
+       from public.grades g join public.submissions x on x.id=g.submission_id
+       where x.workspace_id=w and g.source='verified_run';
+     raise exception 'Mismatched verified grade unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Grade must match completed grading run' then raise; end if;
+   end;
+ end $grade_history_restore_test$;
+ rollback;`);
+ expect(sql(`select not exists(select 1 from public.submissions where workspace_id='${transferHold.targetWorkspaceId}')
+   and exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null);`)).toBe('t');
+ expect(sql("select not has_function_privilege('service_role','private.review_insert_restore_grade_history(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','private.review_insert_restore_grade_history(uuid,uuid,text)','EXECUTE');")).toBe('t');
  // A prepared job that never commits is still eligible for expired cleanup.
  sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${transferJob.jobId}';`);
  expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:transferJob.jobId},bucket))
