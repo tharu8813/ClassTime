@@ -68,6 +68,10 @@ if(auth){
     if(lastPage!==recovery){
       lastPage=recovery;rows.replaceChildren();
       if(recovery&&!recovery.items.length)rows.textContent='조건에 맞는 복구 작업이 없습니다.';
+      if(recovery?.items.length){
+        const total=recovery.items.reduce((sum,row)=>sum+BigInt(row.heldBytes),0n);
+        line(rows,'현재 페이지의 복구 보류 용량',total.toLocaleString('ko-KR')+' 바이트 (전체 저장소 사용량 아님)');
+      }
       for(const row of recovery?.items??[]){
         const review=row.phase.startsWith('inspect_')||row.phase==='expired_held';
         const label=[restorePhases[row.phase],row.jobId,'생성 '+row.createdCount+'/'+row.objectCount,
@@ -85,7 +89,9 @@ if(auth){
     line(detail,'생성',r.createdAt?formatDate(r.createdAt):'기록 없음');
     line(detail,'최근 기록',r.lastEventAt?formatDate(r.lastEventAt):'기록 없음');
     line(detail,'예약 만료',formatDate(r.expiresAt)+(r.expired?' (만료됨)':''));
-    line(detail,'예약 용량',BigInt(r.reservedBytes).toLocaleString('ko-KR')+' 바이트');
+    line(detail,'최초 예약 용량',BigInt(r.reservedBytes).toLocaleString('ko-KR')+' 바이트');
+    line(detail,'현재 복구 보류 용량',BigInt(r.heldBytes).toLocaleString('ko-KR')+' 바이트');
+    line(detail,'용량 안내','DB 복구 예약 기준입니다. 실제 R2 사용량 또는 물리 삭제 여부를 나타내지 않습니다.');
     line(detail,'생성된 객체',r.createdCount+' / '+r.objectCount);
     line(detail,'미확정 PUT',r.pendingPuts);
     line(detail,'조건부 생성 실패',r.conditionFailures);
