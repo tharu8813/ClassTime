@@ -1,7 +1,7 @@
 import { expect,it } from 'vitest';
 import { exerciseDesktopReview } from './desktop-editor-review.ts';
 import { launchAdminBrowser, launchTeacherBrowser } from './teacher-browser-review.ts';
-import { execFileSync } from 'node:child_process';
+import { execFileSync,spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { getPlatformProxy,unstable_dev } from 'wrangler';
 import { createLocalJWKSet,generateKeyPair,exportJWK,SignJWT } from 'jose';
@@ -2235,11 +2235,130 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      and released_at is null and cleanup_token is null and expires_at<=clock_timestamp());`)).toBe('t');
  for(const key of boundaryKeys)expect(await bucket.head(key)).not.toBeNull();
  await expect(resumePreparedReviewHistoricalArchive(finalCtx,boundaryJob,noStorage)).rejects.toMatchObject({code:'state_conflict'});
+ // Repeat on the same untouched disposable fixture with a fresh test
+ // deadline. No production expiry extension or restart of an expired hold.
+ // Hold the real namespace advisory lock in an independent psql session.
+ // Observe the actual PostgREST backend blocked on that lock while the
+ // reservation is live, then let the database clock cross the deadline.
+ const lockLabel='classtime-review-'+crypto.randomUUID();
+ const locker=spawn('docker',['exec','-i',containers[0]!,'psql','-X','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1','-At'],{
+   stdio:['pipe','ignore','pipe'],
+ });
+ locker.stderr.resume();
+ locker.stdin.on('error',()=>undefined);
+ const lockerClosed=new Promise<number|null>((resolve,reject)=>{
+   locker.once('error',reject);locker.once('close',resolve);
+ });
+ void lockerClosed.catch(()=>undefined);
+ async function observeSql(query:string,timeoutMs:number){
+   const deadline=Date.now()+timeoutMs;
+   do{
+     const result=sql(query);
+     if(result==='t')return;
+     await new Promise(resolve=>setTimeout(resolve,40));
+   }while(Date.now()<deadline);
+   throw Error('Expected disposable PostgreSQL lock observation not reached');
+ }
+ const blockerQuery=`select exists(select 1 from pg_stat_activity a join pg_locks l on l.pid=a.pid
+   where a.application_name='${lockLabel}' and l.locktype='advisory' and l.classid=0 and l.objid=260601 and l.objsubid=1 and l.granted);`;
+ const waitingQuery=`select exists(select 1 from pg_locks waiting join pg_stat_activity holder
+   on holder.pid=any(pg_blocking_pids(waiting.pid))
+   where holder.application_name='${lockLabel}' and waiting.locktype='advisory'
+     and waiting.classid=0 and waiting.objid=260601 and waiting.objsubid=1 and not waiting.granted);`;
+ let observedLiveWait=false,observedExpiredWait=false,lockExecutionCalls=0;
+ let lockExecution:Promise<unknown>|undefined;
+ try{
+   locker.stdin.write(`set application_name='${lockLabel}'; set idle_in_transaction_session_timeout='12s'; begin; select pg_advisory_xact_lock(260601::bigint);\n`);
+   await observeSql(blockerQuery,3000);
+   // Reset only this disposable fixture after the previous injected-expiry
+   // assertion; the independent session does not hold any row lock.
+   sql(`update private.review_archive_restore_holds set expires_at=clock_timestamp()+interval '3 seconds' where id='${boundaryJob.jobId}';`);
+   const lockCtx={...finalCtx,deps:{...finalCtx.deps,fetch:(async(input,init)=>{
+     const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+     if(url.pathname.endsWith('/rpc/review_execute_archive_restore'))lockExecutionCalls++;
+     return finalCtx.deps.fetch(input,init);
+   }) as typeof fetch}};
+   lockExecution=executeReviewArchiveRestore(lockCtx,boundaryScope,{
+     ...boundaryPrepared.writeClaim,planText:JSON.stringify(boundaryPrepared.relations),
+     verifiedObjects:boundaryPrepared.relations.rows.storage_objects,
+   });
+   void lockExecution.catch(()=>undefined);
+   await observeSql(waitingQuery,2000);
+   expect(sql(`select expires_at>clock_timestamp() from private.review_archive_restore_holds where id='${boundaryJob.jobId}';`)).toBe('t');
+   observedLiveWait=true;
+   await observeSql(`select expires_at<=clock_timestamp() from private.review_archive_restore_holds where id='${boundaryJob.jobId}';`,4000);
+   expect(sql(waitingQuery)).toBe('t');
+   observedExpiredWait=true;
+ }finally{
+   locker.stdin.end('rollback;\n');
+   // EOF/rollback releases the lock; the server-side idle timeout is a
+   // second bound if the local child is interrupted.
+   expect(await lockerClosed).toBe(0);
+ }
+ expect(observedLiveWait&&observedExpiredWait).toBe(true);
+ expect(lockExecutionCalls).toBe(1);
+ expect(lockExecution).toBeDefined();
+ await expect(lockExecution!).rejects.toMatchObject({code:'state_conflict'});
+ expect(await readReviewArchiveRestoreReceipt(finalCtx,boundaryScope)).toBeNull();
+ expect(sql(`select not exists(select 1 from public.workspaces where id='${boundaryHold.targetWorkspaceId}')
+   and not exists(select 1 from public.storage_objects where workspace_id='${boundaryHold.targetWorkspaceId}')
+   and exists(select 1 from private.review_archive_restore_holds where id='${boundaryJob.jobId}' and released_at is null and cleanup_token is null);`)).toBe('t');
+ for(const key of boundaryKeys)expect(await bucket.head(key)).not.toBeNull();
  expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:boundaryJob.jobId},bucket)).toEqual({status:'complete'});
  for(const key of boundaryKeys)expect(await bucket.head(key)).toBeNull();
  expect(sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`)).toBe(boundaryUsedBefore);
  expect(sql(`select released_at is not null and cleanup_completed_at is not null
    from private.review_archive_restore_holds where id='${boundaryJob.jobId}';`)).toBe('t');
+
+ // Two ordinary starts share a pre-existing, unclaimed allocation.
+ // Both reach their first physical conditional PUT before either writes.
+ // The SQL write permit is durable, and conditional create prevents overwrite.
+ const sharedJob={...holdJob,jobId:crypto.randomUUID()};
+ const sharedHold=await reserveReviewRestoreObjects(evidenceContext,sharedJob,storageDeps);
+ const sharedUsedBefore=BigInt(sql(`select used_bytes from public.storage_usage where billing_account_id='${targetBillingId}';`));
+ const sharedPutGate=twoRequestGate();
+ const firstPutKeys:string[]=[];
+ const sharedWrites:string[]=[];
+ function sharedDeps(){
+   let first=true;
+   const wrappedPut=(async(key:string,value:Parameters<R2Bucket['put']>[1],options?:R2PutOptions)=>{
+     if(first){
+       first=false;firstPutKeys.push(key);await sharedPutGate.arrive();
+     }
+     const result=await bucket.put(key,value,options);
+     if(result!==null)sharedWrites.push(key);
+     return result;
+   }) as R2Bucket['put'];
+   return {...orchestrationDeps,bucket:{get:bucket.get.bind(bucket),head:bucket.head.bind(bucket),put:wrappedPut}};
+ }
+ const sharedResults=await Promise.allSettled([
+   restoreReviewHistoricalArchive({...finalCtx,requestId:crypto.randomUUID()},sharedJob,sharedDeps()),
+   restoreReviewHistoricalArchive({...finalCtx,requestId:crypto.randomUUID()},sharedJob,sharedDeps()),
+ ]);
+ expect(sharedPutGate.arrivals).toBe(2);
+ expect(firstPutKeys).toHaveLength(2);
+ expect(firstPutKeys[0]).toBe(firstPutKeys[1]);
+ const sharedSuccess=sharedResults.filter(result=>result.status==='fulfilled');
+ const sharedFailure=sharedResults.filter(result=>result.status==='rejected');
+ expect(sharedSuccess.length).toBeGreaterThanOrEqual(1);
+ for(const result of sharedFailure)expect(result.reason).toMatchObject({code:'state_conflict'});
+ const sharedReceipt=sharedSuccess[0]!.value;
+ for(const result of sharedSuccess)expect(result.value).toEqual(sharedReceipt);
+ expect(sharedReceipt).toMatchObject({status:'complete',jobId:sharedJob.jobId,
+   workspaceId:sharedHold.targetWorkspaceId,canRestore:false,relationCounts:{storage_objects:10,submissions:2,grades:2}});
+ const sharedKeys=JSON.parse(sql(`select to_json(object_keys) from private.review_archive_restore_holds where id='${sharedJob.jobId}';`)) as string[];
+ expect(sharedKeys).toHaveLength(10);
+ expect(sharedWrites.slice().sort()).toEqual(sharedKeys.slice().sort());
+ expect(sql(`select (select count(*) from private.review_archive_restore_receipts where job_id='${sharedJob.jobId}')=1
+   and (select count(*) from private.review_archive_restore_put_attempts where job_id='${sharedJob.jobId}' and outcome='created')=10
+   and exists(select 1 from private.review_archive_restore_put_attempts where job_id='${sharedJob.jobId}' and outcome='condition_failed')
+   and not exists(select 1 from private.review_archive_restore_put_attempts where job_id='${sharedJob.jobId}' and settled_at is null)
+   and (select count(*) from public.storage_objects where workspace_id='${sharedHold.targetWorkspaceId}' and status='ready')=10
+   and exists(select 1 from private.review_archive_restore_holds where id='${sharedJob.jobId}' and released_at is not null and cleanup_token is null);`)).toBe('t');
+ expect(BigInt(sql(`select used_bytes from public.storage_usage where billing_account_id='${targetBillingId}';`))-sharedUsedBefore)
+   .toBe(BigInt(sharedHold.reservedBytes));
+ expect(await restoreReviewHistoricalArchive(finalCtx,sharedJob,noStorage)).toEqual(sharedReceipt);
+ for(const key of sharedKeys)expect(await bucket.head(key)).not.toBeNull();
 
  // An unclaimed hold can be resumed after a lost reservation response,
  // but a lost preparation response leaves a frozen hold, never an excuse
@@ -2673,7 +2792,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const committedRestoreKeys=committedTransfer.relations.rows.storage_objects.map(row=>row.object_key);
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([
    objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey,jobObjectKey,foreignCleanup.key,
-   ...committedRestoreKeys,...orchestratedKeys,...interruptedKeys,
+   ...committedRestoreKeys,...orchestratedKeys,...interruptedKeys,...sharedKeys,
  ].sort());
  expect(new Uint8Array(await (await request(owner,objectPath,200)).arrayBuffer())).toEqual(payload);
  expect(await (await request(teacher,'/v1/workspaces',200)).json()).toMatchObject({data:[]});
