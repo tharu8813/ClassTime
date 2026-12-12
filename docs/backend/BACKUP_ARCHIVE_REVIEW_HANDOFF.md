@@ -308,3 +308,8 @@
 
 - #341 (e749bf1) 취소된 ClassTime CI 재실행 후 4/4 통과, #342 (82458ca) 실행 대상 CI 4/4 통과. 마지막 후보는 추적하는 16개 archive RPC 이름의 모든 overload 실효 권한과 4개 private 표의 anon/authenticated 권한 7종, owner 백업 카탈로그 필드 및 canRestore=false, 공개 생성/복구 후보 HTTP 경로 차단을 실제 격리 환경에서 확인한다.
 - 두 내부 경로의 storage-free 완료 영수증 재조회, DB/사용량/전체 inventory/원본 capture/암호문 해시 불변 검증을 장애 시나리오 후 반복한다. 테스트 전용 변경, 로컬 실행 없음, CI 대기. 모든 공개 경로 탐색이나 운영 환경 인증을 의미하지 않는다. 외부 R2 writer fencing 및 불확정 작업 운영 처리 등 승격 게이트 유지. DEVFLOW_STOP; canRestore=false.
+
+## STEP 16-8 종료 및 외부 저장소 쓰기 경계 후보
+
+- #343 (194b749) 실행 대상 CI 4/4 통과, 격리 보안·장애 검증 10/10 완료. 새 후보는 레지스트리 전환 전 실제 스테이징 파일 전체에 소유자/교사/학생의 GET·조건부 GET·PUT을 시도하고 404 및 물리 버전·바이트·소유권·예약·용량·전체 inventory 불변을 검증한다.
+- 일반 업로드의 무조건 PUT, 복구/백업 조건부 PUT, 두 정리 서비스의 DELETE, 최종 GET 이후 SQL 커밋 경계를 확인했다. grading 키는 workspace prefix가 아닌 제출/채점 실행 ID로 구성된다. 기본 스케줄러는 이메일 작업만 등록한다. 이 조사는 일부 소스 경로에 한하며 외부 자격증명/배포/스크립트/lifecycle rule까지 검증한 것은 아니다. 외부 writer 공통 fence 및 불확정 작업 처리 정책은 여전히 승격 차단 조건이다. 로컬 실행 없음, CI 대기. DEVFLOW_STOP; canRestore=false.
