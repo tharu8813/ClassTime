@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ApiError } from '../errors.ts';
 import { invalidBackupSource } from './backup-draft-source.ts';
-import { buildReviewRestoreIdPlan } from './backup-restore-id-plan.ts';
+import type { buildReviewRestoreIdPlan } from './backup-restore-id-plan.ts';
 import { prepareReviewStudentManifestRewrites } from './backup-student-rewrite.ts';
 import { isReviewQuiz, verifyReviewQuizIdentity } from './backup-quiz-rewrite.ts';
 import { auditReviewPublicPublication } from './publication-read-gate.ts';
@@ -60,7 +60,7 @@ export async function prepareReviewPublicationManifestRewrites(
       if(typeof v==='string'){
         if(uuidPattern.test(v)||objectsByOpaque.has(v))return invalidBackupSource();
       }else if(v&&typeof v==='object'){
-        if(Array.isArray(v)){stack.push(...v);continue;}
+        if(Array.isArray(v)){for(const item of v)stack.push(item);continue;}
         for(const [k,child] of Object.entries(v)){
           if(['__proto__','constructor','prototype'].includes(k)||uuidPattern.test(k)||objectsByOpaque.has(k)||
              /(?:id|ids|ref|refs|key|keys)$/i.test(k)&&(/^(?:id|ids|ref|refs|key|keys)$/i.test(k)||/(?:Id|Ids|Ref|Refs|Key|Keys)$/.test(k)))
