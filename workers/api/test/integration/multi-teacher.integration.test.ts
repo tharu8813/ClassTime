@@ -948,6 +948,36 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    values('${pinFeedback}','${pinGradedSubmission}','${owner.id}','Synthetic line feedback','main.py',1,1);
    insert into public.resubmission_requests(id,submission_id,requested_by,message)
    values('${pinOpenRequest}','${pinGradedSubmission}','${owner.id}','Synthetic open request');`);
+ // Capture real classroom management history after the submissions.
+ const pinAnnouncement=crypto.randomUUID(),pinWithdrawnAnnouncement=crypto.randomUUID();
+ const pinPublication=sql(`select id from public.publications where workspace_id='${otherId}';`);
+ sql(`insert into public.problem_deadlines(workspace_id,publication_id,problem_id,due_at,updated_by)
+   values('${otherId}','${pinPublication}','${pinProblem}',now()-interval '1 day','${owner.id}');
+   insert into public.enrollment_problem_visibility(workspace_id,enrollment_id,problem_id,visible,changed_by)
+   values('${otherId}','${pinEnrollment}','${pinProblem}',false,'${owner.id}');
+   insert into public.classroom_announcements(id,publication_id,author_id,title,body,created_at,withdrawn_at)
+   values('${pinAnnouncement}','${pinPublication}','${owner.id}','Synthetic active notice','Keep this notice',now()-interval '3 days',null),
+   ('${pinWithdrawnAnnouncement}','${pinPublication}','${owner.id}','Synthetic withdrawn notice','Keep withdrawal history',now()-interval '2 days',now()-interval '1 day');`);
+ // Server-generated version: no client manifest or arbitrary object ID.
+ const versionRoute='/v1/workspaces/'+otherId+'/versions';
+ const versionRevision=sql(`select draft_revision from public.workspaces where id='${otherId}';`);
+ const versionHeaders=()=>({'If-Match':'"'+versionRevision+'"','Idempotency-Key':crypto.randomUUID()});
+ await request(teacher,versionRoute,404,'POST',{label:'not owner'},versionHeaders());
+ await request(student,versionRoute,404,'POST',{label:'not staff'},versionHeaders());
+ await request(owner,versionRoute,400,'POST',{objectId:uuidToOpaqueId(pinAnswer),label:'untrusted'},versionHeaders());
+ await request(owner,versionRoute,409,'POST',{label:'stale'},{...versionHeaders(),'If-Match':'"'+(Number(versionRevision)+1)+'"'});
+ const version=await (await request(owner,versionRoute,201,'POST',{label:'server snapshot'},versionHeaders())).json() as {data:{id:string;canRestore:boolean;draftRevision:number}};
+ expect(version.data).toMatchObject({canRestore:false,draftRevision:Number(versionRevision)});
+ expect(uuid.test(version.data.id)).toBe(true);
+ const versionKey=sql(`select object_key from public.workspace_versions where id='${version.data.id}';`);
+ expect(versionKey).toMatch(/^workspaces\//);
+ expect(sql(`select child_key from public.storage_object_dependencies where parent_key='${versionKey}' order by child_key;`).split('\n')).toEqual([pinAnswerKey,pinTestKey].sort());
+ const versionSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId});
+ expect(await verifyReviewBackupWorkspaceVersions(bucket,otherId,versionSource)).toMatchObject({workspaceVersionCount:1,versionFileReferenceCount:2});
+ const listed=await (await request(owner,versionRoute,200)).json();
+ expect(listed).toMatchObject({data:[{id:version.data.id,canRestore:false}]});
+ expect(await rpc('review_capture_workspace_version_source',{...captureArgs,p_workspace_id:otherId,p_session_id:teacher.sessionId})).toEqual({status:'denied'});
+ expect(sql("select not has_function_privilege('anon','api.review_capture_workspace_version_source(uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_seal_workspace_version(uuid,uuid,uuid,bigint,uuid,text,text)','EXECUTE') and has_function_privilege('service_role','api.review_seal_workspace_version(uuid,uuid,uuid,bigint,uuid,text,text)','EXECUTE');")).toBe('t');
  // Change the current draft AFTER the snapshot has been sealed. Restoring
  // the older snapshot must not substitute the newer version/learning policy.
  sql(`update public.problems set grading_version=2,points=20,
@@ -955,10 +985,10 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  pinRevision=sql(`select draft_revision from public.workspaces where id='${otherId}';`);
  expect(BigInt(pinRevision)>BigInt(historicalPinRevision)).toBe(true);
  const pinSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId});
- expect(await verifyReviewBackupPublicationManifests(bucket,otherId,pinSource)).toMatchObject({publicationManifestCount:2,publicationFileReferenceCount:2,objectCount:9});
+ expect(await verifyReviewBackupPublicationManifests(bucket,otherId,pinSource)).toMatchObject({publicationManifestCount:2,publicationFileReferenceCount:2,objectCount:10});
  const integrity=await prepareReviewBackupIntegrityBundle(bucket,otherId,pinSource);
  expect(integrity.canRestore).toBe(false);
- expect(integrity.summary).toMatchObject({objectCount:9,publicationManifestCount:2,physicalReadCount:9});
+ expect(integrity.summary).toMatchObject({objectCount:10,publicationManifestCount:2,physicalReadCount:10});
  expect(JSON.parse(new TextDecoder().decode(integrity.metadataBytes))).toEqual(pinSource);
  expect(integrity.metadataSha256).toBe(createHash('sha256').update(integrity.metadataBytes).digest('hex'));
  for(const object of integrity.objects)expect(createHash('sha256').update(object.bytes).digest('hex')).toBe(object.sha256);
@@ -1051,7 +1081,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    await expect(prepareCatalogReviewArchiveRestorePreflight(evidenceContext,archiveRequest,restoreDependencies))
      .rejects.toMatchObject({code:'state_conflict'});
  } finally { await bucket.put(storedKey,encrypted.bytes); }
- expect(storageReview.bucketPreflight.checkedTargetKeyCount).toBe(9);
+ expect(storageReview.bucketPreflight.checkedTargetKeyCount).toBe(10);
  const relationPlan=storageReview.relations!;
  const rowPlan=relationPlan.rows;
  const targetCourse=storageReview.plan.targetWorkspaceId;
@@ -1078,8 +1108,12 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(rowPlan.problem_private_materials).toMatchObject([{problem_id:liveProblemRow.id,
    answer_sha256:pinAnswerSha}]);
  expect(rowPlan.problem_tests).toMatchObject([{problem_id:liveProblemRow.id,visibility:'hidden',sha256:pinTestSha}]);
- expect(rowPlan.storage_objects).toHaveLength(9);
- expect(rowPlan.storage_object_dependencies).toHaveLength(5);
+ expect(rowPlan.storage_objects).toHaveLength(10);
+ expect(rowPlan.storage_object_dependencies).toHaveLength(7);
+ expect(rowPlan.problem_deadlines).toHaveLength(1);
+ expect(rowPlan.enrollment_problem_visibility).toMatchObject([{visible:false,changed_by:owner.id}]);
+ expect(rowPlan.classroom_announcements).toHaveLength(2);
+ expect(rowPlan.workspace_versions).toMatchObject([{draft_revision:versionRevision,label:'server snapshot',created_by:owner.id}]);
  expect(rowPlan.submissions).toHaveLength(2);
  expect(rowPlan.grading_runs).toMatchObject([{score:9,grader_user_id:owner.id,engine_version:'f3f-verified-fixture'}]);
  expect(rowPlan.grading_test_results).toMatchObject([{visibility:'hidden',test_ref:'hidden-fixture',earned_points:9}]);
@@ -1093,10 +1127,10 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  extra.learningSource.records.draft_lessons[0]!.unexpected_authority='synthetic';
  expect(()=>buildReviewRestoreRelations(otherId,extra,{
    plan:storageReview.plan,verifiedAccounts:storageReview.verifiedAccounts,
-   rewrites:[...storageReview.rewritten,...storageReview.publicationRewrites,...storageReview.gradingDetailRewrites],
+   rewrites:[...storageReview.rewritten,...storageReview.publicationRewrites,...storageReview.workspaceVersionRewrites,...storageReview.gradingDetailRewrites],
  },restoreContext)).toThrow();
  expect(storageReview.storageQuota.requiredBytes).toBe(String(pinAnswerBytes.byteLength+pinTestBytes.byteLength+pinStudentFileBytes.byteLength+
-   [...storageReview.rewritten,...storageReview.publicationRewrites,...storageReview.gradingDetailRewrites].reduce((sum,x)=>sum+x.bytes.byteLength,0)));
+   [...storageReview.rewritten,...storageReview.publicationRewrites,...storageReview.workspaceVersionRewrites,...storageReview.gradingDetailRewrites].reduce((sum,x)=>sum+x.bytes.byteLength,0)));
  const orphanTarget=storageReview.plan.objects.find(x=>x.purpose==='private_material')!.targetKey;
  expect(await bucket.head(orphanTarget)).toBeNull();
  // An unregistered physical object must still block the exact same plan.
@@ -1730,6 +1764,52 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql(`select not exists(select 1 from public.submissions where workspace_id='${transferHold.targetWorkspaceId}')
    and exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null);`)).toBe('t');
  expect(sql("select not has_function_privilege('service_role','private.review_insert_restore_grade_history(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','private.review_insert_restore_grade_history(uuid,uuid,text)','EXECUTE');")).toBe('t');
+ // Every planned relation is now inserted, but still only in an isolated
+ // rollback transaction. No final authorization/receipt has been issued.
+ const classroomHistoryCall=`private.review_insert_restore_classroom_history('${transferJob.jobId}','${transfer.writeClaim.writeToken}',${planLiteral})`;
+ sql(`begin;
+ do $classroom_history_restore_test$
+ declare counts jsonb; w uuid:='${transferHold.targetWorkspaceId}';
+ begin
+   counts:=${classroomHistoryCall};
+   if (counts->>'problem_deadlines')::integer<>1 or (counts->>'enrollment_problem_visibility')::integer<>1
+     or (counts->>'classroom_announcements')::integer<>2 or (counts->>'workspace_versions')::integer<>1
+     or exists(select 1 from jsonb_each(${planLiteral}::jsonb->'rows') r
+       where (counts->>r.key)::integer is distinct from jsonb_array_length(r.value))
+     then raise exception 'Restore complete relation count mismatch'; end if;
+   if exists(select 1 from jsonb_populate_recordset(null::public.problem_deadlines,${planLiteral}::jsonb->'rows'->'problem_deadlines') e
+     left join public.problem_deadlines r on r.publication_id=e.publication_id and r.problem_id=e.problem_id
+     where to_jsonb(r) is distinct from to_jsonb(e))
+     or exists(select 1 from jsonb_populate_recordset(null::public.enrollment_problem_visibility,${planLiteral}::jsonb->'rows'->'enrollment_problem_visibility') e
+       left join public.enrollment_problem_visibility r on r.enrollment_id=e.enrollment_id and r.problem_id=e.problem_id
+       where to_jsonb(r) is distinct from to_jsonb(e))
+     or exists(select 1 from jsonb_populate_recordset(null::public.classroom_announcements,${planLiteral}::jsonb->'rows'->'classroom_announcements') e
+       left join public.classroom_announcements r on r.id=e.id where to_jsonb(r) is distinct from to_jsonb(e))
+     or exists(select 1 from jsonb_populate_recordset(null::public.workspace_versions,${planLiteral}::jsonb->'rows'->'workspace_versions') e
+       left join public.workspace_versions r on r.id=e.id where to_jsonb(r) is distinct from to_jsonb(e))
+     then raise exception 'Restore classroom history metadata mismatch'; end if;
+   if not exists(select 1 from public.workspace_versions v join public.workspaces x on x.id=v.workspace_id
+       join public.storage_objects o on o.object_key=v.object_key
+       where x.id=w and v.draft_revision<x.draft_revision and o.purpose='workspace_version' and o.status='ready')
+     or not exists(select 1 from public.enrollment_problem_visibility where workspace_id=w and not visible)
+     or exists(select 1 from public.publication_status where workspace_id=w and (is_live or can_join))
+     or exists(select 1 from public.enrollments where workspace_id=w and status='active')
+     or exists(select 1 from private.review_restore_historical_rows where job_id='${transferJob.jobId}')
+     then raise exception 'Restore classroom history policy mismatch'; end if;
+   begin
+     insert into public.workspace_versions(id,workspace_id,draft_revision,object_key,created_by,created_at,retain_until,label)
+       select gen_random_uuid(),workspace_id,draft_revision,object_key,created_by,created_at,retain_until,label
+       from public.workspace_versions where workspace_id=w;
+     raise exception 'Ordinary stale workspace version unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Current workspace revision required' then raise; end if;
+   end;
+ end $classroom_history_restore_test$;
+ rollback;`);
+ expect(sql(`select not exists(select 1 from public.workspaces where id='${transferHold.targetWorkspaceId}')
+   and not exists(select 1 from public.workspace_versions where workspace_id='${transferHold.targetWorkspaceId}')
+   and exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null);`)).toBe('t');
+ expect(sql("select not has_function_privilege('service_role','private.review_insert_restore_classroom_history(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','private.review_insert_restore_classroom_history(uuid,uuid,text)','EXECUTE');")).toBe('t');
  // A prepared job that never commits is still eligible for expired cleanup.
  sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${transferJob.jobId}';`);
  expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:transferJob.jobId},bucket))
@@ -1819,26 +1899,6 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    raise exception 'Failed seal left partial dependencies or snapshot';
   end if;
  end $reject$;`);
- // Server-generated version: no client manifest or arbitrary object ID.
- const versionRoute='/v1/workspaces/'+otherId+'/versions';
- const versionRevision=sql(`select draft_revision from public.workspaces where id='${otherId}';`);
- const versionHeaders=()=>({'If-Match':'"'+versionRevision+'"','Idempotency-Key':crypto.randomUUID()});
- await request(teacher,versionRoute,404,'POST',{label:'not owner'},versionHeaders());
- await request(student,versionRoute,404,'POST',{label:'not staff'},versionHeaders());
- await request(owner,versionRoute,400,'POST',{objectId:uuidToOpaqueId(pinAnswer),label:'untrusted'},versionHeaders());
- await request(owner,versionRoute,409,'POST',{label:'stale'},{...versionHeaders(),'If-Match':'"'+(Number(versionRevision)+1)+'"'});
- const version=await (await request(owner,versionRoute,201,'POST',{label:'server snapshot'},versionHeaders())).json() as {data:{id:string;canRestore:boolean;draftRevision:number}};
- expect(version.data).toMatchObject({canRestore:false,draftRevision:Number(versionRevision)});
- expect(uuid.test(version.data.id)).toBe(true);
- const versionKey=sql(`select object_key from public.workspace_versions where id='${version.data.id}';`);
- expect(versionKey).toMatch(/^workspaces\//);
- expect(sql(`select child_key from public.storage_object_dependencies where parent_key='${versionKey}' order by child_key;`).split('\n')).toEqual([pinAnswerKey,pinTestKey].sort());
- const versionSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId});
- expect(await verifyReviewBackupWorkspaceVersions(bucket,otherId,versionSource)).toMatchObject({workspaceVersionCount:1,versionFileReferenceCount:2});
- const listed=await (await request(owner,versionRoute,200)).json();
- expect(listed).toMatchObject({data:[{id:version.data.id,canRestore:false}]});
- expect(await rpc('review_capture_workspace_version_source',{...captureArgs,p_workspace_id:otherId,p_session_id:teacher.sessionId})).toEqual({status:'denied'});
- expect(sql("select not has_function_privilege('anon','api.review_capture_workspace_version_source(uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_seal_workspace_version(uuid,uuid,uuid,bigint,uuid,text,text)','EXECUTE') and has_function_privilege('service_role','api.review_seal_workspace_version(uuid,uuid,uuid,bigint,uuid,text,text)','EXECUTE');")).toBe('t');
  // A published problem may outlive its draft lesson or be soft-deleted itself.
  // Preserve explicit deletion markers without modifying the ordinary draft DTO.
  const deletedAt='2026-12-01T00:00:00+00:00';
