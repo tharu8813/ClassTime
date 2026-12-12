@@ -1514,6 +1514,38 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(learningFenceState()).toBe(learningFenceBefore);
  expect(identityState()).toBe(identityBefore);
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ // Grading and teacher feedback use the same held UUID namespace.
+ // Explicit insert columns preserve generated-column policy and existing guards.
+ const gradingFenceState=()=>sql(`select jsonb_build_object(
+   'runs',(select jsonb_agg(to_jsonb(r) order by r.id) from public.grading_runs r where r.submission_id='${pinGradedSubmission}'),
+   'feedback',(select jsonb_agg(to_jsonb(f) order by f.id) from public.student_feedback f where f.submission_id='${pinGradedSubmission}'),
+   'requests',(select jsonb_agg(to_jsonb(r) order by r.id) from public.resubmission_requests r where r.submission_id='${pinGradedSubmission}'),
+   'grades',(select jsonb_agg(to_jsonb(g) order by g.id) from public.grades g where g.submission_id='${pinGradedSubmission}'));`);
+ const gradingFenceBefore=gradingFenceState();
+ sql(`begin;
+ do $grading_identity$
+ declare statement text;
+ begin
+   foreach statement in array array[
+     format('insert into public.grading_runs(id,submission_id,request_id,source,grader_user_id,outcome,score,passed,engine_version) values(%L,%L,gen_random_uuid(),%L,%L,%L,9,true,%L)','${draftFenceId}','${pinGradedSubmission}','teacher_local','${owner.id}','completed','synthetic-fence'),
+     format('insert into public.student_feedback(id,submission_id,author_id,body) values(%L,%L,%L,%L)','${draftFenceId}','${pinGradedSubmission}','${owner.id}','Synthetic denied feedback'),
+     format('insert into public.resubmission_requests(id,submission_id,requested_by,message) values(%L,%L,%L,%L)','${draftFenceId}','${pinGradedSubmission}','${owner.id}','Synthetic denied request'),
+     format('update public.grading_runs set id=%L where id=%L','${draftFenceId}','${pinRun}'),
+     format('update public.student_feedback set id=%L where id=%L','${draftFenceId}','${pinFeedback}'),
+     format('update public.resubmission_requests set id=%L where id=%L','${draftFenceId}','${pinOpenRequest}')
+   ] loop
+     begin
+       execute statement;
+       raise exception 'Held grading identity unexpectedly accepted';
+     exception when raise_exception then
+       if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+     end;
+   end loop;
+ end $grading_identity$;
+ rollback;`);
+ expect(gradingFenceState()).toBe(gradingFenceBefore);
+ expect(identityState()).toBe(identityBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
  const overQuotaRequest=crypto.randomUUID();
  sql(`do $held_quota$
  declare charged bigint;
