@@ -4,7 +4,7 @@ import type { ReviewRestoreJob } from '../db/backup-restore-transaction.ts';
 import type { DbContext } from '../db/context.ts';
 import type { ReviewBackupKeyring } from './backup-archive-encryption.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from './backup-catalog-restore-preflight.ts';
-import { invalidBackupSource } from './backup-draft-source.ts';
+import { invalidBackupSource, verifyR2ObjectBytes } from './backup-draft-source.ts';
 
 /** Review-only quota and namespace hold. R2 objects and the workspace remain
  * uncreated until the hold is connected to the restore staging transaction. */
@@ -34,6 +34,25 @@ export async function reserveReviewRestoreObjects(
 }
 
 type Review = Awaited<ReturnType<typeof prepareCatalogReviewArchiveRestorePreflight>>;
+type HeldObject = ReviewHeldRestorePlan['objects'][number];
+
+/** Only a matching DB-owned job token and actual byte/hash evidence permit
+ * replay. HEAD metadata alone is insufficient; inspect the same GET body. */
+export async function verifyReviewStagedRestoreObject(bucket:Pick<R2Bucket,'get'>,
+  row:Pick<HeldObject,'object_key'|'size_bytes'|'sha256'>, jobId:string, writeToken:string) {
+  await verifyR2ObjectBytes({
+    get:(async(key:string)=>{
+      if(key!==row.object_key)return invalidBackupSource();
+      const stored=await bucket.get(key);
+      if(stored&&(stored.customMetadata?.restoreJobId!==jobId ||
+        stored.customMetadata?.restoreWriteToken!==writeToken)){
+        await stored.body.cancel();
+        return invalidBackupSource();
+      }
+      return stored;
+    }) as R2Bucket['get'],
+  },{key:row.object_key,sizeBytes:Number(row.size_bytes),sha256:row.sha256});
+}
 function sameSequence(a:readonly string[],b:readonly string[]) {
   return a.length === b.length && a.every((id,i) => id === b[i]);
 }
@@ -59,18 +78,31 @@ async function verifyHeldPlan(held:ReviewHeldRestorePlan,review:Review) {
 }
 
 /** Replay only the exact previously held allocation. Current permission,
- * catalog and target absence are checked again. No R2 write, staging lease,
+ * catalog and target absence (or explicitly verified owned staging bytes)
+ * are checked again. No R2 write, staging lease,
  * durable upload authority or extension of hold expiry is implied. */
 export async function prepareHeldReviewRestoreObjects(
   ctx:DbContext, request:Omit<ReviewRestoreJob,'environmentId'>,
-  deps:{keyring:ReviewBackupKeyring;bucket:Pick<R2Bucket,'get'|'head'>},
+  deps:{keyring:ReviewBackupKeyring;bucket:Pick<R2Bucket,'get'|'head'>;allowOwnedTargets?:true},
 ) {
   const job={...request,environmentId:deps.keyring.environmentId};
   if (Object.values(job).some(id=>!Uuid.safeParse(id).success||id!==id.toLowerCase())) return invalidBackupSource();
   const held=await reserveReviewArchiveRestore(ctx,job);
   if (!held) return invalidBackupSource();
   let cursor=0;
-  const review=await prepareCatalogReviewArchiveRestorePreflight(ctx,request,{...deps,includeTargetBytes:true},()=>{
+  const expected=new Map(held.objects.map(o=>[o.object_key,o]));
+  const token=held.writeToken;
+  const review=await prepareCatalogReviewArchiveRestorePreflight(ctx,request,{
+    ...deps,includeTargetBytes:true,
+    ...(deps.allowOwnedTargets&&token ? {
+      async verifyExistingTarget(key:string,existing:R2Object){
+        const row=expected.get(key);
+        if(!row||existing.customMetadata?.restoreJobId!==job.jobId||
+          existing.customMetadata?.restoreWriteToken!==token)return invalidBackupSource();
+        await verifyReviewStagedRestoreObject(deps.bucket,row,job.jobId,token);
+      },
+    } : {}),
+  },()=>{
     const id=held.targetIds[cursor++];
     if (!id) return invalidBackupSource();
     return id;
@@ -80,7 +112,7 @@ export async function prepareHeldReviewRestoreObjects(
   // Re-read after all async verification; a release or revocation must fail.
   // This is still a point-in-time check, not a lock for a future PUT.
   const current=await reserveReviewArchiveRestore(ctx,job);
-  if (!current) return invalidBackupSource();
+  if (!current || (token!==null&&current.writeToken!==token)) return invalidBackupSource();
   await verifyHeldPlan(current,review);
   return {...review,canRestore:false as const};
 }
@@ -90,7 +122,7 @@ export async function prepareHeldReviewRestoreObjects(
  * must not be exposed to clients or treated as a future write lease. */
 export async function prepareReviewRestoreWriteClaim(
   ctx:DbContext, request:Omit<ReviewRestoreJob,'environmentId'>,
-  deps:{keyring:ReviewBackupKeyring;bucket:Pick<R2Bucket,'get'|'head'>},
+  deps:{keyring:ReviewBackupKeyring;bucket:Pick<R2Bucket,'get'|'head'>;allowOwnedTargets?:true},
 ) {
   const review=await prepareHeldReviewRestoreObjects(ctx,request,deps);
   if (!review.relations || !review.targetObjects) return invalidBackupSource();

@@ -180,7 +180,7 @@ begin
   end if;
   return jsonb_build_object('status','held','targetWorkspaceId',v_hold.target_workspace_id,'reservedBytes',v_hold.reserved_bytes::text,
     'targetIds',v_hold.target_ids,'accountIds',v_hold.account_ids,'archiveSha256',v_hold.archive_sha256,
-    'relationSha256',v_hold.relation_sha256,'objects',v_hold.object_evidence);
+    'relationSha256',v_hold.relation_sha256,'objects',v_hold.object_evidence,'writeToken',v_hold.write_token);
 end;
 $$;
 revoke all on function api.review_reserve_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,jsonb)

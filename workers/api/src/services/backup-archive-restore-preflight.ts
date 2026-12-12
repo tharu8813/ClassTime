@@ -49,6 +49,7 @@ type Dependencies = {
   includeRelations?: true;
   /** Internal staging only: materialize verified bytes, never an HTTP DTO. */
   includeTargetBytes?: true;
+  verifyExistingTarget?: (key:string, existing:R2Object)=>Promise<void>;
 };
 
 /** Read-only review composition. Trusted provenance is checked before bytes
@@ -76,7 +77,7 @@ export async function prepareReviewArchiveRestorePreflight(
 
   const sourceAndTarget = { get: archive.bucket.get, head: deps.targetBucket.head.bind(deps.targetBucket) };
   const review = await prepareReviewRestoreStoragePreflight(sourceAndTarget, sourceWorkspaceId,
-    archive.source, { actorId, sessionId, targetBillingAccountId }, deps.readCurrentTarget, allocate);
+    archive.source, { actorId, sessionId, targetBillingAccountId }, deps.readCurrentTarget, allocate, deps.verifyExistingTarget);
   const relations = deps.includeRelations ? buildReviewRestoreRelations(sourceWorkspaceId, archive.source, {
     plan: review.plan, verifiedAccounts: review.verifiedAccounts,
     rewrites: [...review.rewritten, ...review.publicationRewrites, ...review.workspaceVersionRewrites, ...review.gradingDetailRewrites],
