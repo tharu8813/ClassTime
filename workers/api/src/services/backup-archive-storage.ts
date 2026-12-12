@@ -41,18 +41,18 @@ export async function storeReviewBackupArchive(
       // A null result means a key already exists. Only the job's own exact
       // object is eligible for recovery and verification below.
       await deps.bucket.put(job.objectKey, encrypted.bytes, {
-        onlyIf: new Headers({ 'If-None-Match': '*' }), customMetadata: { backupJob: scope.jobId },
+        onlyIf: new Headers({ 'If-None-Match': '*' }), customMetadata: { backupWriteToken: job.writeToken },
       });
     }
   }
 
   if (job.state === 'reserved') {
-    const { evidence, objectKey } = job;
+    const { evidence, objectKey, writeToken } = job;
     if (evidence.storedBytes !== reviewEncryptedBackupSize(evidence.archiveBytes)) return invalidBackupSource();
     const ciphertext = await verifyR2ObjectBytes({
       get: (async (key: string) => {
         const object = await deps.bucket.get(key);
-        if (object && object.customMetadata?.backupJob !== scope.jobId) {
+        if (object && object.customMetadata?.backupWriteToken !== writeToken) {
           await object.body.cancel();
           return null;
         }

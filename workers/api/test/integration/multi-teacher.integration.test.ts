@@ -12,6 +12,7 @@ import { createApp } from '../../src/app.ts';
 import { defaultDeps } from '../../src/deps.ts';
 import { createReviewBackupArchive } from '../../src/services/backup-archive.ts';
 import { storeReviewBackupArchive } from '../../src/services/backup-archive-storage.ts';
+import { compensateExpiredReviewBackups, compensateReviewBackupArchive } from '../../src/services/backup-archive-cleanup.ts';
 import { encryptReviewBackupArchive, importReviewBackupMasterKey } from '../../src/services/backup-archive-encryption.ts';
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
@@ -987,6 +988,52 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(await prepareCatalogReviewArchiveRestorePreflight(evidenceContext,{...archiveRequest,backupId:backupJobId},
    restoreDependencies,allocateRestore)).toMatchObject({provenance:{backupId:backupJobId},canRestore:false});
 
+ // Seed only synthetic expired reservations. The existing registry guards
+ // also run in this fixture, including expiry before delete_pending.
+ const cleanupFixtures=['owned','foreign','absent'].map(kind=>({
+   kind,jobId:crypto.randomUUID(),requestId:crypto.randomUUID(),writeToken:crypto.randomUUID(),
+ })).map(f=>({...f,key:`workspaces/${otherId}/backups/${f.requestId}`}));
+ const [ownedCleanup,foreignCleanup,absentCleanup]=cleanupFixtures as
+   [typeof cleanupFixtures[number],typeof cleanupFixtures[number],typeof cleanupFixtures[number]];
+ sql(`begin;
+ ${cleanupFixtures.map(f=>`
+ insert into public.storage_objects(object_key,billing_account_id,workspace_id,request_id,purpose,reserved_bytes,reservation_expires_at)
+ values('${f.key}','${targetBillingId}','${otherId}','${f.requestId}','backup',100,now()+interval '1 second');
+ insert into private.review_backup_archive_jobs(id,environment_id,workspace_id,actor_id,billing_account_id,
+   request_id,object_key,write_token,evidence)
+ values('${f.jobId}','${environmentId}','${otherId}','${owner.id}','${targetBillingId}','${f.requestId}','${f.key}','${f.writeToken}','{}');`
+ ).join('\n')}
+ commit; select pg_sleep(1.1);`);
+ expect(await bucket.put(ownedCleanup.key,new Uint8Array([4]),{
+   onlyIf:new Headers({'If-None-Match':'*'}),customMetadata:{backupWriteToken:ownedCleanup.writeToken},
+ })).not.toBeNull();
+ expect(await bucket.put(foreignCleanup.key,new Uint8Array([5]),{
+   onlyIf:new Headers({'If-None-Match':'*'}),customMetadata:{backupWriteToken:crypto.randomUUID()},
+ })).not.toBeNull();
+ expect(sql(`update public.storage_objects set status='delete_pending' where object_key='${ownedCleanup.key}';
+   select status from public.storage_objects where object_key='${ownedCleanup.key}';`).split('\n').at(-1)).toBe('reserved');
+ const compensate=(jobId:string)=>compensateReviewBackupArchive(evidenceContext,{environmentId,jobId},bucket);
+ expect(await compensate(backupJobId)).toEqual({status:'ineligible'});
+ await expect(compensateReviewBackupArchive(evidenceContext,{environmentId,jobId:ownedCleanup.jobId},{
+   head:bucket.head.bind(bucket),
+   async delete(){throw new Error('Synthetic cleanup outage');},
+ })).rejects.toThrow('Synthetic cleanup outage');
+ expect(sql(`select state from private.review_backup_archive_jobs where id='${ownedCleanup.jobId}';`)).toBe('cleanup_pending');
+ expect(await bucket.head(ownedCleanup.key)).not.toBeNull();
+ expect(await compensate(ownedCleanup.jobId)).toEqual({status:'removed'});
+ expect(await compensate(ownedCleanup.jobId)).toEqual({status:'removed'});
+ expect(await compensate(foreignCleanup.jobId)).toEqual({status:'foreign'});
+ expect(await compensateExpiredReviewBackups(evidenceContext,environmentId,bucket))
+   .toEqual({attempted:1,completed:1,failed:0});
+ expect(await compensate(absentCleanup.jobId)).toEqual({status:'absent'});
+ expect(await bucket.head(ownedCleanup.key)).toBeNull();
+ expect(await bucket.head(foreignCleanup.key)).not.toBeNull();
+ expect(sql(`select count(*) from public.storage_objects
+   where object_key in (${cleanupFixtures.map(f=>`'${f.key}'`).join(',')}) and status='deleted';`)).toBe('3');
+ await expect(storeReviewBackupArchive(evidenceContext,{workspaceId:otherId,jobId:ownedCleanup.jobId},storageDeps))
+   .rejects.toMatchObject({code:'state_conflict'});
+ expect(sql("select not has_function_privilege('anon','api.review_backup_archive_cleanup(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','api.review_backup_archive_cleanup(uuid,uuid,text)','EXECUTE');")).toBe('t');
+
  expect(sql("select not has_function_privilege('anon','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE') and not has_function_privilege('authenticated','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE') and has_function_privilege('service_role','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE');")).toBe('t');
  // A failed seal after registering private pins must roll them back.
  const rejectSnap=crypto.randomUUID(),rejectStudent=crypto.randomUUID(),rejectPrivate=crypto.randomUUID();
@@ -1193,7 +1240,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await put(teacher,uploadId,404);
  await put(teacher,pending,404,pendingBytes);
  expect(await bucket.head(pendingObjectKey)).toBeNull();
- expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey,jobObjectKey].sort());
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey,jobObjectKey,foreignCleanup.key].sort());
  expect(new Uint8Array(await (await request(owner,objectPath,200)).arrayBuffer())).toEqual(payload);
  expect(await (await request(teacher,'/v1/workspaces',200)).json()).toMatchObject({data:[]});
  await request(teacher,root,404);

@@ -7,7 +7,10 @@ create table private.review_backup_archive_jobs (
   billing_account_id uuid not null,
   request_id uuid not null unique,
   object_key text not null unique references public.storage_objects(object_key) on delete restrict,
-  state text not null default 'reserved' check (state in ('reserved','sealed')),
+  write_token uuid not null default gen_random_uuid(),
+  state text not null default 'reserved' check (state in ('reserved','sealed','cleanup_pending','cleaned')),
+  cleanup_result text check (cleanup_result in ('absent','removed','foreign')),
+  check ((state = 'cleaned') = (cleanup_result is not null)),
   evidence jsonb not null,
   foreign key (billing_account_id, request_id)
     references public.storage_objects(billing_account_id, request_id) on delete restrict
@@ -21,8 +24,9 @@ revoke all on private.review_backup_archive_jobs from public, anon, authenticate
 create function private.review_hold_unsealed_backup() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  if exists(select 1 from private.review_backup_archive_jobs j
-    where j.object_key = old.object_key and j.state = 'reserved') then
+  if exists(select 1 from private.review_backup_archive_jobs j where j.object_key = old.object_key
+    and ((new.status = 'delete_pending' and j.state = 'reserved')
+      or (new.status = 'deleted' and j.state = 'cleanup_pending'))) then
     return null;
   end if;
   return new;
@@ -30,7 +34,7 @@ end;
 $$;
 revoke all on function private.review_hold_unsealed_backup() from public, anon, authenticated, service_role;
 create trigger aa_review_hold_unsealed_backup before update of status on public.storage_objects
-  for each row when (old.purpose = 'backup' and new.status = 'delete_pending')
+  for each row when (old.purpose = 'backup' and new.status in ('delete_pending','deleted'))
   execute function private.review_hold_unsealed_backup();
 
 create function api.review_backup_archive_job(
@@ -82,6 +86,9 @@ begin
       (p_environment_id,p_workspace_id,p_actor_id,v_workspace.billing_account_id) then
     return jsonb_build_object('status','denied');
   end if;
+  if v_job.state in ('cleanup_pending','cleaned') then
+    return jsonb_build_object('status','conflict');
+  end if;
   if v_job.state = 'sealed' then
     -- Re-check retention and object state and never recycle a finished ID.
     if api.review_read_backup_archive_seal(p_actor_id,p_session_id,p_workspace_id,p_job_id,p_environment_id)
@@ -109,6 +116,9 @@ begin
     select * into v_entitlement from public.billing_entitlements where billing_account_id = v_workspace.billing_account_id;
     if not found or v_entitlement.can_write is distinct from true or v_entitlement.backup_retention_days <= 0 then
       return jsonb_build_object('status','denied');
+    end if;
+    if exists(select 1 from public.workspace_backups where id = p_job_id) then
+      return jsonb_build_object('status','conflict');
     end if;
     v_request := gen_random_uuid();
     v_key := 'workspaces/' || p_workspace_id::text || '/backups/' || v_request::text;
@@ -167,7 +177,7 @@ begin
     return jsonb_build_object('status','conflict');
   end if;
   return jsonb_build_object('status','ok','state',v_job.state,'billingAccountId',v_job.billing_account_id,
-    'requestId',v_job.request_id,'objectKey',v_job.object_key,'evidence',v_job.evidence);
+    'requestId',v_job.request_id,'objectKey',v_job.object_key,'writeToken',v_job.write_token,'evidence',v_job.evidence);
 end;
 $$;
 revoke all on function api.review_backup_archive_job(uuid,uuid,uuid,uuid,uuid,text,jsonb)
