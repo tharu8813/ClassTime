@@ -133,3 +133,5 @@ metadata:
 - F3f-2a-2b-3g-6: verified private workspace-version v1 roots use the shared restore plan, preserve exact revision strings/legacy IDs/leaf bytes and rehash rewritten JSON. Bound three inventory passes (12 objects/16MB) and combined rewritten bytes (10MB). Unsupported nested IDs/quiz shapes and organization references fail closed; no durable copy or restore. CI pending; DEVFLOW_STOP.
 
 - F3f-2a-2b-3g-7: rehash verified private grading detail roots after mapping workspace/submission/run IDs; preserve exact historical test labels and results, no synthetic detail for DB-only runs. Combined review limits 10 objects/12MB source and 10MB output. No R2 writes, archive or restore; CI pending. DEVFLOW_STOP.
+
+- F3f-2a-2b-3h-1: target preflight binds registry-key availability evidence to the existing rewrite plan. No actual bucket collision check or reservation yet; final restore needs independent R2 existence checks and transactional DB revalidation. No writes; canRestore=false. CI pending; DEVFLOW_STOP.
