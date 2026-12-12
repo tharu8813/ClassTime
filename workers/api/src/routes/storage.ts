@@ -31,6 +31,7 @@ import { parseIdempotencyKey } from '../services/idempotency.ts';
 import { buildStorageObjectKey } from '../storage/keys.ts';
 import { opaqueIdToUuid, uuidToOpaqueId } from '../storage/opaque-id.ts';
 import type { AppEnv } from '../context.ts';
+import { readReviewSafePublicPublication } from '../services/publication-read-gate.ts';
 
 /**
  * `/v1/storage/*` (WORKSPACE_API_CONTRACT.md §1.2, §7, LEARNING_SUBMISSION_API_CONTRACT.md §1.4).
@@ -268,6 +269,16 @@ storageRoutes.get('/v1/storage/objects/:objectId', requireAuth({ liveSession: tr
   // Immutable bytes do not imply immutable access: enrollment and live sessions can be revoked.
   // Do not let HTTP caches satisfy a later request without the authorization checks above.
   const cacheControl = 'private, no-store';
+  if(review===true&&record.purpose==='publication_student'){
+    c.header('Cache-Control',cacheControl);
+    const bucket=c.env.CLASSTIME_STORAGE;
+    if(!bucket)throw new ApiError('upstream_unavailable');
+    const bytes=await readReviewSafePublicPublication(bucket,record);
+    const headers={'ETag':`"${record.sha256}"`,'Cache-Control':cacheControl};
+    if(matchesIfNoneMatch(c.req.header('If-None-Match'),record.sha256))return c.body(null,304,headers);
+    return new Response(new Uint8Array(bytes),{status:200,headers:{...headers,
+      'Content-Type':'application/octet-stream','Content-Length':String(bytes.byteLength)}});
+  }
 
   if (matchesIfNoneMatch(c.req.header('If-None-Match'), record.sha256)) {
     return c.body(null, 304, {
