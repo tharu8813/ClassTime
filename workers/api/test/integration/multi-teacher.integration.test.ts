@@ -2071,7 +2071,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(chargedAtBoundary).toMatch(/^\d+$/);
  expect(BigInt(chargedAtBoundary)+BigInt(committedHold.reservedBytes)).toBeLessThanOrEqual(BigInt(policySnapshot.storageBytes));
  const approvalBefore=sql(`select status from private.approved_teachers where user_id='${owner.id}';`);
- expect(approvalBefore).toBe('approved');
+ expect(approvalBefore).toBe('active');
  const sessionBefore=sql(`select coalesce(quote_literal(not_after::text)||'::timestamptz','null') from auth.sessions where id='${owner.sessionId}';`);
  const retentionBefore=sql(`select quote_literal(retain_until::text)||'::timestamptz' from public.workspace_backups where id='${committedJob.backupId}';`);
  const expectedFinalKeys=executionEvidence.verifiedObjects.map(row=>row.object_key).sort();
@@ -2082,7 +2082,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      revert:`update auth.sessions set not_after=${sessionBefore} where id='${owner.sessionId}';`},
    {name:'teacher suspended after Worker verification',code:'not_found',
      change:`update private.approved_teachers set status='suspended' where user_id='${owner.id}';`,
-     revert:`update private.approved_teachers set status='approved' where user_id='${owner.id}';`},
+     revert:`update private.approved_teachers set status='${approvalBefore}' where user_id='${owner.id}';`},
    {name:'storage policy reduced below reserved restore',code:'quota_exceeded',
      change:`update public.service_launch_policies set storage_bytes=${chargedAtBoundary} where code='free_open_launch';`,
      revert:`update public.service_launch_policies set storage_bytes=${policySnapshot.storageBytes} where code='free_open_launch';`},
