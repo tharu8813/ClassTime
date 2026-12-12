@@ -1021,3 +1021,5 @@ canRestore=false. DEVFLOW_STOP.
 - STEP 16-6 held-plan replay: preserve allocation sequence and sealed archive/account/relation/object evidence, reject different plans for a job, rederive verified target payload bytes from sealed archive and rewritten roots, check current authorization and absence, reread hold. No write lease or actual object writes. CI pending, DEVFLOW_STOP.
 
 - STEP 16-6 write-intent candidate: durable server-issued ownership token for the held plan; exact scope, archive/relation hash, current account evidence and aggregate held capacity rechecked under namespace/billing/hold locks. Expired claimed holds stay charged and are not auto-released. No PUT lease, actual target writes, compensator or final transaction. CI pending, DEVFLOW_STOP.
+
+- STEP 16-6 isolated restore object staging: conditional create with exact held bytes and per-job ownership metadata, verify existing bytes only for the same claimed hold, recheck DB before each PUT and after full readback. Retain claimed reservation on failure; no cleanup, registry transition or final commit. Late PUT/drain and production execution bounds remain open. CI pending. DEVFLOW_STOP.
