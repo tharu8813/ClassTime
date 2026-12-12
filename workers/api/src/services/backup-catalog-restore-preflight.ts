@@ -24,7 +24,8 @@ export async function prepareCatalogReviewArchiveRestorePreflight(
 ) {
   let seal: ReviewBackupArchiveSeal | null = null;
   return prepareReviewArchiveRestorePreflight({
-    ...request, actorId: ctx.actorId, sessionId: ctx.sessionId,
+    backupId: request.backupId, sourceWorkspaceId: request.sourceWorkspaceId,
+    targetBillingAccountId: request.targetBillingAccountId, actorId: ctx.actorId, sessionId: ctx.sessionId,
   }, {
     environmentId: deps.keyring.environmentId,
     async readSealedArchive(query) {
