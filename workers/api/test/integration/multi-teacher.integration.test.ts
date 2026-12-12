@@ -1352,6 +1352,61 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await expect(prepareHeldReviewRestoreObjects(evidenceContext,holdJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
  expect(sql("select not has_function_privilege('authenticated','api.review_reserve_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,jsonb)','EXECUTE') and not has_function_privilege('anon','api.review_release_expired_archive_restore_holds(uuid,integer)','EXECUTE');")).toBe('t');
 
+ // Reverse lock ordering: actual ordinary registry reservation first,
+ // then a restore allocation with the same request UUID. Reuse only the
+ // released fixture plan; no R2 write or real-user data.
+ const registryRacePlan=JSON.parse(sql(`select jsonb_build_object(
+   'workspaceId',target_workspace_id,'archiveSha256',archive_sha256,
+   'relationSha256',relation_sha256,'targetIds',target_ids,
+   'accountIds',account_ids,'objects',object_evidence)
+   from private.review_archive_restore_holds where id='${holdJob.jobId}';`)) as Row;
+ const registryRaceId=heldIdentityIds[0]!;
+ const registryRaceKey='workspaces/'+otherId+'/student/files/'+registryRaceId;
+ const registryRaceBefore=identityState();
+ for(const commitOrdinary of [true,false]){
+   const registryFirst=openPolicyFixtureSession();
+   const raceJobId=crypto.randomUUID();
+   let finished=false;
+   let pending:Promise<unknown>|undefined;
+   try{
+     registryFirst.start(`select * from api.reserve_storage_object('${owner.id}','${registryRaceId}',
+       'workspace_file',1,repeat('b',64),'${otherId}',null,'${registryRaceKey}');`);
+     await observeSql(`select exists(select 1 from pg_stat_activity a join pg_locks l on l.pid=a.pid
+       where a.application_name='${registryFirst.label}' and a.state='idle in transaction'
+       and l.locktype='advisory' and l.classid=0 and l.objid=260601
+       and l.objsubid=1 and l.mode='ShareLock' and l.granted);`,3000);
+     expect(sql(`select count(*) from public.storage_objects where request_id='${registryRaceId}';`)).toBe('0');
+     pending=rpc('review_reserve_archive_restore',{...retryArgs,p_job_id:raceJobId,p_plan:registryRacePlan});
+     void pending.catch(()=>undefined);
+     await observeSql(`select exists(select 1 from pg_locks l join pg_stat_activity a
+       on a.pid=any(pg_blocking_pids(l.pid))
+       where a.application_name='${registryFirst.label}' and l.locktype='advisory'
+       and l.classid=0 and l.objid=260601 and l.objsubid=1
+       and l.mode='ExclusiveLock' and not l.granted);`,2500);
+     expect(sql(`select count(*) from private.review_archive_restore_holds where id='${raceJobId}';`)).toBe('0');
+     finished=true;
+     await registryFirst.finish(commitOrdinary);
+     if(commitOrdinary){
+       expect(await pending).toEqual({status:'conflict'});
+       expect(sql(`select count(*) from public.storage_objects where request_id='${registryRaceId}'
+         and object_key='${registryRaceKey}' and status='reserved';`)).toBe('1');
+       expect(sql(`select count(*) from private.review_archive_restore_holds where id='${raceJobId}';`)).toBe('0');
+     }else{
+       expect(await pending).toMatchObject({status:'held',targetWorkspaceId:held.targetWorkspaceId,writeToken:null});
+       expect(sql(`select count(*) from public.storage_objects where request_id='${registryRaceId}';`)).toBe('0');
+       expect(sql(`select count(*) from private.review_archive_restore_holds where id='${raceJobId}'
+         and released_at is null and write_token is null;`)).toBe('1');
+     }
+   }finally{
+     if(!finished)await registryFirst.finish();
+     if(pending)await pending.catch(()=>undefined);
+     // Disposable fixture teardown only: no physical object was written.
+     sql(`delete from public.storage_objects where request_id='${registryRaceId}' and object_key='${registryRaceKey}';
+       delete from private.review_archive_restore_holds where id='${raceJobId}' and write_token is null;`);
+   }
+   expect(identityState()).toBe(registryRaceBefore);
+   expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ }
  // A claimed restore retains the capacity and namespace even after expiry.
  // The dedicated compensator (a later gate) must settle any possible writes.
  const claimJob={...holdJob,jobId:crypto.randomUUID()};
