@@ -208,3 +208,5 @@ metadata:
 - Final authority boundary candidate must retain exact physical R2 objects and unreleased frozen hold after current permission/quota/retention denial; used bytes must not increase. Fixture-only policy mutation and restoration, no production changes. CI pending; DEVFLOW_STOP, canRestore=false.
 
 - Review-only final restore quota fence candidate locks the two seeded free-launch configuration rows until transaction end. Writer-first quota reduction must produce quota_exceeded without registry/receipt writes or release/deletion, with exact used bytes unchanged. This does not certify paid-plan policy races or external R2 writers. CI pending; DEVFLOW_STOP, canRestore=false.
+
+- STEP 16-7 persisted round-trip candidate compares independently recaptured R2 objects with pre-staging verified target bytes/hash/size/keys/new IDs; raw leaves must equal original bytes, original objects remain unchanged, integrity/dependency validators and exact whole-bucket inventory remain enabled. CI pending; no hosted storage changes; canRestore=false.
