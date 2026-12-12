@@ -267,3 +267,11 @@
 - 실제 서명 JWT 및 DB 권한 조회로 미초대 교사/학생, 잘못된 환경·백업·원본 강의·billing 계정의 fresh/완료 작업 12개 scope 사례를 일반 복구 및 prepared restart 양쪽에서 검증한다. 모든 경우 not_found, R2 접근 금지, DB counts/usage/inventory 불변. 정상 완료 영수증은 두 경로에서 storage-free replay.
 - 실제 seal RPC 응답만 바꿔 20개 카탈로그 변조를 주입한다. outer schema/creator/path/request ID/format/key version, provenance schema/format/environment/backup/source/owner/session/length, ciphertext hash/billing identity/archive hash/metadata hash/draft revision/timestamp 검증. 앞 14개는 source GET 없이, 뒤 6개는 정확한 source GET 1회 이후 거부되며 대상 HEAD/PUT/계획 예약/실행 없음. 실제 SQL 권한/예약 조회 및 원본 물리 데이터 유지, receipt 없음 및 DB/usage/inventory 불변 확인.
 - 로컬 실행 없음, 신규 CI 대기. 이는 Worker 수신 응답 경계 검증이며 완전히 악성인 DB/service-role을 신뢰하지 않아도 된다는 보장은 아니다. 운영 승격·실제 DB/R2 추가 장애·복구/제한 테스트 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/공개 restore route/main 병합 없음.
+
+## STEP 16-8 · 준비된 복구 데이터 위변조 검증 후보
+
+- #337 (dbb0cf0) 실행 대상 CI 4/4 통과 확인. 실제 접근 범위 및 카탈로그 응답 변조 검증 완료.
+- 기존 lost preparation reply의 실제 frozen hold를 사용한다. 정상 HEAD에도 불구하고 누락, 동일 길이 바이트 변조, 선언 크기/짧은/긴 stream, 다른 job/token 및 소유 metadata 누락의 8개 GET 장애를 prepared restart에 주입하고 실행 RPC 0회를 확인한다.
+- 정상 복구 plan 재구성/실제 파일 읽기 이후 최종 Worker 실행 요청만 변조하여 실제 SQL RPC로 전달한다. plan 변경 및 digest 재계산, target workspace/token/archive hash, 객체 hash/size/key/billing, 누락/중복/순서 변경 등 12개 상황에서 실제 DB conflict 및 단일 실행 요청을 요구한다. 정상 read-only 재시작 경로 사용, 자동 보상/재예약 없음.
+- 각 실패 후 hold 전체/PUT attempt/receipt 및 DB counts/usage/bucket inventory 불변, 대상 workspace/registry 없음, 모든 staged bytes와 소유 metadata 불변 검증. 이어지는 기존 정상 동시 재시작 테스트가 같은 hold에서 단일 receipt/용량 반영을 검사한다.
+- 로컬 실행 없음, 신규 CI 대기. 주입한 GET/실행 요청 변조에 대한 방어이며 R2 실제 검증 후 외부 writer 경합을 원자적으로 차단한다는 보장은 아니다. DB 연결 장애/R2 쓰기/복구 및 제한 집중 검증과 승격 조건 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/공개 restore route/main 병합 없음.
