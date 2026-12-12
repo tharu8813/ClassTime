@@ -22,6 +22,8 @@ create table private.review_archive_restore_holds (
   write_token uuid unique,
   write_claimed_at timestamptz,
   writes_frozen_at timestamptz,
+  commit_prepared_at timestamptz,
+  check(commit_prepared_at is null or writes_frozen_at is not null),
   cleanup_token uuid unique,
   cleanup_claimed_at timestamptz,
   cleanup_completed_at timestamptz,
@@ -456,3 +458,80 @@ end;
 $$;
 revoke all on function api.review_finish_archive_restore_cleanup(uuid,uuid,uuid,text[]) from public,anon,authenticated,service_role;
 grant execute on function api.review_finish_archive_restore_cleanup(uuid,uuid,uuid,text[]) to service_role;
+
+-- Prepare only a live, completely read-back verified and drained hold for
+-- a later atomic restore. No target workspace or registry row is inserted.
+create function api.review_prepare_archive_restore_commit(
+  p_actor_id uuid,p_session_id uuid,p_environment_id uuid,p_job_id uuid,p_backup_id uuid,
+  p_source_workspace_id uuid,p_billing_account_id uuid,p_relation_sha256 text,p_archive_sha256 text,
+  p_write_token uuid,p_verified_objects jsonb
+) returns jsonb language plpgsql security definer set search_path='' as $$
+declare v_claim jsonb; v_hold private.review_archive_restore_holds%rowtype;
+begin
+  if p_write_token is null or not exists(select 1 from private.review_archive_restore_holds h
+    where h.id=p_job_id and h.actor_id=p_actor_id and h.environment_id=p_environment_id and h.write_token=p_write_token)
+    then return jsonb_build_object('status','denied'); end if;
+  v_claim:=api.review_claim_archive_restore_write(p_actor_id,p_session_id,p_environment_id,p_job_id,p_backup_id,
+    p_source_workspace_id,p_billing_account_id,p_relation_sha256,p_archive_sha256);
+  if v_claim->>'status' is distinct from 'claimed' then return v_claim; end if;
+  select * into v_hold from private.review_archive_restore_holds where id=p_job_id for update;
+  if v_hold.write_token is distinct from p_write_token
+    or v_hold.cleanup_token is not null or v_hold.writes_frozen_at is not null
+    or p_verified_objects is distinct from v_hold.object_evidence
+    or exists(select 1 from private.review_archive_restore_put_attempts where job_id=p_job_id and settled_at is null)
+    or exists(select 1 from unnest(v_hold.object_keys) k where not exists(
+      select 1 from private.review_archive_restore_put_attempts a
+      where a.job_id=p_job_id and a.object_key=k and a.outcome='created' and a.settled_at is not null))
+    then return jsonb_build_object('status','conflict'); end if;
+  update private.review_archive_restore_holds set writes_frozen_at=clock_timestamp(),commit_prepared_at=clock_timestamp()
+    where id=p_job_id;
+  return jsonb_build_object('status','prepared','jobId',p_job_id,'targetWorkspaceId',v_hold.target_workspace_id);
+end;
+$$;
+revoke all on function api.review_prepare_archive_restore_commit(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,jsonb)
+  from public,anon,authenticated,service_role;
+grant execute on function api.review_prepare_archive_restore_commit(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,jsonb) to service_role;
+
+-- PRIVATE transaction building block only. Must be invoked by a future
+-- atomic finalizer after its fresh actor/plan/quota validation and insertion
+-- of the exact new workspace, before any related rows are inserted. No RPC
+-- exposes this helper; isolated tests exercise it inside a rolled-back tx.
+-- Never commit a transaction containing only this registry transfer.
+create function private.review_transfer_restore_registry(p_job_id uuid,p_write_token uuid)
+returns integer language plpgsql security invoker set search_path='' as $$
+declare v_hold private.review_archive_restore_holds%rowtype; v_count integer;
+begin
+  perform pg_advisory_xact_lock(260601::bigint);
+  select * into v_hold from private.review_archive_restore_holds where id=p_job_id;
+  if not found then raise exception 'Restore registry transfer conflict'; end if;
+  perform 1 from public.billing_accounts where id=v_hold.billing_account_id for update;
+  select * into v_hold from private.review_archive_restore_holds where id=p_job_id for update;
+  if not found or p_write_token is null or v_hold.write_token is distinct from p_write_token
+    or v_hold.commit_prepared_at is null or v_hold.writes_frozen_at is null
+    or v_hold.released_at is not null or v_hold.cleanup_token is not null
+    or v_hold.expires_at<=clock_timestamp()
+    or exists(select 1 from private.review_archive_restore_put_attempts where job_id=p_job_id and settled_at is null)
+    or not exists(select 1 from public.workspaces w where w.id=v_hold.target_workspace_id
+      and w.billing_account_id=v_hold.billing_account_id and w.created_by=v_hold.actor_id
+      and w.organization_id is null and w.deleted_at is null)
+    or exists(select 1 from public.storage_objects where workspace_id=v_hold.target_workspace_id
+      or object_key=any(v_hold.object_keys) or request_id=any(v_hold.target_ids))
+    then raise exception 'Restore registry transfer conflict'; end if;
+  -- Release the private hold inside the same billing-locked transaction
+  -- BEFORE normal inserts. Other writers cannot spend these bytes. Any
+  -- failed guard or subsequent relation insert rolls back both changes.
+  update private.review_archive_restore_holds set released_at=clock_timestamp() where id=p_job_id;
+  insert into public.storage_objects(object_key,billing_account_id,workspace_id,request_id,purpose,reserved_bytes,reservation_expires_at)
+    select o.object_key,v_hold.billing_account_id,v_hold.target_workspace_id,o.request_id,o.purpose,o.size_bytes,now()+interval '5 minutes'
+    from jsonb_to_recordset(v_hold.object_evidence) o(object_key text,request_id uuid,purpose text,size_bytes bigint);
+  get diagnostics v_count=row_count;
+  if v_count<>cardinality(v_hold.object_keys) then raise exception 'Restore registry count mismatch'; end if;
+  update public.storage_objects s set status='ready',size_bytes=o.size_bytes,sha256=o.sha256
+    from jsonb_to_recordset(v_hold.object_evidence) o(object_key text,size_bytes bigint,sha256 text)
+    where s.object_key=o.object_key and s.workspace_id=v_hold.target_workspace_id and s.status='reserved';
+  get diagnostics v_count=row_count;
+  if v_count<>cardinality(v_hold.object_keys) then raise exception 'Restore registry count mismatch'; end if;
+  return v_count;
+end;
+$$;
+revoke all on function private.review_transfer_restore_registry(uuid,uuid) from public,anon,authenticated,service_role;
