@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Uuid } from '../../../../packages/api-contract/src/index.ts';
 import { ApiError } from '../errors.ts';
 import type { ReviewRestoreJob } from './backup-restore-transaction.ts';
-import type { DbContext } from './context.ts';
+import type { DbContext, SystemDbContext } from './context.ts';
 import { privilegedDb } from './privileged.ts';
 
 const Id = Uuid.refine(value => value === value.toLowerCase());
@@ -109,4 +109,79 @@ export async function claimReviewArchiveRestoreWrite(ctx: DbContext, job: Review
   if (status === 'quota') throw new ApiError('quota_exceeded');
   if (status === 'conflict' || status === 'invalid') throw new ApiError('state_conflict');
   throw new ApiError('upstream_unavailable');
+}
+
+const PutAttempt = (status: 'begun' | 'settled') => z.strictObject({
+  status: z.literal(status), attemptId: Id,
+});
+type PutClaim = z.infer<typeof WriteClaim>;
+type PutOutcome = 'created' | 'condition_failed';
+
+function verifyPutReply(raw: unknown, status: 'begun' | 'settled', attemptId: string) {
+  const reply = PutAttempt(status).safeParse(raw);
+  if (reply.success && reply.data.attemptId === attemptId) return;
+  const code = raw && typeof raw === 'object' && 'status' in raw ? raw.status : undefined;
+  if (code === 'denied') throw new ApiError('not_found');
+  if (code === 'quota') throw new ApiError('quota_exceeded');
+  if (code === 'conflict' || code === 'invalid') throw new ApiError('state_conflict');
+  throw new ApiError('upstream_unavailable');
+}
+
+/** A fresh, single-use permit for one physical PUT. A lost begin reply must
+ * never be interpreted as permission to execute or reissue that attempt. */
+export async function beginReviewArchiveRestorePut(ctx: DbContext, job: ReviewRestoreJob,
+  claim: PutClaim, attemptId: string, objectKey: string) {
+  if (claim.jobId !== job.jobId || !Id.safeParse(attemptId).success) throw new ApiError('state_conflict');
+  const raw = await privilegedDb(ctx).rpc<unknown>('review_begin_archive_restore_put', {
+    p_actor_id: ctx.actorId,
+    p_session_id: ctx.sessionId,
+    p_environment_id: job.environmentId,
+    p_job_id: job.jobId,
+    p_backup_id: job.backupId,
+    p_source_workspace_id: job.sourceWorkspaceId,
+    p_billing_account_id: job.targetBillingAccountId,
+    p_relation_sha256: claim.relationSha256,
+    p_archive_sha256: claim.archiveSha256,
+    p_write_token: claim.writeToken,
+    p_attempt_id: attemptId,
+    p_object_key: objectKey,
+  }, { schema: 'api', readOnly: false });
+  verifyPutReply(raw, 'begun', attemptId);
+}
+
+/** Only a definitive return from this invocation's own R2 PUT permits
+ * acknowledgement. Never call from a catch/finally or a later GET/HEAD. */
+export async function settleReviewArchiveRestorePut(ctx: DbContext, job: ReviewRestoreJob,
+  claim: PutClaim, attemptId: string, outcome: PutOutcome) {
+  if (claim.jobId !== job.jobId) throw new ApiError('state_conflict');
+  const raw = await privilegedDb(ctx).rpc<unknown>('review_settle_archive_restore_put', {
+    p_actor_id: ctx.actorId,
+    p_session_id: ctx.sessionId,
+    p_environment_id: job.environmentId,
+    p_job_id: job.jobId,
+    p_write_token: claim.writeToken,
+    p_attempt_id: attemptId,
+    p_outcome: outcome,
+  }, { schema: 'api', readOnly: false });
+  verifyPutReply(raw, 'settled', attemptId);
+}
+
+const Drain = z.union([
+  z.strictObject({status: z.literal('ineligible')}),
+  z.strictObject({status: z.literal('drained'), pendingAttemptCount: z.literal(0)}),
+  z.strictObject({status: z.literal('blocked'), pendingAttemptCount: z.int().min(1).max(100)}),
+]);
+
+/** Internal maintenance inspection only. No deletion or capacity release. */
+export async function freezeReviewArchiveRestoreWrites(ctx: SystemDbContext, scope: {
+  environmentId: string; jobId: string;
+}) {
+  if (!Id.safeParse(scope.environmentId).success || !Id.safeParse(scope.jobId).success)
+    throw new ApiError('state_conflict');
+  const raw = await privilegedDb(ctx).rpc<unknown>('review_freeze_archive_restore_writes', {
+    p_environment_id: scope.environmentId, p_job_id: scope.jobId,
+  }, {schema:'api', readOnly:false});
+  const reply = Drain.safeParse(raw);
+  if (!reply.success) throw new ApiError('upstream_unavailable');
+  return reply.data;
 }
