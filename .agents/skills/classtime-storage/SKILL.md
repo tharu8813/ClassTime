@@ -188,3 +188,5 @@ metadata:
 - Private historical restore receipt is atomic with registry and all relation inserts; completed hold is not cleanup-eligible. Exact replay does not repeat physical writes. Disposable real commit/rollback tests pending CI. Fresh R2 verification, concurrent commit/cleanup, receipt-only recovery and policy races remain gates. No hosted changes. DEVFLOW_STOP, canRestore=false.
 
 - Historical restore receipt lookup does not read or rewrite R2, require a keyring, or issue a write permit. Scope and current authorization are rechecked; counts describe the original commit. Execution RPC and fresh object verification remain gated. CI pending, no hosted changes. DEVFLOW_STOP, canRestore=false.
+
+- Historical execution RPC accepts only the exact frozen plan and held object evidence; this is not physical R2 byte verification. Worker must freshly verify bytes and JWT before execution. No automatic retry after ambiguous commit; receipt lookup first, missing is not permission. No production changes; CI pending. DEVFLOW_STOP, canRestore=false.

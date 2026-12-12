@@ -150,3 +150,10 @@
 - #319 (66179a9) 전체 CI 5/5 통과 확인. `api.review_read_archive_restore_receipt`와 Worker DB repository `readReviewArchiveRestoreReceipt`는 현재 원본/대상 owner/edit, 세션, 개인 billing scope, 환경/작업/백업/원본/billing ID 및 해제된 hold와 영수증 일치를 재검증한다. 보존 기간이 지난 원본 백업 또는 만료된 완료 hold 때문에 과거 영수증 조회를 다시 실행하지 않는다.
 - 읽기 전용 service-role RPC; 복구 계획, 쓰기 토큰, R2, 암호화 키가 필요하지 않다. 기존 성공 영수증의 최소 필드(작업/대상 ID, 완료 시각, 관계 건수)만 반환하고 과거 상태, 해시, 키, 내부 hold 정보는 반환하지 않는다. pending/failed/cleaned hold 및 없는 작업은 성공이 아니다. Worker 응답 스키마는 엄격하며 missing은 쓰기 재시도 권한이 아니다.
 - 격리 테스트: 커밋 전 missing, 커밋/hold 만료 이후 동일 영수증, 잘못된 scope/계정/세션 거부, 삭제된 대상 거부, ACL 및 중복 영수증 방지. 로컬 실행 없음, CI 대기. 별도 실행 RPC, 새 JWT/R2 바이트 검증, 실제 경합, receipt-only 재시도 오케스트레이션 및 보존 정책은 후속 단계. HTTP/운영 DB/배포 없음. DEVFLOW_STOP, canRestore=false.
+
+## STEP 16-6 · 내부 복구 실행 RPC
+
+- #320 (8ca7a0c) 전체 CI 5/5 통과 확인. `api.review_execute_archive_restore`와 Worker repository `executeReviewArchiveRestore`를 연결했다. 정확한 actor/session/environment/job/backup/source/billing/target/해시/토큰/계획/객체 증적을 검증하고 기존 비공개 최종 트랜잭션을 호출한다. 알려진 권한/충돌/용량 오류만 상태로 매핑하며 예외 블록에서 모든 하위 쓰기를 롤백한다. 예상 밖 SQL 오류는 전파한다.
+- service_role만 실행 가능하며 Worker repository는 쓰기 자동 재시도를 금지하고 완료 영수증의 작업/대상 ID와 전체 엄격 스키마를 확인한다. 복구가 완료됐는지 불명확할 때에는 영수증 조회 경로를 활용해야 하며 missing은 재실행 허가가 아니다.
+- 격리 통합 테스트는 실제 PostgREST 호출로 커밋 및 정확한 재호출을 수행하고 변조된 scope, 계획, 해시, 토큰, 객체 목록과 권한을 거부하는 후보를 추가했다. 로컬 실행 없음, CI 대기.
+- 이 RPC 자체는 JWT 서명이나 R2 실제 바이트를 확인하지 않는다. Worker 최종 JWT/물리 바이트 재검증 및 오케스트레이션, 동시 요청/정리 경합, 정책 변경과 장애 검증은 후속 작업. 공개 HTTP 연결/운영 SQL/배포 없음. DEVFLOW_STOP; canRestore=false.

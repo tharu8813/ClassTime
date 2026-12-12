@@ -85,3 +85,38 @@ export async function readReviewArchiveRestoreReceipt(ctx: DbContext, job: Revie
   if (z.strictObject({status:z.literal('conflict')}).safeParse(raw).success) throw new ApiError('state_conflict');
   throw new ApiError('upstream_unavailable');
 }
+
+/** Review-only transport for a freshly verified, frozen plan. This boundary
+ * cannot verify JWT signatures or physical object bytes by itself. Do not
+ * invoke it from an HTTP route or automatically retry ambiguous writes. */
+export async function executeReviewArchiveRestore(ctx: DbContext, job: ReviewRestoreJob, evidence: {
+  targetWorkspaceId: string; archiveSha256: string; relationSha256: string;
+  writeToken: string; planText: string; verifiedObjects: unknown[];
+}) {
+  if ([job.environmentId, job.jobId, job.backupId, job.sourceWorkspaceId, job.targetBillingAccountId,
+    evidence.targetWorkspaceId, evidence.writeToken].some(id => !Uuid.safeParse(id).success || id !== id.toLowerCase()) ||
+    !/^[0-9a-f]{64}$/.test(evidence.archiveSha256) || !/^[0-9a-f]{64}$/.test(evidence.relationSha256) ||
+    typeof evidence.planText !== 'string' || new TextEncoder().encode(evidence.planText).byteLength > 12000000 ||
+    !Array.isArray(evidence.verifiedObjects) || evidence.verifiedObjects.length < 1 || evidence.verifiedObjects.length > 10 ||
+    [job.sourceWorkspaceId, job.jobId, job.backupId, job.targetBillingAccountId].includes(evidence.targetWorkspaceId))
+    throw new ApiError('state_conflict');
+  const raw = await privilegedDb(ctx).rpc<unknown>('review_execute_archive_restore', {
+    p_actor_id: ctx.actorId, p_session_id: ctx.sessionId,
+    p_environment_id: job.environmentId, p_job_id: job.jobId,
+    p_backup_id: job.backupId, p_source_workspace_id: job.sourceWorkspaceId,
+    p_billing_account_id: job.targetBillingAccountId, p_target_workspace_id: evidence.targetWorkspaceId,
+    p_archive_sha256: evidence.archiveSha256, p_relation_sha256: evidence.relationSha256,
+    p_write_token: evidence.writeToken, p_plan_text: evidence.planText,
+    p_verified_objects: evidence.verifiedObjects,
+  }, { schema: 'api', readOnly: false });
+  const complete = HistoricalComplete.safeParse(raw);
+  if (complete.success) {
+    if (complete.data.jobId !== job.jobId || complete.data.workspaceId !== evidence.targetWorkspaceId)
+      throw new ApiError('state_conflict');
+    return complete.data;
+  }
+  if (z.strictObject({status:z.literal('denied')}).safeParse(raw).success) throw new ApiError('not_found');
+  if (z.strictObject({status:z.literal('quota')}).safeParse(raw).success) throw new ApiError('quota_exceeded');
+  if (z.strictObject({status:z.enum(['invalid','conflict'])}).safeParse(raw).success) throw new ApiError('state_conflict');
+  throw new ApiError('upstream_unavailable');
+}

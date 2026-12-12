@@ -1982,3 +1982,62 @@ $$;
 revoke all on function api.review_read_archive_restore_receipt(uuid,uuid,uuid,uuid,uuid,uuid,uuid)
   from public,anon,authenticated,service_role;
 grant execute on function api.review_read_archive_restore_receipt(uuid,uuid,uuid,uuid,uuid,uuid,uuid) to service_role;
+
+-- REVIEW ONLY. Narrow trusted Worker bridge; not a public restore route.
+-- This call assumes fresh physical verification by the trusted caller.
+-- A JSON object list is not itself proof of R2 bytes or a verified JWT.
+create function api.review_execute_archive_restore(
+  p_actor_id uuid,p_session_id uuid,p_environment_id uuid,p_job_id uuid,
+  p_backup_id uuid,p_source_workspace_id uuid,p_billing_account_id uuid,
+  p_target_workspace_id uuid,p_archive_sha256 text,p_relation_sha256 text,
+  p_write_token uuid,p_plan_text text,p_verified_objects jsonb
+) returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+  h private.review_archive_restore_holds%rowtype;
+begin
+  if p_actor_id is null or p_session_id is null or p_environment_id is null
+    or p_job_id is null or p_backup_id is null or p_source_workspace_id is null
+    or p_billing_account_id is null or p_target_workspace_id is null
+    or p_write_token is null or p_archive_sha256 is null or p_relation_sha256 is null
+    or p_plan_text is null or p_verified_objects is null
+    then return jsonb_build_object('status','invalid'); end if;
+  if octet_length(p_plan_text)>12000000
+    or p_archive_sha256 !~ '^[a-f0-9]{64}$' or p_relation_sha256 !~ '^[a-f0-9]{64}$'
+    or jsonb_typeof(p_verified_objects) is distinct from 'array'
+    then return jsonb_build_object('status','invalid'); end if;
+  perform pg_advisory_xact_lock(260601::bigint);
+  if private.review_worker_staff_access(p_actor_id,p_session_id,p_source_workspace_id,'owner') is distinct from true
+    or private.review_worker_staff_access(p_actor_id,p_session_id,p_source_workspace_id,'edit') is distinct from true
+    or not exists(select 1 from auth.sessions where id=p_session_id and user_id=p_actor_id
+      and (not_after is null or not_after>clock_timestamp()))
+    or not exists(select 1 from public.billing_accounts b join public.billing_entitlements e on e.billing_account_id=b.id
+      where b.id=p_billing_account_id and b.scope='individual' and b.owner_user_id=p_actor_id and e.can_write)
+    then return jsonb_build_object('status','denied'); end if;
+  select * into h from private.review_archive_restore_holds where id=p_job_id;
+  if not found or (h.actor_id,h.environment_id,h.backup_id,h.source_workspace_id,h.billing_account_id)
+    is distinct from (p_actor_id,p_environment_id,p_backup_id,p_source_workspace_id,p_billing_account_id)
+    then return jsonb_build_object('status','denied'); end if;
+  if (h.target_workspace_id,h.archive_sha256,h.relation_sha256,h.write_token)
+    is distinct from (p_target_workspace_id,p_archive_sha256,p_relation_sha256,p_write_token)
+    or encode(sha256(convert_to(p_plan_text,'UTF8')),'hex') is distinct from h.relation_sha256
+    or p_verified_objects is distinct from h.object_evidence
+    then return jsonb_build_object('status','conflict'); end if;
+  -- Only known authority failures become protocol statuses. The exception
+  -- block rolls back every write of the nested finalizer before returning.
+  -- Unexpected errors must propagate; never report a guessed outcome.
+  begin
+    return private.review_finalize_archive_restore(p_actor_id,p_session_id,p_environment_id,p_job_id,
+      p_write_token,p_plan_text,p_verified_objects);
+  exception when raise_exception then
+    case sqlerrm
+      when 'Restore final authority denied' then return jsonb_build_object('status','denied');
+      when 'Restore final authority conflict' then return jsonb_build_object('status','conflict');
+      when 'Restore final authority quota' then return jsonb_build_object('status','quota');
+      else raise;
+    end case;
+  end;
+end;
+$$;
+revoke all on function api.review_execute_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,jsonb)
+  from public,anon,authenticated,service_role;
+grant execute on function api.review_execute_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,jsonb) to service_role;
