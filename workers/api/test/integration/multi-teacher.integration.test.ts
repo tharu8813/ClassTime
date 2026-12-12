@@ -1432,6 +1432,49 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  end $draft_restore_test$;
  rollback;`);
  expect(sql("select not has_function_privilege('service_role','private.review_insert_restore_draft(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','private.review_insert_restore_draft(uuid,uuid,text)','EXECUTE');")).toBe('t');
+ // Restore immutable manifest edges before inserting/sealing snapshots.
+ // The original enrollment is still represented in the plan, but cannot
+ // yet be inserted into an offline classroom by the normal live guard.
+ expect(draftRows.enrollments).toMatchObject([{status:'pending',approved_at:null}]);
+ const publicationCall=`private.review_insert_restore_publications('${transferJob.jobId}','${transfer.writeClaim.writeToken}',${planLiteral})`;
+ sql(`begin;
+ do $publication_restore_test$
+ declare counts jsonb; w uuid:='${transferHold.targetWorkspaceId}';
+ begin
+   counts:=${publicationCall};
+   if (counts->>'storage_object_dependencies')::integer<>${draftRows.storage_object_dependencies.length}
+     or (counts->>'publication_snapshots')::integer<>${draftRows.publication_snapshots.length}
+     or (counts->>'publication_snapshot_problems')::integer<>${draftRows.publication_snapshot_problems.length}
+     or (counts->>'publications')::integer<>${draftRows.publications.length}
+     then raise exception 'Restore publication count mismatch'; end if;
+   if (select draft_revision::text from public.workspaces where id=w)<>'${pinRevision}'
+     then raise exception 'Restore final draft revision mismatch'; end if;
+   if (select count(*) from public.publication_snapshots where workspace_id=w and sealed_at is not null)
+       <>${draftRows.publication_snapshots.length}
+     or not exists(select 1 from public.publications where workspace_id=w and status='offline'
+       and not join_enabled and approval_required)
+     or exists(select 1 from public.publication_status where workspace_id=w and (is_live or can_join))
+     or exists(select 1 from public.enrollments where workspace_id=w)
+     or exists(select 1 from public.join_codes c join public.publications p on p.id=c.publication_id where p.workspace_id=w)
+     then raise exception 'Restore publication policy mismatch'; end if;
+   if exists(select 1 from jsonb_populate_recordset(null::public.storage_object_dependencies,
+     (${planLiteral}::jsonb->'rows'->'storage_object_dependencies')) e
+     where not exists(select 1 from public.storage_object_dependencies d where d.parent_key=e.parent_key and d.child_key=e.child_key))
+     then raise exception 'Restore manifest dependencies missing'; end if;
+   if exists(select 1 from jsonb_populate_recordset(null::public.publication_snapshots,
+     (${planLiteral}::jsonb->'rows'->'publication_snapshots')) e
+     left join public.publication_snapshots p on p.id=e.id
+     where (p.workspace_id,p.version_number,p.source_draft_revision,p.created_by,p.student_manifest_key,p.student_manifest_sha256,
+       p.private_manifest_key,p.private_manifest_sha256,p.created_at)
+     is distinct from (e.workspace_id,e.version_number,e.source_draft_revision,e.created_by,e.student_manifest_key,e.student_manifest_sha256,
+       e.private_manifest_key,e.private_manifest_sha256,e.created_at))
+     then raise exception 'Restore snapshot metadata mismatch'; end if;
+ end $publication_restore_test$;
+ rollback;`);
+ expect(sql(`select not exists(select 1 from public.workspaces where id='${transferHold.targetWorkspaceId}')
+   and not exists(select 1 from public.storage_objects where workspace_id='${transferHold.targetWorkspaceId}')
+   and exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null);`)).toBe('t');
+ expect(sql("select not has_function_privilege('service_role','private.review_insert_restore_publications(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','private.review_insert_restore_publications(uuid,uuid,text)','EXECUTE');")).toBe('t');
  // A prepared job that never commits is still eligible for expired cleanup.
  sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${transferJob.jobId}';`);
  expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:transferJob.jobId},bucket))
