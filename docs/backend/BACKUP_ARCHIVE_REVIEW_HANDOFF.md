@@ -289,3 +289,10 @@
 - 실제 봉인 백업과 신규 hold/일반 복구 전체 경로에서 6개 R2 fault를 주입한다: 첫/중간 PUT 전 실패, 중간/마지막 PUT 성공 후 응답 유실, 객체 없는 conditional 실패, 확정 PUT 이후 검증 GET 실패. 10개 대상 중 실제 존재 객체 수, 확정 created/condition_failed/미확정 attempt 수, 정확한 파일 bytes/소유 metadata 및 후속 PUT 중단을 검증한다. 최종 prepare/execute 호출 없음, 대상 DB workspace/registry/receipt 없음, 용량 hold 유지 및 사용량 불변.
 - 일반 재호출 및 prepared restart 거부, 만료 전 정리 금지. 만료 후 미확정 PUT은 freeze blocked 및 cleanup blocked_writes, 확정 결과만 있는 경우 실제 compensator로 정확히 존재하는 파일만 삭제하고 hold 해제/반복 호출 확인. 미확정 fixture는 모든 주입 promise 종료 후 격리 테스트 teardown으로만 삭제하며 제품 복구 경로가 아니다. 전체 inventory/DB counts/원본 closure 불변.
 - 신규 CI 대기, 로컬 실행 없음. 메모리 R2 binding fault injection이며 실제 Cloudflare 장애 검증 또는 외부 writer fencing을 보장하지 않는다. 장애 재시작/정리, 리소스 제한, 최종 보안 및 승격 조건 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/main 병합 없음.
+
+## STEP 16-8 · 재시작 및 정리 전송 경계 검증 후보
+
+- #340 (a384ec9) 실행 대상 CI 4/4 통과 확인. R2 부분 쓰기 6개 장애 검증 완료, 테스트 타입 오류 수정 반영.
+- 신규 hold의 실제 예약 응답 유실 후 동일 작업/동일 target을 재사용하고 새 allocator가 호출되지 않는지 확인한다. 실제 PUT 두 건 확정 후 검증 GET 장애로 부분 작업을 만들고, 만료/쓰기 drain 이후 정리 경계 세 가지(정리 권한 응답 유실, 완료 RPC 전송 실패, 실제 완료 후 응답 유실)를 검증한다. 각 claim/finish 쓰기는 자동 재시도 없이 한 번만 호출한다.
+- 권한 응답 유실은 R2 검사/삭제 0회와 원래 bytes 보존, 완료 RPC 전송 실패는 정확한 대상 파일 삭제 후에도 hold/cleanup token 유지 및 재호출 차단, 실제 완료 응답 유실은 DB 해제/완료 기록 및 storage-free complete 재조회 요구. 실제 finish RPC에 누락/중복/외부 key 및 잘못된 token/environment를 전달하여 conflict 확인. 모두 restore receipt 없음, ordinary/prepared restart 거부, 사용량 불변, 원본 closure 및 전체 inventory/counts 유지. 미확정 cleanup fixture의 직접 삭제는 격리 테스트 teardown 전용이며 운영 복구가 아니다.
+- 로컬 실행 없음, 신규 CI 대기. 실제 외부 writer fencing 및 미확정 정리의 운영 해소 절차는 미승격 상태. 리소스 제한/최종 보안 회귀/승격 조건 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/main 병합 없음.
