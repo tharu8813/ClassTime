@@ -255,3 +255,5 @@ metadata:
 - Resource-limit candidate uses exact ten objects/12M payload/10M leaf and UTF-8 12M metadata boundaries, +1 rejection before storage, archive encoder/decoder caps. Existing limits unchanged; predecessor #341 Worker/DB/runtime pass, Windows shard pending at preparation. CI required; DEVFLOW_STOP.
 
 - Final archive security regression candidate checks effective grants across tracked RPC overloads, private archive table privileges, exact owner catalog projection and disabled public archive restore paths. Internal receipt replay stays storage-free; CI pending. DEVFLOW_STOP, canRestore=false.
+
+- #343 passed all four workflows, completing tracked STEP 16-8 isolated tests. Follow-up staged-object HTTP isolation candidate retains 404 before registry transfer for all three roles. Hosted writer inventory/fencing and uncertain operation policy remain open. CI pending; DEVFLOW_STOP.
