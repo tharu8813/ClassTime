@@ -243,3 +243,5 @@ metadata:
 - #335 all four triggered workflows passed; STEP 16-7 review-only 10/10 tracked gates complete. STEP 16-8 encrypted source fault candidate uses full orchestration and actual DB scope/seal checks; ten failed source/key/stream cases must produce no target HEAD/PUT/write reservation/finalization or DB state/usage delta. CI pending; internal transport exceptions not public HTTP contract. DEVFLOW_STOP.
 
 - #336 passed all four triggered workflows. Scope/catalog candidate adds 12 actual DB authorization cases through ordinary and prepared restart plus 20 mutated real seal responses, asserting no target IO, reservation or commit; valid receipt replay stays storage-free. CI pending; no claim of security against a compromised privileged DB. DEVFLOW_STOP.
+
+- #337 all four triggered workflows passed. Prepared payload tampering candidate adds eight physical GET faults before execution and twelve actual SQL execution-body conflict cases after verified reconstruction, including recomputed forged digest. Full hold/attempt/state unchanged; existing successful same-job restart checks recovery. CI pending. DEVFLOW_STOP.
