@@ -77,3 +77,8 @@ DEVFLOW_STOP · canRestore=false. 검토 SQL과 로컬 페이지에만 해당한
 #362의 5개 워크플로가 통과했다. 후속 검토 도구 `scripts/check-step16-evidence.cjs`는 현재 승인 대상 커밋과 환경을 독립적으로 입력받아 로컬 증거 목록의 누락, 중복, 만료 및 범위 불일치를 확인한다. 외부 서비스를 호출하거나 승인 레코드를 생성하지 않는다. 모든 항목이 verified여도 결과는 evidence_complete일 뿐이며 deploymentAuthorized=false, canRestore=false로 고정한다. 실제 근거와 승인자의 권한·출처·시점은 별도 검토가 필요하다. 사용자 또는 코드가 임의 작성한 JSON은 승인 증거로 신뢰하지 않는다.
 
 실행: `node scripts/check-step16-evidence.cjs <local-json> <expected-commit> <expected-environment-uuid>`. 반환 코드 0은 구조상 완전, 1은 미완전, 2는 입력 오류다. 비밀값 및 실제 학생 데이터는 파일에 넣지 말고 로컬에만 보관한다. 필수 gate ID는 도구의 GATES에 정의한다. 최상위 형식은 format(classtime.promotion-evidence.v1), commit, environmentId, gates이며 각 행은 id, state, reference(민감정보 없는 불투명 증거 참조), checkedAt, expiresAt(UTC ISO 밀리초)만 허용한다. 기한은 승인된 검토 정책에 따라 실제 검토자가 정한다. 증거 미확인 상태에서 verified를 기입하지 않는다. 이 도구를 배포 워크플로나 실제 복구 경로에 연결하지 않는다. 신규 CI와 로컬 실행은 미확인이다.
+
+
+### 복구 보류 용량 표시
+
+#363의 2개 워크플로가 통과했다. 검토용 복구 조회는 기존 예약량 `reservedBytes`와 현재 보류량 `heldBytes`를 구분한다. `released_at`이 null인 예약은 만료·불확정 상태에도 계속 보류되며, 해제된 예약은 최초 예약량을 보존하면서 현재 보류량만 0으로 표시한다. 관리자 화면은 현재 페이지의 합계만 표시하고 전체 저장소 사용량으로 해석하지 않는다. 모든 바이트 값은 문자열/BigInt로 처리한다. 실제 R2 객체 크기, 일반 삭제 대기 용량, 환경 전체 저장량은 이 수치로 추정하지 않는다. 추가 조회 권한, 자동 삭제, 해제 또는 배포 권한은 없다. 신규 CI 및 로컬 실행은 미확인이다.
