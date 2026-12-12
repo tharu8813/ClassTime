@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Uuid } from '../../../../packages/api-contract/src/index.ts';
 import { MAX_REVIEW_BACKUP_ARCHIVE_BYTES, verifyReviewBackupArchive } from './backup-archive.ts';
-import { invalidBackupSource } from './backup-draft-source.ts';
+import { invalidBackupSource, verifyR2ObjectBytes } from './backup-draft-source.ts';
 import { prepareReviewRestoreStoragePreflight } from './backup-restore-storage-preflight.ts';
 import { buildReviewRestoreRelations } from './backup-restore-relations.ts';
 import type { ReadReviewRestoreTargetEvidence } from './backup-restore-target-preflight.ts';
@@ -47,6 +47,8 @@ type Dependencies = {
   readCurrentTarget: ReadReviewRestoreTargetEvidence;
   targetBucket: Pick<R2Bucket, 'head'>;
   includeRelations?: true;
+  /** Internal staging only: materialize verified bytes, never an HTTP DTO. */
+  includeTargetBytes?: true;
 };
 
 /** Read-only review composition. Trusted provenance is checked before bytes
@@ -79,8 +81,33 @@ export async function prepareReviewArchiveRestorePreflight(
     plan: review.plan, verifiedAccounts: review.verifiedAccounts,
     rewrites: [...review.rewritten, ...review.publicationRewrites, ...review.workspaceVersionRewrites, ...review.gradingDetailRewrites],
   }, { actorId, targetBillingAccountId }) : undefined;
+  const targetObjects = deps.includeTargetBytes ? await (async () => {
+    if (!relations) return invalidBackupSource();
+    const rewrites = [...review.rewritten, ...review.publicationRewrites,
+      ...review.workspaceVersionRewrites, ...review.gradingDetailRewrites];
+    const bySource = new Map(rewrites.map(item => [item.sourceKey, item]));
+    const rows = new Map(relations.rows.storage_objects.map(row => [row.object_key, row]));
+    const objects = [];
+    for (const item of review.plan.objects) {
+      const row = rows.get(item.targetKey);
+      if (!row || row.request_id !== item.targetObjectId || row.purpose !== item.purpose) return invalidBackupSource();
+      const rewrite = bySource.get(item.sourceKey);
+      const bytes = rewrite ? new Uint8Array(rewrite.bytes) : await verifyR2ObjectBytes(archive.bucket, {
+        key: item.sourceKey, sizeBytes: item.sourceSizeBytes, sha256: item.sourceSha256,
+      });
+      const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+        byte => byte.toString(16).padStart(2, '0')).join('');
+      if (String(bytes.byteLength) !== row.size_bytes || hash !== row.sha256) return invalidBackupSource();
+      objects.push({ ...row, bytes });
+      rows.delete(item.targetKey);
+    }
+    if (rows.size || objects.length !== relations.rows.storage_objects.length ||
+      objects.reduce((sum, item) => sum + BigInt(item.bytes.byteLength), 0n).toString() !== review.storageQuota.requiredBytes)
+      return invalidBackupSource();
+    return objects;
+  })() : undefined;
   return {
-    ...review, ...(relations ? { relations } : {}), provenance: { backupId, captureId: evidence.captureId, archiveSha256: evidence.archiveSha256 },
+    ...review, ...(relations ? { relations } : {}), ...(targetObjects ? { targetObjects } : {}), provenance: { backupId, captureId: evidence.captureId, archiveSha256: evidence.archiveSha256 },
     canRestore: false as const,
   };
 }
