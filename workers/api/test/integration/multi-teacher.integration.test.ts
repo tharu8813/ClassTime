@@ -2888,6 +2888,109 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    expect(new Uint8Array(await object!.arrayBuffer())).toEqual(prior.bytes);
  }
 
+ // STEP 16-7: exercise the existing HTTP read paths in the isolated
+ // review app using real Auth accounts. Pending historical enrollment
+ // preserves the student's own submission history, not live lesson access.
+ const sourceGradebook=await (await request(owner,'/v1/workspaces/'+otherId+'/gradebook',200)).json() as {data:{students:Row[];problemStats:Row[]}};
+ const accessUsedBefore=sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`);
+ const accessInventoryBefore=(await bucket.list()).objects.map(o=>o.key).sort();
+ function mappedRoundTripId(plan:typeof roundTripPlan.plan,kind:typeof roundTripPlan.plan.ids[number]['kind'],sourceId:string){
+   const found=plan.ids.find(row=>row.kind===kind&&row.sourceId===sourceId);
+   expect(found,kind+' '+sourceId).toBeDefined();
+   return found!.targetId;
+ }
+ for(const generation of [
+   {workspaceId:roundTripTarget,bundle:targetBundle,plans:[roundTripPlan.plan],capture:targetCapture},
+   {workspaceId:generationTwoReceipt.workspaceId,bundle:secondGenerationBundle,plans:[roundTripPlan.plan,generationTwoPlan.plan],capture:secondGenerationCapture},
+ ]){
+   const mapped=(kind:typeof roundTripPlan.plan.ids[number]['kind'],sourceId:string)=>
+     generation.plans.reduce((id,plan)=>mappedRoundTripId(plan,kind,id),sourceId);
+   const restoredProblem=mapped('problem',pinProblem),restoredSnapshot=mapped('snapshot',pinSnapshot);
+   const restoredEnrollment=mapped('enrollment',pinEnrollment);
+   const restoredSubmissions=pinSubmissions.map(s=>mapped('submission',s.id));
+   const restoredGraded=restoredSubmissions[1]!;
+   const restoredRun=mapped('gradingRun',pinRun);
+   const course='/v1/workspaces/'+generation.workspaceId;
+   const studentCourse='/v1/enrollments/'+restoredEnrollment;
+   const detailPath=course+'/submissions/'+restoredGraded;
+   const studentDetailPath=studentCourse+'/submissions/'+restoredGraded;
+   const ownerCourse=await (await request(owner,course,200)).json();
+   expect(ownerCourse).toMatchObject({data:{id:generation.workspaceId,draftRevision:Number(generation.bundle.draftRevision)}});
+   const ownerDraft=await (await request(owner,course+'/draft',200)).json();
+   expect(ownerDraft).toMatchObject({data:{workspace:{id:generation.workspaceId},problems:expect.arrayContaining([
+     expect.objectContaining({id:restoredProblem,points:20})
+   ])}});
+   const gradebook=await (await request(owner,course+'/gradebook',200)).json() as {data:{workspaceId:string;students:Row[];problemStats:Row[]}};
+   expect(gradebook.data.workspaceId).toBe(generation.workspaceId);
+   // Compare the visible gradebook summaries against the actual source API,
+   // with only course-local IDs changed. No assumptions about hidden cells.
+   const mapGradebook=(value:unknown):unknown=>{
+     if(Array.isArray(value))return value.map(mapGradebook);
+     if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([key,v])=>{
+       const kinds={enrollmentId:'enrollment',problemId:'problem',snapshotId:'snapshot',latestSubmissionId:'submission'} as const;
+       const kind=kinds[key as keyof typeof kinds];
+       return [key,kind&&typeof v==='string'?mapped(kind,v):mapGradebook(v)];
+     }));
+     return value;
+   };
+   expect(gradebook.data.students).toEqual(expect.arrayContaining(mapGradebook(sourceGradebook.data.students) as Row[]));
+   expect(gradebook.data.students).toHaveLength(sourceGradebook.data.students.length);
+   expect(gradebook.data.problemStats).toEqual(expect.arrayContaining(mapGradebook(sourceGradebook.data.problemStats) as Row[]));
+   expect(gradebook.data.problemStats).toHaveLength(sourceGradebook.data.problemStats.length);
+   const ownerDetail=await (await request(owner,detailPath,200)).json();
+   expect(ownerDetail).toMatchObject({data:{
+     id:restoredGraded,workspaceId:generation.workspaceId,enrollmentId:restoredEnrollment,studentId:student.id,
+     problemId:restoredProblem,snapshotId:restoredSnapshot,gradingVersion:1,maxPoints:10,
+     gradeRevision:expect.stringMatching(/^[1-9][0-9]*$/),
+     gradeCellOfficial:{submissionId:restoredGraded,score:8,maxPoints:10,passed:true},
+     officialGrade:{score:8,maxPoints:10,source:'manual'},
+     gradingRuns:[{id:restoredRun,submissionId:restoredGraded,score:9,tests:[{testRef:'hidden-fixture',visibility:'hidden'}]}],
+     grades:expect.arrayContaining([expect.objectContaining({score:9}),expect.objectContaining({score:8})]),
+     feedback:[{id:mapped('feedback',pinFeedback),submissionId:restoredGraded,body:'Synthetic line feedback'}],
+     resubmissionRequests:expect.arrayContaining([expect.objectContaining({id:mapped('resubmission',pinOpenRequest),message:'Synthetic open request'})]),
+   }});
+   const history=await (await request(student,studentCourse+'/submissions',200)).json() as {data:{id:string}[]};
+   expect(history.data.map(row=>row.id).sort()).toEqual(restoredSubmissions.slice().sort());
+   const studentDetail=await (await request(student,studentDetailPath,200)).json();
+   expect(studentDetail).toMatchObject({data:{id:restoredGraded,workspaceId:generation.workspaceId,
+     enrollmentId:restoredEnrollment,problemId:restoredProblem,snapshotId:restoredSnapshot,
+     officialGrade:{score:8,maxPoints:10,source:'manual'},publicTests:[],
+     feedback:[{id:mapped('feedback',pinFeedback),body:'Synthetic line feedback'}]}});
+   expect(JSON.stringify(studentDetail)).not.toContain('hidden-fixture');
+   expect(JSON.stringify(studentDetail)).not.toContain('detailsObjectId');
+   expect(JSON.stringify(studentDetail)).not.toContain('gradingRuns');
+   await request(student,studentCourse+'/lesson',403);
+   await request(student,studentCourse+'/lesson',403,'GET',undefined,{'If-None-Match':'*'});
+   // Staff without an invitation cannot access either restored generation;
+   // the student's own history is not authority to use staff endpoints.
+   for(const actor of [teacher,student]){
+     for(const url of [course,course+'/draft',course+'/gradebook',course+'/submissions',detailPath,detailPath+'/manifest',course+'/backups'])
+       await request(actor,url,404);
+   }
+   await request(teacher,studentDetailPath,404);
+   await request(student,studentCourse+'/submissions/'+pinGradedSubmission,404);
+   await request(owner,course+'/submissions/'+pinGradedSubmission,404);
+   await request(owner,'/v1/workspaces/'+otherId+'/submissions/'+restoredGraded,404);
+   const privateObjects=generation.bundle.objects.filter(o=>['private_material','test','grading','publication_private'].includes(o.purpose));
+   expect(privateObjects.map(o=>o.purpose).sort()).toEqual(['grading','private_material','publication_private','test']);
+   for(const object of privateObjects){
+     const url='/v1/storage/objects/'+uuidToOpaqueId(object.objectRequestId);
+     const download=await request(owner,url,200);
+     expect(download.headers.get('Cache-Control')).toBe('private, no-store');
+     expect(new Uint8Array(await download.arrayBuffer())).toEqual(object.bytes);
+     const conditional={'If-None-Match':'"'+object.sha256+'"'};
+     await request(owner,url,304,'GET',undefined,conditional);
+     for(const actor of [teacher,student]){
+       await request(actor,url,404);
+       await request(actor,url,404,'GET',undefined,conditional);
+     }
+   }
+   expect(await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:generation.workspaceId})).toEqual(generation.capture);
+ }
+ expect(sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`)).toBe(accessUsedBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(accessInventoryBefore);
+ expect(await rpc('review_capture_backup_closure_source',roundTripSourceArgs)).toEqual(roundTripSourceBefore);
+
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
  const cleanupFixtures=['owned','foreign','absent'].map(kind=>({
