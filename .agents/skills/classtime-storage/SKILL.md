@@ -228,3 +228,5 @@ metadata:
 - DB transport candidate preserves frozen hold/attempts and exact staged bytes, ownership metadata, inventory and usage through failed execution transport and successful same-job restart; completed receipt retries never access storage. CI pending; canRestore=false.
 
 - R2 fault candidate covers first/middle pre-write failure, middle/last lost PUT reply, conditional absence and post-PUT GET outage; exact bytes/metadata/attempts/inventory and unchanged used bytes. Unsettled writes block cleanup; settled partial jobs delete exact owned keys. In-memory injection only; external writer fencing remains. CI pending; canRestore=false.
+
+- Cleanup recovery candidate uses two real settled partial PUTs per job; uncertain cleanup claim retains bytes/hold, unsent finish retains hold despite absence, committed lost finish replays complete without storage. Exact owned-key deletion only; isolated uncertain fixture teardown is not product recovery. CI pending; canRestore=false.
