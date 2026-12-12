@@ -16,6 +16,7 @@ import { compensateExpiredReviewBackups, compensateReviewBackupArchive } from '.
 import { encryptReviewBackupArchive, importReviewBackupMasterKey } from '../../src/services/backup-archive-encryption.ts';
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { buildReviewRestoreRelations } from '../../src/services/backup-restore-relations.ts';
+import { readReviewArchiveRestoreReceipt } from '../../src/db/backup-restore-transaction.ts';
 import { restoreReviewEmptyArchive } from '../../src/services/backup-restore-transaction.ts';
 import { prepareHeldReviewRestoreObjects, prepareReviewRestoreWriteClaim, reserveReviewRestoreObjects } from '../../src/services/backup-restore-reservations.ts';
 import { stageReviewRestoreObjects } from '../../src/services/backup-restore-object-staging.ts';
@@ -1917,6 +1918,13 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const committedObjects="'"+JSON.stringify(committedTransfer.relations.rows.storage_objects).replaceAll("'","''")+"'::jsonb";
  const committedArgs=`'${owner.id}','${owner.sessionId}','${environmentId}','${committedJob.jobId}','${committedTransfer.writeClaim.writeToken}',`;
  const committedCall=`private.review_finalize_archive_restore(${committedArgs}${committedPlan},${committedObjects})`;
+ const receiptJob={environmentId,jobId:committedJob.jobId,backupId:committedJob.backupId,
+   sourceWorkspaceId:committedJob.sourceWorkspaceId,targetBillingAccountId:targetBillingId};
+ const receiptArgs={p_actor_id:owner.id,p_session_id:owner.sessionId,p_environment_id:environmentId,
+   p_job_id:receiptJob.jobId,p_backup_id:receiptJob.backupId,p_source_workspace_id:receiptJob.sourceWorkspaceId,
+   p_billing_account_id:targetBillingId};
+ expect(await readReviewArchiveRestoreReceipt(evidenceContext,receiptJob)).toBeNull();
+ expect(await rpc('review_read_archive_restore_receipt',receiptArgs)).toEqual({status:'missing'});
  const committedReceipt=JSON.parse(sql(`select ${committedCall};`)) as Row;
  expect(committedReceipt).toMatchObject({status:'complete',jobId:committedJob.jobId,
    workspaceId:committedHold.targetWorkspaceId,canRestore:false,relationCounts:{storage_objects:10,grades:2,submissions:2}});
@@ -1956,6 +1964,34 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    .toEqual({status:'ineligible'});
  for(const row of committedTransfer.relations.rows.storage_objects)expect(await bucket.head(row.object_key)).not.toBeNull();
  expect(JSON.parse(sql(`select ${committedCall};`))).toEqual(committedReceipt);
+ // Receipt lookup alone has no storage or keyring dependencies, and works
+ // even when the prepared hold is expired. Do not return historical data.
+ expect(await readReviewArchiveRestoreReceipt(evidenceContext,receiptJob)).toEqual(committedReceipt);
+ expect(await rpc('review_read_archive_restore_receipt',receiptArgs)).toEqual(committedReceipt);
+ for(const changed of [
+   {p_environment_id:crypto.randomUUID()},{p_backup_id:crypto.randomUUID()},
+   {p_source_workspace_id:ws.id},{p_billing_account_id:crypto.randomUUID()},
+   {p_session_id:crypto.randomUUID()},{p_actor_id:teacher.id,p_session_id:teacher.sessionId},
+   {p_actor_id:student.id,p_session_id:student.sessionId},
+ ])expect(await rpc('review_read_archive_restore_receipt',{...receiptArgs,...changed})).toEqual({status:'denied'});
+ expect(await readReviewArchiveRestoreReceipt(evidenceContext,{...receiptJob,jobId:crypto.randomUUID()})).toBeNull();
+ await expect(readReviewArchiveRestoreReceipt(evidenceContext,{...receiptJob,backupId:crypto.randomUUID()}))
+   .rejects.toMatchObject({code:'not_found'});
+ // Observe missing/denied in disposable transactions without mutating the
+ // persisted fixture for subsequent tests. The source archive is not read.
+ const receiptCall=`api.review_read_archive_restore_receipt('${owner.id}','${owner.sessionId}','${environmentId}','${receiptJob.jobId}','${receiptJob.backupId}','${receiptJob.sourceWorkspaceId}','${targetBillingId}')`;
+ sql(`begin;
+ do $receipt_read_scope$
+ begin
+   update auth.sessions set not_after=now()-interval '1 second' where id='${owner.sessionId}';
+   if (${receiptCall})->>'status' is distinct from 'denied' then raise exception 'Expired session receipt leak'; end if;
+   update auth.sessions set not_after=null where id='${owner.sessionId}';
+   update public.workspaces set deleted_at=now() where id='${committedHold.targetWorkspaceId}';
+   if (${receiptCall})->>'status' is distinct from 'denied' then raise exception 'Deleted target receipt leak'; end if;
+ end $receipt_read_scope$;
+ rollback;`);
+ expect(sql("select has_function_privilege('service_role','api.review_read_archive_restore_receipt(uuid,uuid,uuid,uuid,uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('anon','api.review_read_archive_restore_receipt(uuid,uuid,uuid,uuid,uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_read_archive_restore_receipt(uuid,uuid,uuid,uuid,uuid,uuid,uuid)','EXECUTE');")).toBe('t');
+ expect(sql(`select count(*) from private.review_archive_restore_receipts where job_id='${committedJob.jobId}';`)).toBe('1');
 
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
