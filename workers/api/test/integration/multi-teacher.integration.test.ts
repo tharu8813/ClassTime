@@ -1989,7 +1989,12 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await expect(finalize(finalCtx,{...finalDeps,bucket:{get:(async()=>null) as R2Bucket['get']}})).rejects.toMatchObject({code:'state_conflict'});
  const wrongMetadataBucket={get:(async(key:string)=>{
    const object=await bucket.get(key);if(!object)return null;
-   return {size:object.size,customMetadata:{...object.customMetadata,restoreWriteToken:crypto.randomUUID()},body:object.body} as R2ObjectBody;
+   // Preserve the actual R2ObjectBody interface; override only ownership metadata.
+   const customMetadata={...object.customMetadata,restoreWriteToken:crypto.randomUUID()};
+   return new Proxy(object,{get(target,property){
+     if(property==='customMetadata')return customMetadata;
+     return Reflect.get(target,property,target);
+   }});
  }) as R2Bucket['get']};
  await expect(finalize(finalCtx,{...finalDeps,bucket:wrongMetadataBucket})).rejects.toMatchObject({code:'state_conflict'});
  // Revoke the real disposable session during physical verification.
