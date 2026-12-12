@@ -242,3 +242,5 @@ metadata:
 Use create-only PUT for ordinary, archive and restore uploads. A failed condition does not authorize adoption or deletion. Hosted cleanup still requires exclusive writers. See [restore handoff](../../../docs/backend/BACKUP_ARCHIVE_REVIEW_HANDOFF.md) for the shared lock, isolation and operator checks. DEVFLOW_STOP, canRestore=false.
 
 - Physical deletion requires the isolated test adapter. Never wire isolatedDelete into the Worker context or retry an uncertain delete. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)
+
+- 복구 보류량은 미해제 hold의 예약 바이트만 계산한다. 만료 및 불확정 상태도 보존한다. 현재 페이지 합계를 실제 R2 용량이나 전체 사용량으로 해석하지 않는다. 자동 삭제·해제 금지 유지.
