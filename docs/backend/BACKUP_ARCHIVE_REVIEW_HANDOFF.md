@@ -211,3 +211,10 @@
 - #328 (fd64838) 실행 대상 CI 4/4 통과 확인. 공유 hold 동시 ordinary-start 및 실제 DB 잠금 대기 중 자연 만료 검증 성공. Cloud database replay는 SQL 미변경으로 미실행.
 - 기존 준비 완료 복구 fixture에 실제 Worker 최종 JWT/session 두 번 검증과 모든 R2 바이트 검증 이후, 실제 execution RPC 직전 격리 DB에서 각각 세션 만료, 교사 정지, 계정 storage limit 축소, 원본 backup retention 만료를 주입한다. 각 경우 not_found 또는 quota_exceeded를 기대하며 실제 PostgREST 응답을 사용한다. 강의/registry/receipt 미생성, hold 미해제 및 R2 원본 유지, used bytes 불변, 단일 실행 RPC를 검증한다. finally에서 원래 정책을 복원하고 기존 성공 커밋 및 영수증 재조회 테스트까지 유지한다.
 - 테스트 전용 변경. 최종 RPC 전 변경 검증이며 트랜잭션 내부 모든 정책 변경 순서 또는 외부 운영 writer에 대한 증명은 아니다. 로컬 실행 없음, CI 대기. 통과 후 STEP 16-6 종료 게이트 검토 및 STEP 16-7 왕복 검증. 운영 SQL/배포/공개 HTTP 없음. DEVFLOW_STOP; canRestore=false.
+
+## STEP 16-6 · 무료 공개 정책 잠금 보강
+
+- #329 (d8f8c2d) 실행 대상 CI 4/4 통과 확인. 승인된 교사 상태는 active이며 기존 11개 핵심 검증 항목의 테스트는 통과했다. 다만 최종 정책 잠금 검토에서 free_launch_mode 플래그와 free_open_launch 정책 행 자체에 대한 잠금 누락을 발견했다.
+- 검토용 final authority SQL에서 기존 namespace/account/hold 잠금 이후 두 seeded 정책 행을 FOR SHARE로 잠근다. 비활성 상태도 잠그며 행이 없으면 conflict. 실제 쿼리의 최신 정책 재검증 전부터 트랜잭션 종료까지 UPDATE/DELETE와 충돌한다. 읽기 영수증의 기존 권한 검사는 유지한다.
+- 별도 psql 세션으로 실제 final authority helper를 실행하고 transaction을 유지한 상태에서 두 정책 행의 FOR UPDATE NOWAIT 실패를 검증한다. 반대 순서로 별도 정책 변경 transaction을 먼저 열고 실제 execution RPC가 pg_blocking_pids로 확인되는 잠금 대기에 진입한 후 축소된 용량을 commit한다. 신규 정책 기준 quota_exceeded, 강의/registry/receipt 미생성, hold 및 R2 파일 유지, 용량 불변, 원래 정책 복원 후 기존 정상 복구를 검증한다.
+- 현재 무료 공개 정책 범위의 행 잠금이다. 유료 plan/subscription/add-on 변경, 부재 행 삽입, 관리자 writer 간 잠금 순서, 외부 storage writer 및 운영 전환은 별도 승격 게이트에서 검토해야 한다. 로컬 실행 없음, 신규 CI 대기. STEP 16-6 종료는 검증 결과 확인 후 판단. 운영 migration/배포/공개 route 없음. DEVFLOW_STOP; canRestore=false.
