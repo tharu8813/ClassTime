@@ -271,3 +271,5 @@ metadata:
 - Draft child identity guard candidate extends shared try-lock fence to project nodes/tests/libraries. Rollback SQL regression and normal edit assertions added. #348 5/5; new CI pending. DEVFLOW_STOP.
 
 - Publication/enrollment UUID guard candidate extends review-only shared namespace fence; full lifecycle and restore regression required. #349 5/5; new CI pending; DEVFLOW_STOP.
+
+- Learning UUID guard candidate includes student versions, attempts and submissions; existing positive learner and restore lifecycle assertions retained, rollback conflict regression added. #350 5/5; new CI pending. DEVFLOW_STOP.
