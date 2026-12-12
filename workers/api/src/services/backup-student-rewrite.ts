@@ -7,37 +7,107 @@ import { verifyReviewBackupPublicationManifests } from './backup-publication-man
 import { verifyReviewBackupStudentManifests } from './backup-student-manifest.ts';
 import { buildReviewRestoreIdPlan } from './backup-restore-id-plan.ts';
 
-const LocalId=z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
+const LocalId=z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).refine(id=>!['__proto__','constructor','prototype'].includes(id.toLowerCase()));
+const StudentId=z.string().regex(/^student-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 const Hash=z.string().regex(/^[a-f0-9]{64}$/);
 const Path=z.string().min(1).max(240).refine(path=>
   !/[\\:\x00-\x1f\x7f<>"|?*]/.test(path) &&
   path.split('/').every(part=>part!==''&&part!=='.'&&part!=='..'&&
     !/[. ]$/.test(part)&&!/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(part)));
-const Empty=z.strictObject({});
+const AddedFile=z.strictObject({id:StudentId,path:Path,content:z.literal(''),readOnly:z.literal(false),
+  allowStudentRename:z.literal(true),allowStudentDelete:z.literal(true)});
+const Edits=z.record(LocalId,Path.nullable());
 const Student=z.strictObject({
   format:z.literal('classtime.manifest'),version:z.literal(1),kind:z.enum(['student_draft','submission']),
   workspaceId:Uuid,enrollmentId:Uuid,problemId:Uuid,snapshotId:Uuid,
   gradingVersion:z.int().positive().max(Number.MAX_SAFE_INTEGER),
   createdAt:z.string().datetime({offset:true}),
-  files:z.array(z.strictObject({fileId:LocalId,path:Path,origin:z.literal('starter'),
+  files:z.array(z.strictObject({fileId:LocalId,path:Path,origin:z.enum(['starter','student']),
     objectId:z.string().regex(/^[A-Za-z0-9_-]{22}$/),sha256:Hash,sizeBytes:z.int().min(0).max(10_000_000),
     encoding:z.literal('utf-8')})).max(5000),
-  sourceEdits:Empty,studentProject:z.strictObject({files:z.tuple([]),folders:z.tuple([])}),
+  sourceEdits:Edits,studentProject:z.strictObject({files:z.array(AddedFile).max(100),folders:z.array(Path).max(100)}),
   externalProject:z.null(),quizAnswer:z.null(),
 });
 const Public=z.object({
-  problems:z.array(z.object({id:Uuid})).max(5000),
+  problems:z.array(z.object({id:Uuid,problemType:z.string().optional(),
+    allowStudentCreateFile:z.boolean().optional(),allowStudentCreateFolder:z.boolean().optional(),
+    projectSettings:z.object({projectFolders:z.array(Path).max(100).optional(),
+      externalIde:z.object({enabled:z.boolean()}).optional()}).nullish(),
+    projectFolders:z.array(Path).max(100).optional(),externalIde:z.object({enabled:z.boolean()}).optional(),
+  })).max(5000),
   projectNodes:z.array(z.object({id:Uuid,problemId:Uuid,legacyId:LocalId.nullable(),
-    nodeType:z.enum(['file','folder']),path:Path})).max(5000),
+    nodeType:z.enum(['file','folder']),path:Path,allowStudentDelete:z.boolean().optional(),
+    allowStudentRename:z.boolean().optional()})).max(5000),
 });
 type Plan=ReturnType<typeof buildReviewRestoreIdPlan>;
 type Rewritten={sourceKey:string;targetKey:string;bytes:Uint8Array;sha256:string;sizeBytes:number};
 const cell=(snapshotId:string,problemId:string)=>snapshotId+'/'+problemId;
+type StarterNode={targetFileId:string;path:string;allowDelete:boolean;allowRename:boolean};
+type Group={nodes:Map<string,StarterNode>;policy:z.infer<typeof Public>['problems'][number]};
+const parent=(path:string)=>path.split('/').slice(0,-1).join('/');
+const conflicts=(a:string,b:string)=>a===b||a.startsWith(b+'/')||b.startsWith(a+'/');
+
+/** Match the structural rules of core/learning.cjs, using the historical
+ * publication's policies rather than the current draft or the student's claims.
+ * Student-created local IDs stay local to their enrollment/problem. */
+function rewriteStructure(m:z.infer<typeof Student>,group:Group) {
+  const edits=Object.entries(m.sourceEdits),additions=m.studentProject;
+  const policy=group.policy,originals=group.nodes;
+  const complex=edits.length>0||additions.files.length>0||additions.folders.length>0;
+  if(complex&&(!['console','method','class'].includes(policy.problemType??'')||
+    (policy.projectSettings?.externalIde??policy.externalIde)?.enabled===true))return invalidBackupSource();
+  if((additions.files.length>0&&policy.allowStudentCreateFile!==true)||
+    (additions.folders.length>0&&policy.allowStudentCreateFolder!==true))return invalidBackupSource();
+  const originalFolders=policy.projectSettings?.projectFolders??policy.projectFolders??[];
+  if(originals.size+additions.files.length>100||originalFolders.length+additions.folders.length>100||
+    edits.length>originals.size)return invalidBackupSource();
+  const targetEdits:Record<string,string|null>={};
+  for(const [id,value] of edits) {
+    const node=originals.get(id);
+    if(!node||(value===null?!node.allowDelete:!node.allowRename||parent(value)!==parent(node.path)))
+      return invalidBackupSource();
+    Object.defineProperty(targetEdits,node.targetFileId,{value,enumerable:true,configurable:true,writable:true});
+  }
+  const known=new Set(['',...originalFolders.map(p=>p.toLowerCase())]);
+  const includeParents=(path:string)=>{let p=parent(path);while(p){known.add(p.toLowerCase());p=parent(p);}};
+  const expected=new Map<string,{targetFileId:string;path:string;origin:'starter'|'student'}>();
+  const paths:string[]=[];
+  const targetIds=new Set<string>();
+  const localIds=new Set([...originals.keys()].map(x=>x.toLowerCase()));
+  for(const [id,node] of originals) {
+    includeParents(node.path);
+    const path=Object.hasOwn(m.sourceEdits,id)?m.sourceEdits[id]:node.path;
+    if(path===null)continue;
+    if(path===undefined)return invalidBackupSource();
+    const key=path.toLowerCase(),target=node.targetFileId.toLowerCase();
+    if(paths.some(p=>conflicts(p,key))||originalFolders.some(p=>p.toLowerCase()===key||p.toLowerCase().startsWith(key+'/'))||
+       targetIds.has(target))return invalidBackupSource();
+    paths.push(key);targetIds.add(target);includeParents(path);
+    expected.set(id,{targetFileId:node.targetFileId,path,origin:'starter'});
+  }
+  for(const folder of originalFolders)includeParents(folder+'/_');
+  const folderKeys=new Set<string>();
+  for(const folder of additions.folders) {
+    const key=folder.toLowerCase();
+    if(known.has(key)||folderKeys.has(key)||paths.some(p=>key===p||key.startsWith(p+'/')))return invalidBackupSource();
+    folderKeys.add(key);
+  }
+  for(const folder of folderKeys)if(!known.has(parent(folder))&&!folderKeys.has(parent(folder)))return invalidBackupSource();
+  for(const file of additions.files) {
+    const key=file.path.toLowerCase(),id=file.id.toLowerCase();
+    if(localIds.has(id)||targetIds.has(id)||(!known.has(parent(key))&&!folderKeys.has(parent(key)))||
+      paths.some(p=>conflicts(p,key))||[...known,...folderKeys].some(p=>p===key||p.startsWith(key+'/')))return invalidBackupSource();
+    localIds.add(id);targetIds.add(id);paths.push(key);
+    expected.set(file.id,{targetFileId:file.id,path:file.path,origin:'student'});
+  }
+  if(expected.size!==m.files.length)return invalidBackupSource();
+  return {expected,targetEdits};
+}
 
 /**
- * Review-only bounded student manifest rewrite candidate. Only unmodified
- * starter-file structure is supported, not quiz, external or student-created
- * projects. The immutable publication supplies the historical file IDs.
+ * Review-only bounded student manifest rewrite candidate for code projects.
+ * The immutable publication supplies historical file IDs and permissions.
+ * Quiz and external project metadata remain unsupported.
  * No R2/DB write, no account mapping, no publication rewrite or restore claim.
  */
 export async function prepareReviewStudentManifestRewrites(
@@ -56,11 +126,11 @@ export async function prepareReviewStudentManifestRewrites(
   };
   const byKey=new Map(plan.objects.map(o=>[o.sourceKey,o]));
   const byOpaque=new Map(plan.objects.map(o=>[o.sourceOpaqueId,o]));
-  const starter=new Map<string,Map<string,{targetFileId:string;path:string}>>();
+  const starter=new Map<string,Group>();
   await verifyReviewBackupPublicationManifests(bucket,workspaceId,closure,(snapshotId,rawPublic)=>{
     const parsed=Public.safeParse(rawPublic);
     if(!parsed.success)return invalidBackupSource();
-    for(const p of parsed.data.problems)starter.set(cell(snapshotId,p.id),new Map());
+    for(const p of parsed.data.problems)starter.set(cell(snapshotId,p.id),{nodes:new Map(),policy:p});
     for(const n of parsed.data.projectNodes) {
       if(n.nodeType!=='file')continue;
       const group=starter.get(cell(snapshotId,n.problemId));
@@ -68,8 +138,9 @@ export async function prepareReviewStudentManifestRewrites(
       // Even with a legacy ID, require a mapped historical node. The
       // publication rewrite must later preserve the same local identity.
       const mapped=get('projectNode',n.id);
-      if(!group||group.has(localId))return invalidBackupSource();
-      group.set(localId,{targetFileId:n.legacyId??mapped,path:n.path});
+      if(!group||[...group.nodes.keys()].some(id=>id.toLowerCase()===localId.toLowerCase()))return invalidBackupSource();
+      group.nodes.set(localId,{targetFileId:n.legacyId??mapped,path:n.path,
+        allowDelete:n.allowStudentDelete===true,allowRename:n.allowStudentRename===true});
     }
   });
   const rewritten:Rewritten[]=[];
@@ -80,17 +151,18 @@ export async function prepareReviewStudentManifestRewrites(
     const parsed=Student.safeParse(rawStudent);
     if(!parsed.success)return invalidBackupSource();
     const m=parsed.data,root=byKey.get(key),group=starter.get(cell(m.snapshotId,m.problemId));
-    if(!root||!group||m.files.length!==group.size)return invalidBackupSource();
+    if(!root||!group)return invalidBackupSource();
+    const {expected,targetEdits}=rewriteStructure(m,group);
     const paths=new Set<string>(),targetFileIds=new Set<string>();
     const files=m.files.map(file=>{
-      const node=group.get(file.fileId),child=byOpaque.get(file.objectId);
-      if(!node||node.path!==file.path||!child||child.purpose!=='student_draft'||
+      const node=expected.get(file.fileId),child=byOpaque.get(file.objectId);
+      if(!node||node.path!==file.path||node.origin!==file.origin||!child||child.purpose!=='student_draft'||
         paths.has(file.path.toLowerCase())||targetFileIds.has(node.targetFileId))return invalidBackupSource();
       paths.add(file.path.toLowerCase());targetFileIds.add(node.targetFileId);leaves.add(child.sourceKey);
       return {...file,fileId:node.targetFileId,objectId:child.targetOpaqueId};
     });
     const target={...m,workspaceId:plan.targetWorkspaceId,enrollmentId:get('enrollment',m.enrollmentId),
-      problemId:get('problem',m.problemId),snapshotId:get('snapshot',m.snapshotId),files};
+      problemId:get('problem',m.problemId),snapshotId:get('snapshot',m.snapshotId),files,sourceEdits:targetEdits};
     const bytes=new TextEncoder().encode(JSON.stringify(target));
     outputBytes+=bytes.byteLength;
     if(bytes.byteLength>10_000_000||outputBytes>10_000_000)throw new ApiError('payload_too_large');
