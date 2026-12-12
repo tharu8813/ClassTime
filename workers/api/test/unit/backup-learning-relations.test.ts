@@ -5,6 +5,8 @@ import { buildReviewRestoreIdPlan } from '../../src/services/backup-restore-id-p
 import { prepareReviewStudentManifestRewrites } from '../../src/services/backup-student-rewrite.ts';
 import { prepareReviewPublicationManifestRewrites } from '../../src/services/backup-publication-rewrite.ts';
 import { verifyReviewBackupPublicationManifests } from '../../src/services/backup-publication-manifest.ts';
+import { prepareReviewWorkspaceVersionManifestRewrites } from '../../src/services/backup-workspace-version-rewrite.ts';
+import { verifyReviewBackupWorkspaceVersions } from '../../src/services/workspace-version-source.ts';
 import { buildSnapshotManifests } from '../../src/services/publications.ts';
 import { buildStorageObjectKey } from '../../src/storage/keys.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
@@ -491,6 +493,84 @@ describe('bounded student manifest rewrite',()=>{
     expect(dependencies).toHaveLength(8);
     expect(await verifyReviewBackupPublicationManifests(bucket,out.plan.targetWorkspaceId,target)).toMatchObject({publicationManifestCount:4,publicationFileReferenceCount:10});
     expect(f.reads).toHaveLength(f.raw.objectCount*2);
+  });
+  async function versionFixture(mutate:(m:Record<string,any>)=>void=()=>{}) {
+    const f=await rewriteFixture(()=>{},false,undefined,undefined,true);
+    const original=f.raw.learningSource.draftSource.draft;
+    const objects=f.raw.objects.filter(o=>['workspace_file','library','private_material','test'].includes(o.purpose));
+    const m={format:'classtime.review.workspace-version.v1',workspaceId:ws,draftRevision:'1',
+      source:{status:'ok',format:'classtime.review.draft-source.v1',workspaceId:ws,draftRevision:'1',
+        draft:{...original,workspace:{id:ws,title:'Historical',draftRevision:'1',organizationId:null,localWorkspaceId:'local-workspace'},
+          problems:[{id:problem,lessonId:lesson,gradingVersion:'9007199254740993'}],
+          tests:original.tests.filter(t=>t.visibility==='hidden')},
+        objects,objectCount:objects.length,totalBytes:objects.reduce((n,o)=>n+o.sizeBytes,0)}};
+    mutate(m);
+    const bytes=new TextEncoder().encode(JSON.stringify(m)),objectRequestId=id(62);
+    const sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');
+    const root={key:buildStorageObjectKey({purpose:'workspace_version',workspaceId:ws,objectUuid:objectRequestId}),
+      objectRequestId,purpose:'workspace_version' as const,sha256,sizeBytes:bytes.byteLength};
+    f.contents.set(root.key,bytes);
+    const dependencies=[...f.raw.dependencies,...objects.map(o=>({parent:root.key,child:o.key}))];
+    const records={...f.raw.learningSource.records,workspace_versions:[{id:id(18),workspace_id:ws,draft_revision:'1',created_by:teacher,object_key:root.key}]};
+    const raw={...f.raw,objects:[...f.raw.objects,root],objectCount:f.raw.objectCount+1,totalBytes:f.raw.totalBytes+root.sizeBytes,
+      dependencies,dependencyCount:dependencies.length,learningSource:{...f.raw.learningSource,records,recordCount:f.raw.learningSource.recordCount+1}};
+    return {...f,raw,versionRoot:root};
+  }
+  it('rewrites private historical versions with the same plan and verifies target leaf closure',async()=>{
+    const f=await versionFixture(),before=structuredClone(f.raw);
+    let next=1000;
+    const out=await prepareReviewWorkspaceVersionManifestRewrites(f.bucket,ws,f.raw,()=>id(++next));
+    expect(f.raw).toEqual(before);
+    expect(out.canRestore).toBe(false);
+    expect(out.publicationRewrites).toHaveLength(4);
+    expect(out.rewritten).toHaveLength(2);
+    expect(out.workspaceVersionRewrites).toHaveLength(1);
+    const v=out.workspaceVersionRewrites[0]!,mapped=(kind:string,sourceId:string)=>out.plan.ids.find(x=>x.kind===kind&&x.sourceId===sourceId)!.targetId;
+    const root=out.plan.objects.find(o=>o.sourceKey===f.versionRoot.key)!;
+    expect(v).toMatchObject({versionId:mapped('workspaceVersion',id(18)),targetKey:root.targetKey,draftRevision:'1'});
+    const m=JSON.parse(new TextDecoder().decode(v.bytes));
+    expect(m).toMatchObject({workspaceId:out.plan.targetWorkspaceId,source:{workspaceId:out.plan.targetWorkspaceId,
+      draft:{workspace:{id:out.plan.targetWorkspaceId,localWorkspaceId:'local-workspace'},
+        problems:[{id:mapped('problem',problem),lessonId:mapped('lesson',lesson),gradingVersion:'9007199254740993'}],
+        projectNodes:[{id:mapped('projectNode',nodeId),objectRequestId:mapped('storageObject',starterBlob)},
+          {id:mapped('projectNode',legacyNode),legacyId:'local-helper'}],
+        tests:[{id:mapped('test',id(48)),objectRequestId:mapped('storageObject',id(46))}],
+        libraries:[{id:mapped('library',id(47)),objectRequestId:mapped('storageObject',id(44))}],
+        problemLibraries:[{problemId:mapped('problem',problem),libraryId:mapped('library',id(47))}],
+        privateMaterials:[{problemId:mapped('problem',problem),answerObjectRequestId:mapped('storageObject',id(45)),
+          gradingSettings:{referenceCode:{[mapped('projectNode',nodeId)]:'abc','local-helper':'def'}}}]}}});
+    const contents=new Map<string,Uint8Array>([[v.targetKey,v.bytes]]);
+    const objects=out.plan.objects.filter(o=>['workspace_version','workspace_file','library','private_material','test'].includes(o.purpose)).map(o=>{
+      if(o.targetKey!==v.targetKey)contents.set(o.targetKey,f.contents.get(o.sourceKey)!);
+      return {key:o.targetKey,objectRequestId:o.targetObjectId,purpose:o.purpose,sha256:o.targetKey===v.targetKey?v.sha256:o.sourceSha256,
+        sizeBytes:o.targetKey===v.targetKey?v.sizeBytes:o.sourceSizeBytes};
+    });
+    const dependencies=out.plan.dependencies.filter(e=>e.parent===v.targetKey);
+    const target={...f.raw,workspaceId:out.plan.targetWorkspaceId,learningSource:{
+      status:'ok',format:'classtime.review.learning-source.v1',workspaceId:out.plan.targetWorkspaceId,draftRevision:'2',
+      records:{workspace_versions:[{id:v.versionId,workspace_id:out.plan.targetWorkspaceId,draft_revision:'1',object_key:v.targetKey}]}},
+      objects,objectCount:objects.length,totalBytes:objects.reduce((n,o)=>n+o.sizeBytes,0),dependencies,dependencyCount:dependencies.length};
+    const bucket={async get(k:string){const bytes=contents.get(k);return bytes?
+      {size:bytes.byteLength,body:new Response(new Uint8Array(bytes)).body} as unknown as R2ObjectBody:null;}} as Pick<R2Bucket,'get'>;
+    expect(await verifyReviewBackupWorkspaceVersions(bucket,out.plan.targetWorkspaceId,target)).toMatchObject({workspaceVersionCount:1,versionFileReferenceCount:4});
+    expect(f.reads).toHaveLength(f.raw.objectCount*3);
+  });
+  it('fails closed for version-only missing mappings, organization authority, and unknown nested references',async()=>{
+    for(const mutate of [
+      (m:Record<string,any>)=>{m.source.draft.projectNodes[0].id=id(99);},
+      (m:Record<string,any>)=>{m.source.draft.workspace.organizationId=id(99);},
+      (m:Record<string,any>)=>{m.source.draft.problems[0].settings={attachmentRefs:[{sha256:hash}]};},
+      (m:Record<string,any>)=>{m.source.draft.privateMaterials[0].gradingSettings.referenceCode.unknown='abc';},
+      (m:Record<string,any>)=>{m.source.draft.unrecognized=[];},
+    ]){
+      const f=await versionFixture(mutate);
+      await expect(prepareReviewWorkspaceVersionManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
+    }
+    const f=await versionFixture();
+    const extra={...f.raw.objects[0]!,objectRequestId:id(99),key:buildStorageObjectKey({purpose:'workspace_file',workspaceId:ws,objectUuid:id(99)})};
+    f.raw.objects.push(extra);f.raw.objectCount++;f.raw.totalBytes+=extra.sizeBytes;
+    await expect(prepareReviewWorkspaceVersionManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'payload_too_large'});
+    expect(f.reads).toEqual([]);
   });
   it('preserves private quiz originals and sealed local salt from the corrected producer',async()=>{
     const teacherPrompt={multiple:false,shuffle:false,options:[{id:'a',text:'A',correct:true},{id:'b',text:'B',correct:false}]};
