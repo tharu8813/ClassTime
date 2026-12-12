@@ -104,7 +104,7 @@ test('directory paging retains the applied filter and proof loss removes detail 
 
 test('restore review allowlists metadata and rejects mismatched details',async()=>{
   const item={jobId:id,sourceId:actor,targetId:id,phase:'inspect_put',createdAt:null,lastEventAt:null,
-    expiresAt:row.requestedAt,expired:true,reservedBytes:'9007199254740993',objectCount:3,createdCount:2,
+    expiresAt:row.requestedAt,expired:true,reservedBytes:'9007199254740993',heldBytes:'9007199254740993',objectCount:3,createdCount:2,
     pendingPuts:1,conditionFailures:0};
   const calls=[];
   const api=createAdminTeacherReviewApi({review:true,base:'http://localhost',auth:{kind:'live',
@@ -117,6 +117,22 @@ test('restore review allowlists metadata and rejects mismatched details',async()
   assert.equal((await api.restore(actor)).code,'invalid_response');
   assert.equal((await api.restore('../x')).code,'invalid_request');
   assert.deepEqual(calls,['POST','GET','GET']);
+});
+test('restore capacity distinguishes released and still held bytes without precision loss',async()=>{
+  const item={jobId:id,sourceId:actor,targetId:id,phase:'expired_held',createdAt:null,lastEventAt:null,
+    expiresAt:row.requestedAt,expired:true,reservedBytes:'9007199254740993',heldBytes:'9007199254740993',
+    objectCount:3,createdCount:0,pendingPuts:0,conditionFailures:0};
+  let current=item;
+  const api=createAdminTeacherReviewApi({review:true,base:'http://localhost',auth:{kind:'live',
+    authorizedFetch:async()=>json({data:current})}});
+  assert.deepEqual(await api.restore(id),ok(item));
+  current={...item,phase:'inspect_release',heldBytes:'0'};
+  assert.deepEqual(await api.restore(id),ok(current));
+  for(const invalid of [{...item,heldBytes:'0'},{...item,heldBytes:9007199254740992},
+    {...item,phase:'restored'},{...item,heldBytes:undefined}]){
+    current=invalid;
+    assert.equal((await api.restore(id)).code,'invalid_response');
+  }
 });
 test('restore review clears pending results on logout and rejects off-page jobs',async()=>{
   let finish;
