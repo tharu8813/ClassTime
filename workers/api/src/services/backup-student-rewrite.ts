@@ -125,6 +125,7 @@ function rewriteStructure(m:z.infer<typeof Student>,group:Group):Structure {
  */
 export async function prepareReviewStudentManifestRewrites(
   bucket:Pick<R2Bucket,'get'>,workspaceId:string,raw:unknown,allocate?:()=>string,
+  visitPublication?: (plan:Plan,key:string,snapshotId:string,manifest:unknown)=>void|Promise<void>,
 ) {
   const closure=parseReviewBackupClosureSource(workspaceId,raw);
   // Existing publication and student validators each verify the whole inventory.
@@ -172,7 +173,7 @@ export async function prepareReviewStudentManifestRewrites(
       group.nodes.set(localId,{targetFileId:n.legacyId??mapped,path:n.path,
         allowDelete:n.allowStudentDelete===true,allowRename:n.allowStudentRename===true,readOnly:n.readOnly===true});
     }
-  });
+  },async(key,snapshotId,manifest)=>{await visitPublication?.(plan,key,snapshotId,manifest);});
   const rewritten:Rewritten[]=[];
   const leaves=new Set<string>();
   const roots=new Set<string>();
