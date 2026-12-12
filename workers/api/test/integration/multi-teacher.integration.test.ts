@@ -1323,6 +1323,34 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql(`select count(*) from private.review_archive_restore_put_attempts where job_id='${claimJob.jobId}' and outcome='created';`)).toBe(String(stagedRows.length-1));
  await expect(prepareReviewRestoreRegistryTransfer(evidenceContext,claimJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
  expect(sql(`select commit_prepared_at is null from private.review_archive_restore_holds where id='${claimJob.jobId}';`)).toBe('t');
+ // Promotion boundary: a physically staged object is not a registered
+ // upload or downloadable object. Exercise actual public review routes with
+ // the known synthetic IDs, including the owner, before any registry transfer.
+ const stagedBoundaryInventory=(await bucket.list()).objects.map(o=>o.key).sort();
+ const stagedBoundaryHold=sql(`select to_jsonb(h)::text from private.review_archive_restore_holds h where id='${claimJob.jobId}';`);
+ const stagedBoundaryUsed=sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`);
+ for(const row of stagedRows){
+   const opaque=uuidToOpaqueId(row.request_id);
+   const physical=await bucket.head(row.object_key);
+   expect(physical).not.toBeNull();
+   for(const user of [owner,teacher,student]){
+     await request(user,'/v1/storage/objects/'+opaque,404);
+     await request(user,'/v1/storage/objects/'+opaque,404,'GET',undefined,{'If-None-Match':'"'+row.sha256+'"'});
+     const response=await app.request('/v1/storage/uploads/'+opaque,{
+       method:'PUT',headers:{Authorization:'Bearer '+user.token,'Content-Type':'application/octet-stream',
+         'Content-Length':'1'},body:new Uint8Array([81]),
+     },bindings);
+     expect(response.status).toBe(404);
+     await response.body?.cancel();
+   }
+   expect((await bucket.head(row.object_key))?.version).toBe(physical?.version);
+   const actual=await bucket.get(row.object_key);
+   expect(actual?.customMetadata).toMatchObject({restoreJobId:claimJob.jobId,restoreWriteToken:claimReview.writeClaim.writeToken});
+   expect(new Uint8Array(await actual!.arrayBuffer())).toEqual(row.bytes);
+ }
+ expect(sql(`select to_jsonb(h)::text from private.review_archive_restore_holds h where id='${claimJob.jobId}';`)).toBe(stagedBoundaryHold);
+ expect(sql(`select used_bytes::text from public.storage_usage where billing_account_id='${targetBillingId}';`)).toBe(stagedBoundaryUsed);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(stagedBoundaryInventory);
  const freezeClaim={environmentId,jobId:claimJob.jobId};
  expect(await freezeReviewArchiveRestoreWrites(evidenceContext,freezeClaim)).toEqual({status:'ineligible'});
  for(const row of stagedRows){
