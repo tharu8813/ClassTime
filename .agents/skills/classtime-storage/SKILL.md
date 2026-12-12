@@ -224,3 +224,5 @@ metadata:
 - Scope/catalog response fault candidate denies foreign scopes without storage, rejects malformed identity/path/provenance before GET and mismatched cryptographic/archive metadata after one source GET; exact bucket inventory and usage remain unchanged. CI pending; canRestore=false.
 
 - Prepared tampering candidate verifies valid HEAD cannot substitute for GET bytes/ownership; missing/corrupt/size/stream/foreign metadata fail closed. Exact staged bytes/metadata/inventory and quota unchanged. External writer race after verification remains a promotion gate. CI pending; canRestore=false.
+
+- DB transport candidate preserves frozen hold/attempts and exact staged bytes, ownership metadata, inventory and usage through failed execution transport and successful same-job restart; completed receipt retries never access storage. CI pending; canRestore=false.
