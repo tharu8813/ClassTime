@@ -946,3 +946,27 @@ conditional requests, and revocation. CI pending. Default deployed route is
 not enabled by this review change. Existing local copies cannot be revoked;
 production audit/remediation and packaged Student behavior remain blockers.
 DEVFLOW_STOP.
+
+### F3f-2a-2b-3g-4 external IDE student snapshot rewrite (review only)
+
+Baseline #287 at 3a55371 passed all four triggered workflows. Extend the
+bounded student rewrite to normalized text-only external project snapshots
+produced by core/external-ide/project-sync.cjs and electron/cloud/learning/manifest.cjs.
+Resolve the historical publication's IDE enablement, inherited language and
+project name (including title fallback), reconcile Eclipse src/ and Visual
+Studio project-relative starter paths, retain missing editable starter metadata
+and safe skipped-file diagnostics. Missing starters still retain pinned source
+references; read-only missing markers are rejected. Require exact path-derived
+project: IDs, file origin, UTF-8 content size and SHA-256 of the duplicated
+inline extra content against verified leaf references. Preserve raw file bytes,
+local IDs and extra project paths; remap starter UUIDs and opaque object IDs
+and rehash roots. Reject unsafe paths, case/ancestor collisions, mixed internal
+structural edits, unsupported text formats, unknown metadata and incomplete
+references. Scanner limits (300 files, 150000 chars/file, 4000000 total chars,
+50 skipped records) plus existing closure/output budgets apply. Some valid
+legacy scans with unsafe skipped names or non-normalized metadata are blocked.
+Unit fixtures use the real publication builder and Java/C# shapes; CI pending.
+No execution, interpretation of build configuration, IDE installation, disk
+materialization, or actual restore. Build safety, historical publication and
+DB reference rewrites, account binding, durable archive and restore remain
+gated. canRestore=false. DEVFLOW_STOP.

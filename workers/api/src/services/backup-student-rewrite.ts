@@ -7,6 +7,7 @@ import { parseReviewBackupClosureSource } from './backup-closure-source.ts';
 import { verifyReviewBackupPublicationManifests } from './backup-publication-manifest.ts';
 import { verifyReviewBackupStudentManifests } from './backup-student-manifest.ts';
 import { buildReviewRestoreIdPlan } from './backup-restore-id-plan.ts';
+import { ExternalProject, ExternalFileId, reconcileReviewExternalProject, type ExternalPolicy } from './backup-external-project.ts';
 
 const LocalId=z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).refine(id=>!['__proto__','constructor','prototype'].includes(id.toLowerCase()));
 const StudentId=z.string().regex(/^student-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -23,36 +24,41 @@ const Student=z.strictObject({
   workspaceId:Uuid,enrollmentId:Uuid,problemId:Uuid,snapshotId:Uuid,
   gradingVersion:z.int().positive().max(Number.MAX_SAFE_INTEGER),
   createdAt:z.string().datetime({offset:true}),
-  files:z.array(z.strictObject({fileId:z.union([LocalId,QuizFileId]),path:Path,origin:z.enum(['starter','student']),
+  files:z.array(z.strictObject({fileId:z.union([LocalId,QuizFileId,ExternalFileId]),path:Path,origin:z.enum(['starter','student','external']),
     objectId:z.string().regex(/^[A-Za-z0-9_-]{22}$/),sha256:Hash,sizeBytes:z.int().min(0).max(10_000_000),
     encoding:z.literal('utf-8')})).max(5000),
   sourceEdits:Edits,studentProject:z.strictObject({files:z.array(AddedFile).max(100),folders:z.array(Path).max(100)}),
-  externalProject:z.null(),quizAnswer:QuizAnswer.nullable(),
+  externalProject:ExternalProject.nullable(),quizAnswer:QuizAnswer.nullable(),
 });
+const LanguageSettings=z.object({language:z.string().nullish()}).nullish();
+const Ide=z.object({enabled:z.boolean(),projectName:z.string().optional()});
 const Public=z.object({
-  problems:z.array(z.object({id:Uuid,problemType:z.string().optional(),legacyId:LocalId.nullish(),
+  workspace:z.object({settings:LanguageSettings}),
+  lessons:z.array(z.object({id:Uuid,settings:LanguageSettings})).max(5000),
+  problems:z.array(z.object({id:Uuid,lessonId:Uuid,title:z.string().optional(),settings:LanguageSettings,problemType:z.string().optional(),legacyId:LocalId.nullish(),
     assessmentMode:z.string().optional(),quizPrompt:z.unknown().optional(),
     allowStudentCreateFile:z.boolean().optional(),allowStudentCreateFolder:z.boolean().optional(),
     projectSettings:z.object({projectFolders:z.array(Path).max(100).optional(),
-      externalIde:z.object({enabled:z.boolean()}).optional()}).nullish(),
-    projectFolders:z.array(Path).max(100).optional(),externalIde:z.object({enabled:z.boolean()}).optional(),
+      externalIde:Ide.optional()}).nullish(),
+    projectFolders:z.array(Path).max(100).optional(),externalIde:Ide.optional(),
   })).max(5000),
   projectNodes:z.array(z.object({id:Uuid,problemId:Uuid,legacyId:LocalId.nullable(),
     nodeType:z.enum(['file','folder']),path:Path,allowStudentDelete:z.boolean().optional(),
-    allowStudentRename:z.boolean().optional()})).max(5000),
+    allowStudentRename:z.boolean().optional(),readOnly:z.boolean().optional()})).max(5000),
 });
 type Plan=ReturnType<typeof buildReviewRestoreIdPlan>;
 type Rewritten={sourceKey:string;targetKey:string;bytes:Uint8Array;sha256:string;sizeBytes:number};
 const cell=(snapshotId:string,problemId:string)=>snapshotId+'/'+problemId;
-type StarterNode={targetFileId:string;path:string;allowDelete:boolean;allowRename:boolean};
-type Group={nodes:Map<string,StarterNode>;policy:z.infer<typeof Public>['problems'][number];quiz?:ReturnType<typeof verifyReviewQuizIdentity>};
+type StarterNode={targetFileId:string;path:string;allowDelete:boolean;allowRename:boolean;readOnly:boolean};
+type Group={nodes:Map<string,StarterNode>;policy:z.infer<typeof Public>['problems'][number];quiz?:ReturnType<typeof verifyReviewQuizIdentity>;external?:ExternalPolicy};
+type Structure={expected:Map<string,{targetFileId:string;path:string;origin:'starter'|'student'|'external'}>;targetEdits:Record<string,string|null>};
 const parent=(path:string)=>path.split('/').slice(0,-1).join('/');
 const conflicts=(a:string,b:string)=>a===b||a.startsWith(b+'/')||b.startsWith(a+'/');
 
 /** Match the structural rules of core/learning.cjs, using the historical
  * publication's policies rather than the current draft or the student's claims.
  * Student-created local IDs stay local to their enrollment/problem. */
-function rewriteStructure(m:z.infer<typeof Student>,group:Group) {
+function rewriteStructure(m:z.infer<typeof Student>,group:Group):Structure {
   const edits=Object.entries(m.sourceEdits),additions=m.studentProject;
   const policy=group.policy,originals=group.nodes;
   const complex=edits.length>0||additions.files.length>0||additions.folders.length>0;
@@ -113,8 +119,8 @@ function rewriteStructure(m:z.infer<typeof Student>,group:Group) {
 /**
  * Review-only bounded student manifest rewrite candidate for code projects.
  * The immutable publication supplies historical file IDs and permissions.
- * Sealed quiz identity is supported within the explicit review contract;
- * external project metadata remains unsupported.
+ * Sealed quiz identity and bounded text-only external IDE snapshots are
+ * supported within the explicit review contract.
  * No R2/DB write, no account mapping, no publication rewrite or restore claim.
  */
 export async function prepareReviewStudentManifestRewrites(
@@ -138,12 +144,21 @@ export async function prepareReviewStudentManifestRewrites(
     const parsed=Public.safeParse(rawPublic);
     if(!parsed.success)return invalidBackupSource();
     const localProblems=new Set<string>(),targetProblems=new Set<string>();
+    const lessons=new Map(parsed.data.lessons.map(l=>[l.id,l]));
     for(const p of parsed.data.problems) {
       const sourceLocal=p.legacyId??p.id,targetId=get('problem',p.id),targetLocal=p.legacyId??targetId;
       if(localProblems.has(sourceLocal.toLowerCase())||targetProblems.has(targetLocal.toLowerCase()))return invalidBackupSource();
       localProblems.add(sourceLocal.toLowerCase());targetProblems.add(targetLocal.toLowerCase());
       const group:Group={nodes:new Map(),policy:p};
       if(isReviewQuiz(p.problemType))group.quiz=verifyReviewQuizIdentity({...p,targetProblemId:targetId});
+      const ide=p.projectSettings?.externalIde??p.externalIde;
+      if(ide?.enabled){
+        const lesson=lessons.get(p.lessonId);
+        if(!lesson||group.quiz||!['console','method','class'].includes(p.problemType??''))return invalidBackupSource();
+        const language=p.settings?.language??lesson.settings?.language??parsed.data.workspace.settings?.language??'java';
+        if(!['java','csharp'].includes(language))return invalidBackupSource();
+        group.external={language,title:p.title,projectName:ide.projectName};
+      }
       starter.set(cell(snapshotId,p.id),group);
     }
     for(const n of parsed.data.projectNodes) {
@@ -155,7 +170,7 @@ export async function prepareReviewStudentManifestRewrites(
       const mapped=get('projectNode',n.id);
       if(!group||group.quiz||[...group.nodes.keys()].some(id=>id.toLowerCase()===localId.toLowerCase()))return invalidBackupSource();
       group.nodes.set(localId,{targetFileId:n.legacyId??mapped,path:n.path,
-        allowDelete:n.allowStudentDelete===true,allowRename:n.allowStudentRename===true});
+        allowDelete:n.allowStudentDelete===true,allowRename:n.allowStudentRename===true,readOnly:n.readOnly===true});
     }
   });
   const rewritten:Rewritten[]=[];
@@ -168,9 +183,9 @@ export async function prepareReviewStudentManifestRewrites(
     if(!parsed.success)return invalidBackupSource();
     const m=parsed.data,root=byKey.get(key),group=starter.get(cell(m.snapshotId,m.problemId));
     if(!root||!group)return invalidBackupSource();
-    let structure:ReturnType<typeof rewriteStructure>;
+    let structure:Structure;
     if(group.quiz) {
-      if(m.quizAnswer===null||m.files.length!==1||Object.keys(m.sourceEdits).length||
+      if(m.externalProject!==null||m.quizAnswer===null||m.files.length!==1||Object.keys(m.sourceEdits).length||
         m.studentProject.files.length||m.studentProject.folders.length||group.nodes.size)return invalidBackupSource();
       const file=m.files[0]!,child=byOpaque.get(file.objectId);
       if(file.fileId!==group.quiz.sourceFileId||file.path!=='answer.json'||file.origin!=='starter'||
@@ -186,7 +201,11 @@ export async function prepareReviewStudentManifestRewrites(
       structure={expected:new Map([[file.fileId,{targetFileId:group.quiz.targetFileId,path:'answer.json',origin:'starter'}]]),targetEdits:{}};
     } else {
       if(m.quizAnswer!==null)return invalidBackupSource();
-      structure=rewriteStructure(m,group);
+      if(m.externalProject!==null){
+        if(!group.external||Object.keys(m.sourceEdits).length||m.studentProject.files.length||m.studentProject.folders.length)
+          return invalidBackupSource();
+        structure=await reconcileReviewExternalProject(m.externalProject,group.external,group.nodes,m.files);
+      }else structure=rewriteStructure(m,group);
     }
     const {expected,targetEdits}=structure;
     const paths=new Set<string>(),targetFileIds=new Set<string>();

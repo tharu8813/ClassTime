@@ -150,3 +150,5 @@ metadata:
 - Server quiz publication projection is shared by both route modes and fails closed on incomplete/ambiguous/pre-sealed teacher prompts. Learning hashes match core local-ID digest; assessment removes keys and AI guidance. Private quiz originals are not yet consumed by historical grading. Audit historical public objects before promotion. CI pending. DEVFLOW_STOP.
 
 - Review enrollment lesson metadata and storage download both use the public quiz read gate before 304. Explicit review router injection; default deployment unchanged. Existing account/enrollment authorization remains mandatory. CI pending; production exposure assessment and cached-client behavior remain gated. DEVFLOW_STOP.
+
+- Review external project rewrite derives language and IDE layout from historical public settings, not student claims. Verify inline extra-file bytes against pinned SHA-256/size; preserve raw files and remap opaque references. Build execution safety and actual restore remain separate gates. CI pending. DEVFLOW_STOP.

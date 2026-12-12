@@ -125,3 +125,5 @@ metadata:
 - New quiz publication builder seals learning prompts before R2 and withholds assessment keys/answers; originals remain inline in private quizMaterials. Review verifier rejects plaintext public roots and reconciles private projection when present. Historical objects are not revoked or rewritten; historical grading remains gated. DEVFLOW_STOP.
 
 - Review public publication read gate verifies canonical authorized registry scope, bounded bytes and SHA-256 before full or conditional public download. Reject unsafe quiz shapes/private fields with generic 404. No historical object mutation, cache purge or production scan. DEVFLOW_STOP.
+
+- External IDE student rewrite reconciles normalized text snapshots with immutable historical IDE settings and verified pinned extra-file hashes. Preserve project: path IDs, missing editable starters and safe diagnostics; reject collisions and unsafe or unsupported metadata. No disk writes or execution. DEVFLOW_STOP.
