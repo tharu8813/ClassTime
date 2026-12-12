@@ -828,8 +828,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  sql(`do $pins$
  begin
   insert into public.lessons(id,workspace_id,title,position) values('${pinLesson}','${otherId}','Synthetic pin lesson',0);
-  insert into public.problems(id,workspace_id,lesson_id,title,problem_type,language,points,position)
-    values('${pinProblem}','${otherId}','${pinLesson}','Synthetic pin problem','console','python',10,0);
+  insert into public.problems(id,workspace_id,lesson_id,title,problem_type,language,points,position,allow_student_create_file)
+    values('${pinProblem}','${otherId}','${pinLesson}','Synthetic pin problem','console','python',10,0,true);
   insert into public.lessons(id,workspace_id,title,position,deleted_at)
     values('${deletedPinLesson}','${otherId}','Synthetic deleted lesson',4,now());
   insert into public.problems(id,workspace_id,lesson_id,title,problem_type,language,points,position,grading_version,deleted_at)
@@ -867,6 +867,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  // Use real learner APIs to capture code, two version records and an attempt.
  const pinEnrollment=sql(`select id from public.enrollments where workspace_id='${otherId}' and student_id='${student.id}';`);
  const pinStudentFile=crypto.randomUUID(),pinStudentManifest=crypto.randomUUID();
+ const pinStudentLocalFile='student-'+crypto.randomUUID();
  const pinStudentFileKey='student-progress/'+otherId+'/'+pinEnrollment+'/'+pinProblem+'/'+pinStudentFile;
  const pinStudentManifestKey='student-progress/'+otherId+'/'+pinEnrollment+'/'+pinProblem+'/'+pinStudentManifest;
  const pinStudentFileBytes=new TextEncoder().encode('print(42)');
@@ -874,9 +875,10 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const pinStudentManifestBytes=new TextEncoder().encode(JSON.stringify({
    format:'classtime.manifest',version:1,kind:'student_draft',workspaceId:otherId,enrollmentId:pinEnrollment,problemId:pinProblem,snapshotId:pinSnapshot,
    gradingVersion:1,createdAt:new Date().toISOString(),
-   files:[{fileId:'synthetic-code',path:'main.py',origin:'starter',objectId:uuidToOpaqueId(pinStudentFile),
+   files:[{fileId:pinStudentLocalFile,path:'main.py',origin:'student',objectId:uuidToOpaqueId(pinStudentFile),
      sha256:pinStudentFileSha,sizeBytes:pinStudentFileBytes.byteLength,encoding:'utf-8'}],
-   sourceEdits:{},studentProject:{files:[],folders:[]},externalProject:null,quizAnswer:null,
+   sourceEdits:{},studentProject:{files:[{id:pinStudentLocalFile,path:'main.py',content:'',readOnly:false,
+     allowStudentRename:true,allowStudentDelete:true}],folders:[]},externalProject:null,quizAnswer:null,
  }));
  const pinStudentManifestSha=createHash('sha256').update(pinStudentManifestBytes).digest('hex');
  await bucket.put(pinStudentFileKey,pinStudentFileBytes);
