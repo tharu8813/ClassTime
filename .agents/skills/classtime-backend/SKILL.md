@@ -277,3 +277,5 @@ metadata:
 - Grading/feedback/resubmission UUID fence candidate adds rollback collision assertions and preserves official grades. #351 5/5. CI SDK fallback keeps exact version and SRI; fallback path itself unverified. New CI pending; DEVFLOW_STOP.
 
 - Classroom announcement/workspace version identity fence candidate adds rollback collision tests, independent notice and preserved history. #352 5/5; new CI pending; DEVFLOW_STOP.
+
+- Workspace restore INSERT permit candidate is issued only inside validated draft helper; exact row consumed by trigger in same transaction. Isolated rollback fixture and privileges tested by pending CI; #353 5/5. DEVFLOW_STOP.
