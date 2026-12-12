@@ -4,15 +4,17 @@ create function api.review_restore_target_evidence(
  p_actor_id uuid,p_session_id uuid,p_source_workspace_id uuid,p_target_workspace_id uuid,
  p_target_billing_account_id uuid,p_account_ids uuid[],p_target_ids uuid[],p_target_keys text[]
 ) returns jsonb language plpgsql stable security definer set search_path='' as $$
-declare accounts jsonb; ids jsonb; keys jsonb;
+declare accounts jsonb; ids jsonb; keys jsonb; quota jsonb;
+ v_entitlement public.billing_entitlements%rowtype; lp public.service_launch_policies%rowtype; used numeric; workspace_used numeric;
+ file_limit bigint; workspace_limit bigint;
 begin
  if private.review_worker_staff_access(p_actor_id,p_session_id,p_source_workspace_id,'owner') is distinct from true
  or private.review_worker_staff_access(p_actor_id,p_session_id,p_source_workspace_id,'edit') is distinct from true
  or not exists(select 1 from public.workspaces w join public.billing_accounts b on b.id=w.billing_account_id
    where w.id=p_source_workspace_id and w.deleted_at is null and w.organization_id is null
    and b.scope='individual' and b.owner_user_id=p_actor_id and w.created_by=p_actor_id)
- or not exists(select 1 from public.billing_accounts b join public.billing_entitlements e on e.billing_account_id=b.id
-   where b.id=p_target_billing_account_id and b.scope='individual' and b.owner_user_id=p_actor_id and e.can_write)
+ or not exists(select 1 from public.billing_accounts b join public.billing_entitlements entitlement on entitlement.billing_account_id=b.id
+   where b.id=p_target_billing_account_id and b.scope='individual' and b.owner_user_id=p_actor_id and entitlement.can_write)
  then return jsonb_build_object('status','denied'); end if;
  if p_account_ids is null or p_target_ids is null or p_target_keys is null
  or p_target_workspace_id is null or p_target_workspace_id=p_source_workspace_id
@@ -67,12 +69,30 @@ begin
  select coalesce(jsonb_agg(jsonb_build_object('key',q.key,'registryAvailable',
    not exists(select 1 from public.storage_objects o where o.object_key=q.key)) order by q.key),'[]'::jsonb)
  into keys from unnest(p_target_keys) q(key);
+ -- Mirror the current storage reservation guard. Count retained and
+ -- pending-delete bytes as well as active or expired reservations.
+ select * into v_entitlement from public.billing_entitlements where billing_account_id=p_target_billing_account_id;
+ if not found or v_entitlement.storage_bytes is null or v_entitlement.storage_bytes<0 or v_entitlement.can_write is distinct from true
+ then return jsonb_build_object('status','denied'); end if;
+ select coalesce(sum(case when o.status='ready' then o.size_bytes when o.status='reserved' then o.reserved_bytes
+   when o.status='delete_pending' then coalesce(o.size_bytes,o.reserved_bytes) else 0 end),0),
+   coalesce(sum(case when o.workspace_id=p_target_workspace_id then
+     case when o.status in ('ready','delete_pending') then coalesce(o.size_bytes,o.reserved_bytes) else o.reserved_bytes end
+     else 0 end),0)
+ into used,workspace_used from public.storage_objects o
+ where o.billing_account_id=p_target_billing_account_id and o.status<>'deleted';
+ if private.is_free_launch_mode() and v_entitlement.scope='individual' and v_entitlement.access_state='free' then
+   select * into lp from public.service_launch_policies where code='free_open_launch' and active=true;
+   if found then file_limit:=lp.max_file_bytes;workspace_limit:=lp.max_workspace_storage_bytes; end if;
+ end if;
+ quota:=jsonb_build_object('accountLimitBytes',v_entitlement.storage_bytes::text,'accountUsedBytes',used::text,
+   'workspaceUsedBytes',workspace_used::text,'workspaceLimitBytes',workspace_limit::text,'fileLimitBytes',file_limit::text);
  return jsonb_build_object('format','classtime.review.restore-target-evidence.v1',
    'actorId',p_actor_id,'sessionId',p_session_id,'sourceWorkspaceId',p_source_workspace_id,
    'targetWorkspaceId',p_target_workspace_id,'targetBillingAccountId',p_target_billing_account_id,
    'sessionLive',true,'sourceOwner',true,'sourceEdit',true,'sourcePersonal',true,
    'targetPersonal',true,'targetBillingOwnerId',p_actor_id,'targetBillingWritable',true,
-   'accounts',accounts,'targetIds',ids,'targetKeys',keys);
+   'accounts',accounts,'targetIds',ids,'targetKeys',keys,'quota',quota);
 end $$;
 revoke all on function api.review_restore_target_evidence(uuid,uuid,uuid,uuid,uuid,uuid[],uuid[],text[])
  from public,anon,authenticated,service_role;

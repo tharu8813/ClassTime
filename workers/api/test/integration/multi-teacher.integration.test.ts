@@ -10,6 +10,7 @@ import { createStorageRoutes } from '../../src/routes/storage.ts';
 import { createEnrollmentRoutes } from '../../src/routes/enrollments.ts';
 import { createApp } from '../../src/app.ts';
 import { defaultDeps } from '../../src/deps.ts';
+import { prepareReviewRestoreStoragePreflight } from '../../src/services/backup-restore-storage-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
 import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
@@ -663,6 +664,12 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const evidenceInput={actorId:owner.id,sessionId:owner.sessionId,sourceWorkspaceId:ws.id,targetWorkspaceId,
    targetBillingAccountId:targetBillingId,accountIds:targetArgs.p_account_ids,targetIds:targetArgs.p_target_ids,targetKeys:targetArgs.p_target_keys};
  expect(await readReviewRestoreTargetEvidence(evidenceContext,evidenceInput)).toEqual(await readTarget());
+ const expectedUsage=sql(`select coalesce(sum(case when status='ready' then size_bytes when status='reserved' then reserved_bytes
+  when status='delete_pending' then coalesce(size_bytes,reserved_bytes) else 0 end),0)::text
+  from public.storage_objects where billing_account_id='${targetBillingId}' and status<>'deleted';`);
+ expect(await readTarget()).toMatchObject({quota:{accountUsedBytes:expectedUsage,workspaceUsedBytes:'0',
+  accountLimitBytes:expect.stringMatching(/^\d+$/)}});
+
  await expect(readReviewRestoreTargetEvidence(evidenceContext,{...evidenceInput,actorId:teacher.id})).rejects.toMatchObject({code:'state_conflict'});
  await expect(readReviewRestoreTargetEvidence(evidenceContext,{...evidenceInput,sessionId:teacher.sessionId})).rejects.toMatchObject({code:'state_conflict'});
  await expect(readReviewRestoreTargetEvidence(evidenceContext,{...evidenceInput,targetBillingAccountId:crypto.randomUUID()})).rejects.toMatchObject({code:'not_found'});
@@ -833,6 +840,28 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql(`select count(*) from public.storage_object_dependencies where parent_key='${pinPublicKey}';`)).toBe('0');
  const pinSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId});
  expect(await verifyReviewBackupPublicationManifests(bucket,otherId,pinSource)).toMatchObject({publicationManifestCount:2,publicationFileReferenceCount:2,objectCount:4});
+ // Compose the actual review producer, ID rewrite, live DB evidence and R2
+ // HEAD against the disposable bucket. Reuse the same allocation on retry.
+ const restoreContext={actorId:owner.id,sessionId:owner.sessionId,targetBillingAccountId:targetBillingId};
+ const restoreAllocated:string[]=[];let restoreCursor=0;
+ const allocateRestore=()=>restoreAllocated[restoreCursor++]??(restoreAllocated.push(crypto.randomUUID()),restoreAllocated[restoreCursor-1]!);
+ const restoreReader=(q:Parameters<typeof readReviewRestoreTargetEvidence>[1])=>readReviewRestoreTargetEvidence(evidenceContext,q);
+ const storageReview=await prepareReviewRestoreStoragePreflight(bucket,otherId,pinSource,restoreContext,restoreReader,allocateRestore);
+ expect(storageReview.canRestore).toBe(false);
+ expect(storageReview.bucketPreflight.checkedTargetKeyCount).toBe(4);
+ expect(storageReview.storageQuota.requiredBytes).toBe(String(pinAnswerBytes.byteLength+pinTestBytes.byteLength+
+   storageReview.publicationRewrites.reduce((sum,x)=>sum+x.bytes.byteLength,0)));
+ const orphanTarget=storageReview.plan.objects.find(x=>x.purpose==='private_material')!.targetKey;
+ expect(await bucket.head(orphanTarget)).toBeNull();
+ // An unregistered physical object must still block the exact same plan.
+ await bucket.put(orphanTarget,new Uint8Array([42]));
+ try {
+   restoreCursor=0;
+   await expect(prepareReviewRestoreStoragePreflight(bucket,otherId,pinSource,restoreContext,restoreReader,allocateRestore))
+     .rejects.toMatchObject({code:'state_conflict'});
+   expect(await bucket.head(orphanTarget)).not.toBeNull();
+ } finally { await bucket.delete(orphanTarget); }
+
  expect(sql("select not has_function_privilege('anon','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE') and not has_function_privilege('authenticated','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE') and has_function_privilege('service_role','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE');")).toBe('t');
  // A failed seal after registering private pins must roll them back.
  const rejectSnap=crypto.randomUUID(),rejectStudent=crypto.randomUUID(),rejectPrivate=crypto.randomUUID();

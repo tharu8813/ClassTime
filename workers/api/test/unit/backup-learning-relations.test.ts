@@ -9,6 +9,7 @@ import { prepareReviewWorkspaceVersionManifestRewrites } from '../../src/service
 import { verifyReviewBackupWorkspaceVersions } from '../../src/services/workspace-version-source.ts';
 import { prepareReviewGradingDetailManifestRewrites } from '../../src/services/backup-grading-detail-rewrite.ts';
 import { verifyReviewBackupGradingDetails } from '../../src/services/backup-grading-details.ts';
+import { prepareReviewRestoreStoragePreflight } from '../../src/services/backup-restore-storage-preflight.ts';
 import { prepareReviewRestoreTargetPreflight, type ReadReviewRestoreTargetEvidence } from '../../src/services/backup-restore-target-preflight.ts';
 import { buildSnapshotManifests } from '../../src/services/publications.ts';
 import { buildStorageObjectKey } from '../../src/storage/keys.ts';
@@ -672,7 +673,8 @@ describe('bounded student manifest rewrite',()=>{
     return {format:'classtime.review.restore-target-evidence.v1',actorId:q.actorId,sessionId:q.sessionId,
       sourceWorkspaceId:q.sourceWorkspaceId,targetWorkspaceId:q.targetWorkspaceId,targetBillingAccountId:q.targetBillingAccountId,
       sessionLive:true,sourceOwner:true,sourceEdit:true,sourcePersonal:true,targetPersonal:true,targetBillingOwnerId:q.actorId,
-      targetBillingWritable:true,accounts:q.accountIds.map(account=>({id:account,active:true,
+      targetBillingWritable:true,quota:{accountLimitBytes:'100000000',accountUsedBytes:'10',workspaceUsedBytes:'0',
+        workspaceLimitBytes:null as string|null,fileLimitBytes:null as string|null},accounts:q.accountIds.map(account=>({id:account,active:true,
         roles:account===student?['student']:['teacher'],teacherApproved:account!==student})),
       targetIds:q.targetIds.map(id=>({id,available:true})),targetKeys:q.targetKeys.map(key=>({key,registryAvailable:true}))};
   }
@@ -726,6 +728,54 @@ describe('bounded student manifest rewrite',()=>{
         const e=targetEvidence(q);mutate(e);return e;
       })).rejects.toMatchObject({code:'state_conflict'});
     }
+  });
+  it('counts rewritten roots and unique verified leaves, and checks every physical target key',async()=>{
+    const f=await targetFixture(),heads:string[]=[];
+    const bucket={...f.bucket,async head(key:string){heads.push(key);return null;}};
+    const out=await prepareReviewRestoreStoragePreflight(bucket,ws,f.raw,targetContext,async q=>targetEvidence(q));
+    const roots=[...out.rewritten,...out.publicationRewrites,...out.workspaceVersionRewrites,...out.gradingDetailRewrites];
+    const sizes=new Map(roots.map(x=>[x.sourceKey,x.bytes.byteLength]));
+    const expected=out.plan.objects.map(o=>sizes.get(o.sourceKey)??o.sourceSizeBytes);
+    expect(out.storageQuota).toMatchObject({requiredBytes:String(expected.reduce((a,b)=>a+b,0)),
+      largestObjectBytes:String(Math.max(...expected)),accountUsedBytes:'10'});
+    expect(heads.sort()).toEqual(out.plan.objects.map(o=>o.targetKey).sort());
+    expect(out.bucketPreflight).toEqual({checkedTargetKeyCount:out.plan.objects.length,
+      requiresConditionalCreate:true,requiresTransactionalRecheck:true});
+    expect(out.canRestore).toBe(false);
+  });
+  it('fails closed on physical-only collisions and storage lookup errors',async()=>{
+    for(const failure of ['collision','unavailable']){
+      const f=await targetFixture();
+      const bucket={...f.bucket,async head(){if(failure==='unavailable')throw Error('private upstream error');
+        return {} as R2Object;}};
+      await expect(prepareReviewRestoreStoragePreflight(bucket,ws,f.raw,targetContext,async q=>targetEvidence(q)))
+        .rejects.toMatchObject({code:failure==='collision'?'state_conflict':'upstream_unavailable'});
+    }
+  });
+  it('enforces exact account, workspace and file quotas before checking target bucket',async()=>{
+    const f=await targetFixture();
+    const out=await prepareReviewRestoreTargetPreflight(f.bucket,ws,f.raw,targetContext,async q=>targetEvidence(q));
+    const required=BigInt(out.storageQuota.requiredBytes),largest=BigInt(out.storageQuota.largestObjectBytes);
+    for(const [field,value,code] of [
+      ['accountLimitBytes',(required+9n).toString(),'quota_exceeded'],
+      ['workspaceLimitBytes',(required-1n).toString(),'quota_exceeded'],
+      ['fileLimitBytes',(largest-1n).toString(),'payload_too_large'],
+      ['accountUsedBytes','1.5','state_conflict'],
+      ['workspaceUsedBytes','11','state_conflict'],
+    ] as const){
+      const g=await targetFixture(),bucket={...g.bucket,async head(){throw Error('unexpected target read');}};
+      await expect(prepareReviewRestoreStoragePreflight(bucket,ws,g.raw,targetContext,async q=>{
+        const e=targetEvidence(q);e.quota[field]=value;return e;
+      })).rejects.toMatchObject({code});
+    }
+    const g=await targetFixture();
+    const big=9007199254740993n;
+    const exact=await prepareReviewRestoreTargetPreflight(g.bucket,ws,g.raw,targetContext,async q=>{
+      const e=targetEvidence(q);e.quota={accountLimitBytes:(big+required).toString(),accountUsedBytes:big.toString(),
+        workspaceUsedBytes:'0',workspaceLimitBytes:required.toString(),fileLimitBytes:largest.toString()};return e;
+    });
+    expect(exact.storageQuota.requiredBytes).toBe(required.toString());
+    expect(exact.storageQuota.accountUsedBytes).toBe(big.toString());
   });
   it('rejects unsupported organizations and allocation collisions with session or billing IDs',async()=>{
     const f=await targetFixture();
