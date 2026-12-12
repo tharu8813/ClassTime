@@ -119,3 +119,5 @@ metadata:
 - Bounded student rewrite candidate uses verified historical public starter IDs/paths, preserves legacy IDs and raw student file hashes, rehashes rewritten manifest bytes. Reject unsupported edits/quiz/external/student-created files or missing historical mappings. 20 objects/25 MB source, 10 MB output, no writes. DEVFLOW_STOP.
 
 - Student structure rewrite: validate edits and normalized additions against immutable publication permissions, path/parent collisions, limits and exact manifest file set; remap starter edit keys and retain student-local IDs/raw hashes. Quiz and external IDE remain gated. No writes. DEVFLOW_STOP.
+
+- Sealed quiz rewrite validates historical quiz mode, preserved legacy salt identity and exact pinned answer.json values; never derive keys from student answers. Unsafe plaintext prompts fail closed; current producer requires separate security review. No writes. DEVFLOW_STOP.
