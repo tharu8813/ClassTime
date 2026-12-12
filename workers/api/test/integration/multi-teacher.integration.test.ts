@@ -4855,9 +4855,13 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(await bucket.head(pendingObjectKey)).toBeNull();
  // The committed restore deliberately retains its ten registered objects.
  // Keep an exact whole-bucket assertion: unknown extra writes still fail.
+ const quarantined=cleanupFixtures.find(f=>f.kind==='outage')!;
+ const retained=await bucket.get(quarantined.key);
+ expect(retained?.customMetadata?.backupWriteToken).toBe(quarantined.writeToken);
+ expect(new Uint8Array(await retained!.arrayBuffer())).toEqual(new Uint8Array([4]));
  const committedRestoreKeys=committedTransfer.relations.rows.storage_objects.map(row=>row.object_key);
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([
-   objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey,jobObjectKey,foreignCleanup.key,
+   objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey,jobObjectKey,foreignCleanup.key,quarantined.key,
    ...committedRestoreKeys,...orchestratedKeys,...interruptedKeys,...sharedKeys,
    secondBackupKey,...secondGenerationKeys,
    resumedSubmissionKey,
