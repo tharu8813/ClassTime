@@ -19,8 +19,14 @@ begin
   -- Reuse the same serialized live identity / email revision check as the roster.
   if (private.review_teacher_bridge(p_actor_id,p_session_id,'admin_proof',null,null,null)->>'status')
       is distinct from 'ok' then return jsonb_build_object('status','denied'); end if;
-  select environment_id into scope_id from private.review_restore_operator_scope
-    where operator_id=p_actor_id;
+  -- Pin the approved environment for the entire read transaction. A scope
+  -- change already in progress must not disclose the old environment.
+  begin
+    select environment_id into scope_id from private.review_restore_operator_scope
+      where operator_id=p_actor_id for share nowait;
+  exception when lock_not_available then
+    return jsonb_build_object('status','denied');
+  end;
   if scope_id is null then return jsonb_build_object('status','denied'); end if;
   with page as materialized (
     select o.job_id,o.phase,o.pending_puts,h.source_workspace_id,h.target_workspace_id,
@@ -89,8 +95,6 @@ begin
   if not found or req.requester=p_actor then return false; end if;
   select * into h from private.review_archive_restore_holds where id=req.job_id for update;
   if not found or h.released_at is not null or h.actor_id<>req.requester
-    or not exists(select 1 from private.review_restore_operator_scope
-      where operator_id=p_actor and environment_id=h.environment_id)
     or not exists(select 1 from private.review_restore_operations where job_id=h.id
       and phase=case req.reason when 'uncertain_put' then 'inspect_put'
         when 'uncertain_cleanup' then 'inspect_cleanup' else 'expired_held' end)
@@ -98,6 +102,15 @@ begin
     or private.review_admin_verified(p_actor,p_session) is distinct from true
     or req.requested_at>clock_timestamp() or req.expires_at<=clock_timestamp()
     then return false; end if;
+  -- Acknowledgement is inspection-only, but still cannot outlive a scope
+  -- revocation. Do not wait with the request and hold rows already locked.
+  begin
+    perform 1 from private.review_restore_operator_scope
+      where operator_id=p_actor and environment_id=h.environment_id for share nowait;
+    if not found then return false; end if;
+  exception when lock_not_available then
+    return false;
+  end;
   insert into private.review_inspection_receipts(request_id,approver) values(p_id,p_actor)
     on conflict(request_id) do nothing;
   return found;
