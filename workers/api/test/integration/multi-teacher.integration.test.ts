@@ -20,6 +20,7 @@ import { restoreReviewEmptyArchive } from '../../src/services/backup-restore-tra
 import { prepareHeldReviewRestoreObjects, prepareReviewRestoreWriteClaim, reserveReviewRestoreObjects } from '../../src/services/backup-restore-reservations.ts';
 import { stageReviewRestoreObjects } from '../../src/services/backup-restore-object-staging.ts';
 import { freezeReviewArchiveRestoreWrites } from '../../src/db/backup-restore-reservations.ts';
+import { compensateReviewRestoreObjects } from '../../src/services/backup-restore-compensation.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
@@ -1203,6 +1204,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(await freezeReviewArchiveRestoreWrites(evidenceContext,freezeClaim)).toEqual({status:'blocked',pendingAttemptCount:1});
  expect(await freezeReviewArchiveRestoreWrites(evidenceContext,freezeClaim)).toEqual({status:'blocked',pendingAttemptCount:1});
  expect(sql(`select writes_frozen_at is not null and released_at is null from private.review_archive_restore_holds where id='${claimJob.jobId}';`)).toBe('t');
+ expect(await compensateReviewRestoreObjects(evidenceContext,freezeClaim,bucket)).toEqual({status:'blocked_writes'});
+ expect(sql(`select cleanup_token is null and released_at is null from private.review_archive_restore_holds where id='${claimJob.jobId}';`)).toBe('t');
  // Explicit fixture teardown only: the test owns these isolated keys.
  // No production cleanup/release function is provided by this stage.
  for(const row of stagedRows){
@@ -1254,10 +1257,68 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(await rpc('review_release_expired_archive_restore_holds',{p_environment_id:environmentId,p_limit:25})).toBe(0);
  for(const row of delayedClaim.targetObjects!.slice(1))expect(await bucket.head(row.object_key)).toBeNull();
  expect(sql("select not has_function_privilege('anon','api.review_begin_archive_restore_put(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','api.review_settle_archive_restore_put(uuid,uuid,uuid,uuid,uuid,uuid,text)','EXECUTE') and not has_function_privilege('anon','api.review_freeze_archive_restore_writes(uuid,uuid)','EXECUTE');")).toBe('t');
- // Fixture cleanup, not a service compensation path.
- await bucket.delete(delayedKey);
- sql(`delete from private.review_archive_restore_put_attempts where job_id='${delayedJob.jobId}';
-   delete from private.review_archive_restore_holds where id='${delayedJob.jobId}';`);
+ // A second cleanup invocation must not acquire a delete permit while the
+ // first one is executing. No reservation release before definitive DELETE.
+ expect(await compensateReviewRestoreObjects(evidenceContext,{...delayedScope,environmentId:crypto.randomUUID()},bucket))
+   .toEqual({status:'ineligible'});
+ let cleanupDeletes=0;
+ expect(await compensateReviewRestoreObjects(evidenceContext,delayedScope,{
+   get:bucket.get.bind(bucket),head:bucket.head.bind(bucket),
+   async delete(key){
+     expect(key).toBe(delayedKey);
+     cleanupDeletes++;
+     expect(await compensateReviewRestoreObjects(evidenceContext,delayedScope,bucket)).toEqual({status:'blocked_cleanup'});
+     expect(sql(`select released_at is null from private.review_archive_restore_holds where id='${delayedJob.jobId}';`)).toBe('t');
+     const cleanupToken=sql(`select cleanup_token::text from private.review_archive_restore_holds where id='${delayedJob.jobId}';`);
+     expect(await rpc('review_finish_archive_restore_cleanup',{p_environment_id:environmentId,p_job_id:delayedJob.jobId,
+       p_cleanup_token:cleanupToken,p_absent_keys:[]})).toEqual({status:'conflict'});
+     return bucket.delete(key);
+   },
+ })).toEqual({status:'complete'});
+ expect(cleanupDeletes).toBe(1);
+ expect(await compensateReviewRestoreObjects(evidenceContext,delayedScope,bucket)).toEqual({status:'complete'});
+ expect(sql(`select released_at is not null and cleanup_completed_at is not null from private.review_archive_restore_holds where id='${delayedJob.jobId}';`)).toBe('t');
+ for(const row of delayedClaim.targetObjects!)expect(await bucket.head(row.object_key)).toBeNull();
+
+ // The released allocation can now be reserved by another job. The old
+ // completed receipt cannot remove that job's objects.
+ const foreignJob={...holdJob,jobId:crypto.randomUUID()};
+ restoreCursor=0;
+ await reserveReviewRestoreObjects(evidenceContext,foreignJob,storageDeps,allocateRestore);
+ const foreignClaim=await prepareReviewRestoreWriteClaim(evidenceContext,foreignJob,storageDeps);
+ const foreignScope={environmentId,jobId:foreignJob.jobId};
+ const foreignRow=foreignClaim.targetObjects![0]!;
+ await bucket.put(foreignRow.object_key,new Uint8Array([42]));
+ sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${foreignJob.jobId}';`);
+ expect(await compensateReviewRestoreObjects(evidenceContext,delayedScope,bucket)).toEqual({status:'complete'});
+ expect(await compensateReviewRestoreObjects(evidenceContext,foreignScope,bucket)).toEqual({status:'blocked_collision'});
+ expect(await compensateReviewRestoreObjects(evidenceContext,foreignScope,bucket)).toEqual({status:'blocked_cleanup'});
+ expect(new Uint8Array(await (await bucket.get(foreignRow.object_key))!.arrayBuffer())).toEqual(new Uint8Array([42]));
+ expect(sql(`select released_at is null from private.review_archive_restore_holds where id='${foreignJob.jobId}';`)).toBe('t');
+ // Disposable fixture teardown only.
+ await bucket.delete(foreignRow.object_key);
+ sql(`delete from private.review_archive_restore_holds where id='${foreignJob.jobId}';`);
+
+ // An uncertain DELETE may have succeeded physically; do not issue another
+ // delete permit or release capacity based on HEAD alone.
+ const lostDeleteJob={...holdJob,jobId:crypto.randomUUID()};
+ restoreCursor=0;
+ await reserveReviewRestoreObjects(evidenceContext,lostDeleteJob,storageDeps,allocateRestore);
+ const lostDeleteClaim=await prepareReviewRestoreWriteClaim(evidenceContext,lostDeleteJob,storageDeps);
+ await stageReviewRestoreObjects(evidenceContext,lostDeleteJob,storageDeps);
+ sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${lostDeleteJob.jobId}';`);
+ const lostDeleteScope={environmentId,jobId:lostDeleteJob.jobId};
+ await expect(compensateReviewRestoreObjects(evidenceContext,lostDeleteScope,{
+   get:bucket.get.bind(bucket),head:bucket.head.bind(bucket),
+   async delete(key){await bucket.delete(key);throw new Error('Synthetic lost DELETE response');},
+ })).rejects.toThrow('Synthetic lost DELETE response');
+ expect(await compensateReviewRestoreObjects(evidenceContext,lostDeleteScope,bucket)).toEqual({status:'blocked_cleanup'});
+ expect(sql(`select cleanup_token is not null and released_at is null from private.review_archive_restore_holds where id='${lostDeleteJob.jobId}';`)).toBe('t');
+ expect(await rpc('review_release_expired_archive_restore_holds',{p_environment_id:environmentId,p_limit:25})).toBe(0);
+ for(const row of lostDeleteClaim.targetObjects!)await bucket.delete(row.object_key);
+ sql(`delete from private.review_archive_restore_put_attempts where job_id='${lostDeleteJob.jobId}';
+   delete from private.review_archive_restore_holds where id='${lostDeleteJob.jobId}';`);
+ expect(sql("select not has_function_privilege('anon','api.review_claim_archive_restore_cleanup(uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_finish_archive_restore_cleanup(uuid,uuid,uuid,text[])','EXECUTE');")).toBe('t');
 
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.

@@ -185,3 +185,43 @@ export async function freezeReviewArchiveRestoreWrites(ctx: SystemDbContext, sco
   if (!reply.success) throw new ApiError('upstream_unavailable');
   return reply.data;
 }
+
+const CleanupClaim = z.strictObject({
+  status:z.literal('claimed'),jobId:Id,writeToken:Id,cleanupToken:Id,targetWorkspaceId:Id,
+  objects:z.array(HeldObject).min(1).max(10),
+});
+const CleanupStatus = z.strictObject({
+  status:z.enum(['ineligible','complete','blocked_writes','blocked_cleanup','blocked_collision']),
+});
+type CleanupScope = {environmentId:string;jobId:string};
+
+export async function claimReviewArchiveRestoreCleanup(ctx:SystemDbContext,scope:CleanupScope) {
+  if(!Id.safeParse(scope.environmentId).success||!Id.safeParse(scope.jobId).success)
+    throw new ApiError('state_conflict');
+  const raw=await privilegedDb(ctx).rpc<unknown>('review_claim_archive_restore_cleanup',{
+    p_environment_id:scope.environmentId,p_job_id:scope.jobId,
+  },{schema:'api',readOnly:false});
+  const status=CleanupStatus.safeParse(raw);
+  if(status.success)return status.data;
+  const claim=CleanupClaim.safeParse(raw);
+  if(!claim.success)throw new ApiError('upstream_unavailable');
+  const c=claim.data;
+  if(c.jobId!==scope.jobId || new Set(c.objects.map(o=>o.object_key)).size!==c.objects.length ||
+    new Set(c.objects.map(o=>o.request_id)).size!==c.objects.length ||
+    new Set(c.objects.map(o=>o.billing_account_id)).size!==1 ||
+    c.objects.some(o=>o.workspace_id!==c.targetWorkspaceId || !o.object_key.endsWith('/'+o.request_id)))
+    throw new ApiError('state_conflict');
+  return c;
+}
+
+/** The caller may finish only after its own definitive deletes and a full
+ * absence check. Replaying a completed receipt never authorizes a delete. */
+export async function finishReviewArchiveRestoreCleanup(ctx:SystemDbContext,scope:CleanupScope,
+  cleanupToken:string,absentKeys:string[]) {
+  const raw=await privilegedDb(ctx).rpc<unknown>('review_finish_archive_restore_cleanup',{
+    p_environment_id:scope.environmentId,p_job_id:scope.jobId,p_cleanup_token:cleanupToken,p_absent_keys:absentKeys,
+  },{schema:'api',readOnly:false});
+  if(z.strictObject({status:z.literal('complete')}).safeParse(raw).success)return;
+  if(raw&&typeof raw==='object'&&'status' in raw&&raw.status==='conflict')throw new ApiError('state_conflict');
+  throw new ApiError('upstream_unavailable');
+}
