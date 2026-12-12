@@ -17,7 +17,7 @@ import { encryptReviewBackupArchive, importReviewBackupMasterKey } from '../../s
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { buildReviewRestoreRelations } from '../../src/services/backup-restore-relations.ts';
 import { restoreReviewEmptyArchive } from '../../src/services/backup-restore-transaction.ts';
-import { reserveReviewRestoreObjects } from '../../src/services/backup-restore-reservations.ts';
+import { prepareHeldReviewRestoreObjects, reserveReviewRestoreObjects } from '../../src/services/backup-restore-reservations.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
@@ -1043,6 +1043,39 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(held).toEqual({targetWorkspaceId:storageReview.plan.targetWorkspaceId,
    reservedBytes:storageReview.storageQuota.requiredBytes,canRestore:false});
  expect(await reserveReviewRestoreObjects(evidenceContext,holdJob,storageDeps)).toEqual(held);
+ // A new Worker invocation replays the durable allocation, without the
+ // original allocator or a fresh target UUID. No R2 writes are permitted.
+ const heldReplay=await prepareHeldReviewRestoreObjects(evidenceContext,holdJob,storageDeps);
+ expect(heldReplay.plan.targetWorkspaceId).toBe(held.targetWorkspaceId);
+ expect(heldReplay.plan.ids).toEqual(storageReview.plan.ids);
+ expect(heldReplay.canRestore).toBe(false);
+ expect(heldReplay.targetObjects).toHaveLength(storageReview.plan.objects.length);
+ expect(heldReplay.targetObjects!.reduce((n,o)=>n+o.bytes.byteLength,0)).toBe(Number(held.reservedBytes));
+ for(const object of heldReplay.targetObjects!){
+   expect(createHash('sha256').update(object.bytes).digest('hex')).toBe(object.sha256);
+   expect(String(object.bytes.byteLength)).toBe(object.size_bytes);
+   expect(await bucket.head(object.object_key)).toBeNull();
+ }
+ const retryArgs={p_actor_id:owner.id,p_session_id:owner.sessionId,p_environment_id:environmentId,
+   p_job_id:holdJob.jobId,p_backup_id:backupJobId,p_source_workspace_id:otherId,p_billing_account_id:targetBillingId};
+ expect(await rpc('review_reserve_archive_restore',{...retryArgs,p_plan:{workspaceId:held.targetWorkspaceId}}))
+   .toEqual({status:'conflict'});
+ const originalRelationHash=sql(`select relation_sha256 from private.review_archive_restore_holds where id='${holdJob.jobId}';`);
+ sql(`update private.review_archive_restore_holds set relation_sha256=repeat('0',64) where id='${holdJob.jobId}';`);
+ try {
+   await expect(prepareHeldReviewRestoreObjects(evidenceContext,holdJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
+ } finally {
+   sql(`update private.review_archive_restore_holds set relation_sha256='${originalRelationHash}' where id='${holdJob.jobId}';`);
+ }
+ // Physical collision after the hold must still fail closed. The preflight
+ // must never delete or replace the colliding object.
+ const replayCollision=heldReplay.targetObjects![0]!.object_key;
+ await bucket.put(replayCollision,new Uint8Array([99]));
+ try {
+   await expect(prepareHeldReviewRestoreObjects(evidenceContext,holdJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
+   expect(await bucket.head(replayCollision)).not.toBeNull();
+ } finally { await bucket.delete(replayCollision); }
+
  expect(sql(`select not exists(select 1 from public.workspaces where id='${held.targetWorkspaceId}')
    and not exists(select 1 from public.storage_objects where workspace_id='${held.targetWorkspaceId}');`)).toBe('t');
  for(const planned of storageReview.plan.objects)expect(await bucket.head(planned.targetKey)).toBeNull();
@@ -1070,6 +1103,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(await rpc('review_release_expired_archive_restore_holds',{p_environment_id:environmentId,p_limit:25})).toBe(1);
  expect(await rpc('review_release_expired_archive_restore_holds',{p_environment_id:environmentId,p_limit:25})).toBe(0);
  await expect(reserveReviewRestoreObjects(evidenceContext,holdJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
+ await expect(prepareHeldReviewRestoreObjects(evidenceContext,holdJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
  expect(sql("select not has_function_privilege('authenticated','api.review_reserve_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,jsonb)','EXECUTE') and not has_function_privilege('anon','api.review_release_expired_archive_restore_holds(uuid,integer)','EXECUTE');")).toBe('t');
 
  // Seed only synthetic expired reservations. The existing registry guards
