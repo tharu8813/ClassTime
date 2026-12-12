@@ -19,6 +19,7 @@ import { buildReviewRestoreRelations } from '../../src/services/backup-restore-r
 import { restoreReviewEmptyArchive } from '../../src/services/backup-restore-transaction.ts';
 import { prepareHeldReviewRestoreObjects, prepareReviewRestoreWriteClaim, reserveReviewRestoreObjects } from '../../src/services/backup-restore-reservations.ts';
 import { stageReviewRestoreObjects } from '../../src/services/backup-restore-object-staging.ts';
+import { freezeReviewArchiveRestoreWrites } from '../../src/db/backup-restore-reservations.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
@@ -1157,6 +1158,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    },
  })).rejects.toThrow('Synthetic restore PUT interruption');
  expect(interruptedStageKey).toBe(stagedRows[0]!.object_key);
+ expect(sql(`select count(*) from private.review_archive_restore_put_attempts where job_id='${claimJob.jobId}' and settled_at is null;`)).toBe('1');
  const firstStage=await bucket.head(interruptedStageKey);
  expect(firstStage?.customMetadata).toMatchObject({
    restoreJobId:claimJob.jobId,restoreWriteToken:claimReview.writeClaim.writeToken,
@@ -1178,6 +1180,10 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    ...staged,createdObjectCount:0,reusedObjectCount:stagedRows.length,
  });
  expect((await bucket.head(interruptedStageKey))?.version).toBe(firstStage?.version);
+ expect(sql(`select count(*) from private.review_archive_restore_put_attempts where job_id='${claimJob.jobId}' and settled_at is null;`)).toBe('1');
+ expect(sql(`select count(*) from private.review_archive_restore_put_attempts where job_id='${claimJob.jobId}' and outcome='created';`)).toBe(String(stagedRows.length-1));
+ const freezeClaim={environmentId,jobId:claimJob.jobId};
+ expect(await freezeReviewArchiveRestoreWrites(evidenceContext,freezeClaim)).toEqual({status:'ineligible'});
  for(const row of stagedRows){
    const stored=await bucket.get(row.object_key);
    expect(stored?.customMetadata).toMatchObject({restoreJobId:claimJob.jobId,
@@ -1192,13 +1198,66 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql(`select released_at is null from private.review_archive_restore_holds where id='${claimJob.jobId}';`)).toBe('t');
  expect(sql("select not has_function_privilege('anon','api.review_claim_archive_restore_write(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text)','EXECUTE') and not has_function_privilege('authenticated','api.review_claim_archive_restore_write(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text)','EXECUTE');")).toBe('t');
  await expect(stageReviewRestoreObjects(evidenceContext,claimJob,storageDeps)).rejects.toMatchObject({code:'state_conflict'});
+ expect(await freezeReviewArchiveRestoreWrites(evidenceContext,{...freezeClaim,environmentId:crypto.randomUUID()}))
+   .toEqual({status:'ineligible'});
+ expect(await freezeReviewArchiveRestoreWrites(evidenceContext,freezeClaim)).toEqual({status:'blocked',pendingAttemptCount:1});
+ expect(await freezeReviewArchiveRestoreWrites(evidenceContext,freezeClaim)).toEqual({status:'blocked',pendingAttemptCount:1});
+ expect(sql(`select writes_frozen_at is not null and released_at is null from private.review_archive_restore_holds where id='${claimJob.jobId}';`)).toBe('t');
  // Explicit fixture teardown only: the test owns these isolated keys.
  // No production cleanup/release function is provided by this stage.
  for(const row of stagedRows){
    expect(await bucket.head(row.object_key)).not.toBeNull();
    await bucket.delete(row.object_key);
  }
- sql(`delete from private.review_archive_restore_holds where id='${claimJob.jobId}';`);
+ sql(`delete from private.review_archive_restore_put_attempts where job_id='${claimJob.jobId}';
+   delete from private.review_archive_restore_holds where id='${claimJob.jobId}';`);
+
+ // Simulate expiry and freeze after a PUT permit is issued but BEFORE its
+ // physical write. The reservation must remain charged while it is in flight.
+ const delayedJob={...holdJob,jobId:crypto.randomUUID()};
+ restoreCursor=0;
+ await reserveReviewRestoreObjects(evidenceContext,delayedJob,storageDeps,allocateRestore);
+ const delayedClaim=await prepareReviewRestoreWriteClaim(evidenceContext,delayedJob,storageDeps);
+ const delayedScope={environmentId,jobId:delayedJob.jobId};
+ let delayedKey='';
+ await expect(stageReviewRestoreObjects(evidenceContext,delayedJob,{
+   ...storageDeps,bucket:{
+     get:bucket.get.bind(bucket),head:bucket.head.bind(bucket),
+     async put(key,value,options){
+       expect(delayedKey).toBe('');
+       delayedKey=key;
+       const attemptId=sql(`select id::text from private.review_archive_restore_put_attempts where job_id='${delayedJob.jobId}' and settled_at is null;`);
+       expect(attemptId).toMatch(/^[0-9a-f-]{36}$/);
+       const beginArgs={...claimArgs,p_job_id:delayedJob.jobId,
+         p_write_token:delayedClaim.writeClaim.writeToken,p_attempt_id:attemptId,p_object_key:key};
+       expect(await rpc('review_begin_archive_restore_put',beginArgs)).toEqual({status:'conflict'});
+       expect(await rpc('review_begin_archive_restore_put',{...beginArgs,p_attempt_id:crypto.randomUUID(),p_object_key:'foreign'}))
+         .toEqual({status:'conflict'});
+       sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${delayedJob.jobId}';`);
+       expect(await freezeReviewArchiveRestoreWrites(evidenceContext,delayedScope)).toEqual({status:'blocked',pendingAttemptCount:1});
+       expect(await rpc('review_begin_archive_restore_put',{...beginArgs,p_attempt_id:crypto.randomUUID()}))
+         .toEqual({status:'conflict'});
+       expect(await rpc('review_settle_archive_restore_put',{
+         p_actor_id:owner.id,p_session_id:crypto.randomUUID(),p_environment_id:environmentId,
+         p_job_id:delayedJob.jobId,p_write_token:delayedClaim.writeClaim.writeToken,p_attempt_id:attemptId,p_outcome:'created',
+       })).toEqual({status:'denied'});
+       expect(await bucket.head(key)).toBeNull();
+       return bucket.put(key,value,options);
+     },
+   },
+ })).rejects.toMatchObject({code:'state_conflict'});
+ expect(delayedKey).toBe(delayedClaim.targetObjects![0]!.object_key);
+ expect(await bucket.head(delayedKey)).not.toBeNull();
+ expect(await freezeReviewArchiveRestoreWrites(evidenceContext,delayedScope)).toEqual({status:'drained',pendingAttemptCount:0});
+ expect(await freezeReviewArchiveRestoreWrites(evidenceContext,delayedScope)).toEqual({status:'drained',pendingAttemptCount:0});
+ expect(sql(`select writes_frozen_at is not null and released_at is null from private.review_archive_restore_holds where id='${delayedJob.jobId}';`)).toBe('t');
+ expect(await rpc('review_release_expired_archive_restore_holds',{p_environment_id:environmentId,p_limit:25})).toBe(0);
+ for(const row of delayedClaim.targetObjects!.slice(1))expect(await bucket.head(row.object_key)).toBeNull();
+ expect(sql("select not has_function_privilege('anon','api.review_begin_archive_restore_put(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','api.review_settle_archive_restore_put(uuid,uuid,uuid,uuid,uuid,uuid,text)','EXECUTE') and not has_function_privilege('anon','api.review_freeze_archive_restore_writes(uuid,uuid)','EXECUTE');")).toBe('t');
+ // Fixture cleanup, not a service compensation path.
+ await bucket.delete(delayedKey);
+ sql(`delete from private.review_archive_restore_put_attempts where job_id='${delayedJob.jobId}';
+   delete from private.review_archive_restore_holds where id='${delayedJob.jobId}';`);
 
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
