@@ -3,6 +3,8 @@ import { verifyReviewBackupLearningRelations } from '../../src/services/backup-l
 import { buildReviewRestoreIdPlan } from '../../src/services/backup-restore-id-plan.ts';
 
 import { prepareReviewStudentManifestRewrites } from '../../src/services/backup-student-rewrite.ts';
+import { prepareReviewPublicationManifestRewrites } from '../../src/services/backup-publication-rewrite.ts';
+import { verifyReviewBackupPublicationManifests } from '../../src/services/backup-publication-manifest.ts';
 import { buildSnapshotManifests } from '../../src/services/publications.ts';
 import { buildStorageObjectKey } from '../../src/storage/keys.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
@@ -142,9 +144,9 @@ describe('review restore identity allocation plan',()=>{
 describe('bounded student manifest rewrite',()=>{
   const hash='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
   const nodeId=id(40),legacyNode=id(41),starterBlob=id(42),studentBlob=id(43);
-  type QuizFixture={type:string;prompt:unknown;legacyId:string|null;mode:'learning'|'assessment';values:string[];rawAnswer?:string};
+  type QuizFixture={type:string;prompt:unknown;legacyId:string|null;mode:'learning'|'assessment';values:string[];rawAnswer?:string;teacherPrompt?:unknown};
   type IdeFixture={language:'java'|'csharp';projectName?:string;enabled?:boolean;readOnly?:boolean};
-  async function rewriteFixture(mutate:(m:Record<string,unknown>)=>void=()=>{}, allowStructure=false,quiz?:QuizFixture,ide?:IdeFixture) {
+  async function rewriteFixture(mutate:(m:Record<string,unknown>)=>void=()=>{}, allowStructure=false,quiz?:QuizFixture,ide?:IdeFixture,extras=false,mutatePublication?:(pub:Record<string,any>,priv:Record<string,any>)=>void) {
     const f=fixture(),scope={workspaceId:ws,enrollmentId:enrollment,problemId:problem};
     const contents=new Map<string,Uint8Array>();
     const objects:Array<{key:string;objectRequestId:string;purpose:Parameters<typeof buildStorageObjectKey>[0]['purpose'];sha256:string;sizeBytes:number}>=[];
@@ -161,29 +163,51 @@ describe('bounded student manifest rewrite',()=>{
       {id:nodeId,problemId:problem,nodeType:'file',path:ide?.language==='csharp'?'Main.cs':'Main.java',legacyId:null,objectRequestId:starterBlob,sha256:hash,sizeBytes:3,allowStudentRename:allowStructure},
       {id:legacyNode,problemId:problem,nodeType:'file',path:ide?.language==='csharp'?'Helper.cs':'Helper.java',legacyId:'local-helper',objectRequestId:starterBlob,sha256:hash,sizeBytes:3,allowStudentDelete:allowStructure,readOnly:ide?.readOnly===true},
     ];
+    const lib=extras?await add('library',44,new TextEncoder().encode('abc')):null;
+    const answer=extras?await add('private_material',45,new TextEncoder().encode('abc')):null;
+    const hidden=extras?await add('test',46,new TextEncoder().encode('abc')):null;
+    const libraries=lib?[{id:id(47),legacyId:'local-library',name:'helper.jar',purpose:'classpath',
+      objectRequestId:lib.objectRequestId,sha256:hash,sizeBytes:3}]:[];
+    const tests=hidden?[{id:id(48),legacyId:'local-hidden',problemId:problem,visibility:'hidden',officialOnly:true,
+      objectRequestId:hidden.objectRequestId,sha256:hash,sizeBytes:3},
+      {id:id(49),legacyId:'local-public',problemId:problem,visibility:'public',officialOnly:false,
+        config:{id:'local-public',expected:'abc'}}]:[];
+    const privateMaterials=answer?[{problemId:problem,teacherNotes:'synthetic private',answerObjectRequestId:answer.objectRequestId,
+      answerSha256:hash,gradingSettings:{referenceCode:{[nodeId]:'abc','local-helper':'def'}}}]:[];
+    const problemLibraries=lib?[{problemId:problem,libraryId:id(47)}]:[];
     const snapshots=[];
     for(const [i,s] of f.records.publication_snapshots.entries()) {
       const draft={workspace:{id:ws,title:'Synthetic',description:'',settings:{},sourceSchemaVersion:3,draftRevision:i+1},
         lessons:[{id:lesson}],problems:[{id:problem,lessonId:lesson,gradingVersion:2,assessmentMode:'learning',problemType:'console',allowStudentCreateFile:allowStructure,allowStudentCreateFolder:allowStructure,projectSettings:{projectFolders:[]}}],
-        projectNodes:nodes,libraries:[],tests:[],privateMaterials:[],problemLibraries:[]} as unknown as WorkspaceDraft;
+        projectNodes:nodes,libraries,tests,privateMaterials,problemLibraries} as unknown as WorkspaceDraft;
       if(ide){
         Object.assign(draft.lessons[0]!,{settings:{language:ide.language}});
         Object.assign(draft.problems[0]!,{title:'Synthetic Project',projectSettings:{projectFolders:[],
           externalIde:{enabled:ide.enabled!==false,projectName:ide.projectName??''}}});
       }
+      if(quiz?.teacherPrompt!==undefined)Object.assign(draft.problems[0]!,{problemType:quiz.type,
+        legacyId:quiz.legacyId,assessmentMode:quiz.mode,quizPrompt:quiz.teacherPrompt});
       const built=await buildSnapshotManifests(draft,s.id);
       // Historical fixtures deliberately model pre-security public bytes.
       // Never bypass the new producer to create real unsafe publications.
-      let studentBytes=built.studentBytes;
-      if(quiz){
+      let studentBytes=built.studentBytes,privateBytes=built.privateBytes;
+      if(quiz&&quiz.teacherPrompt===undefined){
         const historical=JSON.parse(new TextDecoder().decode(studentBytes));
         Object.assign(historical.problems[0],{problemType:quiz.type,legacyId:quiz.legacyId,
           assessmentMode:quiz.mode,quizPrompt:quiz.prompt});
         studentBytes=new TextEncoder().encode(JSON.stringify(historical));
       }
+      if(mutatePublication){
+        const pub=JSON.parse(new TextDecoder().decode(studentBytes)),priv=JSON.parse(new TextDecoder().decode(privateBytes));
+        mutatePublication(pub,priv);
+        studentBytes=new TextEncoder().encode(JSON.stringify(pub));privateBytes=new TextEncoder().encode(JSON.stringify(priv));
+      }
       const a=await add('publication_student',50+i*2,studentBytes,{snapshotId:s.id});
-      const b=await add('publication_private',51+i*2,built.privateBytes,{snapshotId:s.id});
+      const b=await add('publication_private',51+i*2,privateBytes,{snapshotId:s.id});
       if(starter)dependencies.push({parent:a.key,child:starter.key});
+      if(lib)dependencies.push({parent:a.key,child:lib.key});
+      if(answer)dependencies.push({parent:b.key,child:answer.key});
+      if(hidden)dependencies.push({parent:b.key,child:hidden.key});
       snapshots.push({...s,student_manifest_key:a.key,student_manifest_sha256:a.sha256,
         private_manifest_key:b.key,private_manifest_sha256:b.sha256,sealed_at:'2026-12-01T00:00:00Z'});
     }
@@ -216,7 +240,7 @@ describe('bounded student manifest rewrite',()=>{
       submissions:[{...f.records.submissions[0]!,manifest_object_key:root.key,manifest_sha256:root.sha256,size_bytes:String(root.sizeBytes)}],
       resubmission_requests:[],workspace_versions:[]};
     const learningSource={...f,records,recordCount:Object.values(records).reduce((n,rows)=>n+rows.length,0),
-      draftSource:{...f.draftSource,draft:{...f.draftSource.draft,projectNodes:nodes,libraries:[]}}};
+      draftSource:{...f.draftSource,draft:{...f.draftSource.draft,projectNodes:nodes,libraries,tests,privateMaterials,problemLibraries}}};
     const raw={status:'ok',format:'classtime.review.backup-closure-source.v1',workspaceId:ws,draftRevision:'2',
       learningSource,objects,objectCount:objects.length,totalBytes:objects.reduce((n,o)=>n+o.sizeBytes,0),
       dependencies,dependencyCount:dependencies.length};
@@ -403,6 +427,100 @@ describe('bounded student manifest rewrite',()=>{
     ]){
       const f=await rewriteFixture(mutate,false,undefined,{language:'java'});
       await expect(prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
+    }
+  });
+  it('rewrites paired public/private publications and student roots using one plan, and validates the new publication closure',async()=>{
+    const f=await rewriteFixture(()=>{},false,undefined,undefined,true),before=structuredClone(f.raw);
+    let next=1000;
+    const out=await prepareReviewPublicationManifestRewrites(f.bucket,ws,f.raw,()=>id(++next));
+    expect(f.raw).toEqual(before);
+    expect(out.publicationRewrites).toHaveLength(4);
+    expect(out.rewritten).toHaveLength(2);
+    expect(out.canRestore).toBe(false);
+    const mapped=(kind:string,sourceId:string)=>out.plan.ids.find(x=>x.kind===kind&&x.sourceId===sourceId)!.targetId;
+    const mappedObject=(sourceId:string)=>out.plan.objects.find(x=>x.sourceObjectId===sourceId)!;
+    const pub=out.publicationRewrites.find(x=>x.kind==='publication_student'&&x.snapshotId===mapped('snapshot',oldSnap))!;
+    const priv=out.publicationRewrites.find(x=>x.kind==='publication_private'&&x.snapshotId===pub.snapshotId)!;
+    const p=JSON.parse(new TextDecoder().decode(pub.bytes)),v=JSON.parse(new TextDecoder().decode(priv.bytes));
+    expect(p).toMatchObject({meta:{workspaceId:out.plan.targetWorkspaceId,snapshotId:pub.snapshotId},
+      workspace:{id:out.plan.targetWorkspaceId},lessons:[{id:mapped('lesson',lesson)}],
+      problems:[{id:mapped('problem',problem),lessonId:mapped('lesson',lesson)}],
+      projectNodes:[{id:mapped('projectNode',nodeId),objectId:mappedObject(starterBlob).targetOpaqueId},
+        {id:mapped('projectNode',legacyNode),legacyId:'local-helper'}],
+      libraries:[{id:mapped('library',id(47)),objectId:mappedObject(id(44)).targetOpaqueId}],
+      tests:[{id:mapped('test',id(49)),config:{id:'local-public',expected:'abc'}}],
+      problemLibraries:[{problemId:mapped('problem',problem),libraryId:mapped('library',id(47))}]});
+    expect(v).toMatchObject({privateMaterials:[{problemId:mapped('problem',problem),
+      answerObjectRequestId:mappedObject(id(45)).targetObjectId,answerSha256:hash,
+      gradingSettings:{referenceCode:{[mapped('projectNode',nodeId)]:'abc','local-helper':'def'}}}],
+      hiddenTests:[{id:mapped('test',id(48)),objectRequestId:mappedObject(id(46)).targetObjectId}]});
+    expect(p).not.toHaveProperty('privateMaterials');expect(p).not.toHaveProperty('hiddenTests');
+    for(const rewrite of out.rewritten){
+      const m=JSON.parse(new TextDecoder().decode(rewrite.bytes));
+      expect(m).toMatchObject({workspaceId:p.workspace.id,snapshotId:p.meta.snapshotId,problemId:p.problems[0].id,
+        files:[{fileId:p.projectNodes[0].id},{fileId:'local-helper'}]});
+    }
+    // Verify only the rewritten publication closure in memory, not a live
+    // restore or the unimplemented full relational target.
+    const rewritten=new Map(out.publicationRewrites.map(x=>[x.sourceKey,x]));
+    const contents=new Map<string,Uint8Array>();
+    const objects=out.plan.objects.filter(o=>['publication_student','publication_private','workspace_file','library','private_material','test'].includes(o.purpose)).map(o=>{
+      const x=rewritten.get(o.sourceKey);
+      contents.set(o.targetKey,x?.bytes??f.contents.get(o.sourceKey)!);
+      return {key:o.targetKey,objectRequestId:o.targetObjectId,purpose:o.purpose,sha256:x?.sha256??o.sourceSha256,sizeBytes:x?.sizeBytes??o.sourceSizeBytes};
+    });
+    const keys=new Set(objects.map(o=>o.key));
+    const dependencies=out.plan.dependencies.filter(e=>keys.has(e.parent)&&keys.has(e.child));
+    const records={
+      publication_snapshots:f.raw.learningSource.records.publication_snapshots.map(s=>{
+        const a=rewritten.get(s.student_manifest_key)!,b=rewritten.get(s.private_manifest_key)!;
+        return {...s,id:a.snapshotId,workspace_id:out.plan.targetWorkspaceId,
+          student_manifest_key:a.targetKey,student_manifest_sha256:a.sha256,private_manifest_key:b.targetKey,private_manifest_sha256:b.sha256};
+      }),
+      publication_snapshot_problems:f.raw.learningSource.records.publication_snapshot_problems.map(r=>({...r,
+        workspace_id:out.plan.targetWorkspaceId,snapshot_id:mapped('snapshot',r.snapshot_id),problem_id:mapped('problem',r.problem_id)})),
+    };
+    const target={...f.raw,workspaceId:out.plan.targetWorkspaceId,learningSource:{
+      status:'ok',format:'classtime.review.learning-source.v1',workspaceId:out.plan.targetWorkspaceId,draftRevision:'2',records},
+      objects,objectCount:objects.length,totalBytes:objects.reduce((n,o)=>n+o.sizeBytes,0),
+      dependencies,dependencyCount:dependencies.length};
+    const bucket={async get(k:string){const bytes=contents.get(k);return bytes?
+      {size:bytes.byteLength,body:new Response(new Uint8Array(bytes)).body} as unknown as R2ObjectBody:null;}} as Pick<R2Bucket,'get'>;
+    // Each snapshot has two starter-file references (one shared blob), one library,
+    // one private answer and one hidden test: five references, four unique edges.
+    expect(dependencies).toHaveLength(8);
+    expect(await verifyReviewBackupPublicationManifests(bucket,out.plan.targetWorkspaceId,target)).toMatchObject({publicationManifestCount:4,publicationFileReferenceCount:10});
+    expect(f.reads).toHaveLength(f.raw.objectCount*2);
+  });
+  it('preserves private quiz originals and sealed local salt from the corrected producer',async()=>{
+    const teacherPrompt={multiple:false,shuffle:false,options:[{id:'a',text:'A',correct:true},{id:'b',text:'B',correct:false}]};
+    for(const q of [{...learningQuiz,teacherPrompt},{...learningQuiz,legacyId:null,mode:'assessment' as const,teacherPrompt}]){
+      const f=await rewriteFixture(()=>{},false,q);
+      const out=await prepareReviewPublicationManifestRewrites(f.bucket,ws,f.raw);
+      const target=out.plan.ids.find(x=>x.kind==='problem'&&x.sourceId===problem)!.targetId;
+      for(const rewrite of out.publicationRewrites){
+        const m=JSON.parse(new TextDecoder().decode(rewrite.bytes));
+        if(rewrite.kind==='publication_student'){
+          expect(m.problems[0].id).toBe(target);
+          expect(m.problems[0].quizPrompt.sealed).toBe(true);
+          expect(m).not.toHaveProperty('quizMaterials');
+        }else expect(m.quizMaterials).toEqual([{problemId:target,problemType:'choice',localProblemId:q.legacyId??target,quizPrompt:teacherPrompt}]);
+      }
+    }
+  });
+  it('blocks missing private quiz originals, unhandled nested references and unmapped historical identities',async()=>{
+    const old=await rewriteFixture(()=>{},false,learningQuiz);
+    await expect(prepareReviewPublicationManifestRewrites(old.bucket,ws,old.raw)).rejects.toMatchObject({code:'state_conflict'});
+    for(const mutate of [
+      (p:Record<string,any>)=>{p.problems[0].projectSettings.attachmentRefs=[{sha256:hash}];},
+      (p:Record<string,any>)=>{p.problems[0].settings={unknownId:id(99)};},
+      (p:Record<string,any>)=>{p.projectNodes[0].id=id(99);},
+      (p:Record<string,any>)=>{p.projectNodes[1].legacyId='LOCAL-PUBLIC';},
+      (_p:Record<string,any>,v:Record<string,any>)=>{v.privateMaterials[0].gradingSettings.referenceCode.unknown='abc';},
+      (p:Record<string,any>)=>{p.tests[0].config.id='different-test';},
+    ]){
+      const f=await rewriteFixture(()=>{},false,undefined,undefined,true,mutate);
+      await expect(prepareReviewPublicationManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
     }
   });
   it('rejects oversized inventory before bucket reads',async()=>{
