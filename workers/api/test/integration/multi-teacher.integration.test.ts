@@ -1287,6 +1287,48 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    await request(admin,restoreDetailPath,404);
    expect(await (await request(admin,restorePath+'/list',200,'POST',{})).json()).toEqual({data:{items:[],nextCursor:null}});
  }finally{sql(`update private.review_restore_operator_scope set environment_id='${environmentId}';`);}
+ // A completed authority read pins the environment until transaction end.
+ const scopeReader=openPolicyFixtureSession();
+ try{
+   scopeReader.start(`do $scope_reader$
+   begin
+     if api.review_admin_restore_operations('${admin.id}','${admin.sessionId}','${holdJob.jobId}',null,null)->>'status' is distinct from 'ok'
+       then raise exception 'Expected approved restore scope'; end if;
+   end $scope_reader$;`);
+   await observeSql(`select exists(select 1 from pg_stat_activity where application_name='${scopeReader.label}'
+     and state='idle in transaction' and query like 'do $scope_reader$%');`,3000);
+   sql(`do $scope_lock$
+   begin
+     begin
+       perform 1 from private.review_restore_operator_scope where operator_id='${admin.id}' for update nowait;
+       raise exception 'Restore scope not pinned by reader';
+     exception when lock_not_available then null; end;
+   end $scope_lock$;`);
+ }finally{await scopeReader.finish();}
+ // Reverse order: an uncommitted reassignment must not expose the old
+ // environment, even though the old row is still visible in MVCC.
+ const scopeWriter=openPolicyFixtureSession();
+ try{
+   scopeWriter.start(`update private.review_restore_operator_scope set environment_id=gen_random_uuid()
+     where operator_id='${admin.id}';`);
+   await observeSql(`select exists(select 1 from pg_stat_activity where application_name='${scopeWriter.label}'
+     and state='idle in transaction' and query like 'update private.review_restore_operator_scope%');`,3000);
+   await request(admin,restoreDetailPath,403);
+   await request(admin,restorePath+'/list',403,'POST',{});
+   sql(`begin;
+   update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${holdJob.jobId}';
+   do $scope_inspection$
+   declare r uuid;
+   begin
+     insert into private.review_inspection_requests(job_id,requester,requester_session,reason)
+       values('${holdJob.jobId}','${owner.id}','${owner.sessionId}','expired_hold') returning id into r;
+     if private.review_acknowledge_inspection(r,'${admin.id}','${admin.sessionId}')
+       or exists(select 1 from private.review_inspection_receipts where request_id=r)
+       then raise exception 'Busy scope permitted inspection acknowledgement'; end if;
+   end $scope_inspection$;
+   rollback;`);
+ }finally{await scopeWriter.finish();}
+ expect(await (await request(admin,restoreDetailPath,200)).json()).toEqual({data:detail});
  expect(sql(`select not has_table_privilege('service_role','private.review_restore_operations','SELECT')
    and not has_table_privilege('service_role','private.review_restore_operator_scope','INSERT')
    and not has_function_privilege('authenticated','api.review_admin_restore_operations(uuid,uuid,uuid,uuid,text)','EXECUTE')
