@@ -210,3 +210,5 @@ metadata:
 - Review-only final restore quota fence candidate locks the two seeded free-launch configuration rows until transaction end. Writer-first quota reduction must produce quota_exceeded without registry/receipt writes or release/deletion, with exact used bytes unchanged. This does not certify paid-plan policy races or external R2 writers. CI pending; DEVFLOW_STOP, canRestore=false.
 
 - STEP 16-7 persisted round-trip candidate compares independently recaptured R2 objects with pre-staging verified target bytes/hash/size/keys/new IDs; raw leaves must equal original bytes, original objects remain unchanged, integrity/dependency validators and exact whole-bucket inventory remain enabled. CI pending; no hosted storage changes; canRestore=false.
+
+- Second-generation candidate independently reads, hashes, decrypts and verifies newly sealed rebackup, compares all archived payloads with first-generation bytes, then checks actual second-generation R2 bytes/IDs/keys and raw leaf equality. Preserve earlier generations and exact inventory; charge only new encrypted archive plus restore reserved bytes. CI pending; canRestore=false.
