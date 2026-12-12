@@ -735,7 +735,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    values('${sessionCollisionId}','${student.id}',now(),now());
  select r->>'available' from jsonb_array_elements(${sessionEvidenceCall}->'targetIds') r where r->>'id'='${sessionCollisionId}';
  rollback;`);
- expect(sessionCollisionResult.split('\\n').filter(x=>x==='false')).toEqual(['false']);
+ expect(sessionCollisionResult.split(/\s+/).filter(x=>x==='false')).toEqual(['false']);
  expect(await readTarget({...targetArgs,p_target_ids:sessionCollisionArgs})).toMatchObject({
    targetIds:expect.arrayContaining([{id:sessionCollisionId,available:true}])});
  const targetSignature='api.review_restore_target_evidence(uuid,uuid,uuid,uuid,uuid,uuid[],uuid[],text[])';
