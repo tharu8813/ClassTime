@@ -1370,6 +1370,73 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql(`select draft_revision from public.workspaces where id='${otherId}';`)).toBe(draftFenceRevision);
  expect(identityState()).toBe(identityBefore);
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ // Use valid ready references and a fresh parent in a rollback fixture.
+ // No R2 writes: this exercises SQL identity guards, not byte integrity.
+ const childFenceNode=crypto.randomUUID(),childFenceTest=crypto.randomUUID(),childFenceLibrary=crypto.randomUUID();
+ const childFenceBlob=crypto.randomUUID();
+ const childFenceKey='workspaces/'+otherId+'/private/libraries/'+childFenceBlob;
+ sql(`begin;
+ do $draft_child_identity$
+ declare candidate uuid; relation_name text; statement text;
+ begin
+   insert into public.lessons(id,workspace_id,title,position)
+     values('${draftFenceLesson}','${otherId}','Synthetic child lesson',100);
+   insert into public.problems(id,workspace_id,lesson_id,title,problem_type,language,points,position)
+     values('${draftFenceProblem}','${otherId}','${draftFenceLesson}','Synthetic child problem','console','python',1,0);
+   perform api.reserve_storage_object('${owner.id}','${childFenceBlob}','library',1,repeat('c',64),
+     '${otherId}',null,'${childFenceKey}');
+   perform api.complete_storage_object('${owner.id}','${childFenceBlob}',1,repeat('c',64));
+   foreach candidate in array array['${draftFenceId}'::uuid,'${childFenceNode}'::uuid] loop
+     begin
+       insert into public.problem_project_nodes(id,workspace_id,problem_id,path,node_type)
+         values(candidate,'${otherId}','${draftFenceProblem}','synthetic-folder','folder');
+       if candidate='${draftFenceId}' then raise exception 'Held node identity unexpectedly inserted'; end if;
+     exception when raise_exception then
+       if candidate<>'${draftFenceId}' or sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+     end;
+   end loop;
+   foreach candidate in array array['${draftFenceId}'::uuid,'${childFenceTest}'::uuid] loop
+     begin
+       insert into public.problem_tests(id,workspace_id,problem_id,test_type,visibility,weight,position,payload_object_key,sha256,size_bytes)
+         values(candidate,'${otherId}','${draftFenceProblem}','console','public',1,0,'${pinTestKey}','${pinTestSha}',${pinTestBytes.byteLength});
+       if candidate='${draftFenceId}' then raise exception 'Held test identity unexpectedly inserted'; end if;
+     exception when raise_exception then
+       if candidate<>'${draftFenceId}' or sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+     end;
+   end loop;
+   foreach candidate in array array['${draftFenceId}'::uuid,'${childFenceLibrary}'::uuid] loop
+     begin
+       insert into public.workspace_libraries(id,workspace_id,name,purpose,object_key,sha256,size_bytes)
+         values(candidate,'${otherId}','synthetic.jar','classpath','${childFenceKey}',repeat('c',64),1);
+       if candidate='${draftFenceId}' then raise exception 'Held library identity unexpectedly inserted'; end if;
+     exception when raise_exception then
+       if candidate<>'${draftFenceId}' or sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+     end;
+   end loop;
+   foreach statement in array array[
+     'update public.problem_project_nodes set id=''${draftFenceId}'' where id=''${childFenceNode}''',
+     'update public.problem_tests set id=''${draftFenceId}'' where id=''${childFenceTest}''',
+     'update public.workspace_libraries set id=''${draftFenceId}'' where id=''${childFenceLibrary}'''
+   ] loop
+     begin
+       execute statement;
+       raise exception 'Held child identity unexpectedly updated';
+     exception when raise_exception then
+       if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+     end;
+   end loop;
+   update public.problem_project_nodes set path='synthetic-renamed' where id='${childFenceNode}';
+   update public.problem_tests set id=id,weight=2 where id='${childFenceTest}';
+   update public.workspace_libraries set name='synthetic-renamed.jar' where id='${childFenceLibrary}';
+   if not exists(select 1 from public.problem_project_nodes where id='${childFenceNode}' and path='synthetic-renamed')
+     or not exists(select 1 from public.problem_tests where id='${childFenceTest}' and weight=2)
+     or not exists(select 1 from public.workspace_libraries where id='${childFenceLibrary}' and name='synthetic-renamed.jar')
+   then raise exception 'Independent child edits missing'; end if;
+ end $draft_child_identity$;
+ rollback;`);
+ expect(sql(`select draft_revision from public.workspaces where id='${otherId}';`)).toBe(draftFenceRevision);
+ expect(identityState()).toBe(identityBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
  const overQuotaRequest=crypto.randomUUID();
  sql(`do $held_quota$
  declare charged bigint;
