@@ -222,3 +222,5 @@ metadata:
 - STEP 16-8 source-fault candidate injects ten read-boundary ciphertext/size/stream/key faults without changing real R2 data; verify exact inventory, original hash, retained historical key after rotation and completed receipt replay without keys/storage. CI pending; ten-object cap unchanged; canRestore=false.
 
 - Scope/catalog response fault candidate denies foreign scopes without storage, rejects malformed identity/path/provenance before GET and mismatched cryptographic/archive metadata after one source GET; exact bucket inventory and usage remain unchanged. CI pending; canRestore=false.
+
+- Prepared tampering candidate verifies valid HEAD cannot substitute for GET bytes/ownership; missing/corrupt/size/stream/foreign metadata fail closed. Exact staged bytes/metadata/inventory and quota unchanged. External writer race after verification remains a promotion gate. CI pending; canRestore=false.
