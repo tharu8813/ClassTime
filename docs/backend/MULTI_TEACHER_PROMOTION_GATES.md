@@ -1017,3 +1017,5 @@ canRestore=false. DEVFLOW_STOP.
   immutable bytes. Recheck current target scope and capacity after verification.
   Synthetic catalog only. Durable sealing, authorization at write time and restore
   execution remain gated. `canRestore=false`. DEVFLOW_STOP.
+
+- STEP 16-6 held-plan replay: preserve allocation sequence and sealed archive/account/relation/object evidence, reject different plans for a job, rederive verified target payload bytes from sealed archive and rewritten roots, check current authorization and absence, reread hold. No write lease or actual object writes. CI pending, DEVFLOW_STOP.
