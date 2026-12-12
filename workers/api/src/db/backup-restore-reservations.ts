@@ -25,6 +25,7 @@ const Held = z.strictObject({
   archiveSha256: Hash,
   relationSha256: Hash,
   objects: z.array(HeldObject).min(1).max(10),
+  writeToken: Id.nullable(),
 });
 export type ReviewHeldRestorePlan = z.infer<typeof Held>;
 export type ReviewRestoreReservationPlan = {
@@ -81,7 +82,8 @@ const WriteClaim = z.strictObject({
   archiveSha256: Hash,
 });
 
-/** Internal only. This records durable write intent, not permission to PUT. */
+/** Internal only. Recheck durable write intent before each isolated staging operation.
+ * Not a distributed lock or a production write lease. */
 export async function claimReviewArchiveRestoreWrite(ctx: DbContext, job: ReviewRestoreJob,
   evidence: Pick<ReviewHeldRestorePlan, 'targetWorkspaceId' | 'relationSha256' | 'archiveSha256'>) {
   const raw = await privilegedDb(ctx).rpc<unknown>('review_claim_archive_restore_write', {
