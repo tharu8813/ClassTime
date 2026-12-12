@@ -81,6 +81,29 @@ revoke all on function private.review_guard_restore_held_capacity() from public,
 create trigger aa_review_restore_held_capacity before insert on public.storage_objects
   for each row execute function private.review_guard_restore_held_capacity();
 
+-- Review-only first draft entity fence. Lessons/problems are inserted after
+-- the restore's own hold is released inside the exclusive transaction.
+-- Do not apply to workspaces here: that insert precedes registry transfer.
+-- No caller-controlled bypass and no wait behind an exclusive restore.
+create function private.review_guard_restore_draft_identity() returns trigger
+language plpgsql security definer set search_path='' as $
+begin
+  if tg_op='UPDATE' and new.id is not distinct from old.id then return new; end if;
+  if not pg_try_advisory_xact_lock_shared(260601::bigint) then
+    raise exception 'Idempotency parameter mismatch';
+  end if;
+  if exists(select 1 from private.review_archive_restore_holds h
+    where h.released_at is null and new.id=any(h.target_ids))
+  then raise exception 'Idempotency parameter mismatch'; end if;
+  return new;
+end;
+$;
+revoke all on function private.review_guard_restore_draft_identity() from public,anon,authenticated,service_role;
+create trigger aa_review_restore_lesson_identity before insert or update of id on public.lessons
+  for each row execute function private.review_guard_restore_draft_identity();
+create trigger aa_review_restore_problem_identity before insert or update of id on public.problems
+  for each row execute function private.review_guard_restore_draft_identity();
+
 create function api.review_reserve_archive_restore(
   p_actor_id uuid, p_session_id uuid, p_environment_id uuid, p_job_id uuid, p_backup_id uuid,
   p_source_workspace_id uuid, p_billing_account_id uuid, p_plan jsonb
