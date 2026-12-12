@@ -18,7 +18,7 @@ import { encryptReviewBackupArchive, importReviewBackupMasterKey } from '../../s
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { buildReviewRestoreRelations } from '../../src/services/backup-restore-relations.ts';
 import { executeReviewArchiveRestore, readReviewArchiveRestoreReceipt } from '../../src/db/backup-restore-transaction.ts';
-import { restoreReviewEmptyArchive, restoreReviewHistoricalArchive } from '../../src/services/backup-restore-transaction.ts';
+import { restoreReviewEmptyArchive, restoreReviewHistoricalArchive, resumePreparedReviewHistoricalArchive } from '../../src/services/backup-restore-transaction.ts';
 import { prepareHeldReviewRestoreObjects, prepareReviewRestoreWriteClaim, reserveReviewRestoreObjects } from '../../src/services/backup-restore-reservations.ts';
 import { stageReviewRestoreObjects } from '../../src/services/backup-restore-object-staging.ts';
 import { freezeReviewArchiveRestoreWrites } from '../../src/db/backup-restore-reservations.ts';
@@ -2146,9 +2146,68 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(await readReviewArchiveRestoreReceipt(finalCtx,{...interruptedJob,environmentId})).toBeNull();
  const interruptedKeys=JSON.parse(sql(`select to_json(object_keys) from private.review_archive_restore_holds where id='${interruptedJob.jobId}';`)) as string[];
  for(const key of interruptedKeys)expect(await bucket.head(key)).not.toBeNull();
+ // Explicit restart can rebuild the prepared state without the previous
+ // process's plan/claim response. The ordinary entry remains fail closed.
+ const resumeArgs={p_actor_id:owner.id,p_session_id:owner.sessionId,p_environment_id:environmentId,
+   p_job_id:interruptedJob.jobId,p_backup_id:interruptedJob.backupId,p_source_workspace_id:interruptedJob.sourceWorkspaceId,
+   p_billing_account_id:targetBillingId};
+ const frozenEvidence=await rpc('review_read_prepared_archive_restore',resumeArgs) as Row;
+ expect(frozenEvidence).toMatchObject({status:'held',targetWorkspaceId:interruptedHold.targetWorkspaceId,
+   writeToken:expect.stringMatching(uuid),objects:expect.any(Array)});
+ for(const changed of [
+   {p_environment_id:crypto.randomUUID()},{p_backup_id:crypto.randomUUID()},
+   {p_source_workspace_id:ws.id},{p_billing_account_id:crypto.randomUUID()},
+   {p_session_id:crypto.randomUUID()},{p_actor_id:teacher.id,p_session_id:teacher.sessionId},
+   {p_job_id:crypto.randomUUID()},
+ ])expect(await rpc('review_read_prepared_archive_restore',{...resumeArgs,...changed})).toEqual({status:'denied'});
+ expect(await rpc('review_read_prepared_archive_restore',{...resumeArgs,p_job_id:committedJob.jobId})).toEqual({status:'conflict'});
+ expect(sql("select has_function_privilege('service_role','api.review_read_prepared_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('anon','api.review_read_prepared_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_read_prepared_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid)','EXECUTE');")).toBe('t');
+ const resumeCall=`api.review_read_prepared_archive_restore('${owner.id}','${owner.sessionId}','${environmentId}','${interruptedJob.jobId}','${interruptedJob.backupId}','${interruptedJob.sourceWorkspaceId}','${targetBillingId}')`;
+ // Corrupt only the isolated SQL fixture temporarily; a pending attempt,
+ // absent prepared transition, expiry or cleanup claim must fail closed.
+ sql(`begin;
+ do $prepared_recovery$
+ declare old_expiry timestamptz; old_prepared timestamptz;
+ begin
+   select expires_at,commit_prepared_at into old_expiry,old_prepared from private.review_archive_restore_holds where id='${interruptedJob.jobId}';
+   update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${interruptedJob.jobId}';
+   if (${resumeCall})->>'status' is distinct from 'conflict' then raise exception 'Expired prepared recovery accepted'; end if;
+   update private.review_archive_restore_holds set expires_at=old_expiry,commit_prepared_at=null where id='${interruptedJob.jobId}';
+   if (${resumeCall})->>'status' is distinct from 'conflict' then raise exception 'Unprepared recovery accepted'; end if;
+   update private.review_archive_restore_holds set commit_prepared_at=old_prepared where id='${interruptedJob.jobId}';
+   insert into private.review_archive_restore_put_attempts(id,job_id,session_id,object_key)
+     select gen_random_uuid(),id,'${owner.sessionId}',object_keys[1] from private.review_archive_restore_holds where id='${interruptedJob.jobId}';
+   if (${resumeCall})->>'status' is distinct from 'conflict' then raise exception 'Unsettled write recovery accepted'; end if;
+ end $prepared_recovery$;
+ rollback;`);
+ let recoveryExecutions=0;
+ const resumeCtx={...finalCtx,deps:{...finalCtx.deps,fetch:(async(input,init)=>{
+   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+   if(url.pathname.endsWith('/rpc/review_execute_archive_restore'))recoveryExecutions++;
+   if(/\/rpc\/review_(reserve_archive_restore|claim_archive_restore_write|begin_archive_restore_put|settle_archive_restore_put|prepare_archive_restore_commit|claim_archive_restore_cleanup|finish_archive_restore_cleanup)$/.test(url.pathname))
+     throw new Error('Prepared restart must not issue a new write permit, preparation or cleanup');
+   return finalCtx.deps.fetch(input,init);
+ }) as typeof fetch}};
+ await expect(resumePreparedReviewHistoricalArchive({...resumeCtx,accessToken:wrongActorToken},interruptedJob,noStorage))
+   .rejects.toMatchObject({code:'unauthorized'});
+ const previousExpiry=sql(`select expires_at::text from private.review_archive_restore_holds where id='${interruptedJob.jobId}';`);
  sql(`update private.review_archive_restore_holds set expires_at=clock_timestamp()-interval '1 second' where id='${interruptedJob.jobId}';`);
- expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:interruptedJob.jobId},bucket)).toEqual({status:'complete'});
- for(const key of interruptedKeys)expect(await bucket.head(key)).toBeNull();
+ try{
+   await expect(resumePreparedReviewHistoricalArchive(resumeCtx,interruptedJob,noStorage)).rejects.toMatchObject({code:'state_conflict'});
+ }finally{sql(`update private.review_archive_restore_holds set expires_at='${previousExpiry}'::timestamptz where id='${interruptedJob.jobId}';`);}
+ expect(recoveryExecutions).toBe(0);
+ // Deliberately provide no R2 put binding at all.
+ const resumed=await resumePreparedReviewHistoricalArchive(resumeCtx,interruptedJob,{
+   keyring:storageDeps.keyring,bucket:{get:bucket.get.bind(bucket),head:bucket.head.bind(bucket)},waitUntil:finalDeps.waitUntil,
+ });
+ expect(resumed).toMatchObject({status:'complete',jobId:interruptedJob.jobId,
+   workspaceId:interruptedHold.targetWorkspaceId,canRestore:false,relationCounts:{storage_objects:10,submissions:2,grades:2}});
+ expect(recoveryExecutions).toBe(1);
+ expect(await resumePreparedReviewHistoricalArchive(resumeCtx,interruptedJob,noStorage)).toEqual(resumed);
+ expect(recoveryExecutions).toBe(1);
+ expect(sql(`select count(*) from private.review_archive_restore_receipts where job_id='${interruptedJob.jobId}';`)).toBe('1');
+ expect(sql(`select count(*) from public.storage_objects where workspace_id='${resumed.workspaceId}' and status='ready';`)).toBe('10');
+ for(const key of interruptedKeys)expect(await bucket.head(key)).not.toBeNull();
 
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
@@ -2395,7 +2454,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const committedRestoreKeys=committedTransfer.relations.rows.storage_objects.map(row=>row.object_key);
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([
    objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey,jobObjectKey,foreignCleanup.key,
-   ...committedRestoreKeys,...orchestratedKeys,
+   ...committedRestoreKeys,...orchestratedKeys,...interruptedKeys,
  ].sort());
  expect(new Uint8Array(await (await request(owner,objectPath,200)).arrayBuffer())).toEqual(payload);
  expect(await (await request(teacher,'/v1/workspaces',200)).json()).toMatchObject({data:[]});
