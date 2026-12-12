@@ -152,3 +152,5 @@ metadata:
 - Review enrollment lesson metadata and storage download both use the public quiz read gate before 304. Explicit review router injection; default deployment unchanged. Existing account/enrollment authorization remains mandatory. CI pending; production exposure assessment and cached-client behavior remain gated. DEVFLOW_STOP.
 
 - Review external project rewrite derives language and IDE layout from historical public settings, not student claims. Verify inline extra-file bytes against pinned SHA-256/size; preserve raw files and remap opaque references. Build execution safety and actual restore remain separate gates. CI pending. DEVFLOW_STOP.
+
+- Review publication and student root rewrites share one plan. Verify public safety, typed references and per-snapshot local ID uniqueness; retain private quiz materials and map known referenceCode keys. No arbitrary text replacement or R2/DB writes. CI pending, canRestore=false. DEVFLOW_STOP.
