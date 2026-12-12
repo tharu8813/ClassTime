@@ -713,6 +713,31 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    {...targetArgs,p_target_ids:[targetObjectId]},
    {...targetArgs,p_target_keys:[targetKey,targetKey]},
  ])expect(await readTarget(args)).toEqual({status:'invalid'});
+ // A session UUID is an occupied target even when it belongs to another
+ // user and is not the session authorizing this request. Do not expose
+ // session ownership or tokens through the evidence response.
+ const sessionCollision=await readTarget({...targetArgs,p_target_ids:[targetWorkspaceId,student.sessionId]}) as Row;
+ expect(sessionCollision.targetIds).toEqual(expect.arrayContaining([
+   {id:targetWorkspaceId,available:true},{id:student.sessionId,available:false}]));
+ expect(await readTarget({...targetArgs,p_target_ids:[targetWorkspaceId,owner.sessionId]})).toEqual({status:'invalid'});
+ // A newly allocated provider session can become occupied after an earlier
+ // evidence read. Use a synthetic rollback-only session insertion to model
+ // that collision, not a claim that provider writes are serialized.
+ const sessionCollisionId=crypto.randomUUID();
+ const sessionCollisionArgs=[targetWorkspaceId,sessionCollisionId];
+ expect(await readTarget({...targetArgs,p_target_ids:sessionCollisionArgs})).toMatchObject({
+   targetIds:expect.arrayContaining([{id:sessionCollisionId,available:true}])});
+ const sessionEvidenceCall=`api.review_restore_target_evidence('${owner.id}','${owner.sessionId}','${ws.id}','${targetWorkspaceId}','${targetBillingId}',ARRAY['${owner.id}','${teacher.id}','${student.id}']::uuid[],ARRAY['${targetWorkspaceId}','${sessionCollisionId}']::uuid[],ARRAY[]::text[])`;
+ // Insert a standalone synthetic session for a real fixture user; unlike
+ // changing an existing session ID, this does not break refresh-token FKs.
+ const sessionCollisionResult=sql(`begin;
+ insert into auth.sessions(id,user_id,created_at,updated_at)
+   values('${sessionCollisionId}','${student.id}',now(),now());
+ select r->>'available' from jsonb_array_elements(${sessionEvidenceCall}->'targetIds') r where r->>'id'='${sessionCollisionId}';
+ rollback;`);
+ expect(sessionCollisionResult.split('\\n').filter(x=>x==='false')).toEqual(['false']);
+ expect(await readTarget({...targetArgs,p_target_ids:sessionCollisionArgs})).toMatchObject({
+   targetIds:expect.arrayContaining([{id:sessionCollisionId,available:true}])});
  const targetSignature='api.review_restore_target_evidence(uuid,uuid,uuid,uuid,uuid,uuid[],uuid[],text[])';
  expect(sql(`select not has_function_privilege('anon','${targetSignature}','EXECUTE') and not has_function_privilege('authenticated','${targetSignature}','EXECUTE') and has_function_privilege('service_role','${targetSignature}','EXECUTE');`)).toBe('t');
  // Only synthetic accounts; mutate in one rollback transaction and evaluate
