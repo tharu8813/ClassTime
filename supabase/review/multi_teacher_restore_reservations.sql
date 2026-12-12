@@ -1928,3 +1928,57 @@ end;
 $$;
 revoke all on function private.review_finalize_archive_restore(uuid,uuid,uuid,uuid,uuid,text,jsonb)
   from public,anon,authenticated,service_role;
+
+-- REVIEW ONLY: read a durable completion receipt without reading the archive,
+-- rebuilding a plan, requiring a write token, or granting new write authority.
+-- Trusted Worker supplies the verified actor and session; no public client ACL.
+create function api.review_read_archive_restore_receipt(
+  p_actor_id uuid,p_session_id uuid,p_environment_id uuid,p_job_id uuid,
+  p_backup_id uuid,p_source_workspace_id uuid,p_billing_account_id uuid
+) returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare
+  h private.review_archive_restore_holds%rowtype;
+  r private.review_archive_restore_receipts%rowtype;
+begin
+  if p_actor_id is null or p_session_id is null or p_environment_id is null
+    or p_job_id is null or p_backup_id is null or p_source_workspace_id is null
+    or p_billing_account_id is null
+    or private.review_worker_staff_access(p_actor_id,p_session_id,p_source_workspace_id,'owner') is distinct from true
+    or private.review_worker_staff_access(p_actor_id,p_session_id,p_source_workspace_id,'edit') is distinct from true
+    or not exists(select 1 from auth.sessions where id=p_session_id and user_id=p_actor_id
+      and (not_after is null or not_after>statement_timestamp()))
+    or not exists(select 1 from public.billing_accounts b join public.billing_entitlements e on e.billing_account_id=b.id
+      where b.id=p_billing_account_id and b.scope='individual' and b.owner_user_id=p_actor_id and e.can_write)
+    then return jsonb_build_object('status','denied'); end if;
+  select * into h from private.review_archive_restore_holds where id=p_job_id;
+  if not found then return jsonb_build_object('status','missing'); end if;
+  if (h.actor_id,h.environment_id,h.backup_id,h.source_workspace_id,h.billing_account_id)
+    is distinct from (p_actor_id,p_environment_id,p_backup_id,p_source_workspace_id,p_billing_account_id)
+    then return jsonb_build_object('status','denied'); end if;
+  select * into r from private.review_archive_restore_receipts where job_id=p_job_id;
+  if not found then
+    -- A pending/failed/cleaned hold is never a completed restore. Do not
+    -- expose its write token or internal maintenance state.
+    return jsonb_build_object('status','missing');
+  end if;
+  if (r.target_workspace_id,r.environment_id,r.actor_id,r.backup_id,r.source_workspace_id,
+      r.billing_account_id,r.archive_sha256,r.relation_sha256)
+    is distinct from (h.target_workspace_id,h.environment_id,h.actor_id,h.backup_id,h.source_workspace_id,
+      h.billing_account_id,h.archive_sha256,h.relation_sha256)
+    or h.released_at is null or h.cleanup_token is not null
+    then return jsonb_build_object('status','conflict'); end if;
+  if private.review_worker_staff_access(p_actor_id,p_session_id,h.target_workspace_id,'owner') is distinct from true
+    or private.review_worker_staff_access(p_actor_id,p_session_id,h.target_workspace_id,'edit') is distinct from true
+    or not exists(select 1 from public.workspaces w where w.id=h.target_workspace_id
+      and w.billing_account_id=p_billing_account_id and w.created_by=p_actor_id
+      and w.deleted_at is null and w.organization_id is null)
+    then return jsonb_build_object('status','denied'); end if;
+  -- Historical identities, hashes, raw object keys and hold evidence remain
+  -- private. Counts describe the original commit, not current course contents.
+  return jsonb_build_object('status','complete','jobId',r.job_id,'workspaceId',r.target_workspace_id,
+    'completedAt',r.completed_at,'relationCounts',r.relation_counts,'canRestore',false);
+end;
+$$;
+revoke all on function api.review_read_archive_restore_receipt(uuid,uuid,uuid,uuid,uuid,uuid,uuid)
+  from public,anon,authenticated,service_role;
+grant execute on function api.review_read_archive_restore_receipt(uuid,uuid,uuid,uuid,uuid,uuid,uuid) to service_role;

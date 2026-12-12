@@ -144,3 +144,9 @@
 - 같은 작업의 정확한 계획/객체 증적을 재전송하면 현재 원본 및 대상 owner/edit 권한, 세션과 대상 범위를 재검증한 뒤 기존 영수증만 반환한다. 오래된 원본 백업이 만료돼도 과거 영수증은 살아 있을 수 있다. 다른 토큰/계획/계정은 거부한다. 완료 후 정리 경로는 해제된 hold를 거부한다.
 - 격리 테스트: 영수증 작성 이후 강제 예외 시 전체 롤백, 실제 커밋 및 재호출, 관계 건수와 과거 증적, 잘못된 세션/계획, 만료된 완료 작업의 정리 차단, ACL. 로컬 실행 없음, CI 대기.
 - 원본 publication.updated_at은 비공개 영수증에 보존하지만 운영 행에는 정상 트리거 시각이 유지된다. 아직 동일 작업의 실제 동시 커밋/정리 경합, Worker의 신규 JWT 및 R2 실제 바이트 확인, 정책 변경 잠금, receipt-only 조회 프로토콜, 전체 왕복 및 보안 검증이 필요하다. 공개 RPC/HTTP, 운영 SQL 승격 또는 배포 없음. DEVFLOW_STOP, canRestore=false.
+
+## STEP 16-6 · 복구 완료 영수증 전용 재조회
+
+- #319 (66179a9) 전체 CI 5/5 통과 확인. `api.review_read_archive_restore_receipt`와 Worker DB repository `readReviewArchiveRestoreReceipt`는 현재 원본/대상 owner/edit, 세션, 개인 billing scope, 환경/작업/백업/원본/billing ID 및 해제된 hold와 영수증 일치를 재검증한다. 보존 기간이 지난 원본 백업 또는 만료된 완료 hold 때문에 과거 영수증 조회를 다시 실행하지 않는다.
+- 읽기 전용 service-role RPC; 복구 계획, 쓰기 토큰, R2, 암호화 키가 필요하지 않다. 기존 성공 영수증의 최소 필드(작업/대상 ID, 완료 시각, 관계 건수)만 반환하고 과거 상태, 해시, 키, 내부 hold 정보는 반환하지 않는다. pending/failed/cleaned hold 및 없는 작업은 성공이 아니다. Worker 응답 스키마는 엄격하며 missing은 쓰기 재시도 권한이 아니다.
+- 격리 테스트: 커밋 전 missing, 커밋/hold 만료 이후 동일 영수증, 잘못된 scope/계정/세션 거부, 삭제된 대상 거부, ACL 및 중복 영수증 방지. 로컬 실행 없음, CI 대기. 별도 실행 RPC, 새 JWT/R2 바이트 검증, 실제 경합, receipt-only 재시도 오케스트레이션 및 보존 정책은 후속 단계. HTTP/운영 DB/배포 없음. DEVFLOW_STOP, canRestore=false.

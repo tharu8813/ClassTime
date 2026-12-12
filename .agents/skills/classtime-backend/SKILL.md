@@ -207,3 +207,5 @@ metadata:
 - Review-only final restore authority helper rechecks live owner/edit/session/account and sealed archive/plan/object/quota evidence under transaction locks. No reusable permit, no standalone commit, no HTTP exposure. Fresh Worker JWT and R2 byte verification and final durable receipt/concurrency gates remain. CI pending. DEVFLOW_STOP.
 
 - Review-only private historical finalizer composes final authority, registry, all relation inserts and durable receipt in one DB transaction. Exact replay rechecks source/target authorization and session; no new writes or public RPC. Original publication time is receipt evidence, not a live-row override. Actual concurrency, Worker JWT/R2 and receipt-only recovery remain gated; isolated CI pending. DEVFLOW_STOP.
+
+- Review-only historical restore receipt lookup is service-role RPC with strict DB repository parsing. Verified actor/session and current source/target scope plus exact job/environment/backup/billing binding are required. Missing never authorizes a write; no plan, token, R2 or history disclosure. No public route or promotion; CI pending. DEVFLOW_STOP.

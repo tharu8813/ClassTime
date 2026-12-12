@@ -186,3 +186,5 @@ metadata:
 - Review-only final restore authority helper checks frozen holds, settled PUT records, exact object/plan evidence, source catalog and fresh target quota without releasing capacity. DB evidence is not a fresh R2 byte read. Future finalizer must run the helper and all relation writes/receipt in one transaction; race tests and promotion remain gated. CI pending. DEVFLOW_STOP, canRestore=false.
 
 - Private historical restore receipt is atomic with registry and all relation inserts; completed hold is not cleanup-eligible. Exact replay does not repeat physical writes. Disposable real commit/rollback tests pending CI. Fresh R2 verification, concurrent commit/cleanup, receipt-only recovery and policy races remain gates. No hosted changes. DEVFLOW_STOP, canRestore=false.
+
+- Historical restore receipt lookup does not read or rewrite R2, require a keyring, or issue a write permit. Scope and current authorization are rechecked; counts describe the original commit. Execution RPC and fresh object verification remain gated. CI pending, no hosted changes. DEVFLOW_STOP, canRestore=false.
