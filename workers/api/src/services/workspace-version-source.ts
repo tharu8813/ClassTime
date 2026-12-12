@@ -135,12 +135,13 @@ const Records=z.object({workspace_versions:z.array(z.object({id:Uuid,workspace_i
   draft_revision:Revision,object_key:z.string()})).max(5000)});
 
 /** Historical verification is read-only. Old metadata stubs fail closed. */
-export async function verifyReviewBackupWorkspaceVersions(bucket:Pick<R2Bucket,'get'>,workspaceId:string,raw:unknown) {
+export async function verifyReviewBackupWorkspaceVersions(bucket:Pick<R2Bucket,'get'>,workspaceId:string,raw:unknown,
+  visitVerified?:(key:string,versionId:string,source:ReturnType<typeof parseReviewWorkspaceVersionManifest>)=>void|Promise<void>) {
   const s=parseReviewBackupClosureSource(workspaceId,raw);
   const records=Records.safeParse(s.learningSource.records);
   if(!records.success) return invalidBackupSource();
   const objects=new Map(s.objects.map(o=>[o.key,o]));
-  const roots=new Map<string,string>();
+  const roots=new Map<string,{revision:string;versionId:string}>();
   const children=new Map<string,Set<string>>();
   for(const e of s.dependencies) {
     const set=children.get(e.parent)??new Set<string>();
@@ -151,17 +152,17 @@ export async function verifyReviewBackupWorkspaceVersions(bucket:Pick<R2Bucket,'
   for(const v of records.data.workspace_versions) {
     if(v.workspace_id!==workspaceId||objects.get(v.object_key)?.purpose!=='workspace_version'||roots.has(v.object_key)||
       BigInt(v.draft_revision)>BigInt(s.draftRevision)) return invalidBackupSource();
-    roots.set(v.object_key,v.draft_revision);
+    roots.set(v.object_key,{revision:v.draft_revision,versionId:v.id});
   }
   let versionFileReferenceCount=0;
   for(const o of s.objects) {
     if(o.purpose==='workspace_version'&&!roots.has(o.key)) return invalidBackupSource();
     const bytes=await verifyR2ObjectBytes(bucket,o);
-    const revision=roots.get(o.key);
-    if(revision===undefined) continue;
+    const claim=roots.get(o.key);
+    if(claim===undefined) continue;
     let text:string;
     try {text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);}catch{return invalidBackupSource();}
-    const source=parseReviewWorkspaceVersionManifest(workspaceId,revision,text);
+    const source=parseReviewWorkspaceVersionManifest(workspaceId,claim.revision,text);
     const edges=children.get(o.key)??new Set<string>();
     if(edges.size!==source.objects.length) return invalidBackupSource();
     for(const leaf of source.objects) {
@@ -171,6 +172,7 @@ export async function verifyReviewBackupWorkspaceVersions(bucket:Pick<R2Bucket,'
         return invalidBackupSource();
       versionFileReferenceCount++;
     }
+    await visitVerified?.(o.key,claim.versionId,source);
   }
   return {draftRevision:s.draftRevision,workspaceVersionCount:roots.size,versionFileReferenceCount};
 }
