@@ -992,3 +992,5 @@ cap and combined 10 MB output cap apply. CI pending. Workspace-version and
 grading-detail rewrites, full DB/account mapping, archive persistence and
 actual restore remain gated. No disk/R2 writes, HTTP exposure or deployment.
 canRestore=false. DEVFLOW_STOP.
+
+- F3f-2a-2b-3g-6 review-only workspace-version rewrite: same student/publication allocation plan, strict historical draft reference mapping and target parser check; retain decimal revisions, original leaf hashes and legacy IDs. Unknown embedded IDs (including unsupported quiz payloads), organization authority and missing historical IDs block. Combined 12-object/16MB input and 10MB output budget. Synthetic tests only, CI pending; grading/account/target/archive/restore remain gated. DEVFLOW_STOP.

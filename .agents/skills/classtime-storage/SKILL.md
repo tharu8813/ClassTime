@@ -129,3 +129,5 @@ metadata:
 - External IDE student rewrite reconciles normalized text snapshots with immutable historical IDE settings and verified pinned extra-file hashes. Preserve project: path IDs, missing editable starters and safe diagnostics; reject collisions and unsafe or unsupported metadata. No disk writes or execution. DEVFLOW_STOP.
 
 - Paired publication rewrite candidate shares the student allocation plan; rewrite explicit public/private entity and object refs, preserve quiz local salt and private originals, rehash roots. Unknown attachment/nested references and missing historical IDs fail closed; raw leaf formats and actual restore remain gated. DEVFLOW_STOP.
+
+- F3f-2a-2b-3g-6: verified private workspace-version v1 roots use the shared restore plan, preserve exact revision strings/legacy IDs/leaf bytes and rehash rewritten JSON. Bound three inventory passes (12 objects/16MB) and combined rewritten bytes (10MB). Unsupported nested IDs/quiz shapes and organization references fail closed; no durable copy or restore. CI pending; DEVFLOW_STOP.

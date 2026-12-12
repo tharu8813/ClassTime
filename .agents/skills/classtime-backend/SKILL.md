@@ -154,3 +154,5 @@ metadata:
 - Review external project rewrite derives language and IDE layout from historical public settings, not student claims. Verify inline extra-file bytes against pinned SHA-256/size; preserve raw files and remap opaque references. Build execution safety and actual restore remain separate gates. CI pending. DEVFLOW_STOP.
 
 - Review publication and student root rewrites share one plan. Verify public safety, typed references and per-snapshot local ID uniqueness; retain private quiz materials and map known referenceCode keys. No arbitrary text replacement or R2/DB writes. CI pending, canRestore=false. DEVFLOW_STOP.
+
+- F3f-2a-2b-3g-6: `prepareReviewWorkspaceVersionManifestRewrites` reuses the publication/student plan, validates historical version roots and remaps explicit draft and leaf references, then checks the target manifest. Unknown embedded IDs, institution authority and missing historical identities block. No route, DB writes, account resolution or actual restore. CI pending; DEVFLOW_STOP.
