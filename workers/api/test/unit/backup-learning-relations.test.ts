@@ -9,6 +9,7 @@ import { prepareReviewWorkspaceVersionManifestRewrites } from '../../src/service
 import { verifyReviewBackupWorkspaceVersions } from '../../src/services/workspace-version-source.ts';
 import { prepareReviewGradingDetailManifestRewrites } from '../../src/services/backup-grading-detail-rewrite.ts';
 import { verifyReviewBackupGradingDetails } from '../../src/services/backup-grading-details.ts';
+import { prepareReviewRestoreTargetPreflight, type ReadReviewRestoreTargetEvidence } from '../../src/services/backup-restore-target-preflight.ts';
 import { buildSnapshotManifests } from '../../src/services/publications.ts';
 import { buildStorageObjectKey } from '../../src/storage/keys.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
@@ -665,6 +666,78 @@ describe('bounded student manifest rewrite',()=>{
     f.raw.objects.push(extra);f.raw.objectCount++;f.raw.totalBytes+=extra.sizeBytes;
     await expect(prepareReviewGradingDetailManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'payload_too_large'});
     expect(f.reads).toEqual([]);
+  });
+  const targetContext={actorId:teacher,sessionId:id(90),targetBillingAccountId:id(91)};
+  function targetEvidence(q:Parameters<ReadReviewRestoreTargetEvidence>[0]) {
+    return {format:'classtime.review.restore-target-evidence.v1',actorId:q.actorId,sessionId:q.sessionId,
+      sourceWorkspaceId:q.sourceWorkspaceId,targetWorkspaceId:q.targetWorkspaceId,targetBillingAccountId:q.targetBillingAccountId,
+      sessionLive:true,sourceOwner:true,sourceEdit:true,sourcePersonal:true,targetPersonal:true,targetBillingOwnerId:q.actorId,
+      targetBillingWritable:true,accounts:q.accountIds.map(account=>({id:account,active:true,
+        roles:account===student?['student']:['teacher'],teacherApproved:account!==student})),
+      targetIds:q.targetIds.map(id=>({id,available:true})),targetKeys:q.targetKeys.map(key=>({key,registryAvailable:true}))};
+  }
+  async function targetFixture(){
+    const f=await gradingFixture();
+    Object.assign(f.raw.learningSource.draftSource.draft.workspace,{organizationId:null});
+    return f;
+  }
+  it('binds current account and collision evidence to the single rewrite plan without granting access',async()=>{
+    const f=await targetFixture(),before=structuredClone(f.raw);
+    let n=1000,calls=0;
+    const out=await prepareReviewRestoreTargetPreflight(f.bucket,ws,f.raw,targetContext,async q=>{
+      calls++;
+      expect(q.accountIds).toEqual([student,teacher].sort());
+      expect(q.targetIds).toContain(q.targetWorkspaceId);
+      expect(q.targetKeys).toHaveLength(f.raw.objectCount);
+      return targetEvidence(q);
+    },()=>id(++n));
+    expect(calls).toBe(1);
+    expect(n-1000).toBe(out.plan.ids.length);
+    expect(f.raw).toEqual(before);
+    expect(out.gradingDetailRewrites).toHaveLength(1);
+    expect(out.targetPreflight).toEqual({historicalAccountCount:2,checkedAccountCount:2,checkedTargetIdCount:out.plan.ids.length,
+      checkedRegistryKeyCount:out.plan.objects.length,accountPolicy:'same_account_only',publicationPolicy:'offline_join_disabled',
+      enrollmentPolicy:'fresh_review_required',requiresTransactionalRecheck:true,requiresBucketCollisionCheck:true});
+    expect(out.canRestore).toBe(false);
+  });
+  it('blocks stale or incomplete target evidence, suspended accounts and target collisions',async()=>{
+    for(const mutate of [
+      (e:ReturnType<typeof targetEvidence>)=>{e.sessionLive=false;},
+      (e:ReturnType<typeof targetEvidence>)=>{e.sourceOwner=false;},
+      (e:ReturnType<typeof targetEvidence>)=>{e.sourceEdit=false;},
+      (e:ReturnType<typeof targetEvidence>)=>{e.sourcePersonal=false;},
+      (e:ReturnType<typeof targetEvidence>)=>{e.targetPersonal=false;},
+      (e:ReturnType<typeof targetEvidence>)=>{e.targetBillingWritable=false;},
+      (e:ReturnType<typeof targetEvidence>)=>{e.targetBillingOwnerId=student;},
+      (e:ReturnType<typeof targetEvidence>)=>{e.sessionId=id(99);},
+      (e:ReturnType<typeof targetEvidence>)=>{e.targetWorkspaceId=id(99);},
+      (e:ReturnType<typeof targetEvidence>)=>{e.accounts.find(a=>a.id===teacher)!.teacherApproved=false;},
+      (e:ReturnType<typeof targetEvidence>)=>{e.accounts.find(a=>a.id===student)!.active=false;},
+      (e:ReturnType<typeof targetEvidence>)=>{e.accounts.find(a=>a.id===student)!.roles=['teacher'];},
+      (e:ReturnType<typeof targetEvidence>)=>{e.accounts.pop();},
+      (e:ReturnType<typeof targetEvidence>)=>{e.accounts.push(e.accounts[0]!);},
+      (e:ReturnType<typeof targetEvidence>)=>{e.targetIds[0]!.available=false;},
+      (e:ReturnType<typeof targetEvidence>)=>{e.targetIds.pop();},
+      (e:ReturnType<typeof targetEvidence>)=>{e.targetKeys[0]!.registryAvailable=false;},
+      (e:ReturnType<typeof targetEvidence>)=>{e.targetKeys[0]!.key='wrong-key';},
+    ]){
+      const f=await targetFixture();
+      await expect(prepareReviewRestoreTargetPreflight(f.bucket,ws,f.raw,targetContext,async q=>{
+        const e=targetEvidence(q);mutate(e);return e;
+      })).rejects.toMatchObject({code:'state_conflict'});
+    }
+  });
+  it('rejects unsupported organizations and allocation collisions with session or billing IDs',async()=>{
+    const f=await targetFixture();
+    Object.assign(f.raw.learningSource.draftSource.draft.workspace,{organizationId:id(99)});
+    const reader:ReadReviewRestoreTargetEvidence=async()=>{throw new Error('unexpected reader');};
+    await expect(prepareReviewRestoreTargetPreflight(f.bucket,ws,f.raw,targetContext,reader)).rejects.toMatchObject({code:'state_conflict'});
+    expect(f.reads).toEqual([]);
+    for(const collision of [targetContext.sessionId,targetContext.targetBillingAccountId]){
+      const g=await targetFixture();let n=0;
+      await expect(prepareReviewRestoreTargetPreflight(g.bucket,ws,g.raw,targetContext,reader,
+        ()=>n++===0?collision:id(1000+n))).rejects.toMatchObject({code:'state_conflict'});
+    }
   });
   it('preserves private quiz originals and sealed local salt from the corrected producer',async()=>{
     const teacherPrompt={multiple:false,shuffle:false,options:[{id:'a',text:'A',correct:true},{id:'b',text:'B',correct:false}]};
