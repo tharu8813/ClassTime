@@ -234,3 +234,5 @@ metadata:
 - Resource boundary tests use actual synthetic bytes/hashes and exact GET counts, archive round trip at each accepted boundary, no GET on excess object/bytes/metadata. Not a production memory/CPU load guarantee; no increased limits. CI pending; canRestore=false.
 
 - Final archive regression candidate repeats storage-free receipt replay through both internal paths after fault cases and verifies exact inventory, DB usage, source capture and ciphertext hash remain unchanged. CI pending; external writer fencing remains a separate promotion gate. DEVFLOW_STOP; canRestore=false.
+
+- Staged restore HTTP boundary candidate denies ordinary and conditional reads and binary uploads by owner/teacher/student before registry transfer; assert physical version, bytes, ownership, hold, usage and inventory unchanged. Not an external writer fence; grading keys lack workspace prefix. CI pending; DEVFLOW_STOP; canRestore=false.
