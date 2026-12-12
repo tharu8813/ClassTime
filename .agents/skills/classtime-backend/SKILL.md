@@ -265,3 +265,5 @@ metadata:
 - #346 first run 4/5, snapshot POST 409 instead of 201. Parallel manifest reservations can self-conflict under exclusive ordinary try-lock; shared try-lock correction preserves Promise.all and existing success assertion. CI pending.
 
 - #346 corrected head passed 5/5. Follow-up registry-first commit/rollback race uses real PostgREST restore allocation and observed PostgreSQL lock wait, with disposable cleanup only. CI pending; DEVFLOW_STOP.
+
+- #347 passed 4/4. Review-only lesson/problem identity guard candidate denies held UUID collision without a caller-controlled bypass. Other entities and physical R2 fencing remain open. CI pending.
