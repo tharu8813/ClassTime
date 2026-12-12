@@ -325,3 +325,7 @@
 - 다른 교사의 별도 결제 계정/강의 롤백 fixture, 전체 객체 UUID 충돌, 독립 예약 성공, 별도 세션 namespace lock과 선행 결제 잠금의 fail-fast 검증을 추가했다. 외부 R2 및 다른 엔티티 writer, 격리 수준/동시성 전체 검증은 미완료. 로컬 실행 없음, CI 대기. DEVFLOW_STOP; canRestore=false.
 
 - #346 최초 CI 4/5, 게시 스냅샷 POST 201 대신 409. 학생/교사 매니페스트 병렬 예약에 일반 INSERT의 배타 try-lock이 경합할 수 있어 동일 namespace의 공유 try-lock으로 변경했다. 복구 배타 잠금 및 계정별 용량 잠금 유지. 별도 세션 공유 잠금 호환/배타 잠금 배제 테스트 추가, 기존 201 및 배타 경합 검증 유지. 원인 가설 및 수정 결과는 신규 CI 확인 필요. 외부 R2 fence 미완료.
+
+## 일반 저장 예약 선행 경합 검증 후보
+
+- #346 수정 head 53bf280 CI 5/5 통과. 실제 일반 예약 RPC 트랜잭션의 공유 잠금 상태에서 같은 UUID의 복구 예약 RPC가 배타 잠금을 기다리는 것을 관찰한다. 일반 예약 커밋 시 복구 충돌, 롤백 시 미청구 복구 예약 성공을 검증한다. 일회용 fixture 정리 후 기존 상태 및 bucket inventory 불변 확인. 신규 CI 대기, 로컬 실행 없음. 외부 R2 및 기타 entity writer fence 미완료. DEVFLOW_STOP; canRestore=false.
