@@ -1383,6 +1383,55 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    and not exists(select 1 from public.storage_objects where workspace_id='${transferHold.targetWorkspaceId}')
    and exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null);`)).toBe('t');
  expect(sql("select not has_function_privilege('service_role','private.review_transfer_restore_registry(uuid,uuid)','EXECUTE') and not has_function_privilege('authenticated','api.review_prepare_archive_restore_commit(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,jsonb)','EXECUTE');")).toBe('t');
+ // The draft insertion helper consumes the original exact UTF-8 plan.
+ // Every test transaction is rolled back; historical rows are not yet wired.
+ const exactDraftPlan=JSON.stringify(transfer.relations);
+ const planLiteral="'"+exactDraftPlan.replaceAll("'","''")+"'";
+ const draftCall=`private.review_insert_restore_draft('${transferJob.jobId}','${transfer.writeClaim.writeToken}',${planLiteral})`;
+ const draftRows=transfer.relations.rows;
+ sql(`begin;
+ do $draft_restore_test$
+ declare counts jsonb; w uuid:='${transferHold.targetWorkspaceId}';
+ begin
+   begin
+     perform private.review_insert_restore_draft('${transferJob.jobId}','${transfer.writeClaim.writeToken}',${planLiteral}||' ');
+     raise exception 'Changed plan unexpectedly accepted';
+   exception when raise_exception then
+     if sqlerrm<>'Restore draft insert conflict' then raise; end if;
+   end;
+   if exists(select 1 from public.workspaces where id=w) then raise exception 'Rejected plan inserted workspace'; end if;
+   begin
+     counts:=${draftCall};
+     if counts->>'workspaces'<>'1' or (counts->>'storage_objects')::integer<>${transferCount}
+       or (counts->>'lessons')::integer<>${draftRows.lessons.length}
+       or (counts->>'problems')::integer<>${draftRows.problems.length}
+       or (counts->>'problem_tests')::integer<>${draftRows.problem_tests.length}
+       or (counts->>'problem_private_materials')::integer<>${draftRows.problem_private_materials.length}
+       then raise exception 'Draft restore count mismatch'; end if;
+     if (select count(*) from public.lessons where workspace_id=w)<>${draftRows.lessons.length}
+       or (select count(*) from public.problems where workspace_id=w)<>${draftRows.problems.length}
+       or (select count(*) from public.storage_objects where workspace_id=w and status='ready')<>${transferCount}
+       then raise exception 'Draft restore persisted count mismatch'; end if;
+     if not exists(select 1 from public.problems where workspace_id=w and deleted_at is not null
+          and grading_version=9007199254740993)
+       or not exists(select 1 from public.problem_tests where workspace_id=w and visibility='hidden' and sha256='${pinTestSha}')
+       or not exists(select 1 from public.problem_private_materials where workspace_id=w and answer_sha256='${pinAnswerSha}')
+       then raise exception 'Draft restore historical or private data mismatch'; end if;
+     if exists(select 1 from public.workspace_shares where workspace_id=w)
+       or exists(select 1 from public.publications where workspace_id=w)
+       then raise exception 'Draft helper activated sharing or publication'; end if;
+     -- Force failure after all inserts, as a later relation guard could do.
+     raise exception 'Synthetic later relation failure';
+   exception when raise_exception then
+     if sqlerrm<>'Synthetic later relation failure' then raise; end if;
+   end;
+   if exists(select 1 from public.workspaces where id=w)
+     or exists(select 1 from public.storage_objects where workspace_id=w)
+     or not exists(select 1 from private.review_archive_restore_holds where id='${transferJob.jobId}' and released_at is null)
+     then raise exception 'Draft rollback did not restore hold'; end if;
+ end $draft_restore_test$;
+ rollback;`);
+ expect(sql("select not has_function_privilege('service_role','private.review_insert_restore_draft(uuid,uuid,text)','EXECUTE') and not has_function_privilege('authenticated','private.review_insert_restore_draft(uuid,uuid,text)','EXECUTE');")).toBe('t');
  // A prepared job that never commits is still eligible for expired cleanup.
  sql(`update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${transferJob.jobId}';`);
  expect(await compensateReviewRestoreObjects(evidenceContext,{environmentId,jobId:transferJob.jobId},bucket))
