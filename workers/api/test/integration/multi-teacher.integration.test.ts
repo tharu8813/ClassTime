@@ -1477,6 +1477,41 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(publicationFenceState()).toBe(publicationFenceBefore);
  expect(identityState()).toBe(identityBefore);
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ // Identity conflict must precede ordinary learning integrity checks.
+ // Reuse real existing source rows in rollback; the existing lifecycle
+ // exercises positive learner RPCs and the full historical restore.
+ const learningFenceState=()=>sql(`select jsonb_build_object(
+   'versions',(select jsonb_agg(to_jsonb(v) order by v.id) from public.student_code_versions v where workspace_id='${otherId}'),
+   'attempts',(select jsonb_agg(to_jsonb(a) order by a.id) from public.problem_attempts a where workspace_id='${otherId}'),
+   'submissions',(select jsonb_agg(to_jsonb(s) order by s.id) from public.submissions s where workspace_id='${otherId}'),
+   'progress',(select jsonb_agg(to_jsonb(p) order by p.problem_id,p.enrollment_id) from public.student_progress p where workspace_id='${otherId}'));`);
+ const learningFenceBefore=learningFenceState();
+ sql(`begin;
+ do $learning_identity$
+ declare relation_name text; source_id uuid; candidate jsonb; statement text;
+ begin
+   foreach relation_name in array array['student_code_versions','problem_attempts','submissions'] loop
+     execute format('select id,to_jsonb(t) from public.%I t where workspace_id=%L order by id limit 1',relation_name,'${otherId}')
+       into source_id,candidate;
+     if source_id is null or candidate is null then raise exception 'Missing learning fence fixture'; end if;
+     candidate:=candidate||jsonb_build_object('id','${draftFenceId}');
+     foreach statement in array array[
+       format('insert into public.%I select (jsonb_populate_record(null::public.%I,%L::jsonb)).*',relation_name,relation_name,candidate::text),
+       format('update public.%I set id=%L where id=%L',relation_name,'${draftFenceId}',source_id)
+     ] loop
+       begin
+         execute statement;
+         raise exception 'Held learning identity unexpectedly accepted';
+       exception when raise_exception then
+         if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+       end;
+     end loop;
+   end loop;
+ end $learning_identity$;
+ rollback;`);
+ expect(learningFenceState()).toBe(learningFenceBefore);
+ expect(identityState()).toBe(identityBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
  const overQuotaRequest=crypto.randomUUID();
  sql(`do $held_quota$
  declare charged bigint;
