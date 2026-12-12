@@ -1546,6 +1546,38 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(gradingFenceState()).toBe(gradingFenceBefore);
  expect(identityState()).toBe(identityBefore);
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ // Remaining classroom content IDs share the same namespace as storage.
+ const classroomFenceState=()=>sql(`select jsonb_build_object(
+   'announcements',(select jsonb_agg(to_jsonb(a) order by a.id) from public.classroom_announcements a where a.publication_id='${pinPublication}'),
+   'versions',(select jsonb_agg(to_jsonb(v) order by v.id) from public.workspace_versions v where v.workspace_id='${otherId}'),
+   'dependencies',(select jsonb_agg(to_jsonb(d) order by d.child_key) from public.storage_object_dependencies d where d.parent_key='${versionKey}'));`);
+ const classroomFenceBefore=classroomFenceState();
+ sql(`begin;
+ do $classroom_identity$
+ declare statement text; fresh_notice uuid:=gen_random_uuid();
+ begin
+   foreach statement in array array[
+     format('insert into public.classroom_announcements(id,publication_id,author_id,title,body) values(%L,%L,%L,%L,%L)','${draftFenceId}','${pinPublication}','${owner.id}','Synthetic denied notice','Synthetic body'),
+     format('insert into public.workspace_versions(id,workspace_id,draft_revision,object_key,created_by,retain_until,label) select %L,workspace_id,draft_revision,object_key,created_by,retain_until,label from public.workspace_versions where id=%L','${draftFenceId}','${version.data.id}'),
+     format('update public.classroom_announcements set id=%L where id=%L','${draftFenceId}','${pinAnnouncement}'),
+     format('update public.workspace_versions set id=%L where id=%L','${draftFenceId}','${version.data.id}')
+   ] loop
+     begin
+       execute statement;
+       raise exception 'Held classroom identity unexpectedly accepted';
+     exception when raise_exception then
+       if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+     end;
+   end loop;
+   insert into public.classroom_announcements(id,publication_id,author_id,title,body)
+     values(fresh_notice,'${pinPublication}','${owner.id}','Synthetic independent notice','Synthetic body');
+   if not exists(select 1 from public.classroom_announcements where id=fresh_notice)
+     then raise exception 'Independent notice missing'; end if;
+ end $classroom_identity$;
+ rollback;`);
+ expect(classroomFenceState()).toBe(classroomFenceBefore);
+ expect(identityState()).toBe(identityBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
  const overQuotaRequest=crypto.randomUUID();
  sql(`do $held_quota$
  declare charged bigint;
