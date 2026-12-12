@@ -9,6 +9,7 @@ import { prepareReviewWorkspaceVersionManifestRewrites } from '../../src/service
 import { verifyReviewBackupWorkspaceVersions } from '../../src/services/workspace-version-source.ts';
 import { prepareReviewGradingDetailManifestRewrites } from '../../src/services/backup-grading-detail-rewrite.ts';
 import { verifyReviewBackupGradingDetails } from '../../src/services/backup-grading-details.ts';
+import { prepareReviewArchiveRestorePreflight } from '../../src/services/backup-archive-restore-preflight.ts';
 import { createReviewBackupArchive, verifyReviewBackupArchive } from '../../src/services/backup-archive.ts';
 import { verifyR2ObjectBytes } from '../../src/services/backup-draft-source.ts';
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
@@ -927,6 +928,95 @@ describe('bounded student manifest rewrite',()=>{
     Object.assign(f.raw.learningSource.draftSource.draft.workspace,{organizationId:null});
     return f;
   }
+  async function provenanceFixture() {
+    const f = await integrityFixture();
+    Object.assign(f.raw.learningSource.draftSource.draft.workspace, { organizationId: null });
+    const bundle = await prepareReviewBackupIntegrityBundle(f.bucket, ws, f.raw);
+    const archive = await createReviewBackupArchive(bundle, archiveTime);
+    const request = { ...targetContext, backupId: id(120), sourceWorkspaceId: ws };
+    const evidence = {
+      format: 'classtime.review.archive-provenance.v1', archiveFormat: 'CTBK0001', state: 'sealed',
+      environmentId: id(121), captureId: id(122), backupId: request.backupId,
+      sourceWorkspaceId: ws, ownerId: teacher, sessionId: request.sessionId,
+      draftRevision: bundle.draftRevision, createdAt: archiveTime,
+      byteLength: archive.bytes.byteLength,
+      metadataSha256: bundle.metadataSha256, archiveSha256: archive.archiveSha256,
+    };
+    const calls: string[] = [];
+    const deps: Parameters<typeof prepareReviewArchiveRestorePreflight>[1] = {
+      environmentId: evidence.environmentId,
+      async readSealedArchive(q) {
+        calls.push('catalog');
+        expect(q).toEqual({ backupId: request.backupId, sourceWorkspaceId: ws,
+          environmentId: evidence.environmentId, actorId: teacher, sessionId: request.sessionId });
+        return evidence;
+      },
+      async readArchiveBytes(q) {
+        calls.push('bytes');
+        expect(q).toEqual({ backupId: request.backupId, sourceWorkspaceId: ws,
+          environmentId: evidence.environmentId, byteLength: expect.any(Number) });
+        if (archive.bytes.byteLength > q.byteLength) return null;
+        return archive.bytes;
+      },
+      async readCurrentTarget(q) { calls.push('target'); return targetEvidence(q); },
+      targetBucket: { async head() { calls.push('head'); return null; } },
+    };
+    return { archive, bundle, calls, deps, evidence, request };
+  }
+
+  it('checks a server-sealed archive before reading bytes and rechecks target authority', async () => {
+    const f = await provenanceFixture();
+    const out = await prepareReviewArchiveRestorePreflight(f.request, f.deps);
+    expect(f.calls).toEqual(['catalog', 'bytes', 'target', ...out.plan.objects.map(() => 'head')]);
+    expect(out.provenance).toEqual({
+      backupId: f.request.backupId, captureId: f.evidence.captureId, archiveSha256: f.archive.archiveSha256,
+    });
+    expect(out.canRestore).toBe(false);
+    expect(out.targetPreflight.requiresTransactionalRecheck).toBe(true);
+    expect(out.bucketPreflight.requiresConditionalCreate).toBe(true);
+  });
+
+  it('denies legacy, revoked, foreign, unowned and stale-session catalog entries before reading bytes', async () => {
+    const f = await provenanceFixture();
+    for (const result of [
+      null, { id: f.request.backupId }, { ...f.evidence, state: 'revoked' },
+      { ...f.evidence, environmentId: id(123) }, { ...f.evidence, ownerId: student },
+      { ...f.evidence, backupId: id(124) }, { ...f.evidence, sourceWorkspaceId: id(125) },
+      { ...f.evidence, sessionId: id(126) },
+    ]) {
+      const deps = { ...f.deps, async readSealedArchive() { return result; } };
+      await expect(prepareReviewArchiveRestorePreflight(f.request, deps)).rejects.toMatchObject({ code: 'state_conflict' });
+    }
+    expect(f.calls).toEqual([]);
+  });
+
+  it('denies a valid substitute archive and altered provenance before any target lookup', async () => {
+    const f = await provenanceFixture();
+    const alternate = await createReviewBackupArchive(f.bundle, '2026-12-12T04:01:00.000Z');
+    expect((await verifyReviewBackupArchive(alternate.bytes, ws)).canRestore).toBe(false);
+    await expect(prepareReviewArchiveRestorePreflight(f.request, {
+      ...f.deps, async readArchiveBytes() { return alternate.bytes; },
+    })).rejects.toMatchObject({ code: 'state_conflict' });
+    for (const change of [
+      { draftRevision: '1' }, { createdAt: '2026-12-12T04:02:00.000Z' },
+      { metadataSha256: '0'.repeat(64) }, { byteLength: 1 },
+    ]) {
+      await expect(prepareReviewArchiveRestorePreflight(f.request, {
+        ...f.deps, async readSealedArchive() { return { ...f.evidence, ...change }; },
+      })).rejects.toMatchObject({ code: 'state_conflict' });
+    }
+    expect(f.calls).not.toContain('target');
+    expect(f.calls).not.toContain('head');
+  });
+
+  it('stops before R2 target checks if the actor loses permission during inspection', async () => {
+    const f = await provenanceFixture();
+    await expect(prepareReviewArchiveRestorePreflight(f.request, {
+      ...f.deps, async readCurrentTarget(q) { return { ...targetEvidence(q), sessionLive: false }; },
+    })).rejects.toMatchObject({ code: 'state_conflict' });
+    expect(f.calls).toEqual(['catalog', 'bytes']);
+  });
+
   it('binds current account and collision evidence to the single rewrite plan without granting access',async()=>{
     const f=await targetFixture(),before=structuredClone(f.raw);
     let n=1000,calls=0;
