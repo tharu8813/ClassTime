@@ -250,3 +250,5 @@ metadata:
 - Draft child guard candidate protects held storage UUIDs from node/test/library identity writes. SQL ready reference fixture does not certify physical bytes. External R2 fence remains open; CI pending; canRestore=false.
 
 - Held restore UUIDs protected from publication/snapshot/enrollment identity writes by review candidate; R2 physical fencing remains open. CI pending; canRestore=false.
+
+- Learning identity guard candidate protects held UUIDs from version/attempt/submission row ID writes, not physical R2 or request_id changes. CI pending; canRestore=false.
