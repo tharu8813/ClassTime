@@ -98,41 +98,6 @@ metadata:
 
 - F3e 승격 승인 게이트 후보는 `supabase/review/promotion-candidates/`에 보관하고 일회용 복구 DB에서 배포 승인 일치, ACL 및 철회와 롤백을 검증한다. 기존 마이그레이션 파일은 그대로 보존한다.
 
-- Review-only storage registry insert guard candidate rejects same-account unreleased restore target IDs/keys/workspace under existing billing row lock. No applied migration edited; cross-account and other entity writer serialization remain promotion gates. CI pending; DEVFLOW_STOP.
+## Restore review (#201)
 
-- Global review storage INSERT fence candidate uses pg_try_advisory_xact_lock(260601::bigint) to avoid waiting behind restore while caller holds billing/entity locks. Global unreleased identity check, account-local quota. Contention may reject unrelated writes. No physical R2 or other entity fence. CI pending; DEVFLOW_STOP.
-
-- #346 first CI snapshot regression: ordinary registry inserts must use shared try advisory lock, not exclusive; restore uses exclusive namespace lock. Shared compatibility and exclusive exclusion tested in disposable sessions; CI pending.
-
-- #346 shared lock correction passed 5/5. Registry-first race candidate observes actual restore allocation waiting behind ordinary reservation, then commit conflict / rollback success. Test-only, CI pending; no hosted changes.
-
-- Draft identity fence candidate protects lessons/problems INSERT and changed-ID UPDATE against all unreleased restore UUIDs with shared try advisory lock. No-op ID updates and normal content edits unaffected. Workspace insertion precedes hold release and is excluded. CI pending; DEVFLOW_STOP.
-
-- When editing SQL remotely through JavaScript, use slicing or a replacement callback rather than a replacement string for dollar-quoted bodies. #348 first CI failed due to `$$` collapsing to `$`; explicit tagged quote correction requires new CI. Keep OLD access inside UPDATE branch.
-
-- #348 corrected head passed 5/5 after Docker retry. Review draft UUID guard extension candidate attaches to project nodes, tests and libraries; INSERT/changed-ID UPDATE only, restore after hold release. CI pending; workspace excluded.
-
-- #349 passed 5/5. Publication/snapshot/enrollment identity fence candidate reuses shared try guard on INSERT and changed-ID UPDATE; own restore hold released first. Existing immutability guards retained. CI pending.
-
-- #350 passed 5/5. Learning identity fence candidate reuses shared try guard on student_code_versions, problem_attempts, submissions INSERT and changed-ID UPDATE. Restore after own hold release; request_id not covered. CI pending.
-
-- #351 corrected head passed 5/5. Grading/feedback/resubmission ID guard candidate reuses shared try namespace fence after own hold release. Use explicit INSERT columns for generated identity tables; do not copy submission_order. CI pending.
-
-- #352 passed 5/5. Classroom announcement/workspace version UUID guard candidate reuses shared try fence after own hold release. Workspace insert precedes release and remains excluded. CI pending.
-
-- #353 passed 5/5. Workspace identity guard candidate uses private xid8-scoped exact-row single-use permit before registry transfer, not a caller GUC or role bypass. Existing owner guards retained. CI pending.
-
-
-- #354 (65ad793) passed all five workflows. Application account identity candidate applies the existing review shared try UUID guard to profiles, billing_accounts and organizations INSERT and changed-ID UPDATE. Rollback fixture rejects held IDs and checks ordinary profile edits and unchanged account/hold/usage/inventory evidence. Profile creation is also invoked by Auth signup; contention can fail closed and requires lifecycle regression. Auth users/sessions themselves remain unfenced; provider compatibility, request IDs, higher isolation and physical R2 remain open. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
-
-
-- #355 (c5a2f89) passed all five workflows. Auth boundary candidate tests real disposable Admin create-user under exclusive restore namespace contention (expected fail closed via profile trigger and no partial auth user), existing password login during contention, same-email account creation after release, profile/student role creation, password login, refresh and local logout. Do not modify provider-managed auth.users/auth.sessions in this patch. Session UUID exclusion remains uncertified: final evidence recheck alone cannot serialize an unfenced session writer. Hosted compatibility, supported mitigation or explicit risk/availability policy, public signup variants, higher isolation, request IDs and physical R2 remain gates. See https://supabase.com/docs/guides/auth/managing-user-data and https://supabase.com/kb/troubleshooting/database-error-saving-new-user-RU_EwB. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
-
-
-- #356 (19e4097) passed all four triggered workflows, including disposable Auth lifecycle during restore contention. Session collision evidence candidate checks an existing other-user session UUID, rejects the authorizing session UUID as invalid input, and observes a synthetic session insertion after an earlier available result in a rollback fixture. No provider-managed trigger or hosted Auth changes. Evidence detects already-visible collisions but does not serialize provider session allocation with final restore; this remains a promotion blocker until an approved supported mitigation or namespace policy is certified. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
-
-
-- #357 corrected head 9a159d6 passed all four triggered workflows. Isolation fence candidate requires READ COMMITTED at the three shared namespace guard paths and nine exclusive restore namespace lock sites. Reject transaction-wide snapshots before lock acquisition; retain unchanged-ID update early return. Rollback tests exercise REPEATABLE READ and SERIALIZABLE rejection of independent registry/lesson/workspace creation and reservation/claim, preserving hold/usage/inventory. Existing READ COMMITTED lifecycle remains required. This is not a proof of every mutation path or provider session/R2 serialization; request IDs, higher-isolation availability impact, stale-snapshot interleaving and remaining promotion gates require separate review. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
-
-
-- #358 (1ffe62f) passed all five workflows. Stale snapshot regression candidate establishes REPEATABLE READ and SERIALIZABLE snapshots before separate real PostgREST hold allocation commits; observes backend_xmin, verifies stale invisibility and available shared namespace lock, requires exact conflict on registry and lesson UUID writes, and verifies held state/usage/inventory after rollback and fixture teardown. No SQL changes. This does not certify every writer, provider-managed session allocation or physical R2 concurrency. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
+Keep request_id in both target evidence and the shared identity trigger for attempts, submissions and grading. Storage identity is already immutable. See [restore handoff](../../../docs/backend/BACKUP_ARCHIVE_REVIEW_HANDOFF.md) for the shared lock, isolation and operator checks. DEVFLOW_STOP, canRestore=false.

@@ -377,3 +377,24 @@
 
 
 - #358 (1ffe62f) passed all five workflows. Stale snapshot regression candidate establishes REPEATABLE READ and SERIALIZABLE snapshots before separate real PostgREST hold allocation commits; observes backend_xmin, verifies stale invisibility and available shared namespace lock, requires exact conflict on registry and lesson UUID writes, and verifies held state/usage/inventory after rollback and fixture teardown. No SQL changes. This does not certify every writer, provider-managed session allocation or physical R2 concurrency. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
+
+## #359 인수 및 복구 작업 판정
+
+#202–359는 main에서 이어진 Draft 체인이다. #359 c086f36e에서 DB 통합(두 연결의 오래된 스냅샷 포함)과 Windows를 포함한 체크 8개가 통과했다. 아래 변경은 별도 검증 대상이다. DEVFLOW_STOP, canRestore=false 유지.
+
+- 일반 쓰기는 Read Committed와 공유 try 잠금 260601을 사용한다. 복구는 같은 키의 배타 잠금을 사용한다. 강의는 행과 트랜잭션이 일치하는 일회용 승인만 허용한다. 풀이·제출·채점은 ID와 request_id를 모두 사전 조회하고 INSERT와 변경 UPDATE에서 확인한다. ON CONFLICT도 INSERT와 UPDATE 트리거를 거친다. 코드 버전은 별도 요청 열이 없고 저장 객체의 키·요청·강의는 불변이다.
+- Auth 세션은 기존 충돌 조회를 유지한다. 독립적인 균등 UUIDv4 두 집합의 충돌 상한은 대상 수 × 새 세션 수 / 2^122이다. 외부 입력에는 이 추정을 적용하지 않는다. 서버 재할당과 확정 직전 재검사는 노출 구간만 줄인다. [공식 Auth hooks](https://supabase.com/docs/guides/auth/auth-hooks)에서 세션 INSERT와 예약을 원자적으로 묶는 계약은 확인하지 못했다. 별도 네임스페이스는 양측 생성 규칙을 보장해야 한다. 세션을 별도 도메인으로 인정할지 승인 전까지 전역 유일성을 보장하지 않는다.
+- [R2 바인딩](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/)에서 일반 업로드도 If-None-Match *를 사용한다. 이미 ready인 동일 요청은 기존 응답을 재사용한다. reserved 상태에서 키가 있으면 409로 보류한다. 메타데이터가 같아도 자동 인수하지 않는다. PUT 응답 유실 후에도 같다. DELETE에는 조건이 없다. HEAD/GET 직후 교체나 마지막 검증과 DB 커밋 사이의 외부 쓰기를 막으려면 별도 버킷의 모든 Writer(Worker, S3 키, 대시보드, 수명 주기)를 통제해야 한다. 실제 권한은 미확인이다.
+
+### 일회용 DB 운영자 점검
+
+DB 소유자가 아래 조회로 작업을 구분한다. API 역할에 직접 권한을 주지 않는다.
+
+~~~sql
+select environment_id, job_id, phase, pending_puts, expires_at, released_at
+from private.review_restore_operations order by expires_at, job_id;
+~~~
+
+- inspect_put, inspect_cleanup, inspect_release는 조사 대상이다. 진행 중일 수도 있다. 작업자 중단과 요청 종료를 확인할 때까지 예약과 객체를 격리한다. DELETE 재호출, 수동 예약 해제, 만료만으로 성공 판정을 금지한다.
+- expired_held, frozen, staging, reserved는 완료 증거가 없다. prepared는 기존 재개 서비스에서 현재 계정·세션·권한·만료·객체 증거를 재검증한다. restored는 영수증, cleaned는 정리 완료 기록이 근거다. 응답 유실 시 동일 작업의 영수증부터 조회한다.
+- 관리자 화면 연결 전 기존 관리자 세션과 이메일 재확인, 환경·작업별 승인, 사유와 결과 감사 기록이 필요하다. 토큰과 객체 키를 기록하지 않는다. 이 뷰는 조회 전용이며 재시도 또는 파괴적 조치 권한을 부여하지 않는다.

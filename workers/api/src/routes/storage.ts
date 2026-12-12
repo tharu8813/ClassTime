@@ -221,8 +221,11 @@ storageRoutes.put('/v1/storage/uploads/:uploadId', requireAuth({ liveSession: tr
     throw new ApiError('upstream_unavailable', { status: 503, cause: new Error('CLASSTIME_STORAGE binding missing') });
   }
 
+  // A DB reservation cannot prove that the physical key is unused.
+  let created: R2Object | null;
   try {
-    await bucket.put(record.object_key, bytes, {
+    created = await bucket.put(record.object_key, bytes, {
+      onlyIf: new Headers({ 'If-None-Match': '*' }),
       sha256: actualSha256,
       httpMetadata: { contentType: 'application/octet-stream' },
       customMetadata: { requestId: record.request_id },
@@ -230,6 +233,9 @@ storageRoutes.put('/v1/storage/uploads/:uploadId', requireAuth({ liveSession: tr
   } catch (error) {
     throw new ApiError('upstream_unavailable', { status: 502, cause: error });
   }
+
+  // Even matching metadata cannot settle an earlier ambiguous PUT.
+  if (created === null) throw new ApiError('state_conflict');
 
   const completed = await completeStorageObject(ctx, {
     requestId: record.request_id,

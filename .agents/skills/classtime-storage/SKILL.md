@@ -237,30 +237,6 @@ metadata:
 
 - Staged restore HTTP boundary candidate denies ordinary and conditional reads and binary uploads by owner/teacher/student before registry transfer; assert physical version, bytes, ownership, hold, usage and inventory unchanged. Not an external writer fence; grading keys lack workspace prefix. CI pending; DEVFLOW_STOP; canRestore=false.
 
-- Review registry insert guard candidate fences same-account unreleased restore target IDs/keys/workspace under the existing billing row lock, including expired claimed holds. Released hold transfer remains atomic. Cross-account and physical writer fencing remain open. CI pending; DEVFLOW_STOP; canRestore=false.
+## Restore review (#201)
 
-- #345 passed 5/5. Global registry INSERT identity fence candidate uses existing namespace lock with fail-fast contention; quota stays account-local. No external R2 fencing. CI pending; canRestore=false.
-
-- Ordinary registry INSERT uses shared try namespace lock in #346 correction, allowing concurrent manifest reservations while excluding exclusive restore. First CI snapshot 409; corrected CI pending. Physical R2 fence still absent.
-
-- Registry-first race candidate tests actual reservation transaction commit/rollback before competing restore allocation; no physical write, unchanged inventory. #346 corrected CI 5/5; new CI pending. DEVFLOW_STOP; canRestore=false.
-
-- Held storage UUIDs are also protected against lesson/problem identity writes by the review draft fence candidate. Other entity writers and external R2 remain uncertified. CI pending; canRestore=false.
-
-- Draft child guard candidate protects held storage UUIDs from node/test/library identity writes. SQL ready reference fixture does not certify physical bytes. External R2 fence remains open; CI pending; canRestore=false.
-
-- Held restore UUIDs protected from publication/snapshot/enrollment identity writes by review candidate; R2 physical fencing remains open. CI pending; canRestore=false.
-
-- Learning identity guard candidate protects held UUIDs from version/attempt/submission row ID writes, not physical R2 or request_id changes. CI pending; canRestore=false.
-
-- Held UUID guard candidate covers grading runs, feedback and resubmission row IDs; request IDs and physical R2 fencing still open. CI pending; canRestore=false.
-
-- Held UUID guard candidate includes workspace version and announcement IDs; tests preserve storage dependency history. Physical R2 fencing remains open; CI pending; canRestore=false.
-
-- Workspace identity fence candidate preserves existing registry transfer order using private single-use exact-row permit. External R2 fencing and other identity writers remain open. CI pending; canRestore=false.
-
-
-- #354 (65ad793) passed all five workflows. Application account identity candidate applies the existing review shared try UUID guard to profiles, billing_accounts and organizations INSERT and changed-ID UPDATE. Rollback fixture rejects held IDs and checks ordinary profile edits and unchanged account/hold/usage/inventory evidence. Profile creation is also invoked by Auth signup; contention can fail closed and requires lifecycle regression. Auth users/sessions themselves remain unfenced; provider compatibility, request IDs, higher isolation and physical R2 remain open. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
-
-
-- #357 corrected head 9a159d6 passed all four triggered workflows. Isolation fence candidate requires READ COMMITTED at the three shared namespace guard paths and nine exclusive restore namespace lock sites. Reject transaction-wide snapshots before lock acquisition; retain unchanged-ID update early return. Rollback tests exercise REPEATABLE READ and SERIALIZABLE rejection of independent registry/lesson/workspace creation and reservation/claim, preserving hold/usage/inventory. Existing READ COMMITTED lifecycle remains required. This is not a proof of every mutation path or provider session/R2 serialization; request IDs, higher-isolation availability impact, stale-snapshot interleaving and remaining promotion gates require separate review. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
+Use create-only PUT for ordinary, archive and restore uploads. A failed condition does not authorize adoption or deletion. Hosted cleanup still requires exclusive writers. See [restore handoff](../../../docs/backend/BACKUP_ARCHIVE_REVIEW_HANDOFF.md) for the shared lock, isolation and operator checks. DEVFLOW_STOP, canRestore=false.

@@ -1605,6 +1605,14 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      execute format('select id,to_jsonb(t) from public.%I t where workspace_id=%L order by id limit 1',relation_name,'${otherId}')
        into source_id,candidate;
      if source_id is null or candidate is null then raise exception 'Missing learning fence fixture'; end if;
+     if relation_name in ('problem_attempts','submissions') then
+       begin
+         execute format('update public.%I set request_id=%L where id=%L',relation_name,'${draftFenceId}',source_id);
+         raise exception 'Held learning request unexpectedly accepted';
+       exception when raise_exception then
+         if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+       end;
+     end if;
      candidate:=candidate||jsonb_build_object('id','${draftFenceId}');
      foreach statement in array array[
        case when relation_name='submissions' then
@@ -1641,6 +1649,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      format('insert into public.grading_runs(id,submission_id,request_id,source,grader_user_id,outcome,score,passed,engine_version) values(%L,%L,gen_random_uuid(),%L,%L,%L,9,true,%L)','${draftFenceId}','${pinGradedSubmission}','teacher_local','${owner.id}','completed','synthetic-fence'),
      format('insert into public.student_feedback(id,submission_id,author_id,body) values(%L,%L,%L,%L)','${draftFenceId}','${pinGradedSubmission}','${owner.id}','Synthetic denied feedback'),
      format('insert into public.resubmission_requests(id,submission_id,requested_by,message) values(%L,%L,%L,%L)','${draftFenceId}','${pinGradedSubmission}','${owner.id}','Synthetic denied request'),
+     format('insert into public.grading_runs(id,submission_id,request_id,source,grader_user_id,outcome,score,passed,engine_version) values(gen_random_uuid(),%L,%L,%L,%L,%L,9,true,%L)','${pinGradedSubmission}','${draftFenceId}','teacher_local','${owner.id}','completed','synthetic-fence'),
+     format('update public.grading_runs set request_id=%L where id=%L','${draftFenceId}','${pinRun}'),
      format('update public.grading_runs set id=%L where id=%L','${draftFenceId}','${pinRun}'),
      format('update public.student_feedback set id=%L where id=%L','${draftFenceId}','${pinFeedback}'),
      format('update public.resubmission_requests set id=%L where id=%L','${draftFenceId}','${pinOpenRequest}')
@@ -2571,6 +2581,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      then raise exception 'Partial restore survived rollback'; end if;
  end $final_restore_rollback$;
  commit;`);
+ expect(sql("select bool_and(not has_table_privilege(rolname,'private.review_restore_operations','SELECT')) from pg_roles where rolname in ('service_role','anon','authenticated');")).toBe('t');
  expect(sql("select not has_table_privilege('service_role','private.review_archive_restore_receipts','SELECT') and not has_table_privilege('authenticated','private.review_archive_restore_receipts','INSERT') and not has_table_privilege('anon','private.review_archive_restore_receipts','SELECT') and not has_function_privilege('service_role','private.review_finalize_archive_restore(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('authenticated','private.review_finalize_archive_restore(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('anon','private.review_finalize_archive_restore(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE');")).toBe('t');
  // A prepared job that never commits is still eligible for expired cleanup.
  // Race a stale but otherwise exact execution payload against the actual
@@ -4342,6 +4353,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    const drain=await freezeReviewArchiveRestoreWrites(evidenceContext,scope);
    expect(drain).toEqual({status:fault.pending?'blocked':'drained',pendingAttemptCount:fault.pending});
    if(fault.pending){
+     expect(sql(`select phase from private.review_restore_operations where job_id='${scope.jobId}' and pending_puts>0;`)).toBe('inspect_put');
      expect(await compensateReviewRestoreObjects(evidenceContext,scope,forbiddenCleanupStorage)).toEqual({status:'blocked_writes'});
      expect(sql(`select released_at is null and cleanup_token is null from private.review_archive_restore_holds where id='${job.jobId}';`)).toBe('t');
      expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([...faultInventoryBefore,...presentKeys].sort());
@@ -4490,6 +4502,8 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
      for(const key of allKeys)expect(await bucket.head(key)).toBeNull();
    }
    const completed=mode==='lost-finish';
+   expect(sql(`select phase from private.review_restore_operations where job_id='${job.jobId}';`))
+     .toBe(completed?'cleaned':'inspect_cleanup');
    expect(sql(`select cleanup_token is not null and (released_at is not null)=${completed}
      and (cleanup_completed_at is not null)=${completed}
      and not exists(select 1 from public.workspaces where id='${held.targetWorkspaceId}')

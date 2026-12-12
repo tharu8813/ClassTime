@@ -1,7 +1,7 @@
 name: Windows installer review
 on:
   pull_request:
-    branches: [codex/multi-teacher-windows-qa]
+    branches: [codex/multi-teacher-windows-qa, test/multi-teacher-restore-stale-snapshot]
   workflow_dispatch:
 permissions:
   contents: read

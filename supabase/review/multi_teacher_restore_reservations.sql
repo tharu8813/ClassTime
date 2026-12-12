@@ -91,9 +91,16 @@ create trigger aa_review_restore_held_capacity before insert on public.storage_o
 -- No caller-controlled bypass and no wait behind an exclusive restore.
 create function private.review_guard_restore_draft_identity() returns trigger
 language plpgsql security definer set search_path='' as $draft_identity_guard$
+declare
+  candidate_request uuid;
 begin
-  if tg_op='UPDATE' then
-    if new.id is not distinct from old.id then return new; end if;
+  -- Only learning/grade relations with their own replay key opt in.
+  if tg_nargs=1 then
+    candidate_request:=new.request_id;
+    if tg_op='UPDATE' and new.id is not distinct from old.id
+      and candidate_request is not distinct from old.request_id then return new; end if;
+  elsif tg_op='UPDATE' and new.id is not distinct from old.id then
+    return new;
   end if;
   -- A transaction-wide snapshot can predate a committed hold even after locking.
   if current_setting('transaction_isolation') <> 'read committed' then
@@ -103,7 +110,7 @@ begin
     raise exception 'Idempotency parameter mismatch';
   end if;
   if exists(select 1 from private.review_archive_restore_holds h
-    where h.released_at is null and new.id=any(h.target_ids))
+    where h.released_at is null and (new.id=any(h.target_ids) or candidate_request=any(h.target_ids)))
   then raise exception 'Idempotency parameter mismatch'; end if;
   return new;
 end;
@@ -130,13 +137,13 @@ create trigger aa_review_restore_enrollments_identity before insert or update of
 
 create trigger aa_review_restore_student_code_versions_identity before insert or update of id on public.student_code_versions
   for each row execute function private.review_guard_restore_draft_identity();
-create trigger aa_review_restore_problem_attempts_identity before insert or update of id on public.problem_attempts
-  for each row execute function private.review_guard_restore_draft_identity();
-create trigger aa_review_restore_submissions_identity before insert or update of id on public.submissions
-  for each row execute function private.review_guard_restore_draft_identity();
+create trigger aa_review_restore_problem_attempts_identity before insert or update of id,request_id on public.problem_attempts
+  for each row execute function private.review_guard_restore_draft_identity('request_id');
+create trigger aa_review_restore_submissions_identity before insert or update of id,request_id on public.submissions
+  for each row execute function private.review_guard_restore_draft_identity('request_id');
 
-create trigger aa_review_restore_grading_runs_identity before insert or update of id on public.grading_runs
-  for each row execute function private.review_guard_restore_draft_identity();
+create trigger aa_review_restore_grading_runs_identity before insert or update of id,request_id on public.grading_runs
+  for each row execute function private.review_guard_restore_draft_identity('request_id');
 create trigger aa_review_restore_student_feedback_identity before insert or update of id on public.student_feedback
   for each row execute function private.review_guard_restore_draft_identity();
 create trigger aa_review_restore_resubmission_requests_identity before insert or update of id on public.resubmission_requests
@@ -2277,3 +2284,27 @@ $$;
 revoke all on function api.review_read_prepared_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid)
   from public,anon,authenticated,service_role;
 grant execute on function api.review_read_prepared_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid) to service_role;
+
+-- Isolated operator diagnostics only. No API grant, object keys, actor IDs or
+-- credentials. A claim proves neither deletion nor failure. Never infer a
+-- completed restore from hold release or elapsed time.
+create view private.review_restore_operations with (security_invoker=true) as
+select h.environment_id,h.id as job_id,h.expires_at,h.released_at,
+  (select count(*) from private.review_archive_restore_put_attempts a
+    where a.job_id=h.id and a.settled_at is null) as pending_puts,
+  case
+    when r.job_id is not null then 'restored'
+    when h.cleanup_completed_at is not null then 'cleaned'
+    when h.cleanup_claimed_at is not null then 'inspect_cleanup'
+    when h.released_at is not null then 'inspect_release'
+    when exists(select 1 from private.review_archive_restore_put_attempts a
+      where a.job_id=h.id and a.settled_at is null) then 'inspect_put'
+    when h.expires_at<=statement_timestamp() then 'expired_held'
+    when h.commit_prepared_at is not null then 'prepared'
+    when h.writes_frozen_at is not null then 'frozen'
+    when h.write_claimed_at is not null then 'staging'
+    else 'reserved'
+  end as phase
+from private.review_archive_restore_holds h
+left join private.review_archive_restore_receipts r on r.job_id=h.id;
+revoke all on private.review_restore_operations from public,anon,authenticated,service_role;

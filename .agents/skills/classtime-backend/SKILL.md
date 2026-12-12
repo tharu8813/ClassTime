@@ -258,39 +258,6 @@ metadata:
 
 - #343 passed all four workflows, completing tracked STEP 16-8 isolated tests. Follow-up staged-object HTTP isolation candidate retains 404 before registry transfer for all three roles. Hosted writer inventory/fencing and uncertain operation policy remain open. CI pending; DEVFLOW_STOP.
 
-- #344 passed 4/4. Review-only same-account registry insert identity guard candidate uses the existing billing lock and idempotency conflict; no hosted migration. Active and expired claimed hold tests plus independent rollback reservation. CI pending; DEVFLOW_STOP.
+## Restore review (#201)
 
-- Global review registry identity fence candidate: cross-account conflicts denied, busy namespace maps to existing idempotency conflict (including unrelated inserts); no waiting on namespace lock while caller may hold billing/entity locks. CI pending; DEVFLOW_STOP.
-
-- #346 first run 4/5, snapshot POST 409 instead of 201. Parallel manifest reservations can self-conflict under exclusive ordinary try-lock; shared try-lock correction preserves Promise.all and existing success assertion. CI pending.
-
-- #346 corrected head passed 5/5. Follow-up registry-first commit/rollback race uses real PostgREST restore allocation and observed PostgreSQL lock wait, with disposable cleanup only. CI pending; DEVFLOW_STOP.
-
-- #347 passed 4/4. Review-only lesson/problem identity guard candidate denies held UUID collision without a caller-controlled bypass. Other entities and physical R2 fencing remain open. CI pending.
-
-- Draft child identity guard candidate extends shared try-lock fence to project nodes/tests/libraries. Rollback SQL regression and normal edit assertions added. #348 5/5; new CI pending. DEVFLOW_STOP.
-
-- Publication/enrollment UUID guard candidate extends review-only shared namespace fence; full lifecycle and restore regression required. #349 5/5; new CI pending; DEVFLOW_STOP.
-
-- Learning UUID guard candidate includes student versions, attempts and submissions; existing positive learner and restore lifecycle assertions retained, rollback conflict regression added. #350 5/5; new CI pending. DEVFLOW_STOP.
-
-- Grading/feedback/resubmission UUID fence candidate adds rollback collision assertions and preserves official grades. #351 5/5. CI SDK fallback keeps exact version and SRI; fallback path itself unverified. New CI pending; DEVFLOW_STOP.
-
-- Classroom announcement/workspace version identity fence candidate adds rollback collision tests, independent notice and preserved history. #352 5/5; new CI pending; DEVFLOW_STOP.
-
-- Workspace restore INSERT permit candidate is issued only inside validated draft helper; exact row consumed by trigger in same transaction. Isolated rollback fixture and privileges tested by pending CI; #353 5/5. DEVFLOW_STOP.
-
-
-- #354 (65ad793) passed all five workflows. Application account identity candidate applies the existing review shared try UUID guard to profiles, billing_accounts and organizations INSERT and changed-ID UPDATE. Rollback fixture rejects held IDs and checks ordinary profile edits and unchanged account/hold/usage/inventory evidence. Profile creation is also invoked by Auth signup; contention can fail closed and requires lifecycle regression. Auth users/sessions themselves remain unfenced; provider compatibility, request IDs, higher isolation and physical R2 remain open. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
-
-
-- #355 (c5a2f89) passed all five workflows. Auth boundary candidate tests real disposable Admin create-user under exclusive restore namespace contention (expected fail closed via profile trigger and no partial auth user), existing password login during contention, same-email account creation after release, profile/student role creation, password login, refresh and local logout. Do not modify provider-managed auth.users/auth.sessions in this patch. Session UUID exclusion remains uncertified: final evidence recheck alone cannot serialize an unfenced session writer. Hosted compatibility, supported mitigation or explicit risk/availability policy, public signup variants, higher isolation, request IDs and physical R2 remain gates. See https://supabase.com/docs/guides/auth/managing-user-data and https://supabase.com/kb/troubleshooting/database-error-saving-new-user-RU_EwB. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
-
-
-- #356 (19e4097) passed all four triggered workflows, including disposable Auth lifecycle during restore contention. Session collision evidence candidate checks an existing other-user session UUID, rejects the authorizing session UUID as invalid input, and observes a synthetic session insertion after an earlier available result in a rollback fixture. No provider-managed trigger or hosted Auth changes. Evidence detects already-visible collisions but does not serialize provider session allocation with final restore; this remains a promotion blocker until an approved supported mitigation or namespace policy is certified. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
-
-
-- #357 corrected head 9a159d6 passed all four triggered workflows. Isolation fence candidate requires READ COMMITTED at the three shared namespace guard paths and nine exclusive restore namespace lock sites. Reject transaction-wide snapshots before lock acquisition; retain unchanged-ID update early return. Rollback tests exercise REPEATABLE READ and SERIALIZABLE rejection of independent registry/lesson/workspace creation and reservation/claim, preserving hold/usage/inventory. Existing READ COMMITTED lifecycle remains required. This is not a proof of every mutation path or provider session/R2 serialization; request IDs, higher-isolation availability impact, stale-snapshot interleaving and remaining promotion gates require separate review. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
-
-
-- #358 (1ffe62f) passed all five workflows. Stale snapshot regression candidate establishes REPEATABLE READ and SERIALIZABLE snapshots before separate real PostgREST hold allocation commits; observes backend_xmin, verifies stale invisibility and available shared namespace lock, requires exact conflict on registry and lesson UUID writes, and verifies held state/usage/inventory after rollback and fixture teardown. No SQL changes. This does not certify every writer, provider-managed session allocation or physical R2 concurrency. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
+Never turn an uncertain PUT or DELETE into success from elapsed time or object presence. Use durable receipts and keep operator diagnostics private. See [restore handoff](../../../docs/backend/BACKUP_ARCHIVE_REVIEW_HANDOFF.md) for the shared lock, isolation and operator checks. DEVFLOW_STOP, canRestore=false.
