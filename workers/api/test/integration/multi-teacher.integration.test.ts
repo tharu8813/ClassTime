@@ -1578,6 +1578,38 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(classroomFenceState()).toBe(classroomFenceBefore);
  expect(identityState()).toBe(identityBefore);
  expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ // Application-owned identities must not consume any held restore UUID.
+ const accountFenceState=()=>sql(`select jsonb_build_object(
+   'profiles',(select jsonb_agg(to_jsonb(p) order by p.id) from public.profiles p),
+   'billing',(select jsonb_agg(to_jsonb(b) order by b.id) from public.billing_accounts b),
+   'organizations',(select jsonb_agg(to_jsonb(o) order by o.id) from public.organizations o));`);
+ const accountFenceBefore=accountFenceState();
+ sql(`begin;
+ do $account_identity$
+ declare statement text; fresh_billing uuid:=gen_random_uuid();
+ begin
+   foreach statement in array array[
+     format('insert into public.profiles(id) values(%L)','${draftFenceId}'),
+     format('insert into public.billing_accounts(id,scope) values(%L,%L)','${draftFenceId}','organization'),
+     format('insert into public.organizations(id,billing_account_id,name,organization_type) values(%L,%L,%L,%L)','${draftFenceId}','${targetBillingId}','Synthetic denied organization','other'),
+     format('update public.profiles set id=%L where id=%L','${draftFenceId}','${owner.id}'),
+     format('update public.billing_accounts set id=%L where id=%L','${draftFenceId}','${targetBillingId}')
+   ] loop
+     begin
+       execute statement;
+       raise exception 'Held account identity unexpectedly accepted';
+     exception when raise_exception then
+       if sqlerrm<>'Idempotency parameter mismatch' then raise; end if;
+     end;
+   end loop;
+   update public.profiles set id=id,display_name='Synthetic ordinary profile edit' where id='${owner.id}';
+   if not exists(select 1 from public.profiles where id='${owner.id}' and display_name='Synthetic ordinary profile edit')
+     then raise exception 'Independent profile edit missing'; end if;
+ end $account_identity$;
+ rollback;`);
+ expect(accountFenceState()).toBe(accountFenceBefore);
+ expect(identityState()).toBe(identityBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
  const overQuotaRequest=crypto.randomUUID();
  sql(`do $held_quota$
  declare charged bigint;
