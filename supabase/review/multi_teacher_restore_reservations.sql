@@ -2041,3 +2041,53 @@ $$;
 revoke all on function api.review_execute_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,jsonb)
   from public,anon,authenticated,service_role;
 grant execute on function api.review_execute_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,jsonb) to service_role;
+
+-- REVIEW ONLY: recover immutable allocation evidence for a fully prepared,
+-- live job. No new claim, PUT permit, expiry extension, release or write.
+-- This snapshot is not a finalization lease: final authority rechecks all
+-- rows, quota and exact plan under the existing transaction locks.
+create function api.review_read_prepared_archive_restore(
+  p_actor_id uuid,p_session_id uuid,p_environment_id uuid,p_job_id uuid,
+  p_backup_id uuid,p_source_workspace_id uuid,p_billing_account_id uuid
+) returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare
+  h private.review_archive_restore_holds%rowtype;
+  seal jsonb;
+begin
+  if p_actor_id is null or p_session_id is null or p_environment_id is null
+    or p_job_id is null or p_backup_id is null or p_source_workspace_id is null
+    or p_billing_account_id is null
+    or private.review_worker_staff_access(p_actor_id,p_session_id,p_source_workspace_id,'owner') is distinct from true
+    or private.review_worker_staff_access(p_actor_id,p_session_id,p_source_workspace_id,'edit') is distinct from true
+    or not exists(select 1 from auth.sessions where id=p_session_id and user_id=p_actor_id
+      and (not_after is null or not_after>statement_timestamp()))
+    or not exists(select 1 from public.billing_accounts b join public.billing_entitlements e on e.billing_account_id=b.id
+      where b.id=p_billing_account_id and b.scope='individual' and b.owner_user_id=p_actor_id and e.can_write)
+    then return jsonb_build_object('status','denied'); end if;
+  select * into h from private.review_archive_restore_holds where id=p_job_id;
+  if not found or (h.actor_id,h.environment_id,h.backup_id,h.source_workspace_id,h.billing_account_id)
+    is distinct from (p_actor_id,p_environment_id,p_backup_id,p_source_workspace_id,p_billing_account_id)
+    then return jsonb_build_object('status','denied'); end if;
+  if h.released_at is not null or h.cleanup_token is not null
+    or h.write_token is null or h.writes_frozen_at is null or h.commit_prepared_at is null
+    or h.expires_at<=statement_timestamp()
+    or exists(select 1 from private.review_archive_restore_receipts where job_id=h.id)
+    or exists(select 1 from private.review_archive_restore_put_attempts where job_id=h.id and settled_at is null)
+    or exists(select 1 from unnest(h.object_keys) k where not exists(
+      select 1 from private.review_archive_restore_put_attempts a where a.job_id=h.id
+        and a.object_key=k and a.outcome='created' and a.settled_at is not null))
+    then return jsonb_build_object('status','conflict'); end if;
+  seal:=api.review_read_backup_archive_seal(p_actor_id,p_session_id,h.source_workspace_id,h.backup_id,p_environment_id);
+  if seal->'evidence'->>'archiveSha256' is distinct from h.archive_sha256
+    or (seal->>'retainUntil')::timestamptz is null
+    or (seal->>'retainUntil')::timestamptz<=statement_timestamp()
+    then return jsonb_build_object('status','denied'); end if;
+  return jsonb_build_object('status','held','targetWorkspaceId',h.target_workspace_id,
+    'reservedBytes',h.reserved_bytes::text,'targetIds',h.target_ids,'accountIds',h.account_ids,
+    'archiveSha256',h.archive_sha256,'relationSha256',h.relation_sha256,
+    'objects',h.object_evidence,'writeToken',h.write_token);
+end;
+$$;
+revoke all on function api.review_read_prepared_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid)
+  from public,anon,authenticated,service_role;
+grant execute on function api.review_read_prepared_archive_restore(uuid,uuid,uuid,uuid,uuid,uuid,uuid) to service_role;

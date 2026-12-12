@@ -1,7 +1,7 @@
 import { Uuid } from '../../../../packages/api-contract/src/index.ts';
 import { readReviewArchiveRestoreReceipt, runReviewEmptyArchiveRestore, type ReviewRestoreJob } from '../db/backup-restore-transaction.ts';
 import { reserveReviewArchiveRestore } from '../db/backup-restore-reservations.ts';
-import { reserveReviewRestoreObjects } from './backup-restore-reservations.ts';
+import { rebuildPreparedReviewRestore, reserveReviewRestoreObjects } from './backup-restore-reservations.ts';
 import { stageReviewRestoreObjects } from './backup-restore-object-staging.ts';
 import { finalizePreparedReviewArchiveRestore, prepareReviewRestoreRegistryTransfer, verifyFinalRestoreIdentity } from './backup-restore-registry-transfer.ts';
 import type { DbContext } from '../db/context.ts';
@@ -71,5 +71,28 @@ export async function restoreReviewHistoricalArchive(
   const prepared=await prepareReviewRestoreRegistryTransfer(ctx,scope,deps);
   if(prepared.receipt.targetWorkspaceId!==reservation.targetWorkspaceId||
     prepared.relations.rows.storage_objects.length!==staged.stagedObjectCount)return invalidBackupSource();
+  return finalizePreparedReviewArchiveRestore(ctx,job,prepared,deps);
+}
+
+/** Explicit prepared-only restart. Reconstruct the exact plan from the
+ * still-retained sealed archive and frozen allocation. No new reservation,
+ * claim, PUT, prepare transition, capacity release or automatic write retry.
+ * Uncertain/unsettled staging remains quarantined; completed work uses the
+ * existing receipt before touching either source or target storage. */
+export async function resumePreparedReviewHistoricalArchive(
+  ctx:DbContext,request:Request,
+  deps:{keyring:ReviewBackupKeyring;bucket:Pick<R2Bucket,'get'|'head'>;
+    waitUntil:(promise:Promise<unknown>)=>void},
+) {
+  const scope:Request={
+    jobId:request.jobId,backupId:request.backupId,
+    sourceWorkspaceId:request.sourceWorkspaceId,targetBillingAccountId:request.targetBillingAccountId,
+  };
+  const job={...scope,environmentId:deps.keyring.environmentId};
+  if(Object.values(job).some(id=>!Uuid.safeParse(id).success||id!==id.toLowerCase()))return invalidBackupSource();
+  await verifyFinalRestoreIdentity(ctx,deps.waitUntil);
+  const existing=await readReviewArchiveRestoreReceipt(ctx,job);
+  if(existing)return existing;
+  const prepared=await rebuildPreparedReviewRestore(ctx,scope,deps);
   return finalizePreparedReviewArchiveRestore(ctx,job,prepared,deps);
 }
