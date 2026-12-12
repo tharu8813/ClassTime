@@ -156,3 +156,5 @@ metadata:
 - Review publication and student root rewrites share one plan. Verify public safety, typed references and per-snapshot local ID uniqueness; retain private quiz materials and map known referenceCode keys. No arbitrary text replacement or R2/DB writes. CI pending, canRestore=false. DEVFLOW_STOP.
 
 - F3f-2a-2b-3g-6: `prepareReviewWorkspaceVersionManifestRewrites` reuses the publication/student plan, validates historical version roots and remaps explicit draft and leaf references, then checks the target manifest. Unknown embedded IDs, institution authority and missing historical identities block. No route, DB writes, account resolution or actual restore. CI pending; DEVFLOW_STOP.
+
+- F3f-2a-2b-3g-7: `prepareReviewGradingDetailManifestRewrites` uses verified private grading detail v1 and the shared restore plan; maps workspace/submission/run and checks the new private object key. Preserve test_ref as an exact historical label, not a test FK; DB-only runs remain valid. No account/DB writes, archive, route or restore. CI pending; DEVFLOW_STOP.

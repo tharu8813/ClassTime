@@ -7,6 +7,8 @@ import { prepareReviewPublicationManifestRewrites } from '../../src/services/bac
 import { verifyReviewBackupPublicationManifests } from '../../src/services/backup-publication-manifest.ts';
 import { prepareReviewWorkspaceVersionManifestRewrites } from '../../src/services/backup-workspace-version-rewrite.ts';
 import { verifyReviewBackupWorkspaceVersions } from '../../src/services/workspace-version-source.ts';
+import { prepareReviewGradingDetailManifestRewrites } from '../../src/services/backup-grading-detail-rewrite.ts';
+import { verifyReviewBackupGradingDetails } from '../../src/services/backup-grading-details.ts';
 import { buildSnapshotManifests } from '../../src/services/publications.ts';
 import { buildStorageObjectKey } from '../../src/storage/keys.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
@@ -570,6 +572,98 @@ describe('bounded student manifest rewrite',()=>{
     const extra={...f.raw.objects[0]!,objectRequestId:id(99),key:buildStorageObjectKey({purpose:'workspace_file',workspaceId:ws,objectUuid:id(99)})};
     f.raw.objects.push(extra);f.raw.objectCount++;f.raw.totalBytes+=extra.sizeBytes;
     await expect(prepareReviewWorkspaceVersionManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'payload_too_large'});
+    expect(f.reads).toEqual([]);
+  });
+  async function gradingFixture(withDetail=true,mutate:(m:Record<string,any>)=>void=()=>{}) {
+    const f=await rewriteFixture();
+    const test={testRef:'local-test',visibility:'hidden',outcome:'passed',earnedPoints:9,maxPoints:10,durationMs:'9007199254740993'};
+    // UUID-shaped test labels are not typed foreign keys; preserve them too.
+    const second={testRef:id(99),visibility:'public',outcome:'failed',earnedPoints:0,maxPoints:0,durationMs:null};
+    const detail={format:'classtime.review.grading-detail.v1',workspaceId:ws,submissionId:submission,gradingRunId:run,
+      outcome:'completed',score:9,passed:true,engineVersion:'synthetic-v1',tests:structuredClone([test,second])};
+    // The captured DB rows are independent evidence, not mutable manifest aliases.
+    mutate(detail);
+    async function add(purpose:'workspace_version'|'grading',objectRequestId:string,value:unknown) {
+      const bytes=new TextEncoder().encode(JSON.stringify(value));
+      const key=buildStorageObjectKey({purpose,workspaceId:ws,submissionId:submission,gradingRunId:run,objectUuid:objectRequestId});
+      const sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');
+      f.contents.set(key,bytes);
+      return {key,objectRequestId,purpose,sha256,sizeBytes:bytes.byteLength};
+    }
+    const original=f.raw.learningSource.draftSource.draft;
+    const leaves=f.raw.objects.filter(o=>o.purpose==='workspace_file');
+    const version=await add('workspace_version',id(62),{format:'classtime.review.workspace-version.v1',workspaceId:ws,draftRevision:'1',
+      source:{status:'ok',format:'classtime.review.draft-source.v1',workspaceId:ws,draftRevision:'1',
+        draft:{...original,workspace:{id:ws,title:'Historical',draftRevision:'1'},
+          problems:[{id:problem,lessonId:lesson,gradingVersion:'2'}]},
+        objects:leaves,objectCount:leaves.length,totalBytes:leaves.reduce((n,o)=>n+o.sizeBytes,0)}});
+    const grading=withDetail?await add('grading',id(63),detail):null;
+    const objects=[...f.raw.objects,version,...(grading?[grading]:[])];
+    const dependencies=[...f.raw.dependencies,...leaves.map(o=>({parent:version.key,child:o.key}))];
+    const records={...f.raw.learningSource.records,
+      workspace_versions:[{id:id(18),workspace_id:ws,draft_revision:'1',created_by:teacher,object_key:version.key}],
+      grading_runs:f.raw.learningSource.records.grading_runs.map(r=>({...r,engine_version:'synthetic-v1',
+        details_object_key:grading?.key??null,details_sha256:grading?.sha256??null})),
+      grading_test_results:[test,second].map(t=>({grading_run_id:run,test_ref:t.testRef,visibility:t.visibility,outcome:t.outcome,
+        earned_points:t.earnedPoints,max_points:t.maxPoints,duration_ms:t.durationMs}))};
+    const raw={...f.raw,objects,objectCount:objects.length,totalBytes:objects.reduce((n,o)=>n+o.sizeBytes,0),
+      dependencies,dependencyCount:dependencies.length,learningSource:{...f.raw.learningSource,records,
+        recordCount:Object.values(records).reduce((n,rows)=>n+rows.length,0)}};
+    return {...f,raw,grading,detail};
+  }
+  it('rewrites grading details with shared IDs, preserves historical test labels and verifies target rows',async()=>{
+    const f=await gradingFixture(),before=structuredClone(f.raw);
+    let next=1000;
+    const out=await prepareReviewGradingDetailManifestRewrites(f.bucket,ws,f.raw,()=>id(++next));
+    expect(f.raw).toEqual(before);
+    expect(out.canRestore).toBe(false);
+    expect(out.rewritten).toHaveLength(2);
+    expect(out.publicationRewrites).toHaveLength(4);
+    expect(out.workspaceVersionRewrites).toHaveLength(1);
+    expect(out.gradingDetailRewrites).toHaveLength(1);
+    const g=out.gradingDetailRewrites[0]!,mapped=(kind:string,sourceId:string)=>out.plan.ids.find(x=>x.kind===kind&&x.sourceId===sourceId)!.targetId;
+    const object=out.plan.objects.find(o=>o.sourceKey===f.grading!.key)!;
+    expect(g).toMatchObject({submissionId:mapped('submission',submission),gradingRunId:mapped('gradingRun',run),targetKey:object.targetKey});
+    expect(JSON.parse(new TextDecoder().decode(g.bytes))).toEqual({...f.detail,workspaceId:out.plan.targetWorkspaceId,
+      submissionId:g.submissionId,gradingRunId:g.gradingRunId});
+    expect(g.sizeBytes).toBe(g.bytes.byteLength);
+    expect(g.sha256).not.toBe(f.grading!.sha256);
+    const objects=[{key:g.targetKey,objectRequestId:object.targetObjectId,purpose:'grading',sha256:g.sha256,sizeBytes:g.sizeBytes}];
+    const sourceRecords=f.raw.learningSource.records;
+    const target={...f.raw,workspaceId:out.plan.targetWorkspaceId,objects,objectCount:1,totalBytes:g.sizeBytes,dependencies:[],dependencyCount:0,
+      learningSource:{status:'ok',format:'classtime.review.learning-source.v1',workspaceId:out.plan.targetWorkspaceId,draftRevision:'2',
+        records:{submissions:[{id:g.submissionId,workspace_id:out.plan.targetWorkspaceId}],
+          grading_runs:sourceRecords.grading_runs.map(r=>({...r,id:g.gradingRunId,submission_id:g.submissionId,
+            details_object_key:g.targetKey,details_sha256:g.sha256})),
+          grading_test_results:sourceRecords.grading_test_results.map(t=>({...t,grading_run_id:g.gradingRunId}))}}};
+    const bucket={async get(k:string){return k===g.targetKey?
+      {size:g.sizeBytes,body:new Response(new Uint8Array(g.bytes)).body} as unknown as R2ObjectBody:null;}} as Pick<R2Bucket,'get'>;
+    expect(await verifyReviewBackupGradingDetails(bucket,out.plan.targetWorkspaceId,target)).toMatchObject({gradingDetailCount:1,detailTestCount:2});
+    expect(f.reads).toHaveLength(f.raw.objectCount*3+1);
+  });
+  it('does not invent grading files for DB-only results',async()=>{
+    const f=await gradingFixture(false);
+    const out=await prepareReviewGradingDetailManifestRewrites(f.bucket,ws,f.raw);
+    expect(out.gradingDetailRewrites).toEqual([]);
+    expect(out.gradingSummary).toMatchObject({gradingRunCount:1,gradingTestCount:2,gradingDetailCount:0,detailTestCount:0});
+    expect(out.canRestore).toBe(false);
+  });
+  it('rejects mismatched detail scores, identities, test results, raw logs and oversized inventory',async()=>{
+    for(const mutate of [
+      (m:Record<string,any>)=>{m.score=8;},
+      (m:Record<string,any>)=>{m.gradingRunId=id(99);},
+      (m:Record<string,any>)=>{m.tests[0].visibility='public';},
+      (m:Record<string,any>)=>{m.tests[0].durationMs='9007199254740992';},
+      (m:Record<string,any>)=>{m.stdout='private raw log';},
+    ]){
+      const f=await gradingFixture(true,mutate);
+      expect(f.raw.learningSource.records.grading_test_results[0]).toMatchObject({visibility:'hidden',duration_ms:'9007199254740993'});
+      await expect(prepareReviewGradingDetailManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
+    }
+    const f=await gradingFixture();
+    const extra={...f.raw.objects[0]!,objectRequestId:id(98),key:buildStorageObjectKey({purpose:'workspace_file',workspaceId:ws,objectUuid:id(98)})};
+    f.raw.objects.push(extra);f.raw.objectCount++;f.raw.totalBytes+=extra.sizeBytes;
+    await expect(prepareReviewGradingDetailManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'payload_too_large'});
     expect(f.reads).toEqual([]);
   });
   it('preserves private quiz originals and sealed local salt from the corrected producer',async()=>{

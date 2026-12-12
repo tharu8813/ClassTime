@@ -994,3 +994,5 @@ actual restore remain gated. No disk/R2 writes, HTTP exposure or deployment.
 canRestore=false. DEVFLOW_STOP.
 
 - F3f-2a-2b-3g-6 review-only workspace-version rewrite: same student/publication allocation plan, strict historical draft reference mapping and target parser check; retain decimal revisions, original leaf hashes and legacy IDs. Unknown embedded IDs (including unsupported quiz payloads), organization authority and missing historical IDs block. Combined 12-object/16MB input and 10MB output budget. Synthetic tests only, CI pending; grading/account/target/archive/restore remain gated. DEVFLOW_STOP.
+
+- F3f-2a-2b-3g-7: verified private grading detail v1 rewrite with the same allocation plan and canonical grading key. Preserve outcomes, scores, visibility, duration strings and exact historical test_ref labels (not test FKs, including UUID-shaped labels). DB-only grades require no invented files. 10 objects/12MB input and 10MB combined output. Synthetic target row reconciliation and rejection tests; CI pending. No historical regrading readiness, account/DB target restoration or durable archive. DEVFLOW_STOP.

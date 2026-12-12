@@ -41,6 +41,7 @@ const Detail = z.strictObject({
   ...Result, engineVersion: z.string().min(1).max(100),
   tests: z.array(Test).max(500),
 });
+export type ReviewGradingDetail = z.infer<typeof Detail>;
 type RunRow = z.infer<typeof Run>;
 type TestValue = z.infer<typeof Test>;
 
@@ -53,6 +54,7 @@ type TestValue = z.infer<typeof Test>;
  */
 export async function verifyReviewBackupGradingDetails(
   bucket: Pick<R2Bucket,'get'>, workspaceId: string, raw: unknown,
+  visitVerified?: (key:string,detail:ReviewGradingDetail)=>void|Promise<void>,
 ) {
   const source = parseReviewBackupClosureSource(workspaceId, raw);
   const parsed = Records.safeParse(source.learningSource.records);
@@ -119,6 +121,7 @@ export async function verifyReviewBackupGradingDetails(
       seen.add(t.testRef);
       detailTestCount++;
     }
+    await visitVerified?.(key,m);
   }
   return {draftRevision:source.draftRevision,gradingRunCount:runs.size,
     gradingTestCount:records.grading_test_results.length,gradingDetailCount:roots.size,detailTestCount};
