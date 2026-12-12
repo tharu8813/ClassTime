@@ -192,3 +192,5 @@ metadata:
 - Historical execution RPC accepts only the exact frozen plan and held object evidence; this is not physical R2 byte verification. Worker must freshly verify bytes and JWT before execution. No automatic retry after ambiguous commit; receipt lookup first, missing is not permission. No production changes; CI pending. DEVFLOW_STOP, canRestore=false.
 
 - Immediately before review-only final commit, re-read every frozen staged object's GET body and validate length, SHA-256, and job/write-token metadata, then reverify signed identity and live session. Completed receipt bypasses storage. This is point-in-time verification, not an R2/DB distributed transaction. No PUT, compensation or automatic retry from the finalizer. CI pending; DEVFLOW_STOP, canRestore=false.
+
+- Historical restore orchestration preserves the exact reservation target through staging/preparation/finalization. Completed replay skips R2; unclaimed holds may resume, but claimed/frozen jobs are not restaged by this entry. No automatic cleanup or release on failure, and no replacement job. Prepared restart recovery and actual races remain gated. CI pending; DEVFLOW_STOP, canRestore=false.
