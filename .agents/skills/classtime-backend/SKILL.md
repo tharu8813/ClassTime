@@ -267,3 +267,5 @@ metadata:
 - #346 corrected head passed 5/5. Follow-up registry-first commit/rollback race uses real PostgREST restore allocation and observed PostgreSQL lock wait, with disposable cleanup only. CI pending; DEVFLOW_STOP.
 
 - #347 passed 4/4. Review-only lesson/problem identity guard candidate denies held UUID collision without a caller-controlled bypass. Other entities and physical R2 fencing remain open. CI pending.
+
+- Draft child identity guard candidate extends shared try-lock fence to project nodes/tests/libraries. Rollback SQL regression and normal edit assertions added. #348 5/5; new CI pending. DEVFLOW_STOP.
