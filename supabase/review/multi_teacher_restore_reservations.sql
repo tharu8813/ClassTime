@@ -1682,3 +1682,99 @@ begin
 end;
 $$;
 revoke all on function private.review_insert_restore_classroom_history(uuid,uuid,text) from public,anon,authenticated,service_role;
+
+-- REVIEW ONLY: preflight for the future atomic finalizer, never a standalone
+-- authorization receipt. Call inside the same transaction as relation
+-- insertion, under the same namespace and billing lock order.
+create function private.review_validate_restore_final_authority(
+  p_actor_id uuid,p_session_id uuid,p_environment_id uuid,p_job_id uuid,
+  p_write_token uuid,p_plan_text text,p_verified_objects jsonb
+) returns void language plpgsql security invoker set search_path='' as $$
+declare
+  h private.review_archive_restore_holds%rowtype;
+  seal jsonb;
+  evidence jsonb;
+  quota jsonb;
+  held numeric;
+  largest bigint;
+  total numeric;
+begin
+  if p_actor_id is null or p_session_id is null or p_environment_id is null
+    or p_job_id is null or p_write_token is null then
+    raise exception 'Restore final authority denied';
+  end if;
+  perform pg_advisory_xact_lock(260601::bigint);
+  select * into h from private.review_archive_restore_holds where id=p_job_id;
+  if not found or (h.actor_id,h.environment_id,h.write_token)
+    is distinct from (p_actor_id,p_environment_id,p_write_token) then
+    raise exception 'Restore final authority denied';
+  end if;
+
+  -- Lock the referenced account and authority rows before checking the
+  -- evidence again. Absent rows still fail the evidence comparison.
+  perform 1 from auth.users where id=any(h.account_ids) order by id for share;
+  perform 1 from auth.sessions where id=p_session_id and user_id=p_actor_id for share;
+  perform 1 from public.profiles where id=any(h.account_ids) order by id for share;
+  perform 1 from private.approved_teachers where user_id=any(h.account_ids) order by user_id for share;
+  perform 1 from public.user_roles where user_id=any(h.account_ids) order by user_id,role for share;
+  perform 1 from public.workspaces where id=h.source_workspace_id for share;
+  perform 1 from public.billing_accounts where id=h.billing_account_id
+    or id=(select billing_account_id from public.workspaces where id=h.source_workspace_id)
+    order by id for update;
+  select * into strict h from private.review_archive_restore_holds where id=p_job_id for update;
+  if (h.actor_id,h.environment_id,h.write_token)
+    is distinct from (p_actor_id,p_environment_id,p_write_token)
+    or private.review_worker_staff_access(p_actor_id,p_session_id,h.source_workspace_id,'owner') is distinct from true
+    or private.review_worker_staff_access(p_actor_id,p_session_id,h.source_workspace_id,'edit') is distinct from true
+    then raise exception 'Restore final authority denied'; end if;
+
+  if h.released_at is not null or h.cleanup_token is not null
+    or h.commit_prepared_at is null or h.writes_frozen_at is null
+    or h.expires_at<=clock_timestamp()
+    or p_plan_text is null or octet_length(p_plan_text)>12000000
+    or encode(sha256(convert_to(p_plan_text,'UTF8')),'hex') is distinct from h.relation_sha256
+    or p_verified_objects is distinct from h.object_evidence
+    or exists(select 1 from private.review_archive_restore_put_attempts where job_id=h.id and settled_at is null)
+    or exists(select 1 from unnest(h.object_keys) k where not exists(
+      select 1 from private.review_archive_restore_put_attempts a where a.job_id=h.id
+        and a.object_key=k and a.outcome='created' and a.settled_at is not null))
+    then raise exception 'Restore final authority conflict'; end if;
+
+  perform 1 from private.review_backup_archive_seals where backup_id=h.backup_id for share;
+  perform 1 from public.workspace_backups where id=h.backup_id for share;
+  perform 1 from public.storage_objects where object_key=(
+    select object_key from public.workspace_backups where id=h.backup_id) for share;
+  seal:=api.review_read_backup_archive_seal(p_actor_id,p_session_id,h.source_workspace_id,h.backup_id,p_environment_id);
+  if seal->'evidence'->>'archiveSha256' is distinct from h.archive_sha256
+    or (seal->>'retainUntil')::timestamptz is null
+    or (seal->>'retainUntil')::timestamptz<=clock_timestamp()
+    then raise exception 'Restore final authority denied'; end if;
+
+  evidence:=api.review_restore_target_evidence(p_actor_id,p_session_id,h.source_workspace_id,
+    h.target_workspace_id,h.billing_account_id,h.account_ids,h.target_ids,h.object_keys);
+  if evidence->>'format' is distinct from 'classtime.review.restore-target-evidence.v1'
+    or evidence->'accounts' is distinct from h.account_evidence
+    or exists(select 1 from jsonb_array_elements(evidence->'accounts') r where r->>'active' is distinct from 'true')
+    or exists(select 1 from jsonb_array_elements(evidence->'targetIds') r where r->>'available' is distinct from 'true')
+    or exists(select 1 from jsonb_array_elements(evidence->'targetKeys') r where r->>'registryAvailable' is distinct from 'true')
+    then raise exception 'Restore final authority conflict'; end if;
+  select coalesce(sum(reserved_bytes),0) into held from private.review_archive_restore_holds
+    where billing_account_id=h.billing_account_id and released_at is null;
+  select sum(size_bytes),max(size_bytes) into total,largest from jsonb_to_recordset(h.object_evidence) o(size_bytes bigint);
+  quota:=evidence->'quota';
+  if total is distinct from h.reserved_bytes::numeric
+    or largest is null or held<h.reserved_bytes
+    or (quota->>'accountLimitBytes') is null or (quota->>'accountUsedBytes') is null
+    or (quota->>'workspaceLimitBytes') is null or (quota->>'workspaceUsedBytes') is null
+    or (quota->>'fileLimitBytes') is null
+    or (quota->>'accountUsedBytes')::numeric+held>(quota->>'accountLimitBytes')::numeric
+    or (quota->>'workspaceUsedBytes')::numeric+h.reserved_bytes>(quota->>'workspaceLimitBytes')::numeric
+    or largest>(quota->>'fileLimitBytes')::numeric
+    then raise exception 'Restore final authority quota'; end if;
+  -- Recheck wall-clock expiry after waiting for all locks.
+  if h.expires_at<=clock_timestamp() or (seal->>'retainUntil')::timestamptz<=clock_timestamp()
+    then raise exception 'Restore final authority conflict'; end if;
+end;
+$$;
+revoke all on function private.review_validate_restore_final_authority(uuid,uuid,uuid,uuid,uuid,text,jsonb)
+  from public,anon,authenticated,service_role;
