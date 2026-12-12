@@ -240,3 +240,5 @@ metadata:
 - Review registry insert guard candidate fences same-account unreleased restore target IDs/keys/workspace under the existing billing row lock, including expired claimed holds. Released hold transfer remains atomic. Cross-account and physical writer fencing remain open. CI pending; DEVFLOW_STOP; canRestore=false.
 
 - #345 passed 5/5. Global registry INSERT identity fence candidate uses existing namespace lock with fail-fast contention; quota stays account-local. No external R2 fencing. CI pending; canRestore=false.
+
+- Ordinary registry INSERT uses shared try namespace lock in #346 correction, allowing concurrent manifest reservations while excluding exclusive restore. First CI snapshot 409; corrected CI pending. Physical R2 fence still absent.
