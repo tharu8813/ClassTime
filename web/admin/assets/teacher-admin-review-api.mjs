@@ -14,14 +14,16 @@ export const restorePhases=Object.freeze({
 });
 function operation(row){
   if(!isRow(row))return null;
-  const {jobId,sourceId,targetId,phase,createdAt,lastEventAt,expiresAt,expired,reservedBytes,
+  const {jobId,sourceId,targetId,phase,createdAt,lastEventAt,expiresAt,expired,reservedBytes,heldBytes,
     objectCount,createdCount,pendingPuts,conditionFailures}=row;
   if(![jobId,sourceId,targetId].every(id)||!Object.hasOwn(restorePhases,phase)||
     ![createdAt,lastEventAt].every(v=>v===null||date(v))||!date(expiresAt)||typeof expired!=='boolean'||
     typeof reservedBytes!=='string'||!/^\d{1,19}$/.test(reservedBytes)||
+    typeof heldBytes!=='string'||!/^\d{1,19}$/.test(heldBytes)||
+    (['cleaned','restored','inspect_release'].includes(phase)?heldBytes!=='0':heldBytes!==reservedBytes)||
     ![objectCount,createdCount,pendingPuts,conditionFailures].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100)||
     objectCount<1||objectCount>10||createdCount>objectCount)return null;
-  return {jobId,sourceId,targetId,phase,createdAt,lastEventAt,expiresAt,expired,reservedBytes,
+  return {jobId,sourceId,targetId,phase,createdAt,lastEventAt,expiresAt,expired,reservedBytes,heldBytes,
     objectCount,createdCount,pendingPuts,conditionFailures};
 }
 function summary(row){
