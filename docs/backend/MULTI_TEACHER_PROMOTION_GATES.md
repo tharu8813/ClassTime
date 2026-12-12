@@ -872,3 +872,28 @@ keys are salted with the local problem ID, so changing a fallback problem UUID
 requires explicit key semantics. Full workspace-wide local ID collision checks,
 publication/DB rewrite, external account resolution and durable restore remain
 gated. Existing source/output budgets and canRestore=false remain. DEVFLOW_STOP.
+
+### F3f-2a-2b-3g-3 sealed quiz identity and answer rewrite (review only)
+
+Baseline #284 at 6b408a3 passed all four triggered workflows. The historical
+publication supplies quiz type, mode, local ID and sealed prompt. Accept strict
+sealed learning choice/blank/short only with preserved legacy problem ID,
+learning theory and withheld assessment choice/blank/short. Theory assessment
+has conflicting core seal/assert semantics and is blocked. Never derive a
+teacher answer key from a student's answer. Validate virtual answer file ID,
+path, origin, exact JSON values and verified pinned bytes; preserve incorrect
+and incomplete answers, retain raw hash, rewrite opaque ID and fallback virtual
+ID only where no salted answer hash is bound to it. Reject unknown fields,
+plaintext quiz answers and conflicting sealed/withheld shapes, missing local
+salt, mismatched answer bytes and structural edits. Existing 20-object/25 MB
+source and 10 MB output caps apply, with at most ten extra cached verified
+answer reads and 1 MB per answer leaf. Unit fixtures use real publication builder.
+CI pending. SECURITY GATE: current publication builder copies draft problems
+including quizPrompt into the public root; desktop projection happens later.
+Source inspection indicates potential plaintext answer exposure in published
+quiz bytes, particularly assessment prompts. Not a claim of observed live
+exposure. Review must block unsafe source, fix producer/private answer retention
+and gradeability before enabling quiz publication/restore; do not rewrite sealed
+historical production data or infer correct answers. Existing producer unchanged.
+External IDE, target publication rewrite preserving legacy ID, full account/DB
+binding, archive and restore remain blocked. canRestore=false. DEVFLOW_STOP.

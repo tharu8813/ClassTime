@@ -142,7 +142,8 @@ describe('review restore identity allocation plan',()=>{
 describe('bounded student manifest rewrite',()=>{
   const hash='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
   const nodeId=id(40),legacyNode=id(41),starterBlob=id(42),studentBlob=id(43);
-  async function rewriteFixture(mutate:(m:Record<string,unknown>)=>void=()=>{}, allowStructure=false) {
+  type QuizFixture={type:string;prompt:unknown;legacyId:string|null;mode:'learning'|'assessment';values:string[];rawAnswer?:string};
+  async function rewriteFixture(mutate:(m:Record<string,unknown>)=>void=()=>{}, allowStructure=false,quiz?:QuizFixture) {
     const f=fixture(),scope={workspaceId:ws,enrollmentId:enrollment,problemId:problem};
     const contents=new Map<string,Uint8Array>();
     const objects:Array<{key:string;objectRequestId:string;purpose:Parameters<typeof buildStorageObjectKey>[0]['purpose'];sha256:string;sizeBytes:number}>=[];
@@ -153,9 +154,9 @@ describe('bounded student manifest rewrite',()=>{
       const o={key,objectRequestId,purpose,sha256,sizeBytes:bytes.byteLength};
       objects.push(o);contents.set(key,bytes);return o;
     }
-    const starter=await add('workspace_file',42,new TextEncoder().encode('abc'));
-    const leaf=await add('student_draft',43,new TextEncoder().encode('abc'));
-    const nodes=[
+    const starter=quiz?null:await add('workspace_file',42,new TextEncoder().encode('abc'));
+    const leaf=await add('student_draft',43,new TextEncoder().encode(quiz?(quiz.rawAnswer??JSON.stringify({values:quiz.values})):'abc'));
+    const nodes=quiz?[]:[
       {id:nodeId,problemId:problem,nodeType:'file',path:'Main.java',legacyId:null,objectRequestId:starterBlob,sha256:hash,sizeBytes:3,allowStudentRename:allowStructure},
       {id:legacyNode,problemId:problem,nodeType:'file',path:'Helper.java',legacyId:'local-helper',objectRequestId:starterBlob,sha256:hash,sizeBytes:3,allowStudentDelete:allowStructure},
     ];
@@ -164,10 +165,12 @@ describe('bounded student manifest rewrite',()=>{
       const draft={workspace:{id:ws,title:'Synthetic',description:'',settings:{},sourceSchemaVersion:3,draftRevision:i+1},
         lessons:[{id:lesson}],problems:[{id:problem,lessonId:lesson,gradingVersion:2,assessmentMode:'learning',problemType:'console',allowStudentCreateFile:allowStructure,allowStudentCreateFolder:allowStructure,projectSettings:{projectFolders:[]}}],
         projectNodes:nodes,libraries:[],tests:[],privateMaterials:[],problemLibraries:[]} as unknown as WorkspaceDraft;
+      if(quiz)Object.assign(draft.problems[0]!,{problemType:quiz.type,legacyId:quiz.legacyId,
+        assessmentMode:quiz.mode,quizPrompt:quiz.prompt});
       const built=await buildSnapshotManifests(draft,s.id);
       const a=await add('publication_student',50+i*2,built.studentBytes,{snapshotId:s.id});
       const b=await add('publication_private',51+i*2,built.privateBytes,{snapshotId:s.id});
-      dependencies.push({parent:a.key,child:starter.key});
+      if(starter)dependencies.push({parent:a.key,child:starter.key});
       snapshots.push({...s,student_manifest_key:a.key,student_manifest_sha256:a.sha256,
         private_manifest_key:b.key,private_manifest_sha256:b.sha256,sealed_at:'2026-12-01T00:00:00Z'});
     }
@@ -176,6 +179,8 @@ describe('bounded student manifest rewrite',()=>{
       files:nodes.map(n=>({fileId:n.legacyId??n.id,path:n.path,origin:'starter',objectId:uuidToOpaqueId(studentBlob),
         sha256:hash,sizeBytes:3,encoding:'utf-8'})),
       sourceEdits:{},studentProject:{files:[],folders:[]},externalProject:null,quizAnswer:null};
+    if(quiz)Object.assign(m,{files:[{fileId:'answer.'+(quiz.legacyId??problem),path:'answer.json',origin:'starter',
+      objectId:uuidToOpaqueId(studentBlob),sha256:leaf.sha256,sizeBytes:leaf.sizeBytes,encoding:'utf-8'}],quizAnswer:{values:quiz.values}});
     mutate(m);
     const root=await add('submission',60,new TextEncoder().encode(JSON.stringify(m)),{submissionId:submission});
     const draftRoot=await add('student_draft',61,new TextEncoder().encode(JSON.stringify({...m,kind:'student_draft'})));
@@ -266,6 +271,61 @@ describe('bounded student manifest rewrite',()=>{
       (m:Record<string,unknown>)=>{(m.studentProject as {files:Array<Record<string,unknown>>}).files[0]!.content='unexpected inline content';},
     ]){
       const f=await rewriteFixture(m=>{structural(m);mutate(m);},true);
+      await expect(prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
+    }
+  });
+  const quizOptions=[{id:'a',text:'A'},{id:'b',text:'B'}];
+  const learningQuiz:QuizFixture={type:'choice',legacyId:'local-quiz',mode:'learning',values:['b'],
+    prompt:{sealed:true,multiple:false,shuffle:false,options:quizOptions,key:hash}};
+  it('preserves sealed learning quiz local identity and wrong or incomplete answer values without grading',async()=>{
+    for(const q of [learningQuiz,{...learningQuiz,type:'blank',values:['','other'],prompt:{sealed:true,template:'{{}} / {{}}',code:false,caseSensitive:false,blanks:[{keys:[hash]},{keys:[hash]}]}},
+      {...learningQuiz,type:'short',values:[],prompt:{sealed:true,caseSensitive:false,multiline:false,keys:[hash]}}]){
+      const f=await rewriteFixture(()=>{},false,q);
+      const out=await prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw);
+      expect(out.rewritten).toHaveLength(2);
+      const child=out.plan.objects.find(x=>x.sourceKey===f.leaf.key)!;
+      for(const rewrite of out.rewritten){
+        const m=JSON.parse(new TextDecoder().decode(rewrite.bytes));
+        expect(m).toMatchObject({quizAnswer:{values:q.values},files:[{fileId:'answer.local-quiz',path:'answer.json',objectId:child.targetOpaqueId,sha256:f.leaf.sha256}]});
+      }
+      expect(out.unchangedStudentFiles).toEqual([{sourceKey:f.leaf.key,targetKey:child.targetKey,sha256:f.leaf.sha256,sizeBytes:f.leaf.sizeBytes}]);
+      expect(f.reads).toHaveLength(f.raw.objectCount*2+1);
+    }
+  });
+  it('remaps fallback problem identity only for theory and withheld assessment quiz',async()=>{
+    for(const q of [{...learningQuiz,legacyId:null,type:'theory',values:['read'],prompt:{sealed:true}},
+      {...learningQuiz,legacyId:null,mode:'assessment' as const,prompt:{sealed:true,withheld:true,multiple:false,shuffle:false,options:quizOptions}}]){
+      const f=await rewriteFixture(()=>{},false,q);
+      const out=await prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw);
+      const target=out.plan.ids.find(x=>x.kind==='problem'&&x.sourceId===problem)!.targetId;
+      for(const rewrite of out.rewritten){
+        const m=JSON.parse(new TextDecoder().decode(rewrite.bytes));
+        expect(m.files[0].fileId).toBe('answer.'+target);
+        expect(m.quizAnswer.values).toEqual(q.values);
+      }
+    }
+  });
+  it('blocks plaintext answers, incompatible seals, missing local salt and contradictory answer bytes',async()=>{
+    for(const q of [
+      {...learningQuiz,legacyId:null},
+      {...learningQuiz,prompt:{multiple:false,shuffle:false,options:[{id:'a',text:'A',correct:true},{id:'b',text:'B',correct:false}]}},
+      {...learningQuiz,mode:'assessment' as const},
+      {...learningQuiz,prompt:{sealed:true,withheld:true,multiple:false,shuffle:false,options:quizOptions}},
+      {...learningQuiz,rawAnswer:'{"values":["a"]}'},
+      {...learningQuiz,rawAnswer:'not-json'},
+      {...learningQuiz,rawAnswer:'{"values":["b"],"unknown":true}'},
+      {...learningQuiz,prompt:{...learningQuiz.prompt as object,options:[quizOptions[0],quizOptions[0]]}},
+    ]){
+      const f=await rewriteFixture(()=>{},false,q);
+      await expect(prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
+    }
+    for(const mutate of [
+      (m:Record<string,unknown>)=>{(m.files as Array<Record<string,unknown>>)[0]!.fileId='answer.other';},
+      (m:Record<string,unknown>)=>{(m.files as Array<Record<string,unknown>>)[0]!.path='other.json';},
+      (m:Record<string,unknown>)=>{m.quizAnswer=null;},
+      (m:Record<string,unknown>)=>{m.sourceEdits={x:null};},
+    ]){
+      const f=await rewriteFixture(mutate,false,learningQuiz);
       await expect(prepareReviewStudentManifestRewrites(f.bucket,ws,f.raw)).rejects.toMatchObject({code:'state_conflict'});
     }
   });
