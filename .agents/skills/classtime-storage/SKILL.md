@@ -258,3 +258,6 @@ metadata:
 - Held UUID guard candidate includes workspace version and announcement IDs; tests preserve storage dependency history. Physical R2 fencing remains open; CI pending; canRestore=false.
 
 - Workspace identity fence candidate preserves existing registry transfer order using private single-use exact-row permit. External R2 fencing and other identity writers remain open. CI pending; canRestore=false.
+
+
+- #354 (65ad793) passed all five workflows. Application account identity candidate applies the existing review shared try UUID guard to profiles, billing_accounts and organizations INSERT and changed-ID UPDATE. Rollback fixture rejects held IDs and checks ordinary profile edits and unchanged account/hold/usage/inventory evidence. Profile creation is also invoked by Auth signup; contention can fail closed and requires lifecycle regression. Auth users/sessions themselves remain unfenced; provider compatibility, request IDs, higher isolation and physical R2 remain open. Local execution and skills sync not run; CI pending. DEVFLOW_STOP; canRestore=false.
