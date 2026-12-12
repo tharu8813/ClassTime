@@ -54,6 +54,10 @@ begin
   -- Ordinary registry inserts only need a shared namespace lock: they
   -- may proceed concurrently, but exclude restore allocation/finalization.
   -- The exclusive restore owner can also acquire its own shared lock.
+  -- A transaction-wide snapshot can predate a committed hold even after locking.
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'Idempotency parameter mismatch';
+  end if;
   if not pg_try_advisory_xact_lock_shared(260601::bigint) then
     raise exception 'Idempotency parameter mismatch';
   end if;
@@ -90,6 +94,10 @@ language plpgsql security definer set search_path='' as $draft_identity_guard$
 begin
   if tg_op='UPDATE' then
     if new.id is not distinct from old.id then return new; end if;
+  end if;
+  -- A transaction-wide snapshot can predate a committed hold even after locking.
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'Idempotency parameter mismatch';
   end if;
   if not pg_try_advisory_xact_lock_shared(260601::bigint) then
     raise exception 'Idempotency parameter mismatch';
@@ -158,6 +166,10 @@ begin
   if tg_op='UPDATE' then
     if new.id is not distinct from old.id then return new; end if;
   end if;
+  -- A transaction-wide snapshot can predate a committed hold even after locking.
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'Idempotency parameter mismatch';
+  end if;
   if not pg_try_advisory_xact_lock_shared(260601::bigint) then
     raise exception 'Idempotency parameter mismatch';
   end if;
@@ -217,7 +229,10 @@ begin
   if p_plan is not null then
     -- Serialize target namespace allocation across billing accounts. Standard
     -- upload reservations serialize via the same billing row lock below.
-    perform pg_advisory_xact_lock(260601::bigint);
+    if current_setting('transaction_isolation') <> 'read committed' then
+    return jsonb_build_object('status','conflict');
+  end if;
+  perform pg_advisory_xact_lock(260601::bigint);
     perform 1 from auth.users where id = p_actor_id for share;
     perform 1 from auth.sessions where id = p_session_id for share;
     perform 1 from private.approved_teachers where user_id = p_actor_id for share;
@@ -360,6 +375,9 @@ begin
     return jsonb_build_object('status','denied');
   end if;
   -- Match the namespace and billing lock order of reservation creation.
+  if current_setting('transaction_isolation') <> 'read committed' then
+    return jsonb_build_object('status','conflict');
+  end if;
   perform pg_advisory_xact_lock(260601::bigint);
   perform 1 from auth.users where id=p_actor_id for share;
   perform 1 from auth.sessions where id=p_session_id for share;
@@ -520,6 +538,9 @@ returns jsonb language plpgsql security definer set search_path='' as $$
 declare v_hold private.review_archive_restore_holds%rowtype; v_pending integer;
 begin
   -- Same namespace lock as allocation; then lock billing before hold.
+  if current_setting('transaction_isolation') <> 'read committed' then
+    return jsonb_build_object('status','conflict');
+  end if;
   perform pg_advisory_xact_lock(260601::bigint);
   select * into v_hold from private.review_archive_restore_holds
     where id=p_job_id and environment_id=p_environment_id;
@@ -560,6 +581,9 @@ create function api.review_finish_archive_restore_cleanup(
 ) returns jsonb language plpgsql security definer set search_path='' as $$
 declare v_hold private.review_archive_restore_holds%rowtype;
 begin
+  if current_setting('transaction_isolation') <> 'read committed' then
+    return jsonb_build_object('status','conflict');
+  end if;
   perform pg_advisory_xact_lock(260601::bigint);
   select * into v_hold from private.review_archive_restore_holds
     where id=p_job_id and environment_id=p_environment_id;
@@ -629,6 +653,9 @@ create function private.review_transfer_restore_registry(p_job_id uuid,p_write_t
 returns integer language plpgsql security invoker set search_path='' as $$
 declare v_hold private.review_archive_restore_holds%rowtype; v_count integer;
 begin
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'Restore registry transfer conflict';
+  end if;
   perform pg_advisory_xact_lock(260601::bigint);
   select * into v_hold from private.review_archive_restore_holds where id=p_job_id;
   if not found then raise exception 'Restore registry transfer conflict'; end if;
@@ -681,6 +708,9 @@ declare
   v_insert_revision bigint;
   v_child_count bigint;
 begin
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'Restore draft insert conflict';
+  end if;
   perform pg_advisory_xact_lock(260601::bigint);
   select * into v_hold from private.review_archive_restore_holds where id=p_job_id;
   if not found then raise exception 'Restore draft insert conflict'; end if;
@@ -1836,6 +1866,9 @@ begin
     or p_job_id is null or p_write_token is null then
     raise exception 'Restore final authority denied';
   end if;
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'Restore final authority conflict';
+  end if;
   perform pg_advisory_xact_lock(260601::bigint);
   select * into h from private.review_archive_restore_holds where id=p_job_id;
   if not found or (h.actor_id,h.environment_id,h.write_token)
@@ -1968,6 +2001,9 @@ begin
   end if;
   -- Serialize with reservation, registry transfer and cleanup. The helper
   -- takes the remaining locks in the established order before any writes.
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'Restore final authority conflict';
+  end if;
   perform pg_advisory_xact_lock(260601::bigint);
   select * into h from private.review_archive_restore_holds where id=p_job_id;
   if not found or (h.actor_id,h.environment_id,h.write_token)
@@ -2152,6 +2188,9 @@ begin
     or p_archive_sha256 !~ '^[a-f0-9]{64}$' or p_relation_sha256 !~ '^[a-f0-9]{64}$'
     or jsonb_typeof(p_verified_objects) is distinct from 'array'
     then return jsonb_build_object('status','invalid'); end if;
+  if current_setting('transaction_isolation') <> 'read committed' then
+    return jsonb_build_object('status','conflict');
+  end if;
   perform pg_advisory_xact_lock(260601::bigint);
   if private.review_worker_staff_access(p_actor_id,p_session_id,p_source_workspace_id,'owner') is distinct from true
     or private.review_worker_staff_access(p_actor_id,p_session_id,p_source_workspace_id,'edit') is distinct from true
