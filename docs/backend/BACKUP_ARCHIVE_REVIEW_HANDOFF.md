@@ -246,3 +246,10 @@
 - 2세대 강의에 한정하여 실제 owner draft PATCH로 기존 lesson 제목을 수정하고 stale revision 요청을 거부한다. 역사적 제출에 현재 grade revision으로 수동 성적 7점을 기록하고 동일 요청 replay, 변경 payload 충돌, stale grade revision, 다른 세대 submission ID 및 미초대 교사/학생의 쓰기 거부를 검증한다. 기존 9점/8점 역사적 성적 행 보존, 신규 성적/receipt/audit 각 1개, 학생 본인 성적 조회 및 hidden test 비노출, lesson 접근 차단을 확인한다.
 - 기존 snapshot 채점 정책(10점, 버전 1), 복구 receipt 및 storage-free replay 불변, 수정 후 실제 closure/integrity 재검증, recordCount +1, 원본·1세대 capture와 세 세대 파일 바이트 및 사용량/전체 inventory 불변을 확인한다.
 - 테스트 전용 후보, 로컬 실행 없음, 신규 CI 대기. 명시적 수업 재활성화 및 학생 학습 재개 검증은 후속이며 STEP 16-8/승격 게이트 남음. DEVFLOW_STOP; canRestore=false. 운영 SQL/배포/공개 restore route/main 병합 없음.
+
+## STEP 16-7 · 복구 강의 명시적 재활성화 및 학생 학습 재개 후보
+
+- #334 (77c9159) 실행 대상 CI 4/4 통과 확인. 2세대 실제 draft 편집 및 역사적 성적 변경, 이전 세대 불변 검증 완료.
+- 격리 review app에서 owner가 기존 복구 snapshot을 명시적으로 게시하되 joinEnabled=false 유지. 미초대 교사/학생의 게시·승인 요청 거부, 게시만으로 pending 학생의 lesson/progress 접근 불가, 별도 수강 승인 뒤 lesson 조회 및 여전히 숨겨진 문제의 progress 쓰기 차단을 확인한다. owner가 문제 공개 및 마감일을 명시적으로 변경한 후 기존 draft 포인터/시간/버전에서 실제 학생 progress PUT을 진행하고 stale revision을 거부한다.
+- 실제 학생 storage reserve/PUT과 submission POST로 새 manifest 하나를 생성하며 복구된 동일 범위 raw source를 재사용한다. 동일 제출 요청 replay, 3번째 제출 순서, 기존 재제출 요청 이행, 완료 progress, 원래 snapshot의 10점 채점 기준, 기존 성적 행 보존을 검증한다. 원본/1세대 capture 불변, 정확한 추가 용량 및 inventory, 기존 restore receipt replay를 확인한다.
+- 새 제출 뒤 closure는 11개 객체이므로 현재 review archive 10개 제한을 우회하거나 확대하지 않는다. 실제 closure 및 전 객체 bytes/hash 검증만 수행한다. 새 게시 스냅샷 생성 및 11개 이상 재백업은 이 후보의 검증 범위가 아니다. 신규 CI 대기, 로컬 실행 없음. STEP 16-7 종료는 CI 확인 후 판단. DEVFLOW_STOP; canRestore=false; 운영 SQL/배포/공개 restore route/main 병합 없음.
