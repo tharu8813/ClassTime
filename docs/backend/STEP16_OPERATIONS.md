@@ -82,3 +82,10 @@ DEVFLOW_STOP · canRestore=false. 검토 SQL과 로컬 페이지에만 해당한
 ### 복구 보류 용량 표시
 
 #363의 2개 워크플로가 통과했다. 검토용 복구 조회는 기존 예약량 `reservedBytes`와 현재 보류량 `heldBytes`를 구분한다. `released_at`이 null인 예약은 만료·불확정 상태에도 계속 보류되며, 해제된 예약은 최초 예약량을 보존하면서 현재 보류량만 0으로 표시한다. 관리자 화면은 현재 페이지의 합계만 표시하고 전체 저장소 사용량으로 해석하지 않는다. 모든 바이트 값은 문자열/BigInt로 처리한다. 실제 R2 객체 크기, 일반 삭제 대기 용량, 환경 전체 저장량은 이 수치로 추정하지 않는다. 추가 조회 권한, 자동 삭제, 해제 또는 배포 권한은 없다. 신규 CI 및 로컬 실행은 미확인이다.
+
+
+### 저장소 누적 용량 조사 및 운영 대응
+
+#364 (dda0942)의 6개 워크플로가 모두 통과했다. 후속 `private.review_storage_capacity_accounting` 검토 뷰는 DB 소유자만 조회할 수 있는 전체 DB 원장 집계다. 일반 registry에는 environment_id가 없으므로 환경별 관리자 API나 UI에는 노출하지 않는다. `ready_bytes` + `reserved_bytes` + `delete_pending_bytes` = `registry_charged_bytes`; 여기에 미해제 `restore_held_bytes`만 추가한 값이 `accounted_bytes`다. `backup_cleanup_pending_bytes`는 삭제 대기량의 부분집합, `expired_restore_held_bytes`는 복구 보류량의 부분집합이므로 다시 더하지 않는다. 실제 R2 크기, 청구량, 외부 객체 및 할당 가능한 계정별 용량은 별도 확인해야 한다. 삭제된 registry 행은 집계에서 제외하되 외부 객체가 사라졌다는 의미는 아니다.
+
+운영 승인 전 별도 조회 환경에서 `select * from private.review_storage_capacity_accounting;`로 합성 검증할 수 있다. 물리 삭제 금지로 용량이 증가하면 우선 계정별 남은 용량과 보류 원인을 확인하고 신규 쓰기 제한, 사용자 안내, 승인된 증설 또는 안전한 별도 정리 계획을 검토한다. 자동 해제·삭제·유료 증설은 하지 않는다. 이번 테스트는 실제 일회용 백업 정리 경로의 500바이트 예약, 200바이트 불확정 삭제 대기 전환과 나머지 300바이트의 원장 해제를 대조한다. 신규 CI 및 로컬 실행 미확인. DEVFLOW_STOP, canRestore=false.
