@@ -101,3 +101,36 @@ test('directory paging retains the applied filter and proof loss removes detail 
  assert.deepEqual(s.snapshot().items,[]);
  assert.equal(await s.apply('revoked'),false);
 });
+
+test('restore review allowlists metadata and rejects mismatched details',async()=>{
+  const item={jobId:id,sourceId:actor,targetId:id,phase:'inspect_put',createdAt:null,lastEventAt:null,
+    expiresAt:row.requestedAt,expired:true,reservedBytes:'9007199254740993',objectCount:3,createdCount:2,
+    pendingPuts:1,conditionFailures:0};
+  const calls=[];
+  const api=createAdminTeacherReviewApi({review:true,base:'http://localhost',auth:{kind:'live',
+    authorizedFetch:async(url,options)=>{
+      assert.equal(options.cache,'no-store');calls.push(options.method);
+      return json({data:url.endsWith('/list')?{items:[{...item,writeToken:'hidden'}],nextCursor:null}:item});
+    }}});
+  assert.deepEqual(await api.restores({phase:'inspect_put'}),ok({items:[item],nextCursor:null}));
+  assert.deepEqual(await api.restore(id),ok(item));
+  assert.equal((await api.restore(actor)).code,'invalid_response');
+  assert.equal((await api.restore('../x')).code,'invalid_request');
+  assert.deepEqual(calls,['POST','GET','GET']);
+});
+test('restore review clears pending results on logout and rejects off-page jobs',async()=>{
+  let finish;
+  const pending=new Promise(resolve=>{finish=resolve;});
+  const s=createAdminTeacherReviewSession({now:()=>1,auth:{signInWithPassword:async()=>ok(),signOut:async()=>ok()},
+    api:{issue:async()=>ok({challengeId:id,expiresAtMs:100}),verify:async()=>ok({verified:true}),
+      proof:async()=>ok({expiresAtMs:200}),directory:async()=>ok({items:[],nextCursor:null}),
+      restores:async()=>ok({items:[{jobId:id}],nextCursor:null}),restore:()=>pending}});
+  assert.equal(await s.loadRestores(),false);
+  await s.signIn();await s.issue();await s.verify('123456');
+  assert.equal(await s.loadRestores('inspect_put'),true);
+  assert.equal(await s.inspectRestore(actor),false);
+  const late=s.inspectRestore(id);
+  await s.signOut();finish(ok({jobId:id}));
+  assert.equal(await late,false);
+  assert.equal(s.snapshot().selected,null);assert.equal(s.snapshot().recovery,null);
+});

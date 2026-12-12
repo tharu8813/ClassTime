@@ -100,3 +100,5 @@ metadata:
 - 비공개 운영의 관리자 일반 플래그 API/UI에서 `payment_checkout` 및 `free_launch_mode` 전환과 `email_dispatch`/`automatic_storage_cleanup` 활성화는 차단하고, 자동 동작의 긴급 비활성화는 유지한다. 실제 원격 설정 변경은 별도 승인 대상이다.
 
 - Final archive security regression candidate checks actual effective privileges for tracked archive RPC overloads and private tables, exact metadata-only catalog projection, disabled public archive creation/restore and storage-free internal receipt replay. Isolated CI pending; no hosted authorization change. DEVFLOW_STOP; canRestore=false.
+
+- Inspection acknowledgement is append-only and does not authorize restore, deletion or quota release. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)

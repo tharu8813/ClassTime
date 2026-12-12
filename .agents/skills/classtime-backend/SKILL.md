@@ -261,3 +261,5 @@ metadata:
 ## Restore review (#201)
 
 Never turn an uncertain PUT or DELETE into success from elapsed time or object presence. Use durable receipts and keep operator diagnostics private. See [restore handoff](../../../docs/backend/BACKUP_ARCHIVE_REVIEW_HANDOFF.md) for the shared lock, isolation and operator checks. DEVFLOW_STOP, canRestore=false.
+
+- The restores list and detail are confined to the loopback review router. Check live proof, operator and environment on each request. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)

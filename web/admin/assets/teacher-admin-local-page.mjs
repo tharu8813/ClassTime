@@ -1,5 +1,5 @@
 import {createAdminLocalAuth} from './teacher-admin-local-auth.mjs';
-import {createAdminTeacherReviewApi,createAdminTeacherReviewSession} from './teacher-admin-review-api.mjs';
+import {restorePhases,createAdminTeacherReviewApi,createAdminTeacherReviewSession} from './teacher-admin-review-api.mjs';
 
 const $=id=>document.getElementById(id);
 const config=globalThis.CLASSTIME_ADMIN_CONFIG;
@@ -52,7 +52,49 @@ if(auth){
     });
   });
 
+  const phase=$('restore-phase');
+  for(const [key,label] of Object.entries(restorePhases))phase.add(new Option(label,key));
+  const reload=()=>void session.loadRestores(phase.value);
+  phase.addEventListener('change',reload);
+  $('restore-refresh').addEventListener('click',reload);
+  $('restore-next').addEventListener('click',()=>void session.loadRestores(phase.value,true));
+  let lastPage,lastSelected;
+  function renderRestores({verified,busy,recovery,selected}){
+    $('restore-panel').hidden=!verified;
+    if(!verified)phase.value='';
+    phase.disabled=$('restore-refresh').disabled=busy||!verified;
+    $('restore-next').disabled=busy||!recovery?.nextCursor;
+    const rows=$('restore-rows'),detail=$('restore-detail');
+    if(lastPage!==recovery){
+      lastPage=recovery;rows.replaceChildren();
+      if(recovery&&!recovery.items.length)rows.textContent='조건에 맞는 복구 작업이 없습니다.';
+      for(const row of recovery?.items??[]){
+        const review=row.phase.startsWith('inspect_')||row.phase==='expired_held';
+        const label=[restorePhases[row.phase],row.jobId,'생성 '+row.createdCount+'/'+row.objectCount,
+          '미확정 PUT '+row.pendingPuts,review?'관리자 확인 필요':''].filter(Boolean).join(' · ');
+        rows.append(button(label,()=>void session.inspectRestore(row.jobId)));
+      }
+    }
+    for(const control of rows.querySelectorAll('button'))control.disabled=busy;
+    if(lastSelected===selected)return;
+    lastSelected=selected;detail.replaceChildren();
+    if(!selected)return;
+    const r=selected;
+    line(detail,'작업',r.jobId);line(detail,'현재 상태',restorePhases[r.phase]);
+    line(detail,'원본 강의',r.sourceId);line(detail,'대상 강의',r.targetId);
+    line(detail,'생성',r.createdAt?formatDate(r.createdAt):'기록 없음');
+    line(detail,'최근 기록',r.lastEventAt?formatDate(r.lastEventAt):'기록 없음');
+    line(detail,'예약 만료',formatDate(r.expiresAt)+(r.expired?' (만료됨)':''));
+    line(detail,'예약 용량',BigInt(r.reservedBytes).toLocaleString('ko-KR')+' 바이트');
+    line(detail,'생성된 객체',r.createdCount+' / '+r.objectCount);
+    line(detail,'미확정 PUT',r.pendingPuts);
+    line(detail,'조건부 생성 실패',r.conditionFailures);
+    if(r.phase.startsWith('inspect_')||r.phase==='expired_held')
+      line(detail,'격리 검토','작업 결과를 확인하기 전까지 객체와 예약을 보존하세요.');
+  }
+
   function render(state){
+    renderRestores(state);
     $('disabled-status').hidden=true;
     $('login-form').hidden=state.signedIn;
     for(const id of ['login-email','login-password','login-button'])$(id).disabled=state.signedIn||state.busy;

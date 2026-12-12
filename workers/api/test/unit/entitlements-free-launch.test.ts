@@ -76,6 +76,7 @@ function freeLaunchFakeDb(options: {
 function makeSystemCtx(requestId: string, fetcher: typeof fetch): SystemDbContext {
   return {
     requestId,
+    isolatedDelete: (storage, key) => storage.delete(key),
     env: {
       SUPABASE_URL: 'http://supabase.test',
       SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_only',
@@ -195,6 +196,11 @@ describe('Phase 8A free launch policy', () => {
       },
     } as unknown as R2Bucket;
 
+    const { isolatedDelete, ...ordinary } = makeSystemCtx('ordinary', async () => {
+      throw Error('Cleanup touched DB without a delete capability');
+    });
+    expect(await runAutomaticStorageCleanup(ordinary, fakeBucket))
+      .toMatchObject({ skipped: true, reason: 'physical_cleanup_disabled' });
     const skipped = await runAutomaticStorageCleanup(makeSystemCtx('req-1', dbDisabled.fetch), fakeBucket);
     expect(skipped.skipped).toBe(true);
     expect(skipped.reason).toBe('flag_disabled');

@@ -6,6 +6,24 @@ const fail=code=>({ok:false,code});
 const ok=data=>({ok:true,data});
 const isRow=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
+export const restorePhases=Object.freeze({
+  reserved:'예약', staging:'저장 중', frozen:'쓰기 중지', prepared:'확정 준비',
+  expired_held:'만료 후 보류', inspect_put:'저장 결과 확인 필요',
+  inspect_cleanup:'정리 결과 확인 필요', inspect_release:'해제 확인 필요',
+  cleaned:'정리 완료', restored:'복구 완료',
+});
+function operation(row){
+  if(!isRow(row))return null;
+  const {jobId,sourceId,targetId,phase,createdAt,lastEventAt,expiresAt,expired,reservedBytes,
+    objectCount,createdCount,pendingPuts,conditionFailures}=row;
+  if(![jobId,sourceId,targetId].every(id)||!Object.hasOwn(restorePhases,phase)||
+    ![createdAt,lastEventAt].every(v=>v===null||date(v))||!date(expiresAt)||typeof expired!=='boolean'||
+    typeof reservedBytes!=='string'||!/^\d{1,19}$/.test(reservedBytes)||
+    ![objectCount,createdCount,pendingPuts,conditionFailures].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100)||
+    objectCount<1||objectCount>10||createdCount>objectCount)return null;
+  return {jobId,sourceId,targetId,phase,createdAt,lastEventAt,expiresAt,expired,reservedBytes,
+    objectCount,createdCount,pendingPuts,conditionFailures};
+}
 function summary(row){
   if(!isRow(row)||!id(row.id)||typeof row.displayName!=='string'||
     !['pending','active','rejected','suspended','revoked','awaiting_review','withdrawn'].includes(row.status))return null;
@@ -49,6 +67,13 @@ export function createAdminTeacherReviewApi({auth,base,review=false,now=Date.now
       request('/email/verify','POST',{challengeId,code},r=>typeof r.verified==='boolean'?{verified:r.verified}:null):Promise.resolve(fail('invalid_request')),
     proof:()=>request('/email/status','GET',undefined,r=>
       r.status==='ok'&&Number.isSafeInteger(r.expiresAtMs)&&r.expiresAtMs>now()?{expiresAtMs:r.expiresAtMs}:null),
+    restores:filters=>request('/restores/list','POST',filters,r=>{
+      if(!Array.isArray(r.items)||r.items.length>20||!(r.nextCursor===null||id(r.nextCursor)))return null;
+      const items=r.items.map(operation);
+      return items.every(Boolean)?{items,nextCursor:r.nextCursor}:null;
+    }),
+    restore:jobId=>id(jobId)?request('/restores/'+jobId,'GET',undefined,r=>
+      r.jobId===jobId?operation(r):null):Promise.resolve(fail('invalid_request')),
     directory:filters=>request('/teachers/list','POST',filters,r=>
       r.status==='ok'&&Array.isArray(r.items)&&r.items.length<=20&&
       r.items.every(summary)&&(r.nextCursor===null||id(r.nextCursor))?
@@ -82,12 +107,15 @@ export function createAdminTeacherReviewApi({auth,base,review=false,now=Date.now
 export function createAdminTeacherReviewSession({auth,api,now=Date.now,onChange=()=>{}}){
   let epoch=0,signedIn=false,busy=false,challenge=null,proofUntil=0,detail=null,error=null,notice=null;
   let items=[],nextCursor=null,cursors=[undefined],filters={query:''},checkingProof=false;
+  let recovery=null,selected=null;
   const proven=()=>signedIn&&!auth.isExpired?.()&&proofUntil>now();
   const snapshot=()=>({signedIn,busy,verified:proven(),challenge:challenge&&challenge.expiresAtMs>now()?{...challenge}:null,
+    recovery:proven()?recovery:null,selected:proven()?selected:null,
     items:proven()?items:[],detail:proven()?detail:null,next:!!nextCursor,previous:cursors.length>1,error,notice});
   const emit=()=>onChange(snapshot());
   const current=g=>g===epoch;
   function clearProof(){
+    recovery=null;selected=null;
     challenge=null;proofUntil=0;items=[];detail=null;nextCursor=null;cursors=[undefined];filters={query:''};notice=null;
   }
   function failure(code){
@@ -176,6 +204,26 @@ export function createAdminTeacherReviewSession({auth,api,now=Date.now,onChange=
         }
         return r.ok;
       }finally{checkingProof=false;}
+    },
+    loadRestores(phase='',more=false){
+      if(!proven()||(phase&&!Object.hasOwn(restorePhases,phase)))return Promise.resolve(false);
+      const cursor=more?recovery?.nextCursor:undefined;
+      if(more&&!cursor)return Promise.resolve(false);
+      return run(async g=>{
+        recovery=null;selected=null;emit();
+        const result=await api.restores({phase:phase||undefined,cursor});
+        if(!protectedResult(g,result))return false;
+        recovery=result.data;return true;
+      });
+    },
+    inspectRestore(jobId){
+      if(!proven()||!recovery?.items.some(row=>row.jobId===jobId))return Promise.resolve(false);
+      return run(async g=>{
+        selected=null;emit();
+        const result=await api.restore(jobId);
+        if(!protectedResult(g,result))return false;
+        selected=result.data;return true;
+      });
     },
     refresh(){
       if(!proven())return Promise.resolve(false);

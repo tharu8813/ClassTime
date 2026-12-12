@@ -11,6 +11,7 @@ export async function compensateReviewRestoreObjects(
   ctx:SystemDbContext,scope:{environmentId:string;jobId:string},
   bucket:Pick<R2Bucket,'get'|'head'|'delete'>,
 ) {
+  if (!ctx.isolatedDelete) return invalidBackupSource();
   const claim=await claimReviewArchiveRestoreCleanup(ctx,scope);
   if(claim.status!=='claimed')return {status:claim.status};
   const owns=(object:R2Object)=>object.customMetadata?.restoreJobId===scope.jobId &&
@@ -33,7 +34,7 @@ export async function compensateReviewRestoreObjects(
     if(!owns(current))return invalidBackupSource();
     await verifyReviewStagedRestoreObject(bucket,row,scope.jobId,claim.writeToken);
     // No catch/finally settlement: a thrown DELETE reply may be uncertain.
-    await bucket.delete(row.object_key);
+    await ctx.isolatedDelete(bucket,row.object_key);
   }
   const absentKeys:string[]=[];
   for(const row of claim.objects){

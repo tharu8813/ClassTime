@@ -1,7 +1,7 @@
 name: Windows installer review
 on:
   pull_request:
-    branches: [codex/multi-teacher-windows-qa, test/multi-teacher-restore-stale-snapshot]
+    branches: [main, codex/multi-teacher-windows-qa, test/multi-teacher-restore-stale-snapshot]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   install:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.base_ref != 'main' || github.head_ref == 'codex/step16-integration'))
     runs-on: windows-2025
     timeout-minutes: 50
     steps:

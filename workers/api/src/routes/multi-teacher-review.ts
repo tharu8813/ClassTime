@@ -1,3 +1,4 @@
+import { readRestoreOperations, restoreFilter } from '../db/restore-operations.ts';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../context.ts';
@@ -64,6 +65,14 @@ export function createMultiTeacherReviewRoutes(options: ReviewRouteOptions): Hon
   });
   router.get(prefix+'/application',async c=>
     c.json({data:await teacherBridge(dbContext(c),{action:'my_status'})},200));
+  router.post(prefix+'/admin/restores/list',async c=>{
+    const filter=await readJsonBody(c,restoreFilter,1024);
+    return c.json({data:await readRestoreOperations(dbContext(c),filter)},200);
+  });
+  router.get(prefix+'/admin/restores/:jobId',async c=>{
+    const jobId=parseUuidParam(c.req.param('jobId'),'jobId');
+    return c.json({data:await readRestoreOperations(dbContext(c),{},jobId)},200);
+  });
   router.get(prefix+'/admin/applications',async c=>
     c.json({data:await teacherBridge(dbContext(c),{action:'applications'})},200));
   router.post(prefix+'/admin/applications/:applicationId/decision',async c=>{

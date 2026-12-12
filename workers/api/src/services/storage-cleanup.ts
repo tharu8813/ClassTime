@@ -24,6 +24,12 @@ export async function runAutomaticStorageCleanup(
   bucket: R2Bucket | undefined,
   options: { batchLimit?: number } = {},
 ): Promise<StorageCleanupResult> {
+  // Do not even mark rows pending when the deployment lacks a safe deleter.
+  if (!ctx.isolatedDelete || !bucket) {
+    return { skipped: true, reason: 'physical_cleanup_disabled', prunedWorkspaceVersions: 0,
+      prunedStudentVersions: 0, prunedWorkspaceBackups: 0, markedDeletePending: 0,
+      deletedR2Objects: 0, markedDeletedRows: 0 };
+  }
   const rpcResult = await runStorageRetentionCleanupRpc(ctx, options.batchLimit ?? 100);
   if (rpcResult.skipped) {
     return {
@@ -52,7 +58,7 @@ export async function runAutomaticStorageCleanup(
       const meta = object?.customMetadata;
       if (!meta?.requestId || !key.endsWith('/' + meta.requestId) ||
           meta.backupWriteToken || meta.restoreWriteToken || meta.restoreJobId) continue;
-      await bucket.delete(key);
+      await ctx.isolatedDelete(bucket, key);
       deletedKeys.push(key);
     }
     deletedR2Objects = deletedKeys.length;

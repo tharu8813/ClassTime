@@ -101,3 +101,5 @@ metadata:
 ## Restore review (#201)
 
 Keep request_id in both target evidence and the shared identity trigger for attempts, submissions and grading. Storage identity is already immutable. See [restore handoff](../../../docs/backend/BACKUP_ARCHIVE_REVIEW_HANDOFF.md) for the shared lock, isolation and operator checks. DEVFLOW_STOP, canRestore=false.
+
+- Keep the operator scope empty outside disposable fixtures. Do not grant direct access to review_restore_operations. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)

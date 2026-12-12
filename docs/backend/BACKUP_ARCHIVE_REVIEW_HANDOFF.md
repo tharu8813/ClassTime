@@ -402,3 +402,5 @@ from private.review_restore_operations order by expires_at, job_id;
 미봉인 백업은 private.review_backup_archive_jobs의 cleanup_pending 상태를 별도로 조회한다. 최초 선점 후에는 일괄 목록에서 제외하고 재선점을 거절한다. 객체가 이미 사라졌더라도 완료 기록이 없으면 delete_pending을 유지한다. 정상 완료된 요청은 저장된 결과를 반환한다.
 
 일반 업로드·게시·강의 버전은 createReservedObject로 조건부 생성한다. 일반 정리에서 객체가 없거나 요청 메타데이터와 키가 다르거나 전용 백업·복구 표시가 있으면 삭제와 DB 완료를 보류한다. 이 경우 delete_pending 용량이 남아 운영자 확인이 필요하다. 요청 ID는 소유권 증명이 아니며 외부 Writer 차단은 여전히 필수다.
+
+현재 운영자 조회·격리·승격 판단은 [STEP 16 운영 검토](STEP16_OPERATIONS.md)를 따른다.

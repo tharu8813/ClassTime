@@ -65,6 +65,18 @@
         <ul id="teacher-audit"></ul>
       </section>
     </section>
+    <section id="restore-panel" class="ops-card" hidden aria-labelledby="restore-title">
+      <h2 id="restore-title">복구 작업</h2>
+      <p>조회 전용입니다. 정리나 예약 해제는 실행할 수 없습니다.</p>
+      <div class="ops-row">
+        <label for="restore-phase">작업 상태</label>
+        <select id="restore-phase"><option value="">전체</option></select>
+        <button type="button" class="ops-btn" id="restore-refresh">조회 및 새로 고침</button>
+        <button type="button" class="ops-btn" id="restore-next" disabled>다음</button>
+      </div>
+      <div id="restore-rows" class="ops-stack" aria-live="polite"></div>
+      <div id="restore-detail" aria-live="polite"></div>
+    </section>
     <dialog id="confirm-action" aria-labelledby="confirm-title">
       <form method="dialog">
         <h2 id="confirm-title">교사 계정 변경</h2>

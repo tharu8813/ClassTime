@@ -12,6 +12,7 @@ export async function compensateReviewBackupArchive(
   if ([input.environmentId, input.jobId].some(id => !Uuid.safeParse(id).success || id !== id.toLowerCase())) {
     return invalidBackupSource();
   }
+  if (!ctx.isolatedDelete) return invalidBackupSource();
   const claim = await runReviewBackupArchiveCleanup(ctx, input, null);
   if (claim.status !== 'claimed') return { status: claim.status };
   const object = await bucket.head(claim.objectKey);
@@ -19,7 +20,7 @@ export async function compensateReviewBackupArchive(
   if (object) {
     result = 'foreign';
     if (object.customMetadata?.backupWriteToken === claim.writeToken) {
-      await bucket.delete(claim.objectKey);
+      await ctx.isolatedDelete(bucket, claim.objectKey);
       if (await bucket.head(claim.objectKey)) return invalidBackupSource();
       result = 'removed';
     }

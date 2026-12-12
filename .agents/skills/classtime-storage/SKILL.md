@@ -240,3 +240,5 @@ metadata:
 ## Restore review (#201)
 
 Use create-only PUT for ordinary, archive and restore uploads. A failed condition does not authorize adoption or deletion. Hosted cleanup still requires exclusive writers. See [restore handoff](../../../docs/backend/BACKUP_ARCHIVE_REVIEW_HANDOFF.md) for the shared lock, isolation and operator checks. DEVFLOW_STOP, canRestore=false.
+
+- Physical deletion requires the isolated test adapter. Never wire isolatedDelete into the Worker context or retry an uncertain delete. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)

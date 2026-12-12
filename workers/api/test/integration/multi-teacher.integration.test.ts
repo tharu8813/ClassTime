@@ -147,12 +147,17 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  }
  await request(owner,'/v1/workspaces',403);
  await request(admin,prefix+'/admin/applications/'+a+'/decision',403,'POST',{decision:'approved'});
+ const environmentId=crypto.randomUUID();
+ const restorePath=prefix+'/admin/restores';
+ await request(admin,restorePath+'/list',403,'POST',{});
  const issue=await request(admin,prefix+'/admin/email/issue',200,'POST',{});
  const challengeId=((await issue.json()) as {data:{challengeId:string}}).data.challengeId;
  expect(mailCount).toBe(1);
  const wrong=code==='000000'?'000001':'000000';
  expect(await (await request(admin,prefix+'/admin/email/verify',200,'POST',{challengeId,code:wrong})).json()).toEqual({data:{verified:false}});
  expect(await (await request(admin,prefix+'/admin/email/verify',200,'POST',{challengeId,code})).json()).toEqual({data:{verified:true}});
+ await request(admin,restorePath+'/list',403,'POST',{});
+ sql(`insert into private.review_restore_operator_scope values('${admin.id}','${environmentId}');`);
  for(const id of [a,b])await request(admin,prefix+'/admin/applications/'+id+'/decision',200,'POST',{decision:'approved'});
  if(browser&&browserApplicant){
   const {user:applicant,applicationId}=browserApplicant;
@@ -230,6 +235,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
     set verified_at=verified_at-interval '1 hour',expires_at=expires_at-interval '1 hour'
     where session_id='${browserSession}' and user_id='${admin.id}' returning session_id) select session_id from aged;`)).toBe(browserSession);
   await request(browserAdmin,statusPath,403,'PATCH',{status:'active'});
+  await request(browserAdmin,restorePath+'/list',403,'POST',{});
   adminBrowser.send('expired-proof');
   await adminBrowser.complete();
   await request(browserAdmin,prefix+'/admin/applications',401);
@@ -673,7 +679,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    p_account_ids:[owner.id,teacher.id,student.id,missingAccountId],
    p_target_ids:[targetWorkspaceId,targetObjectId],p_target_keys:[targetKey]};
  const readTarget=async(args:Row=targetArgs)=>rpc('review_restore_target_evidence',args);
- const evidenceContext={actorId:owner.id,sessionId:owner.sessionId,requestId:crypto.randomUUID(),
+ const evidenceContext={
+   isolatedDelete:(storage:Pick<R2Bucket,'delete'>,key:string)=>storage.delete(key),
+   actorId:owner.id,sessionId:owner.sessionId,requestId:crypto.randomUUID(),
    accessToken:owner.token,env:bindings,deps:{...defaultDeps,fetch:localFetch}};
  const evidenceInput={actorId:owner.id,sessionId:owner.sessionId,sourceWorkspaceId:ws.id,targetWorkspaceId,
    targetBillingAccountId:targetBillingId,accountIds:targetArgs.p_account_ids,targetIds:targetArgs.p_target_ids,targetKeys:targetArgs.p_target_keys};
@@ -1029,7 +1037,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const archive=await createReviewBackupArchive(integrity,archiveCreatedAt);
  const archiveRequest={...restoreContext,backupId:crypto.randomUUID(),sourceWorkspaceId:otherId};
  const {backupId}=archiveRequest;
- const captureId=crypto.randomUUID(),environmentId=crypto.randomUUID(),storageRequestId=crypto.randomUUID();
+ const captureId=crypto.randomUUID(),storageRequestId=crypto.randomUUID();
  const storedKey=`workspaces/${otherId}/backups/${storageRequestId}`;
  const archiveKey=await importReviewBackupMasterKey(crypto.getRandomValues(new Uint8Array(32)));
  const keyring={environmentId,keys:new Map([[1,archiveKey]])};
@@ -1258,6 +1266,60 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    'usage',(select to_jsonb(u) from public.storage_usage u where billing_account_id='${targetBillingId}'),
    'registry',(select count(*) from public.storage_objects));`);
  const identityBefore=identityState();
+ // No browser-selected environment, actor or session. Even service_role cannot read the view.
+ const restoreDetailPath=restorePath+'/'+holdJob.jobId;
+ for(const user of [student,teacher,owner]){
+   await request(user,restorePath+'/list',403,'POST',{});
+   await request(user,restoreDetailPath,403);
+ }
+ await request(admin,restorePath+'/list',400,'POST',{environmentId});
+ await request(admin,restorePath+'/'+crypto.randomUUID(),404);
+ const restoreList=await request(admin,restorePath+'/list',200,'POST',{phase:'reserved'});
+ expect(restoreList.headers.get('cache-control')).toContain('no-store');
+ const directory=await restoreList.json() as {data:{items:Row[]}};
+ const detail=(await (await request(admin,restoreDetailPath,200)).json() as {data:Row}).data;
+ expect(directory.data.items).toContainEqual(detail);
+ expect(detail).toMatchObject({jobId:holdJob.jobId,phase:'reserved',sourceId:otherId,
+   targetId:heldReplay.plan.targetWorkspaceId,objectCount:heldIdentityIds.length,createdCount:0,pendingPuts:0});
+ expect(JSON.stringify(detail)).not.toMatch(/token|object.key|session|actor|sha256|email/i);
+ sql(`update private.review_restore_operator_scope set environment_id=gen_random_uuid();`);
+ try{
+   await request(admin,restoreDetailPath,404);
+   expect(await (await request(admin,restorePath+'/list',200,'POST',{})).json()).toEqual({data:{items:[],nextCursor:null}});
+ }finally{sql(`update private.review_restore_operator_scope set environment_id='${environmentId}';`);}
+ expect(sql(`select not has_table_privilege('service_role','private.review_restore_operations','SELECT')
+   and not has_table_privilege('service_role','private.review_restore_operator_scope','INSERT')
+   and not has_function_privilege('authenticated','api.review_admin_restore_operations(uuid,uuid,uuid,uuid,text)','EXECUTE')
+   and not has_function_privilege('anon','api.review_admin_restore_operations(uuid,uuid,uuid,uuid,text)','EXECUTE')
+   and not has_function_privilege('service_role','private.review_acknowledge_inspection(uuid,uuid,uuid)','EXECUTE');`)).toBe('t');
+ expect(identityState()).toBe(identityBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(identityInventory);
+ sql(`begin;
+ update private.review_archive_restore_holds set expires_at=now()-interval '1 second' where id='${holdJob.jobId}';
+ do $inspection$
+ declare r uuid; stale uuid;
+ begin
+   insert into private.review_inspection_requests(job_id,requester,requester_session,reason)
+     values('${holdJob.jobId}','${owner.id}','${owner.sessionId}','expired_hold') returning id into r;
+   insert into private.review_inspection_requests(job_id,requester,requester_session,reason,requested_at,expires_at)
+     values('${holdJob.jobId}','${owner.id}','${owner.sessionId}','expired_hold',now()-interval '6 minutes',now()-interval '1 minute') returning id into stale;
+   if private.review_acknowledge_inspection(stale,'${admin.id}','${admin.sessionId}') then raise exception 'Expired approval'; end if;
+   if private.review_acknowledge_inspection(r,'${teacher.id}','${teacher.sessionId}') then raise exception 'Non-admin approval'; end if;
+   begin
+     update private.review_inspection_requests set reason='uncertain_cleanup' where id=r;
+     raise exception 'Request changed';
+   exception when check_violation then null; end;
+   if not private.review_acknowledge_inspection(r,'${admin.id}','${admin.sessionId}') then raise exception 'Missing acknowledgement'; end if;
+   if private.review_acknowledge_inspection(r,'${admin.id}','${admin.sessionId}') then raise exception 'Duplicate approval'; end if;
+   begin
+     delete from private.review_inspection_receipts where request_id=r;
+     raise exception 'Receipt deleted';
+   exception when check_violation then null; end;
+   if not exists(select 1 from private.review_inspection_receipts where request_id=r and approver='${admin.id}')
+     or not exists(select 1 from private.review_archive_restore_holds where id='${holdJob.jobId}' and released_at is null)
+     then raise exception 'Invalid inspection result'; end if;
+ end $inspection$;
+ rollback;`);
  sql(`begin;
  do $held_identity$
  declare candidate uuid;

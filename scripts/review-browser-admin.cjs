@@ -72,6 +72,8 @@ module.exports = async function reviewAdmin({ win, origin, input, lines, until, 
   assert.equal(await run(`document.getElementById('verify-form').hidden && document.getElementById('verify-code').value === '' &&
     localStorage.length === 0 && sessionStorage.length === 0 && document.cookie === ''`), true);
 
+  await run("document.getElementById('restore-refresh').click()");
+  await ready("!document.getElementById('restore-panel').hidden && document.getElementById('restore-rows').textContent.includes('없습니다')");
   const filter = async (query,status='') => {
     await run(`(() => {
       document.getElementById('teacher-query').value = ${JSON.stringify(query)};

@@ -142,15 +142,33 @@ jobs:
           test "${#db[@]}" -eq 1
           npm exec --yes --package=supabase@2.79.0 -- supabase db reset --local --no-seed
           docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc "select not exists(select 1 from auth.users) and not exists(select 1 from public.workspaces) and not exists(select 1 from private.classroom_owner);" | grep -qx t
-          {
+          # Exercise the exact ordered candidate twice on the disposable database.
+          # A rollback must restore the pre-review catalog before the real fixture.
+          apply_review() {
             printf 'BEGIN;\n'
             cat supabase/review/student_progress_history_conflict_fix.sql
-            for name in multi_teacher_foundation multi_teacher_approval_lifecycle multi_teacher_course_collaboration admin_email_challenge_lifecycle admin_email_challenge_bridge multi_teacher_bridge multi_teacher_workspace_cutover multi_teacher_storage_cutover multi_teacher_worker_gate multi_teacher_mixed_access shared_email_budget shared_email_outbox_lifecycle shared_email_outbox_recovery shared_email_outbox_webhook admin_email_bounce shared_email_provider_integrity multi_teacher_legacy_owner_bootstrap multi_teacher_legacy_status multi_teacher_manual_grade_replay multi_teacher_backup_catalog multi_teacher_backup_draft_source multi_teacher_backup_learning_source multi_teacher_backup_closure_source multi_teacher_publication_private_pins multi_teacher_workspace_version_source multi_teacher_restore_target_evidence multi_teacher_backup_archive_catalog multi_teacher_backup_archive_storage multi_teacher_backup_archive_cleanup multi_teacher_restore_empty_archive multi_teacher_restore_reservations; do
+            for name in multi_teacher_foundation multi_teacher_approval_lifecycle multi_teacher_course_collaboration admin_email_challenge_lifecycle admin_email_challenge_bridge multi_teacher_bridge multi_teacher_workspace_cutover multi_teacher_storage_cutover multi_teacher_worker_gate multi_teacher_mixed_access shared_email_budget shared_email_outbox_lifecycle shared_email_outbox_recovery shared_email_outbox_webhook admin_email_bounce shared_email_provider_integrity multi_teacher_legacy_owner_bootstrap multi_teacher_legacy_status multi_teacher_manual_grade_replay multi_teacher_backup_catalog multi_teacher_backup_draft_source multi_teacher_backup_learning_source multi_teacher_backup_closure_source multi_teacher_publication_private_pins multi_teacher_workspace_version_source multi_teacher_restore_target_evidence multi_teacher_backup_archive_catalog multi_teacher_backup_archive_storage multi_teacher_backup_archive_cleanup multi_teacher_restore_empty_archive multi_teacher_restore_reservations multi_teacher_restore_operations; do
               cat "supabase/review/$name.sql"
             done
-            printf 'COMMIT;\n'
-            printf "notify pgrst, 'reload schema';\n"
-          } | docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1
+            printf '%s;\n' "$1"
+          }
+          review_db() {
+            docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"
+          }
+          fingerprint() {
+            review_db -Atc "select md5(string_agg(entry, '|' order by entry)) from (
+              select c.oid::text || ':' || c.relname || ':' || coalesce(c.relacl::text,'') entry
+                from pg_class c where c.relnamespace in ('public'::regnamespace,'private'::regnamespace,'api'::regnamespace)
+              union all select p.oid::text || ':' || p.prosrc || ':' || coalesce(p.proacl::text,'') from pg_proc p
+                where p.pronamespace in ('public'::regnamespace,'private'::regnamespace,'api'::regnamespace)
+              union all select pg_get_triggerdef(oid) from pg_trigger where not tgisinternal
+            ) objects;"
+          }
+          before=$(fingerprint)
+          apply_review ROLLBACK | review_db
+          test -n "$before" && test "$before" = "$(fingerprint)" || exit 1
+          apply_review COMMIT | review_db
+          review_db -c "notify pgrst, 'reload schema';"
       - name: Wait for reviewed PostgREST schema readiness
         shell: bash
         run: |
