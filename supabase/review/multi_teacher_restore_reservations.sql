@@ -185,6 +185,13 @@ revoke all on function private.review_guard_restore_workspace_identity() from pu
 create trigger aa_review_restore_workspace_identity before insert or update of id on public.workspaces
   for each row execute function private.review_guard_restore_workspace_identity();
 
+create trigger aa_review_restore_profiles_identity before insert or update of id on public.profiles
+  for each row execute function private.review_guard_restore_draft_identity();
+create trigger aa_review_restore_billing_accounts_identity before insert or update of id on public.billing_accounts
+  for each row execute function private.review_guard_restore_draft_identity();
+create trigger aa_review_restore_organizations_identity before insert or update of id on public.organizations
+  for each row execute function private.review_guard_restore_draft_identity();
+
 create function api.review_reserve_archive_restore(
   p_actor_id uuid, p_session_id uuid, p_environment_id uuid, p_job_id uuid, p_backup_id uuid,
   p_source_workspace_id uuid, p_billing_account_id uuid, p_plan jsonb
