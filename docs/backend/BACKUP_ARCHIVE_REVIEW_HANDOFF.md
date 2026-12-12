@@ -191,3 +191,10 @@
 - 살아 있는 준비 hold의 두 독립 복구 재시작과 보상 claim 요청을 실제 PostgREST 전송 직전 3자 rendezvous에 모은다. 정리 요청은 ineligible이며 R2 GET/HEAD/DELETE를 호출하면 테스트 실패. 두 복구 결과는 동일한 영수증, 단일 대상·정확한 관계/객체 수·용량 증가를 유지해야 한다. 완료 hold의 과거 만료 이후에도 보상은 불가능하며 R2와 영수증이 유지되어야 한다.
 - 만료된 별도 준비 hold에서는 정확한 기존 실행 payload와 실제 보상 claim을 2자 rendezvous로 겹쳐 전송한다. 복구는 state_conflict, 보상은 complete여야 한다. 최초 실제 DELETE 직전 cleanup token의 영속성과 미해제 상태를 확인하고 독립 실행 RPC를 다시 호출해 차단을 검증한다. 정확한 삭제 키 집합, registry/강의/영수증 미생성, used bytes 불변, 최종 hold release, 완료 보상의 R2 없는 재조회와 이후 복구 거부를 확인한다.
 - 격리 테스트 코드만 변경; 실제 PostgreSQL 잠금 획득 순서까지 강제하지는 않는다. 만료 경계의 잠금/권한·정책 변경, ordinary-start 전체 동시성, 왕복 및 보안 검증은 후속이다. 로컬 실행 없음, 신규 CI 대기. 공개 HTTP/운영 SQL/배포 없음. DEVFLOW_STOP; canRestore=false.
+
+## STEP 16-6 · 일반 시작 요청 동시성 및 최종 실행 직전 만료
+
+- #326 (125cec1) 실행 대상 CI 4/4 통과 확인. 3자 rendezvous의 중간 도착 처리 오류는 수정 후 검증 완료. Cloud database replay는 SQL 미변경으로 미실행.
+- 기존 신규 전체 복구 fixture를 같은 job의 독립적인 두 일반 시작 호출로 확장한다. 서로 다른 대상 allocation payload가 실제 예약 RPC 직전에 만나며 한 요청만 전체 restore 완료, 다른 요청은 state_conflict여야 한다. 단일 hold release/receipt/ready 객체, 패배 namespace 미생성, 정확한 used-byte 증가, 완료 영수증 재조회 및 정확한 bucket inventory 유지.
+- 별도 준비 작업은 Worker 최종 R2 읽기 전체 완료 뒤 실제 실행 RPC 직전에만 격리 DB의 hold를 만료시킨다. 실제 SQL은 conflict를 반환해야 하며 강의/registry/receipt 미생성, hold 미해제 및 R2 유지, 명시적 재시작 거부를 확인한다. 이후 별도 보상으로만 파일 삭제 및 hold release, used bytes 불변을 검증한다.
+- 테스트 전용 변경으로 운영 코드/SQL 변경 없음. 이미 예약된 미청구 hold의 동시 ordinary-start, PostgreSQL 실제 잠금 대기 중의 만료, 권한·정책 변경 및 왕복/보안 게이트는 아직 별도 검증 필요. 로컬 실행 없음, 신규 CI 대기. DEVFLOW_STOP; canRestore=false.
