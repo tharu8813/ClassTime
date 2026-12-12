@@ -1,5 +1,5 @@
 import { Uuid } from '../../../../packages/api-contract/src/index.ts';
-import { reserveReviewArchiveRestore, type ReviewHeldRestorePlan } from '../db/backup-restore-reservations.ts';
+import { claimReviewArchiveRestoreWrite, reserveReviewArchiveRestore, type ReviewHeldRestorePlan } from '../db/backup-restore-reservations.ts';
 import type { ReviewRestoreJob } from '../db/backup-restore-transaction.ts';
 import type { DbContext } from '../db/context.ts';
 import type { ReviewBackupKeyring } from './backup-archive-encryption.ts';
@@ -83,4 +83,22 @@ export async function prepareHeldReviewRestoreObjects(
   if (!current) return invalidBackupSource();
   await verifyHeldPlan(current,review);
   return {...review,canRestore:false as const};
+}
+
+/** Review-only transition into write intent. Recompute the exact held payload
+ * before claiming; no R2 PUT or workspace creation occurs here. The claim
+ * must not be exposed to clients or treated as a future write lease. */
+export async function prepareReviewRestoreWriteClaim(
+  ctx:DbContext, request:Omit<ReviewRestoreJob,'environmentId'>,
+  deps:{keyring:ReviewBackupKeyring;bucket:Pick<R2Bucket,'get'|'head'>},
+) {
+  const review=await prepareHeldReviewRestoreObjects(ctx,request,deps);
+  if (!review.relations || !review.targetObjects) return invalidBackupSource();
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(review.relations)));
+  const relationSha256=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+  const claim=await claimReviewArchiveRestoreWrite(ctx,{...request,environmentId:deps.keyring.environmentId},{
+    targetWorkspaceId:review.plan.targetWorkspaceId,
+    relationSha256,archiveSha256:review.provenance.archiveSha256,
+  });
+  return {...review,writeClaim:claim,canRestore:false as const};
 }
