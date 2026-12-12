@@ -849,6 +849,30 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(deletedPlan.canRestore).toBe(false);
  expect(await verifyReviewBackupWorkspaceVersions(bucket,otherId,deletedSource)).toMatchObject({workspaceVersionCount:1,versionFileReferenceCount:2});
  historicalKeys.push(pinAnswerKey,pinTestKey,...pinRoots,versionKey);
+ // Real review publication route: assessment quiz plaintext must never enter
+ // public R2 bytes; the immutable teacher copy remains separately protected.
+ const quizLesson=crypto.randomUUID(),quizProblem=crypto.randomUUID();
+ sql(`insert into public.lessons(id,workspace_id,title,position) values('${quizLesson}','${otherId}','Synthetic quiz',1);
+ insert into public.problems(id,workspace_id,lesson_id,legacy_id,title,problem_type,language,points,position,assessment_mode,quiz_prompt)
+ values('${quizProblem}','${otherId}','${quizLesson}','local-quiz','Synthetic choice','choice','python',10,0,'assessment',
+ '{"multiple":false,"shuffle":false,"options":[{"id":"a","text":"A","correct":true},{"id":"b","text":"B","correct":false}]}'::jsonb);`);
+ const quizRevision=sql(`select draft_revision from public.workspaces where id='${otherId}';`);
+ const quizPublished=await (await request(owner,pinRoute,201,'POST',{lessonIds:[quizLesson]},
+   {'If-Match':'"'+quizRevision+'"','Idempotency-Key':crypto.randomUUID()})).json() as {data:{id:string}};
+ const quizRoots=sql(`select student_manifest_key||chr(10)||private_manifest_key from public.publication_snapshots where id='${quizPublished.data.id}';`).split('\n');
+ expect(quizRoots).toHaveLength(2);
+ const publicQuiz=JSON.parse(await (await bucket.get(quizRoots[0]!))!.text());
+ const privateQuiz=JSON.parse(await (await bucket.get(quizRoots[1]!))!.text());
+ expect(publicQuiz.problems[0].quizPrompt).toEqual({sealed:true,withheld:true,multiple:false,shuffle:false,options:[{id:'a',text:'A'},{id:'b',text:'B'}]});
+ expect(JSON.stringify(publicQuiz)).not.toMatch(/"correct":|"answers":|"keys":|"key":|"quizMaterials":/);
+ expect(privateQuiz.quizMaterials).toEqual([{problemId:quizProblem,problemType:'choice',localProblemId:'local-quiz',
+   quizPrompt:{multiple:false,shuffle:false,options:[{id:'a',text:'A',correct:true},{id:'b',text:'B',correct:false}]}}]);
+ const quizPrivateId=quizRoots[1]!.split('/').at(-1)!;
+ await request(student,'/v1/storage/objects/'+uuidToOpaqueId(quizPrivateId),404);
+ await request(owner,'/v1/storage/objects/'+uuidToOpaqueId(quizPrivateId),200);
+ const quizSource=await rpc('review_capture_backup_closure_source',{...captureArgs,p_workspace_id:otherId});
+ expect(await verifyReviewBackupPublicationManifests(bucket,otherId,quizSource)).toMatchObject({publicationManifestCount:4,publicationFileReferenceCount:2});
+ historicalKeys.push(...quizRoots);
  await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
  await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');
