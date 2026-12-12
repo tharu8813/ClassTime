@@ -10,6 +10,8 @@ metadata:
 
 # ClassTime 저장소 (로컬과 R2)
 
+- 전체 아카이브 검토의 카탈로그 조회는 보존 기간 안의 `workspace_backups`와 같은 워크스페이스·결제 범위의 ready 객체를 확인한다. CTBK0001의 끝 32바이트를 제외한 내부 해시와 암호화 객체 전체 해시를 별도 기록한다. 격리 검증과 후속 작업은 [백업 인수인계](../../../docs/backend/BACKUP_ARCHIVE_REVIEW_HANDOFF.md)를 참조한다.
+
 ## 언제 사용하나
 
 - 로컬 파일 쓰기·백업·복구 코드를 고칠 때
