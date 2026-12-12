@@ -3841,6 +3841,66 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  }
  expect(await rpc('review_capture_backup_closure_source',roundTripSourceArgs)).toEqual(faultSourceBefore);
 
+ // STEP 16-8 final cross-layer security regression after all fault scenarios.
+ // Check actual effective privileges (including inherited grants) for every
+ // overload of the explicitly tracked internal archive RPCs.
+ const archiveRpcNames=[
+   'review_backup_archive_job','review_read_backup_archive_seal','review_backup_archive_cleanup',
+   'review_reserve_archive_restore','review_read_prepared_archive_restore',
+   'review_claim_archive_restore_write','review_begin_archive_restore_put',
+   'review_settle_archive_restore_put','review_freeze_archive_restore_writes',
+   'review_claim_archive_restore_cleanup','review_finish_archive_restore_cleanup',
+   'review_prepare_archive_restore_commit','review_execute_archive_restore',
+   'review_read_archive_restore_receipt','review_restore_empty_archive',
+   'review_release_expired_archive_restore_holds',
+ ];
+ const archiveRpcFilter=archiveRpcNames.map(name=>"'"+name+"'").join(',');
+ expect(JSON.parse(sql(`select json_agg(distinct p.proname order by p.proname)
+   from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+   where n.nspname='api' and p.proname in (${archiveRpcFilter});`))).toEqual(archiveRpcNames.slice().sort());
+ expect(sql(`select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+   where n.nspname='api' and p.proname in (${archiveRpcFilter})
+   and (has_function_privilege('anon',p.oid,'EXECUTE')
+     or has_function_privilege('authenticated',p.oid,'EXECUTE')
+     or not has_function_privilege('service_role',p.oid,'EXECUTE'));`)).toBe('0');
+ const archivePrivateTables=['review_archive_restore_holds','review_archive_restore_put_attempts',
+   'review_archive_restore_receipts','review_backup_archive_jobs'];
+ for(const table of archivePrivateTables){
+   expect(sql(`select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace
+     where n.nspname='private' and c.relname='${table}';`)).toBe('1');
+   for(const role of ['anon','authenticated']){
+     for(const privilege of ['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']){
+       expect(sql(`select has_table_privilege('${role}','private.${table}','${privilege}');`),
+         role+' '+table+' '+privilege).toBe('f');
+     }
+   }
+ }
+ // Even the owner cannot invoke a public archive restore or create an
+ // archive through the review HTTP catalog. Keep trash restore distinct.
+ const finalCatalogPath='/v1/workspaces/'+otherId+'/backups';
+ const finalCatalog=await (await request(owner,finalCatalogPath,200)).json() as {data:Row[]};
+ expect(finalCatalog.data.some(row=>row.id===backupJobId)).toBe(true);
+ for(const row of finalCatalog.data){
+   expect(row).toMatchObject({canRestore:false,archiveStatus:'unverified'});
+   expect(Object.keys(row).sort()).toEqual(['id','workspaceId','draftRevision','kind','createdAt','retainUntil','canRestore','archiveStatus'].sort());
+ }
+ expect(JSON.stringify(finalCatalog)).not.toContain(jobObjectKey);
+ await request(owner,finalCatalogPath,409,'POST',{},newKey());
+ for(const user of [owner,teacher,student]){
+   for(const suffix of ['/restore',':restore']){
+     await request(user,finalCatalogPath+'/'+backupJobId+suffix,404,'POST',{},newKey());
+   }
+ }
+ expect(await restoreReviewHistoricalArchive(finalCtx,generationTwoJob,noStorage)).toEqual(generationTwoReceipt);
+ expect(await resumePreparedReviewHistoricalArchive(finalCtx,generationTwoJob,noStorage)).toEqual(generationTwoReceipt);
+ expect(generationTwoReceipt.canRestore).toBe(false);
+ expect(faultBaseline()).toBe(faultStateBefore);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(faultInventoryBefore);
+ expect(await rpc('review_capture_backup_closure_source',roundTripSourceArgs)).toEqual(faultSourceBefore);
+ const finalSourceArchive=await bucket.get(jobObjectKey);
+ expect(finalSourceArchive).not.toBeNull();
+ expect(createHash('sha256').update(new Uint8Array(await finalSourceArchive!.arrayBuffer())).digest('hex')).toBe(faultCipherHash);
+
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
  const cleanupFixtures=['owned','foreign','absent'].map(kind=>({
