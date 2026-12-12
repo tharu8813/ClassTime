@@ -844,6 +844,14 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const pinPublished=await (await request(owner,pinRoute,201,'POST',{lessonIds:[pinLesson]},pinHeaders)).json() as {data:{id:string}};
  const pinSnapshot=pinPublished.data.id;
  expect(uuid.test(pinSnapshot)).toBe(true);
+ sql(`do $pin_enrollment$
+ declare workspace uuid:='${otherId}'; enrollment uuid; digest text:=repeat('a',64);
+ begin
+  perform api.set_publication_state('${owner.id}',workspace,'publish','${pinSnapshot}',false,true,null,null,null);
+  perform api.issue_join_code('${owner.id}',workspace,digest,null,true);
+  enrollment:=(api.join_publication('${student.id}',digest)->'enrollment'->>'id')::uuid;
+  perform api.update_enrollment_status('${owner.id}',workspace,enrollment,'active');
+ end $pin_enrollment$;`);
  const pinRoots=sql(`select student_manifest_key||chr(10)||private_manifest_key from public.publication_snapshots where id='${pinSnapshot}';`).split('\n');
  expect(pinRoots).toHaveLength(2);
  const [pinPublicKey,pinPrivateKey]=pinRoots;
@@ -965,6 +973,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    approval_required:true,status:'offline',
  }]);
  expect(relationPlan.history.publications).toMatchObject([{status:'published'}]);
+ expect(rowPlan.enrollments).toMatchObject([{workspace_id:targetCourse,student_id:student.id,
+   publication_id:rowPlan.publications[0]?.id,status:'pending',approved_at:null}]);
+ expect(relationPlan.history.enrollments).toMatchObject([{id:rowPlan.enrollments[0]?.id,status:'active',approvedAt:expect.any(String)}]);
  expect(rowPlan.publication_snapshot_problems).toMatchObject([{problem_id:liveProblemRow.id}]);
  expect(rowPlan.problem_private_materials).toMatchObject([{problem_id:liveProblemRow.id,
    answer_sha256:pinAnswerSha}]);
