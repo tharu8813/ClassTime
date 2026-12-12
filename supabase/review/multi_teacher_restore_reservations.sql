@@ -535,3 +535,155 @@ begin
 end;
 $$;
 revoke all on function private.review_transfer_restore_registry(uuid,uuid) from public,anon,authenticated,service_role;
+
+-- PRIVATE review building block. The exact UTF-8 relation plan bytes must
+-- match the original server-held digest (not a newly serialized jsonb).
+-- A future finalizer must recheck current authorization/account/catalog
+-- evidence and complete EVERY historical relation in the same transaction.
+-- Never commit this draft-only building block by itself.
+create function private.review_insert_restore_draft(p_job_id uuid,p_write_token uuid,p_plan_text text)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare
+  v_hold private.review_archive_restore_holds%rowtype;
+  v_plan jsonb;
+  v_rows jsonb;
+  v_ws public.workspaces%rowtype;
+  v_counts jsonb:='{}'::jsonb;
+  v_count integer;
+begin
+  perform pg_advisory_xact_lock(260601::bigint);
+  select * into v_hold from private.review_archive_restore_holds where id=p_job_id;
+  if not found then raise exception 'Restore draft insert conflict'; end if;
+  perform 1 from public.billing_accounts where id=v_hold.billing_account_id for update;
+  select * into v_hold from private.review_archive_restore_holds where id=p_job_id for update;
+  if not found or p_write_token is null or v_hold.write_token is distinct from p_write_token
+    or v_hold.commit_prepared_at is null or v_hold.writes_frozen_at is null
+    or v_hold.released_at is not null or v_hold.cleanup_token is not null or v_hold.expires_at<=clock_timestamp()
+    or p_plan_text is null or octet_length(p_plan_text)>12000000
+    or encode(sha256(convert_to(p_plan_text,'UTF8')),'hex') is distinct from v_hold.relation_sha256
+    then raise exception 'Restore draft insert conflict'; end if;
+  v_plan:=p_plan_text::jsonb;
+  v_rows:=v_plan->'rows';
+  if v_plan->>'format' is distinct from 'classtime.review.restore-relations.v1'
+    or v_plan->'canRestore' is distinct from 'false'::jsonb
+    or jsonb_typeof(v_rows) is distinct from 'object'
+    or v_rows->'storage_objects' is distinct from v_hold.object_evidence
+    or jsonb_typeof(v_rows->'workspaces') is distinct from 'array'
+    then raise exception 'Restore draft insert conflict'; end if;
+  if jsonb_array_length(v_rows->'workspaces')<>1
+    or jsonb_typeof(v_rows->'workspaces'->0) is distinct from 'object'
+    then raise exception 'Restore draft insert conflict'; end if;
+  if not (v_rows->'workspaces'->0 ?& array['id','billing_account_id','organization_id','created_by','title','description','settings','source_schema_version','legacy_id','draft_revision','created_at','updated_at','deleted_at'])
+    or (select count(*) from jsonb_object_keys(v_rows->'workspaces'->0))<>13
+    then raise exception 'Restore draft row shape mismatch'; end if;
+  v_ws:=jsonb_populate_record(null::public.workspaces,v_rows->'workspaces'->0);
+  if v_ws.id is distinct from v_hold.target_workspace_id
+    or v_ws.created_by is distinct from v_hold.actor_id
+    or v_ws.billing_account_id is distinct from v_hold.billing_account_id
+    or v_ws.organization_id is not null or v_ws.deleted_at is not null
+    then raise exception 'Restore draft insert conflict'; end if;
+  if jsonb_typeof(v_rows->'lessons') is distinct from 'array' then raise exception 'Restore draft row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'lessons')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'lessons') r
+    where jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','workspace_id','legacy_id','title','settings','position','created_at','updated_at','deleted_at'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>9
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+    ) then raise exception 'Restore draft row shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'problems') is distinct from 'array' then raise exception 'Restore draft row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'problems')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'problems') r
+    where jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','workspace_id','lesson_id','legacy_id','title','description','problem_type','language','points','position','difficulty','learning_objectives','hint','examples','settings','quiz_prompt','project_settings','assessment_mode','require_identity_confirmation','ai_help','ai_tutor_guidance','deferred_grading','grading_version','allow_student_create_file','allow_student_create_folder','created_at','updated_at','deleted_at'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>28
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+    ) then raise exception 'Restore draft row shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'workspace_libraries') is distinct from 'array' then raise exception 'Restore draft row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'workspace_libraries')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'workspace_libraries') r
+    where jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','workspace_id','legacy_id','name','purpose','object_key','sha256','size_bytes'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>8
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+    ) then raise exception 'Restore draft row shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'problem_private_materials') is distinct from 'array' then raise exception 'Restore draft row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'problem_private_materials')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'problem_private_materials') r
+    where jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['problem_id','workspace_id','teacher_notes','answer_object_key','answer_sha256','grading_settings'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>6
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      
+    ) then raise exception 'Restore draft row shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'problem_project_nodes') is distinct from 'array' then raise exception 'Restore draft row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'problem_project_nodes')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'problem_project_nodes') r
+    where jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','workspace_id','problem_id','legacy_id','path','node_type','object_key','sha256','size_bytes','read_only','allow_student_delete','allow_student_rename','required_gui_form'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>13
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+    ) then raise exception 'Restore draft row shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'problem_tests') is distinct from 'array' then raise exception 'Restore draft row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'problem_tests')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'problem_tests') r
+    where jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','workspace_id','problem_id','legacy_id','test_type','visibility','official_only','weight','required','position','payload_object_key','sha256','size_bytes'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>13
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+    ) then raise exception 'Restore draft row shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'problem_libraries') is distinct from 'array' then raise exception 'Restore draft row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'problem_libraries')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'problem_libraries') r
+    where jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['workspace_id','problem_id','library_id'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>3
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      
+    ) then raise exception 'Restore draft row shape mismatch'; end if;
+  insert into public.workspaces(id,billing_account_id,organization_id,created_by,title,description,settings,source_schema_version,legacy_id,draft_revision,created_at,updated_at,deleted_at)
+    values(v_ws.id,v_ws.billing_account_id,v_ws.organization_id,v_ws.created_by,v_ws.title,v_ws.description,v_ws.settings,v_ws.source_schema_version,v_ws.legacy_id,v_ws.draft_revision,v_ws.created_at,v_ws.updated_at,v_ws.deleted_at);
+  v_counts:=jsonb_build_object('workspaces',1,'storage_objects',private.review_transfer_restore_registry(p_job_id,p_write_token));
+  insert into public.lessons(id,workspace_id,legacy_id,title,settings,position,created_at,updated_at,deleted_at)
+    select r.id,r.workspace_id,r.legacy_id,r.title,r.settings,r.position,r.created_at,r.updated_at,r.deleted_at from jsonb_populate_recordset(null::public.lessons,v_rows->'lessons') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'lessons') then raise exception 'Restore draft row count mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('lessons',v_count);
+  insert into public.problems(id,workspace_id,lesson_id,legacy_id,title,description,problem_type,language,points,position,difficulty,learning_objectives,hint,examples,settings,quiz_prompt,project_settings,assessment_mode,require_identity_confirmation,ai_help,ai_tutor_guidance,deferred_grading,grading_version,allow_student_create_file,allow_student_create_folder,created_at,updated_at,deleted_at)
+    select r.id,r.workspace_id,r.lesson_id,r.legacy_id,r.title,r.description,r.problem_type,r.language,r.points,r.position,r.difficulty,r.learning_objectives,r.hint,r.examples,r.settings,r.quiz_prompt,r.project_settings,r.assessment_mode,r.require_identity_confirmation,r.ai_help,r.ai_tutor_guidance,r.deferred_grading,r.grading_version,r.allow_student_create_file,r.allow_student_create_folder,r.created_at,r.updated_at,r.deleted_at from jsonb_populate_recordset(null::public.problems,v_rows->'problems') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'problems') then raise exception 'Restore draft row count mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('problems',v_count);
+  insert into public.workspace_libraries(id,workspace_id,legacy_id,name,purpose,object_key,sha256,size_bytes)
+    select r.id,r.workspace_id,r.legacy_id,r.name,r.purpose,r.object_key,r.sha256,r.size_bytes from jsonb_populate_recordset(null::public.workspace_libraries,v_rows->'workspace_libraries') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'workspace_libraries') then raise exception 'Restore draft row count mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('workspace_libraries',v_count);
+  insert into public.problem_private_materials(problem_id,workspace_id,teacher_notes,answer_object_key,answer_sha256,grading_settings)
+    select r.problem_id,r.workspace_id,r.teacher_notes,r.answer_object_key,r.answer_sha256,r.grading_settings from jsonb_populate_recordset(null::public.problem_private_materials,v_rows->'problem_private_materials') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'problem_private_materials') then raise exception 'Restore draft row count mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('problem_private_materials',v_count);
+  insert into public.problem_project_nodes(id,workspace_id,problem_id,legacy_id,path,node_type,object_key,sha256,size_bytes,read_only,allow_student_delete,allow_student_rename,required_gui_form)
+    select r.id,r.workspace_id,r.problem_id,r.legacy_id,r.path,r.node_type,r.object_key,r.sha256,r.size_bytes,r.read_only,r.allow_student_delete,r.allow_student_rename,r.required_gui_form from jsonb_populate_recordset(null::public.problem_project_nodes,v_rows->'problem_project_nodes') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'problem_project_nodes') then raise exception 'Restore draft row count mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('problem_project_nodes',v_count);
+  insert into public.problem_tests(id,workspace_id,problem_id,legacy_id,test_type,visibility,official_only,weight,required,position,payload_object_key,sha256,size_bytes)
+    select r.id,r.workspace_id,r.problem_id,r.legacy_id,r.test_type,r.visibility,r.official_only,r.weight,r.required,r.position,r.payload_object_key,r.sha256,r.size_bytes from jsonb_populate_recordset(null::public.problem_tests,v_rows->'problem_tests') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'problem_tests') then raise exception 'Restore draft row count mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('problem_tests',v_count);
+  insert into public.problem_libraries(workspace_id,problem_id,library_id)
+    select r.workspace_id,r.problem_id,r.library_id from jsonb_populate_recordset(null::public.problem_libraries,v_rows->'problem_libraries') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'problem_libraries') then raise exception 'Restore draft row count mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('problem_libraries',v_count);
+  return v_counts;
+end;
+$$;
+revoke all on function private.review_insert_restore_draft(uuid,uuid,text) from public,anon,authenticated,service_role;
