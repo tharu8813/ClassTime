@@ -916,6 +916,43 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  } finally { await bucket.put(quizRoots[0]!,quizPublicBytes); }
  await request(student,quizLessonPath,200);
  await request(student,quizPublicPath,200);
+ // Simulate an old, correctly hashed plaintext publication without
+ // changing the immutable safe snapshot or using the new producer.
+ const unsafeSnap=crypto.randomUUID(),unsafePublicId=crypto.randomUUID(),unsafePrivateId=crypto.randomUUID();
+ const unsafePublicKey='published/'+otherId+'/'+unsafeSnap+'/student/'+unsafePublicId;
+ const unsafePrivateKey='published/'+otherId+'/'+unsafeSnap+'/private/'+unsafePrivateId;
+ const unsafe=structuredClone(publicQuiz);
+ unsafe.meta.snapshotId=unsafeSnap;
+ unsafe.problems[0].quizPrompt=privateQuiz.quizMaterials[0].quizPrompt;
+ const unsafePrivate=structuredClone(privateQuiz);unsafePrivate.meta.snapshotId=unsafeSnap;
+ const unsafePublicBytes=new TextEncoder().encode(JSON.stringify(unsafe));
+ const unsafePrivateBytes=new TextEncoder().encode(JSON.stringify(unsafePrivate));
+ const unsafePublicSha=createHash('sha256').update(unsafePublicBytes).digest('hex');
+ const unsafePrivateSha=createHash('sha256').update(unsafePrivateBytes).digest('hex');
+ await bucket.put(unsafePublicKey,unsafePublicBytes);
+ await bucket.put(unsafePrivateKey,unsafePrivateBytes);
+ sql(`do $unsafe$
+ declare refs jsonb;
+ begin
+  select jsonb_build_array(jsonb_build_object('problemId',id,'gradingVersion',grading_version))
+   into refs from public.problems where id='${quizProblem}';
+  perform api.reserve_storage_object('${owner.id}','${unsafePublicId}','publication_student',${unsafePublicBytes.byteLength},'${unsafePublicSha}','${otherId}',null,'${unsafePublicKey}');
+  perform api.complete_storage_object('${owner.id}','${unsafePublicId}',${unsafePublicBytes.byteLength},'${unsafePublicSha}');
+  perform api.reserve_storage_object('${owner.id}','${unsafePrivateId}','publication_private',${unsafePrivateBytes.byteLength},'${unsafePrivateSha}','${otherId}',null,'${unsafePrivateKey}');
+  perform api.complete_storage_object('${owner.id}','${unsafePrivateId}',${unsafePrivateBytes.byteLength},'${unsafePrivateSha}');
+  perform * from api.create_publication_snapshot('${owner.id}','${otherId}',${quizRevision},'${unsafePublicKey}','${unsafePublicSha}','${unsafePrivateKey}','${unsafePrivateSha}',refs,array[]::text[]);
+  perform * from api.set_publication_state('${owner.id}','${otherId}','publish','${unsafeSnap}',true,true,null,null,null);
+ end $unsafe$;`);
+ const unsafePath='/v1/storage/objects/'+uuidToOpaqueId(unsafePublicId);
+ // Confirm DB authorizes the student independently of the content gate.
+ expect(sql(`select count(*) from api.get_storage_object_for_actor('${student.id}','${unsafePublicId}',false);`)).toBe('1');
+ for(const url of [quizLessonPath,unsafePath]){
+   await request(student,url,404);
+   await request(student,url,404,'GET',undefined,{'If-None-Match':'"'+unsafePublicSha+'"'});
+ }
+ historicalKeys.push(unsafePublicKey,unsafePrivateKey);
+ sql(`select * from api.set_publication_state('${owner.id}','${otherId}','publish','${quizPublished.data.id}',true,true,null,null,null);`);
+ await request(student,quizLessonPath,200);
  // Revocation must precede content verification and conditional response.
  sql(`select * from api.update_enrollment_status('${owner.id}','${otherId}','${quizEnrollment}','blocked');`);
  for(const url of [quizLessonPath,quizPublicPath]){
