@@ -220,3 +220,5 @@ metadata:
 - Restored learning continuation candidate adds one real student submission manifest via upload routes, reuses scoped restored source bytes, checks exact usage and whole-bucket inventory. Validate eleven-object closure and bytes without widening the ten-object archive limit; >10-object rebackup is outside this candidate. CI pending; canRestore=false.
 
 - STEP 16-8 source-fault candidate injects ten read-boundary ciphertext/size/stream/key faults without changing real R2 data; verify exact inventory, original hash, retained historical key after rotation and completed receipt replay without keys/storage. CI pending; ten-object cap unchanged; canRestore=false.
+
+- Scope/catalog response fault candidate denies foreign scopes without storage, rejects malformed identity/path/provenance before GET and mismatched cryptographic/archive metadata after one source GET; exact bucket inventory and usage remain unchanged. CI pending; canRestore=false.
