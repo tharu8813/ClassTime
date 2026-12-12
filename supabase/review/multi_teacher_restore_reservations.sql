@@ -550,6 +550,8 @@ declare
   v_ws public.workspaces%rowtype;
   v_counts jsonb:='{}'::jsonb;
   v_count integer;
+  v_insert_revision bigint;
+  v_child_count bigint;
 begin
   perform pg_advisory_xact_lock(260601::bigint);
   select * into v_hold from private.review_archive_restore_holds where id=p_job_id;
@@ -645,8 +647,17 @@ begin
       or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
       
     ) then raise exception 'Restore draft row shape mismatch'; end if;
+  -- Every normal draft child INSERT increments draft_revision. Seed the
+  -- new workspace at the pre-insertion value so its final revision is exact.
+  -- Never disable triggers or decrease an existing revision.
+  select sum(jsonb_array_length(v_rows->k)) into v_child_count from unnest(array[
+    'lessons','problems','workspace_libraries','problem_private_materials',
+    'problem_project_nodes','problem_tests','problem_libraries']) k;
+  if v_ws.draft_revision is null or v_ws.draft_revision<=v_child_count
+    then raise exception 'Restore draft revision cannot be preserved'; end if;
+  v_insert_revision:=v_ws.draft_revision-v_child_count;
   insert into public.workspaces(id,billing_account_id,organization_id,created_by,title,description,settings,source_schema_version,legacy_id,draft_revision,created_at,updated_at,deleted_at)
-    values(v_ws.id,v_ws.billing_account_id,v_ws.organization_id,v_ws.created_by,v_ws.title,v_ws.description,v_ws.settings,v_ws.source_schema_version,v_ws.legacy_id,v_ws.draft_revision,v_ws.created_at,v_ws.updated_at,v_ws.deleted_at);
+    values(v_ws.id,v_ws.billing_account_id,v_ws.organization_id,v_ws.created_by,v_ws.title,v_ws.description,v_ws.settings,v_ws.source_schema_version,v_ws.legacy_id,v_insert_revision,v_ws.created_at,v_ws.updated_at,v_ws.deleted_at);
   v_counts:=jsonb_build_object('workspaces',1,'storage_objects',private.review_transfer_restore_registry(p_job_id,p_write_token));
   insert into public.lessons(id,workspace_id,legacy_id,title,settings,position,created_at,updated_at,deleted_at)
     select r.id,r.workspace_id,r.legacy_id,r.title,r.settings,r.position,r.created_at,r.updated_at,r.deleted_at from jsonb_populate_recordset(null::public.lessons,v_rows->'lessons') r;
@@ -683,7 +694,128 @@ begin
   get diagnostics v_count=row_count;
   if v_count<>jsonb_array_length(v_rows->'problem_libraries') then raise exception 'Restore draft row count mismatch'; end if;
   v_counts:=v_counts||jsonb_build_object('problem_libraries',v_count);
+  if (select draft_revision from public.workspaces where id=v_ws.id) is distinct from v_ws.draft_revision
+    then raise exception 'Restore draft revision mismatch'; end if;
+  update public.workspaces set updated_at=v_ws.updated_at where id=v_ws.id;
   return v_counts;
 end;
 $$;
 revoke all on function private.review_insert_restore_draft(uuid,uuid,text) from public,anon,authenticated,service_role;
+
+-- Review-only composition: draft, registry, dependency edges and compatible
+-- snapshots, then offline publications. Normal live guards are NOT relaxed.
+-- Historical versions that no longer match the restored draft are not yet
+-- supported. The enrollment and learning replay path is intentionally absent.
+-- Never commit this partial transaction independently.
+create function private.review_insert_restore_publications(p_job_id uuid,p_write_token uuid,p_plan_text text)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare
+  v_hold private.review_archive_restore_holds%rowtype;
+  v_rows jsonb;
+  v_counts jsonb;
+  v_count integer;
+begin
+  v_counts:=private.review_insert_restore_draft(p_job_id,p_write_token,p_plan_text);
+  select * into strict v_hold from private.review_archive_restore_holds where id=p_job_id for update;
+  v_rows:=p_plan_text::jsonb->'rows';
+  if jsonb_typeof(v_rows->'storage_object_dependencies') is distinct from 'array' then raise exception 'Restore publication row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'storage_object_dependencies')>20000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'storage_object_dependencies') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['parent_key','child_key'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>2
+      or not coalesce((r->>'parent_key')=any(v_hold.object_keys),false)
+      or not coalesce((r->>'child_key')=any(v_hold.object_keys),false)
+      
+  ) then raise exception 'Restore publication row shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'publication_snapshots') is distinct from 'array' then raise exception 'Restore publication row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'publication_snapshots')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'publication_snapshots') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','workspace_id','version_number','source_draft_revision','created_by','student_manifest_key','student_manifest_sha256','private_manifest_key','private_manifest_sha256','created_at','sealed_at'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>11
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+  ) then raise exception 'Restore publication row shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'publication_snapshot_problems') is distinct from 'array' then raise exception 'Restore publication row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'publication_snapshot_problems')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'publication_snapshot_problems') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['workspace_id','snapshot_id','problem_id','grading_version','max_points','attempt_limit','exhaustion_action'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>7
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      
+  ) then raise exception 'Restore publication row shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'publications') is distinct from 'array' then raise exception 'Restore publication row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'publications')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'publications') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','workspace_id','snapshot_id','status','approval_required','join_enabled','scheduled_start_at','scheduled_end_at','published_at','updated_at','enrollment_revision'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>11
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+  ) then raise exception 'Restore publication row shape mismatch'; end if;
+  if exists(select 1 from jsonb_populate_recordset(null::public.publications,v_rows->'publications') r
+    where r.status is distinct from 'offline' or r.join_enabled is distinct from false or r.approval_required is distinct from true)
+    then raise exception 'Restore publication must be offline'; end if;
+  if exists(select 1 from jsonb_populate_recordset(null::public.publication_snapshots,v_rows->'publication_snapshots') r
+    where r.sealed_at is null or not coalesce(r.created_by=any(v_hold.account_ids),false)
+      or not coalesce(r.student_manifest_key=any(v_hold.object_keys),false)
+      or not coalesce(r.private_manifest_key=any(v_hold.object_keys),false))
+    then raise exception 'Restore publication snapshot evidence mismatch'; end if;
+
+  -- Edges must precede all references that seal their manifests.
+  insert into public.storage_object_dependencies(parent_key,child_key)
+    select r.parent_key,r.child_key from jsonb_populate_recordset(null::public.storage_object_dependencies,v_rows->'storage_object_dependencies') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'storage_object_dependencies') then raise exception 'Restore publication row count mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('storage_object_dependencies',v_count);
+
+  insert into public.publication_snapshots(id,workspace_id,version_number,source_draft_revision,created_by,student_manifest_key,
+    student_manifest_sha256,private_manifest_key,private_manifest_sha256,created_at,sealed_at)
+    select r.id,r.workspace_id,r.version_number,r.source_draft_revision,r.created_by,r.student_manifest_key,
+      r.student_manifest_sha256,r.private_manifest_key,r.private_manifest_sha256,r.created_at,null
+    from jsonb_populate_recordset(null::public.publication_snapshots,v_rows->'publication_snapshots') r
+    order by r.version_number;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'publication_snapshots') then raise exception 'Restore publication row count mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('publication_snapshots',v_count);
+
+  insert into public.publication_snapshot_problems(workspace_id,snapshot_id,problem_id,grading_version,max_points,attempt_limit,exhaustion_action)
+    select r.workspace_id,r.snapshot_id,r.problem_id,r.grading_version,r.max_points,r.attempt_limit,r.exhaustion_action
+    from jsonb_populate_recordset(null::public.publication_snapshot_problems,v_rows->'publication_snapshot_problems') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'publication_snapshot_problems') then raise exception 'Restore publication row count mismatch'; end if;
+  -- Existing capture trigger derives learning settings from the current draft.
+  -- Reject historical drift instead of silently replacing captured settings.
+  if exists(select 1 from jsonb_populate_recordset(null::public.publication_snapshot_problems,v_rows->'publication_snapshot_problems') r
+    left join public.publication_snapshot_problems p on p.snapshot_id=r.snapshot_id and p.problem_id=r.problem_id
+    where (p.workspace_id,p.grading_version,p.max_points,p.attempt_limit,p.exhaustion_action)
+      is distinct from (r.workspace_id,r.grading_version,r.max_points,r.attempt_limit,r.exhaustion_action))
+    then raise exception 'Restore snapshot learning settings mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('publication_snapshot_problems',v_count);
+
+  -- Existing guard records the new sealing timestamp. Original seal time
+  -- remains in the exact held plan; durable historical receipt is a later gate.
+  update public.publication_snapshots p set sealed_at=r.sealed_at
+    from jsonb_populate_recordset(null::public.publication_snapshots,v_rows->'publication_snapshots') r
+    where p.id=r.id and p.workspace_id=v_hold.target_workspace_id;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'publication_snapshots') then raise exception 'Restore publication row count mismatch'; end if;
+  insert into public.publications(id,workspace_id,snapshot_id,status,approval_required,join_enabled,scheduled_start_at,scheduled_end_at,
+    published_at,updated_at,enrollment_revision)
+    select r.id,r.workspace_id,r.snapshot_id,r.status,r.approval_required,r.join_enabled,r.scheduled_start_at,r.scheduled_end_at,
+      r.published_at,r.updated_at,r.enrollment_revision from jsonb_populate_recordset(null::public.publications,v_rows->'publications') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'publications') then raise exception 'Restore publication row count mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('publications',v_count);
+  if exists(select 1 from public.publications where workspace_id=v_hold.target_workspace_id
+     and (status<>'offline' or join_enabled or not approval_required))
+    or exists(select 1 from public.join_codes c join public.publications p on p.id=c.publication_id
+      where p.workspace_id=v_hold.target_workspace_id)
+    or exists(select 1 from public.enrollments where workspace_id=v_hold.target_workspace_id)
+    then raise exception 'Restore publication unexpectedly activated'; end if;
+  return v_counts;
+end;
+$$;
+revoke all on function private.review_insert_restore_publications(uuid,uuid,text) from public,anon,authenticated,service_role;
