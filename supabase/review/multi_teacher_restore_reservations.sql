@@ -1065,8 +1065,12 @@ begin
     private.review_matches_historical_row('student_code_versions',TG_OP,new.id::text,to_jsonb(new)) then
   select * into st from public.student_progress where workspace_id=new.workspace_id
     and enrollment_id=new.enrollment_id and problem_id=new.problem_id for update;
-  if not found or new.draft_revision>st.draft_revision or new.retain_until<new.created_at
-    or e.student_history_days<=0 or new.retain_until>now()+make_interval(days=>e.student_history_days)
+  if not found then raise exception 'Restore student version context mismatch'; end if;
+  -- billing_entitlements exposes numeric days; use the same integer day
+  -- conversion as the ordinary retention branch. Missing policy fails closed.
+  days:=e.student_history_days;
+  if new.draft_revision>st.draft_revision or new.retain_until<new.created_at
+    or days is null or days<=0 or new.retain_until>now()+make_interval(days=>days)
     or not exists(select 1 from public.enrollments en join public.publications p on p.id=en.publication_id
       join public.publication_snapshots sn on sn.workspace_id=en.workspace_id and sn.id=new.snapshot_id
       join public.publication_snapshot_problems sp on sp.snapshot_id=sn.id and sp.problem_id=new.problem_id
