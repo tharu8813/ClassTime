@@ -708,7 +708,7 @@ revoke all on function private.review_insert_restore_draft(uuid,uuid,text) from 
 create table private.review_restore_historical_rows(
   transaction_id xid8 not null,
   job_id uuid not null references private.review_archive_restore_holds(id) on delete restrict,
-  relation_name text not null check(relation_name in ('publication_snapshots','publication_snapshot_problems','enrollments')),
+  relation_name text not null check(relation_name in ('publication_snapshots','publication_snapshot_problems','enrollments','student_progress','student_code_versions','problem_attempts')),
   operation text not null check(operation in ('INSERT','UPDATE')),
   row_key text not null,
   expected_row jsonb not null,
@@ -997,3 +997,208 @@ begin
 end;
 $$;
 revoke all on function private.review_insert_restore_publications(uuid,uuid,text) from public,anon,authenticated,service_role;
+
+-- Historical learning INSERT only. All ordinary branches stay unchanged.
+create or replace function private.guard_student_progress() returns trigger language plpgsql security invoker set search_path='' as $$
+begin
+ if TG_OP='UPDATE' then
+  if (new.workspace_id,new.enrollment_id,new.problem_id,new.started_at) is distinct from (old.workspace_id,old.enrollment_id,old.problem_id,old.started_at) then raise exception 'Progress identity is immutable'; end if;
+  if new.draft_revision<>old.draft_revision+1 then raise exception 'Draft revision conflict'; end if;
+  if new.active_seconds<old.active_seconds then raise exception 'Active time cannot decrease'; end if;
+ end if;
+ if TG_OP='INSERT' and private.review_matches_historical_row('student_progress',TG_OP,
+    new.enrollment_id::text||'/'||new.problem_id::text,to_jsonb(new)) then
+  if not exists(select 1 from public.enrollments e join public.publications p on p.id=e.publication_id
+    join public.publication_snapshots sn on sn.workspace_id=e.workspace_id and sn.id=new.snapshot_id
+    join public.publication_snapshot_problems sp on sp.snapshot_id=sn.id and sp.problem_id=new.problem_id
+    where e.id=new.enrollment_id and e.workspace_id=new.workspace_id and e.status<>'active'
+      and p.status='offline' and not p.join_enabled and p.approval_required and sn.sealed_at is not null)
+    or new.updated_at<new.started_at then raise exception 'Restore progress context mismatch'; end if;
+  return new;
+ end if;
+ if not private.learning_context_ok(new.workspace_id,new.enrollment_id,new.problem_id,new.snapshot_id) then raise exception 'Current visible live problem required'; end if;
+ new.updated_at:=now();
+ return new;
+end $$;
+
+create or replace function private.guard_learning_record() returns trigger language plpgsql security invoker set search_path='' as $$
+declare due timestamptz; req uuid; max_score numeric;
+begin
+ if TG_TABLE_NAME='problem_attempts' and TG_OP='INSERT' and
+    private.review_matches_historical_row('problem_attempts',TG_OP,new.id::text,to_jsonb(new)) then
+  if not exists(select 1 from public.student_progress st join public.enrollments e on e.id=st.enrollment_id
+    join public.publications p on p.id=e.publication_id
+    join public.publication_snapshots sn on sn.workspace_id=st.workspace_id and sn.id=new.snapshot_id
+    join public.publication_snapshot_problems sp on sp.snapshot_id=sn.id and sp.problem_id=new.problem_id
+    where st.workspace_id=new.workspace_id and st.enrollment_id=new.enrollment_id and st.problem_id=new.problem_id
+      and e.status<>'active' and p.status='offline' and not p.join_enabled and p.approval_required
+      and sn.sealed_at is not null and (new.reported_score is null or new.reported_score<=sp.max_points))
+    then raise exception 'Restore attempt context mismatch'; end if;
+  return new;
+ end if;
+ perform 1 from public.student_progress where enrollment_id=new.enrollment_id and problem_id=new.problem_id and snapshot_id=new.snapshot_id for update;
+ if not found or not private.learning_context_ok(new.workspace_id,new.enrollment_id,new.problem_id,new.snapshot_id) then raise exception 'Current visible live problem required'; end if;
+ if TG_TABLE_NAME='problem_attempts' then
+  select max_points into max_score from public.publication_snapshot_problems where snapshot_id=new.snapshot_id and problem_id=new.problem_id;
+  if new.reported_score>max_score then raise exception 'Reported score exceeds maximum'; end if;
+  new.recorded_at:=now();
+ else
+  new.submitted_at:=now();
+  select d.due_at into due from public.problem_deadlines d join public.enrollments e on e.publication_id=d.publication_id where e.id=new.enrollment_id and d.problem_id=new.problem_id;
+  if due is not null and due<now() and not exists(select 1 from public.resubmission_requests r join public.submissions s on s.id=r.submission_id where s.enrollment_id=new.enrollment_id and s.problem_id=new.problem_id and r.closed_at is null and (r.expires_at is null or r.expires_at>now())) then raise exception 'Submission deadline passed'; end if;
+ end if;
+ return new;
+end $$;
+
+create or replace function private.guard_version_retention() returns trigger language plpgsql security invoker set search_path='' as $$
+declare a uuid; e record; days integer; rev bigint; st record;
+begin
+ if TG_OP='DELETE' then
+  if old.retain_until>now() then raise exception 'Retention period still active'; end if;
+  return old;
+ end if;
+ select billing_account_id,draft_revision into a,rev from public.workspaces where id=new.workspace_id and deleted_at is null;
+ if not found then raise exception 'Active workspace required'; end if;
+ select * into e from public.billing_entitlements where billing_account_id=a;
+ if not found or e.can_write is not true then raise exception 'Billing account is read-only'; end if;
+ if TG_TABLE_NAME='student_code_versions' and TG_OP='INSERT' and
+    private.review_matches_historical_row('student_code_versions',TG_OP,new.id::text,to_jsonb(new)) then
+  select * into st from public.student_progress where workspace_id=new.workspace_id
+    and enrollment_id=new.enrollment_id and problem_id=new.problem_id for update;
+  if not found then raise exception 'Restore student version context mismatch'; end if;
+  -- billing_entitlements exposes numeric days; use the same integer day
+  -- conversion as the ordinary retention branch. Missing policy fails closed.
+  days:=e.student_history_days;
+  if new.draft_revision>st.draft_revision or new.retain_until<new.created_at
+    or days is null or days<=0 or new.retain_until>now()+make_interval(days=>days)
+    or not exists(select 1 from public.enrollments en join public.publications p on p.id=en.publication_id
+      join public.publication_snapshots sn on sn.workspace_id=en.workspace_id and sn.id=new.snapshot_id
+      join public.publication_snapshot_problems sp on sp.snapshot_id=sn.id and sp.problem_id=new.problem_id
+      where en.id=new.enrollment_id and en.workspace_id=new.workspace_id and en.status<>'active'
+        and p.status='offline' and not p.join_enabled and p.approval_required and sn.sealed_at is not null)
+    then raise exception 'Restore student version context mismatch'; end if;
+  perform private.require_ready_object(new.object_key,a,new.workspace_id,null,null,array['student_draft']);
+  return new;
+ end if;
+ if TG_TABLE_NAME='workspace_versions' then
+  days:=e.workspace_history_days;
+  if new.draft_revision<>rev then raise exception 'Current workspace revision required'; end if;
+  perform private.require_ready_object(new.object_key,a,new.workspace_id,null,null,array['workspace_version']);
+ elsif TG_TABLE_NAME='workspace_backups' then
+  days:=e.backup_retention_days;
+  if new.draft_revision<>rev then raise exception 'Current workspace revision required'; end if;
+  perform private.require_ready_object(new.object_key,a,new.workspace_id,null,null,array['backup','workspace_version']);
+ else
+  days:=e.student_history_days;
+  select * into st from public.student_progress where workspace_id=new.workspace_id and enrollment_id=new.enrollment_id and problem_id=new.problem_id for update;
+  if not found or st.draft_revision<>new.draft_revision or st.snapshot_id<>new.snapshot_id or st.draft_object_key is distinct from new.object_key then raise exception 'Current student draft required'; end if;
+  perform private.require_ready_object(new.object_key,a,new.workspace_id,st.draft_sha256,st.draft_size_bytes,array['student_draft']);
+ end if;
+ if days<=0 then raise exception 'History not available for plan'; end if;
+ new.created_at:=now();
+ new.retain_until:=now()+make_interval(days=>days);
+ return new;
+end $$;
+
+-- Private composition only. The complete finalizer must still revalidate
+-- current authority and commit every remaining relation atomically.
+create function private.review_insert_restore_learning(p_job_id uuid,p_write_token uuid,p_plan_text text)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare v_hold private.review_archive_restore_holds%rowtype; v_rows jsonb; v_counts jsonb; v_count integer;
+begin
+  v_counts:=private.review_insert_restore_publications(p_job_id,p_write_token,p_plan_text);
+  select * into strict v_hold from private.review_archive_restore_holds where id=p_job_id for update;
+  v_rows:=p_plan_text::jsonb->'rows';
+  if jsonb_typeof(v_rows->'student_progress') is distinct from 'array' then raise exception 'Restore learning row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'student_progress')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'student_progress') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['workspace_id','enrollment_id','problem_id','snapshot_id','state','draft_revision','draft_object_key','draft_sha256','draft_size_bytes','active_seconds','started_at','updated_at'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>12
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'enrollment_id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'problem_id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'snapshot_id')::uuid=any(v_hold.target_ids),false)
+      or (r->>'draft_object_key' is not null and not coalesce((r->>'draft_object_key')=any(v_hold.object_keys),false))
+    ) then raise exception 'Restore learning row shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'student_code_versions') is distinct from 'array' then raise exception 'Restore learning row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'student_code_versions')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'student_code_versions') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','workspace_id','enrollment_id','problem_id','snapshot_id','draft_revision','object_key','created_at','retain_until'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>9
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'enrollment_id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'problem_id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'snapshot_id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'object_key')=any(v_hold.object_keys),false)
+    ) then raise exception 'Restore learning row shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'problem_attempts') is distinct from 'array' then raise exception 'Restore learning row shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'problem_attempts')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'problem_attempts') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','workspace_id','enrollment_id','problem_id','snapshot_id','outcome','counted','reported_score','duration_ms','recorded_at','practice'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>11
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'enrollment_id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'problem_id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'snapshot_id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+      
+    ) then raise exception 'Restore learning row shape mismatch'; end if;
+
+  insert into private.review_restore_historical_rows(transaction_id,job_id,relation_name,operation,row_key,expected_row)
+    select pg_current_xact_id(),p_job_id,'student_progress','INSERT',r.enrollment_id::text||'/'||r.problem_id::text,to_jsonb(r)
+    from jsonb_populate_recordset(null::public.student_progress,v_rows->'student_progress') r;
+  -- Use only the held exact row and normal FK/storage checks.
+  insert into public.student_progress(workspace_id,enrollment_id,problem_id,snapshot_id,state,draft_revision,draft_object_key,draft_sha256,draft_size_bytes,active_seconds,started_at,updated_at)
+    select r.workspace_id,r.enrollment_id,r.problem_id,r.snapshot_id,r.state,r.draft_revision,r.draft_object_key,r.draft_sha256,r.draft_size_bytes,r.active_seconds,r.started_at,r.updated_at
+    from jsonb_populate_recordset(null::public.student_progress,v_rows->'student_progress') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'student_progress') then raise exception 'Restore learning row count mismatch'; end if;
+  if exists(select 1 from private.review_restore_historical_rows e
+    left join public.student_progress r on r.enrollment_id::text||'/'||r.problem_id::text=e.row_key
+    where e.transaction_id=pg_current_xact_id() and e.job_id=p_job_id and e.relation_name='student_progress'
+      and to_jsonb(r) is distinct from e.expected_row)
+    then raise exception 'Restore learning row metadata mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('student_progress',v_count);
+  delete from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id and relation_name='student_progress';
+
+  insert into private.review_restore_historical_rows(transaction_id,job_id,relation_name,operation,row_key,expected_row)
+    select pg_current_xact_id(),p_job_id,'student_code_versions','INSERT',r.id::text,to_jsonb(r)
+    from jsonb_populate_recordset(null::public.student_code_versions,v_rows->'student_code_versions') r;
+  -- Use only the held exact row and normal FK/storage checks.
+  insert into public.student_code_versions(id,workspace_id,enrollment_id,problem_id,snapshot_id,draft_revision,object_key,created_at,retain_until)
+    select r.id,r.workspace_id,r.enrollment_id,r.problem_id,r.snapshot_id,r.draft_revision,r.object_key,r.created_at,r.retain_until
+    from jsonb_populate_recordset(null::public.student_code_versions,v_rows->'student_code_versions') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'student_code_versions') then raise exception 'Restore learning row count mismatch'; end if;
+  if exists(select 1 from private.review_restore_historical_rows e
+    left join public.student_code_versions r on r.id::text=e.row_key
+    where e.transaction_id=pg_current_xact_id() and e.job_id=p_job_id and e.relation_name='student_code_versions'
+      and to_jsonb(r) is distinct from e.expected_row)
+    then raise exception 'Restore learning row metadata mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('student_code_versions',v_count);
+  delete from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id and relation_name='student_code_versions';
+
+  insert into private.review_restore_historical_rows(transaction_id,job_id,relation_name,operation,row_key,expected_row)
+    select pg_current_xact_id(),p_job_id,'problem_attempts','INSERT',r.id::text,to_jsonb(r)||jsonb_build_object('request_id',r.id)
+    from jsonb_populate_recordset(null::public.problem_attempts,v_rows->'problem_attempts') r;
+  -- New attempt UUID is also its new idempotency key; source request IDs were not captured.
+  insert into public.problem_attempts(id,workspace_id,enrollment_id,problem_id,snapshot_id,outcome,counted,reported_score,duration_ms,recorded_at,practice,request_id)
+    select r.id,r.workspace_id,r.enrollment_id,r.problem_id,r.snapshot_id,r.outcome,r.counted,r.reported_score,r.duration_ms,r.recorded_at,r.practice,r.id
+    from jsonb_populate_recordset(null::public.problem_attempts,v_rows->'problem_attempts') r order by r.recorded_at,r.id;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'problem_attempts') then raise exception 'Restore learning row count mismatch'; end if;
+  if exists(select 1 from private.review_restore_historical_rows e
+    left join public.problem_attempts r on r.id::text=e.row_key
+    where e.transaction_id=pg_current_xact_id() and e.job_id=p_job_id and e.relation_name='problem_attempts'
+      and to_jsonb(r) is distinct from e.expected_row)
+    then raise exception 'Restore learning row metadata mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('problem_attempts',v_count);
+  delete from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id and relation_name='problem_attempts';
+  return v_counts;
+end;
+$$;
+revoke all on function private.review_insert_restore_learning(uuid,uuid,text) from public,anon,authenticated,service_role;
