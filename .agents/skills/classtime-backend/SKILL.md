@@ -172,3 +172,8 @@ metadata:
   closure and in-memory reader into the existing review plan with a separate current
   target evidence reader. Never use SHA-256 as provenance or authorization. Keep backup
   POST and restore gated. See [backup recovery](../../../docs/backend/PRIVATE_CLASSROOM_BACKUP_RECOVERY.md). DEVFLOW_STOP.
+
+- F3f-2a-2b-3i-3: `prepareReviewArchiveRestorePreflight` takes a server-owned sealed
+  catalog reader and a separate current target evidence reader. Validate the owner,
+  session, environment and bound checksum before interpreting archive metadata.
+  Legacy catalog rows and client evidence cannot establish provenance. DEVFLOW_STOP.

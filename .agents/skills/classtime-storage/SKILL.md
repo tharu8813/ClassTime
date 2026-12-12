@@ -147,3 +147,8 @@ metadata:
   graph edge, and apply the existing 10-object/12MB payload and 12MB metadata bounds.
   Durable storage, authenticated provenance and conditional writes remain separate gates.
   `canRestore=false`. DEVFLOW_STOP.
+
+- F3f-2a-2b-3i-3: read archive bytes only after checking sealed catalog evidence.
+  The internal byte reader must cap the read at the sealed length and use the
+  immutable storage locator. Source inspection and target HEAD are separate;
+  transactional reservation and conditional creation remain future gates.

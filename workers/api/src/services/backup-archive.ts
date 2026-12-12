@@ -13,7 +13,7 @@ const TIME_OFFSET = LENGTH_OFFSET + 4;
 const METADATA_HASH_OFFSET = TIME_OFFSET + 24;
 const HASH_SIZE = 32;
 const HEADER_SIZE = METADATA_HASH_OFFSET + HASH_SIZE;
-const MAX_ARCHIVE_BYTES = HEADER_SIZE + REVIEW_BACKUP_BUNDLE_LIMITS.metadataBytes
+export const MAX_REVIEW_BACKUP_ARCHIVE_BYTES = HEADER_SIZE + REVIEW_BACKUP_BUNDLE_LIMITS.metadataBytes
   + REVIEW_BACKUP_BUNDLE_LIMITS.objectBytes + HASH_SIZE;
 
 type Closure = ReturnType<typeof parseReviewBackupClosureSource>;
@@ -120,8 +120,8 @@ export async function createReviewBackupArchive(bundle: ReviewBackupIntegrityBun
 
 /** Offline inspection. All reads come from private archive bytes. A verified
  * archive is still untrusted as to origin, account authority and restore scope. */
-export async function verifyReviewBackupArchive(input: Uint8Array, workspaceId: string) {
-  if (input.byteLength > MAX_ARCHIVE_BYTES) throw new ApiError('payload_too_large');
+export async function verifyReviewBackupArchive(input: Uint8Array, workspaceId: string, expectedArchiveSha256?: string) {
+  if (input.byteLength > MAX_REVIEW_BACKUP_ARCHIVE_BYTES) throw new ApiError('payload_too_large');
   if (input.byteLength < HEADER_SIZE + HASH_SIZE) return invalidBackupSource();
   const bytes = new Uint8Array(input);
   if (!MAGIC.every((byte, index) => bytes[index] === byte)) return invalidBackupSource();
@@ -135,7 +135,8 @@ export async function verifyReviewBackupArchive(input: Uint8Array, workspaceId: 
   // as a user-supplied filename or path.
   const createdAt = validateTimestamp(String.fromCharCode(...prefix.subarray(TIME_OFFSET, METADATA_HASH_OFFSET)));
   const archiveSha256 = hex(await sha256(prefix));
-  if (archiveSha256 !== hex(bytes.subarray(prefix.length))) return invalidBackupSource();
+  if (archiveSha256 !== hex(bytes.subarray(prefix.length)) ||
+      (expectedArchiveSha256 !== undefined && archiveSha256 !== expectedArchiveSha256)) return invalidBackupSource();
   const metadata = prefix.subarray(HEADER_SIZE, payloadStart);
   const metadataSha256 = hex(await sha256(metadata));
   if (metadataSha256 !== hex(prefix.subarray(METADATA_HASH_OFFSET, HEADER_SIZE))) return invalidBackupSource();

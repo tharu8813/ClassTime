@@ -10,9 +10,9 @@ import { createStorageRoutes } from '../../src/routes/storage.ts';
 import { createEnrollmentRoutes } from '../../src/routes/enrollments.ts';
 import { createApp } from '../../src/app.ts';
 import { defaultDeps } from '../../src/deps.ts';
-import { createReviewBackupArchive, verifyReviewBackupArchive } from '../../src/services/backup-archive.ts';
+import { createReviewBackupArchive } from '../../src/services/backup-archive.ts';
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
-import { prepareReviewRestoreStoragePreflight } from '../../src/services/backup-restore-storage-preflight.ts';
+import { prepareReviewArchiveRestorePreflight } from '../../src/services/backup-archive-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
 import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
@@ -855,12 +855,27 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const restoreAllocated:string[]=[];let restoreCursor=0;
  const allocateRestore=()=>restoreAllocated[restoreCursor++]??(restoreAllocated.push(crypto.randomUUID()),restoreAllocated[restoreCursor-1]!);
  const restoreReader=(q:Parameters<typeof readReviewRestoreTargetEvidence>[1])=>readReviewRestoreTargetEvidence(evidenceContext,q);
- const archive=await createReviewBackupArchive(integrity);
- const inspected=await verifyReviewBackupArchive(archive.bytes,otherId);
- expect(inspected.source).toEqual(pinSource);
- expect(inspected.archiveSha256).toBe(archive.archiveSha256);
- const restoreBucket={get:inspected.bucket.get,head:bucket.head.bind(bucket)};
- const storageReview=await prepareReviewRestoreStoragePreflight(restoreBucket,otherId,inspected.source,restoreContext,restoreReader,allocateRestore);
+ const archiveCreatedAt=new Date().toISOString();
+ const archive=await createReviewBackupArchive(integrity,archiveCreatedAt);
+ const archiveRequest={...restoreContext,backupId:crypto.randomUUID(),sourceWorkspaceId:otherId};
+ // Synthetic catalog record. Current account and collision evidence comes
+ // from the existing disposable Auth/PostgREST and R2 integrations.
+ const catalogEvidence={
+   format:'classtime.review.archive-provenance.v1',archiveFormat:'CTBK0001',state:'sealed',
+   environmentId:crypto.randomUUID(),backupId:archiveRequest.backupId,sourceWorkspaceId:otherId,
+   captureId:crypto.randomUUID(),ownerId:owner.id,sessionId:owner.sessionId,
+   draftRevision:integrity.draftRevision,createdAt:archiveCreatedAt,byteLength:archive.bytes.length,
+   metadataSha256:integrity.metadataSha256,archiveSha256:archive.archiveSha256,
+ };
+ const restoreDependencies:Parameters<typeof prepareReviewArchiveRestorePreflight>[1]={
+   environmentId:catalogEvidence.environmentId,
+   async readSealedArchive(){return catalogEvidence;},
+   async readArchiveBytes(){return archive.bytes;},
+   readCurrentTarget:restoreReader,targetBucket:bucket,
+ };
+ const storageReview=await prepareReviewArchiveRestorePreflight(archiveRequest,restoreDependencies,allocateRestore);
+ expect(storageReview.provenance).toEqual({backupId:catalogEvidence.backupId,
+   captureId:catalogEvidence.captureId,archiveSha256:catalogEvidence.archiveSha256});
  expect(storageReview.canRestore).toBe(false);
  expect(storageReview.bucketPreflight.checkedTargetKeyCount).toBe(4);
  expect(storageReview.storageQuota.requiredBytes).toBe(String(pinAnswerBytes.byteLength+pinTestBytes.byteLength+
@@ -871,7 +886,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await bucket.put(orphanTarget,new Uint8Array([42]));
  try {
    restoreCursor=0;
-   await expect(prepareReviewRestoreStoragePreflight(restoreBucket,otherId,inspected.source,restoreContext,restoreReader,allocateRestore))
+   await expect(prepareReviewArchiveRestorePreflight(archiveRequest,restoreDependencies,allocateRestore))
      .rejects.toMatchObject({code:'state_conflict'});
    expect(await bucket.head(orphanTarget)).not.toBeNull();
  } finally { await bucket.delete(orphanTarget); }

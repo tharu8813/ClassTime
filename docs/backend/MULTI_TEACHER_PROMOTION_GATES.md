@@ -1011,3 +1011,9 @@ canRestore=false. DEVFLOW_STOP.
   collision preflight. Keep archive persistence, authenticated provenance, atomic
   restoration and route activation gated. See [backup/recovery](PRIVATE_CLASSROOM_BACKUP_RECOVERY.md).
   `canRestore=false`. DEVFLOW_STOP.
+
+- F3f-2a-2b-3i-3: the read-only archive restore preflight requires server-catalog
+  provenance bound to the current owner/session and environment before reading the
+  immutable bytes. Recheck current target scope and capacity after verification.
+  Synthetic catalog only. Durable sealing, authorization at write time and restore
+  execution remain gated. `canRestore=false`. DEVFLOW_STOP.
