@@ -329,3 +329,8 @@
 ## 일반 저장 예약 선행 경합 검증 후보
 
 - #346 수정 head 53bf280 CI 5/5 통과. 실제 일반 예약 RPC 트랜잭션의 공유 잠금 상태에서 같은 UUID의 복구 예약 RPC가 배타 잠금을 기다리는 것을 관찰한다. 일반 예약 커밋 시 복구 충돌, 롤백 시 미청구 복구 예약 성공을 검증한다. 일회용 fixture 정리 후 기존 상태 및 bucket inventory 불변 확인. 신규 CI 대기, 로컬 실행 없음. 외부 R2 및 기타 entity writer fence 미완료. DEVFLOW_STOP; canRestore=false.
+
+## 수업·문제 ID 보호 후보
+
+- #347 (8589ac9) CI 4/4 통과. lessons/problems INSERT 및 ID 변경 UPDATE에 공유 try namespace lock과 미해제 복구 UUID 충돌 검사를 추가했다. 일반 내용 수정 및 동일 ID UPDATE는 차단하지 않는다. 두 관계의 정상 복구 삽입은 배타 트랜잭션 내 예약 해제 후 수행된다. workspaces는 예약 해제 전에 삽입되므로 이번 guard에서 제외했다.
+- 격리 롤백 SQL에서 예약된 저장소 UUID를 수업/문제 ID로 사용하거나 문제 ID를 변경하는 시도를 거부하고 독립 삽입/일반 수정 및 revision/hold/usage/inventory 불변을 확인한다. CI 대기, 로컬 실행 없음. 다른 엔티티와 외부 R2 fence 미완료. DEVFLOW_STOP; canRestore=false.
