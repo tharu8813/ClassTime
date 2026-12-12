@@ -30,7 +30,7 @@ begin
   if scope_id is null then return jsonb_build_object('status','denied'); end if;
   with page as materialized (
     select o.job_id,o.phase,o.pending_puts,h.source_workspace_id,h.target_workspace_id,
-      h.created_at,h.expires_at,h.reserved_bytes,cardinality(h.object_keys) as total,
+      h.created_at,h.expires_at,h.reserved_bytes,h.released_at,cardinality(h.object_keys) as total,
       greatest(h.created_at,h.write_claimed_at,h.writes_frozen_at,h.commit_prepared_at,
         h.cleanup_claimed_at,h.cleanup_completed_at,h.released_at) as changed
     from private.review_restore_operations o
@@ -43,6 +43,7 @@ begin
       'jobId',p.job_id,'sourceId',p.source_workspace_id,'targetId',p.target_workspace_id,
       'phase',p.phase,'createdAt',p.created_at,'expiresAt',p.expires_at,
       'expired',p.expires_at<=statement_timestamp(),'reservedBytes',p.reserved_bytes::text,
+      'heldBytes',case when p.released_at is null then p.reserved_bytes::text else '0' end,
       'objectCount',p.total,'createdCount',a.created,'pendingPuts',p.pending_puts,
       'conditionFailures',a.conflicts,'lastEventAt',greatest(p.changed,a.last_event)
     ) as item
