@@ -708,7 +708,7 @@ revoke all on function private.review_insert_restore_draft(uuid,uuid,text) from 
 create table private.review_restore_historical_rows(
   transaction_id xid8 not null,
   job_id uuid not null references private.review_archive_restore_holds(id) on delete restrict,
-  relation_name text not null check(relation_name in ('publication_snapshots','publication_snapshot_problems','enrollments','student_progress','student_code_versions','problem_attempts','submissions','grading_runs','grades','student_feedback','resubmission_requests')),
+  relation_name text not null check(relation_name in ('publication_snapshots','publication_snapshot_problems','enrollments','student_progress','student_code_versions','problem_attempts','submissions','grading_runs','grades','student_feedback','resubmission_requests','problem_deadlines','enrollment_problem_visibility','classroom_announcements','workspace_versions')),
   operation text not null check(operation in ('INSERT','UPDATE')),
   row_key text not null,
   expected_row jsonb not null,
@@ -1089,6 +1089,16 @@ begin
         and p.status='offline' and not p.join_enabled and p.approval_required and sn.sealed_at is not null)
     then raise exception 'Restore student version context mismatch'; end if;
   perform private.require_ready_object(new.object_key,a,new.workspace_id,null,null,array['student_draft']);
+  return new;
+ end if;
+ if TG_TABLE_NAME='workspace_versions' and TG_OP='INSERT' and
+    private.review_matches_historical_row('workspace_versions',TG_OP,new.id::text,to_jsonb(new)) then
+  days:=e.workspace_history_days;
+  if days is null or days<=0 or new.draft_revision>rev or new.retain_until<new.created_at
+     or new.retain_until>now()+make_interval(days=>days)
+     or not exists(select 1 from public.user_roles where user_id=new.created_by and role='teacher')
+     then raise exception 'Restore workspace version context mismatch'; end if;
+  perform private.require_ready_object(new.object_key,a,new.workspace_id,null,null,array['workspace_version']);
   return new;
  end if;
  if TG_TABLE_NAME='workspace_versions' then
@@ -1505,3 +1515,170 @@ begin
 end;
 $$;
 revoke all on function private.review_insert_restore_grade_history(uuid,uuid,text) from public,anon,authenticated,service_role;
+
+create or replace function private.guard_classroom_teacher_record() returns trigger language plpgsql security invoker set search_path='' as $$
+declare w uuid; u uuid; k text; evidence jsonb;
+begin
+ select workspace_id into w from public.publications where id=new.publication_id;
+ if TG_TABLE_NAME='problem_deadlines' then u:=new.updated_by; if w is distinct from new.workspace_id then raise exception 'Workspace mismatch'; end if;
+ else u:=new.author_id; end if;
+ if TG_OP='INSERT' then
+  if TG_TABLE_NAME='problem_deadlines' then k:=new.publication_id::text||'/'||new.problem_id::text; evidence:=to_jsonb(new);
+  else k:=new.id::text; evidence:=to_jsonb(new)||jsonb_build_object('workspace_id',w); end if;
+  if private.review_matches_historical_row(TG_TABLE_NAME,TG_OP,k,evidence) then
+   if not exists(select 1 from public.user_roles where user_id=u and role='teacher')
+     or not exists(select 1 from public.publications where id=new.publication_id and workspace_id=w
+       and status='offline' and not join_enabled and approval_required)
+     then raise exception 'Restore classroom record context mismatch'; end if;
+   return new;
+  end if;
+ end if;
+ if not private.can_grade_workspace(w,u) then raise exception 'Authorized teacher required'; end if;
+ return new;
+end $$;
+
+create or replace function private.guard_problem_visibility() returns trigger language plpgsql security invoker set search_path='' as $$
+begin
+ if TG_OP='UPDATE' and (new.workspace_id,new.enrollment_id,new.problem_id) is distinct from (old.workspace_id,old.enrollment_id,old.problem_id) then raise exception 'Visibility identity immutable'; end if;
+ if TG_OP='INSERT' and private.review_matches_historical_row('enrollment_problem_visibility',TG_OP,
+   new.enrollment_id::text||'/'||new.problem_id::text,to_jsonb(new)) then
+  if not exists(select 1 from public.user_roles where user_id=new.changed_by and role='teacher')
+    or not exists(select 1 from public.enrollments e join public.publications p on p.id=e.publication_id
+      where e.id=new.enrollment_id and e.workspace_id=new.workspace_id and e.status<>'active'
+        and p.status='offline' and not p.join_enabled and p.approval_required)
+    then raise exception 'Restore visibility context mismatch'; end if;
+  return new;
+ end if;
+ if not private.can_edit_workspace(new.workspace_id,new.changed_by) then raise exception 'Authorized workspace editor required'; end if;
+ new.updated_at:=now(); return new;
+end $$;
+
+-- Full relation insertion building block, still not a finalizer. Every
+-- relation must have an exact count, and no temporary permits may survive.
+create function private.review_insert_restore_classroom_history(p_job_id uuid,p_write_token uuid,p_plan_text text)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare v_hold private.review_archive_restore_holds%rowtype; v_rows jsonb; v_counts jsonb; v_count integer;
+begin
+  v_counts:=private.review_insert_restore_grade_history(p_job_id,p_write_token,p_plan_text);
+  select * into strict v_hold from private.review_archive_restore_holds where id=p_job_id for update;
+  v_rows:=p_plan_text::jsonb->'rows';
+  if jsonb_typeof(v_rows->'problem_deadlines') is distinct from 'array' then raise exception 'Restore classroom history shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'problem_deadlines')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'problem_deadlines') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['workspace_id','publication_id','problem_id','due_at','updated_by','updated_at'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>6
+      or not coalesce((r->>'updated_by')::uuid=any(v_hold.account_ids),false)
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'publication_id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'problem_id')::uuid=any(v_hold.target_ids),false)
+      or not exists(select 1 from public.publications p where p.id=(r->>'publication_id')::uuid and p.workspace_id=v_hold.target_workspace_id and p.status='offline' and not p.join_enabled and p.approval_required)
+      
+    ) then raise exception 'Restore classroom history shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'enrollment_problem_visibility') is distinct from 'array' then raise exception 'Restore classroom history shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'enrollment_problem_visibility')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'enrollment_problem_visibility') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['workspace_id','enrollment_id','problem_id','visible','changed_by','updated_at'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>6
+      or not coalesce((r->>'changed_by')::uuid=any(v_hold.account_ids),false)
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'enrollment_id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'problem_id')::uuid=any(v_hold.target_ids),false)
+      
+      
+    ) then raise exception 'Restore classroom history shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'classroom_announcements') is distinct from 'array' then raise exception 'Restore classroom history shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'classroom_announcements')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'classroom_announcements') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','publication_id','author_id','title','body','created_at','withdrawn_at'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>7
+      or not coalesce((r->>'author_id')::uuid=any(v_hold.account_ids),false)
+      
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+      or not coalesce((r->>'publication_id')::uuid=any(v_hold.target_ids),false)
+      or not exists(select 1 from public.publications p where p.id=(r->>'publication_id')::uuid and p.workspace_id=v_hold.target_workspace_id and p.status='offline' and not p.join_enabled and p.approval_required)
+      
+    ) then raise exception 'Restore classroom history shape mismatch'; end if;
+  if jsonb_typeof(v_rows->'workspace_versions') is distinct from 'array' then raise exception 'Restore classroom history shape mismatch'; end if;
+  if jsonb_array_length(v_rows->'workspace_versions')>10000 or exists(
+    select 1 from jsonb_array_elements(v_rows->'workspace_versions') r where
+      jsonb_typeof(r) is distinct from 'object'
+      or not (r ?& array['id','workspace_id','draft_revision','object_key','created_by','created_at','retain_until','label'])
+      or (select count(*) from jsonb_object_keys(case when jsonb_typeof(r)='object' then r else '{}'::jsonb end))<>8
+      or not coalesce((r->>'created_by')::uuid=any(v_hold.account_ids),false)
+      or r->>'workspace_id' is distinct from v_hold.target_workspace_id::text
+      or not coalesce((r->>'id')::uuid=any(v_hold.target_ids),false)
+      
+      or not coalesce((r->>'object_key')=any(v_hold.object_keys),false)
+    ) then raise exception 'Restore classroom history shape mismatch'; end if;
+
+  insert into private.review_restore_historical_rows(transaction_id,job_id,relation_name,operation,row_key,expected_row)
+    select pg_current_xact_id(),p_job_id,'problem_deadlines','INSERT',r.publication_id::text||'/'||r.problem_id::text,to_jsonb(r)
+    from jsonb_populate_recordset(null::public.problem_deadlines,v_rows->'problem_deadlines') r;
+  insert into public.problem_deadlines(workspace_id,publication_id,problem_id,due_at,updated_by,updated_at)
+    select r.workspace_id,r.publication_id,r.problem_id,r.due_at,r.updated_by,r.updated_at from jsonb_populate_recordset(null::public.problem_deadlines,v_rows->'problem_deadlines') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'problem_deadlines') then raise exception 'Restore classroom history count mismatch'; end if;
+  if exists(select 1 from private.review_restore_historical_rows e
+    left join public.problem_deadlines r on r.publication_id::text||'/'||r.problem_id::text=e.row_key
+    where e.transaction_id=pg_current_xact_id() and e.job_id=p_job_id and e.relation_name='problem_deadlines'
+      and (to_jsonb(r)) is distinct from e.expected_row)
+    then raise exception 'Restore classroom history metadata mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('problem_deadlines',v_count);
+  delete from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id and relation_name='problem_deadlines';
+
+  insert into private.review_restore_historical_rows(transaction_id,job_id,relation_name,operation,row_key,expected_row)
+    select pg_current_xact_id(),p_job_id,'enrollment_problem_visibility','INSERT',r.enrollment_id::text||'/'||r.problem_id::text,to_jsonb(r)
+    from jsonb_populate_recordset(null::public.enrollment_problem_visibility,v_rows->'enrollment_problem_visibility') r;
+  insert into public.enrollment_problem_visibility(workspace_id,enrollment_id,problem_id,visible,changed_by,updated_at)
+    select r.workspace_id,r.enrollment_id,r.problem_id,r.visible,r.changed_by,r.updated_at from jsonb_populate_recordset(null::public.enrollment_problem_visibility,v_rows->'enrollment_problem_visibility') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'enrollment_problem_visibility') then raise exception 'Restore classroom history count mismatch'; end if;
+  if exists(select 1 from private.review_restore_historical_rows e
+    left join public.enrollment_problem_visibility r on r.enrollment_id::text||'/'||r.problem_id::text=e.row_key
+    where e.transaction_id=pg_current_xact_id() and e.job_id=p_job_id and e.relation_name='enrollment_problem_visibility'
+      and (to_jsonb(r)) is distinct from e.expected_row)
+    then raise exception 'Restore classroom history metadata mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('enrollment_problem_visibility',v_count);
+  delete from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id and relation_name='enrollment_problem_visibility';
+
+  insert into private.review_restore_historical_rows(transaction_id,job_id,relation_name,operation,row_key,expected_row)
+    select pg_current_xact_id(),p_job_id,'classroom_announcements','INSERT',r.id::text,to_jsonb(r)||jsonb_build_object('workspace_id',v_hold.target_workspace_id)
+    from jsonb_populate_recordset(null::public.classroom_announcements,v_rows->'classroom_announcements') r;
+  insert into public.classroom_announcements(id,publication_id,author_id,title,body,created_at,withdrawn_at)
+    select r.id,r.publication_id,r.author_id,r.title,r.body,r.created_at,r.withdrawn_at from jsonb_populate_recordset(null::public.classroom_announcements,v_rows->'classroom_announcements') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'classroom_announcements') then raise exception 'Restore classroom history count mismatch'; end if;
+  if exists(select 1 from private.review_restore_historical_rows e
+    left join public.classroom_announcements r on r.id::text=e.row_key
+    where e.transaction_id=pg_current_xact_id() and e.job_id=p_job_id and e.relation_name='classroom_announcements'
+      and (to_jsonb(r)||jsonb_build_object('workspace_id',v_hold.target_workspace_id)) is distinct from e.expected_row)
+    then raise exception 'Restore classroom history metadata mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('classroom_announcements',v_count);
+  delete from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id and relation_name='classroom_announcements';
+
+  insert into private.review_restore_historical_rows(transaction_id,job_id,relation_name,operation,row_key,expected_row)
+    select pg_current_xact_id(),p_job_id,'workspace_versions','INSERT',r.id::text,to_jsonb(r)
+    from jsonb_populate_recordset(null::public.workspace_versions,v_rows->'workspace_versions') r;
+  insert into public.workspace_versions(id,workspace_id,draft_revision,object_key,created_by,created_at,retain_until,label)
+    select r.id,r.workspace_id,r.draft_revision,r.object_key,r.created_by,r.created_at,r.retain_until,r.label from jsonb_populate_recordset(null::public.workspace_versions,v_rows->'workspace_versions') r;
+  get diagnostics v_count=row_count;
+  if v_count<>jsonb_array_length(v_rows->'workspace_versions') then raise exception 'Restore classroom history count mismatch'; end if;
+  if exists(select 1 from private.review_restore_historical_rows e
+    left join public.workspace_versions r on r.id::text=e.row_key
+    where e.transaction_id=pg_current_xact_id() and e.job_id=p_job_id and e.relation_name='workspace_versions'
+      and (to_jsonb(r)) is distinct from e.expected_row)
+    then raise exception 'Restore classroom history metadata mismatch'; end if;
+  v_counts:=v_counts||jsonb_build_object('workspace_versions',v_count);
+  delete from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id and relation_name='workspace_versions';
+  if exists(select 1 from jsonb_each(v_rows) r where jsonb_typeof(r.value) is distinct from 'array'
+    or (v_counts->>r.key)::integer is distinct from jsonb_array_length(r.value))
+    or exists(select 1 from jsonb_object_keys(v_counts) k where not (v_rows ? k))
+    or exists(select 1 from private.review_restore_historical_rows where transaction_id=pg_current_xact_id() and job_id=p_job_id)
+    then raise exception 'Restore complete relation count mismatch'; end if;
+  return v_counts;
+end;
+$$;
+revoke all on function private.review_insert_restore_classroom_history(uuid,uuid,text) from public,anon,authenticated,service_role;
