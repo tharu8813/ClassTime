@@ -11,6 +11,7 @@ import { createEnrollmentRoutes } from '../../src/routes/enrollments.ts';
 import { createApp } from '../../src/app.ts';
 import { defaultDeps } from '../../src/deps.ts';
 import { createReviewBackupArchive } from '../../src/services/backup-archive.ts';
+import { storeReviewBackupArchive } from '../../src/services/backup-archive-storage.ts';
 import { encryptReviewBackupArchive, importReviewBackupMasterKey } from '../../src/services/backup-archive-encryption.ts';
 import { prepareReviewBackupIntegrityBundle } from '../../src/services/backup-integrity-bundle.ts';
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
@@ -952,6 +953,40 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    expect(await bucket.head(orphanTarget)).not.toBeNull();
  } finally { await bucket.delete(orphanTarget); }
 
+ // Exercise actual capture, quota reservation, conditional write and DB
+ // sealing. Fail after physical creation to exercise restart on the same ID.
+ const backupJobId=crypto.randomUUID();
+ const backupJobInput={workspaceId:otherId,jobId:backupJobId};
+ const storageDeps={bucket,keyring,writeKeyVersion:1};
+ let jobObjectKey='';
+ await expect(storeReviewBackupArchive(evidenceContext,backupJobInput,{
+   ...storageDeps,bucket:{
+     get:bucket.get.bind(bucket),
+     async put(key,value,options){
+       jobObjectKey=key;
+       expect(await bucket.put(key,value,options)).not.toBeNull();
+       throw new Error('Synthetic interruption after conditional PUT');
+     },
+   },
+ })).rejects.toThrow('Synthetic interruption after conditional PUT');
+ expect(jobObjectKey).toMatch(/^workspaces\//);
+ expect(sql(`select state from private.review_backup_archive_jobs where id='${backupJobId}';`)).toBe('reserved');
+ expect(await rpc('review_read_backup_archive_seal',{...sealArgs,p_backup_id:backupJobId})).toEqual({status:'denied'});
+ const sealedJob=await storeReviewBackupArchive(evidenceContext,backupJobInput,storageDeps);
+ expect(sealedJob).toEqual({backupId:backupJobId,canRestore:false});
+ expect(await storeReviewBackupArchive(evidenceContext,backupJobInput,storageDeps)).toEqual(sealedJob);
+ expect(sql(`select count(*) from public.workspace_backups where id='${backupJobId}';`)).toBe('1');
+ expect(sql(`select status from public.storage_objects where object_key='${jobObjectKey}';`)).toBe('ready');
+ expect(await rpc('review_read_backup_archive_seal',{...sealArgs,p_backup_id:backupJobId})).toMatchObject({
+   objectKey:jobObjectKey,evidence:{backupId:backupJobId,archiveFormat:'CTBK0001',sourceWorkspaceId:otherId},
+ });
+ await expect(storeReviewBackupArchive(evidenceContext,{...backupJobInput,workspaceId:ws.id},storageDeps))
+   .rejects.toMatchObject({code:'not_found'});
+ expect(sql("select not has_function_privilege('anon','api.review_backup_archive_job(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('authenticated','api.review_backup_archive_job(uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE');")).toBe('t');
+ restoreCursor=0;
+ expect(await prepareCatalogReviewArchiveRestorePreflight(evidenceContext,{...archiveRequest,backupId:backupJobId},
+   restoreDependencies,allocateRestore)).toMatchObject({provenance:{backupId:backupJobId},canRestore:false});
+
  expect(sql("select not has_function_privilege('anon','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE') and not has_function_privilege('authenticated','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE') and has_function_privilege('service_role','api.review_create_publication_snapshot(uuid,uuid,uuid,bigint,text,text,text,text,jsonb,uuid[],uuid[])','EXECUTE');")).toBe('t');
  // A failed seal after registering private pins must roll them back.
  const rejectSnap=crypto.randomUUID(),rejectStudent=crypto.randomUUID(),rejectPrivate=crypto.randomUUID();
@@ -1158,7 +1193,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await put(teacher,uploadId,404);
  await put(teacher,pending,404,pendingBytes);
  expect(await bucket.head(pendingObjectKey)).toBeNull();
- expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey].sort());
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual([objectKey,...historicalKeys,closureParentKey,closureChildKey,storedKey,jobObjectKey].sort());
  expect(new Uint8Array(await (await request(owner,objectPath,200)).arrayBuffer())).toEqual(payload);
  expect(await (await request(teacher,'/v1/workspaces',200)).json()).toMatchObject({data:[]});
  await request(teacher,root,404);
