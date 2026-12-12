@@ -3264,6 +3264,99 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(unchangedFaultArchive).not.toBeNull();
  expect(createHash('sha256').update(new Uint8Array(await unchangedFaultArchive!.arrayBuffer())).digest('hex')).toBe(faultCipherHash);
 
+ // STEP 16-8: exercise real scoped authorization for both fresh jobs
+ // and existing receipts. Valid signed identities are distinct from a
+ // mismatched JWT/actor pair. No storage calls are allowed on denial.
+ const scopeStudentToken=await signFinal(student.id,student.sessionId,Math.floor(Date.now()/1000)+300);
+ const scopeTeacherCtx={...finalCtx,actorId:teacher.id,sessionId:teacher.sessionId,accessToken:wrongActorToken};
+ const scopeStudentCtx={...finalCtx,actorId:student.id,sessionId:student.sessionId,accessToken:scopeStudentToken};
+ const scopeCases=[
+   {name:'uninvited approved teacher',ctx:scopeTeacherCtx,job:{...holdJob,jobId:crypto.randomUUID()},deps:noStorage},
+   {name:'student identity',ctx:scopeStudentCtx,job:{...holdJob,jobId:crypto.randomUUID()},deps:noStorage},
+   {name:'fresh wrong environment',ctx:finalCtx,job:{...holdJob,jobId:crypto.randomUUID()},deps:{...noStorage,keyring:{...keyring,environmentId:crypto.randomUUID()}}},
+   {name:'fresh unknown backup',ctx:finalCtx,job:{...holdJob,jobId:crypto.randomUUID(),backupId:crypto.randomUUID()},deps:noStorage},
+   {name:'fresh wrong source course',ctx:finalCtx,job:{...holdJob,jobId:crypto.randomUUID(),sourceWorkspaceId:ws.id},deps:noStorage},
+   {name:'fresh wrong billing account',ctx:finalCtx,job:{...holdJob,jobId:crypto.randomUUID(),targetBillingAccountId:crypto.randomUUID()},deps:noStorage},
+   {name:'receipt foreign teacher',ctx:scopeTeacherCtx,job:generationTwoJob,deps:noStorage},
+   {name:'receipt student',ctx:scopeStudentCtx,job:generationTwoJob,deps:noStorage},
+   {name:'receipt wrong environment',ctx:finalCtx,job:generationTwoJob,deps:{...noStorage,keyring:{...keyring,environmentId:crypto.randomUUID()}}},
+   {name:'receipt different existing backup',ctx:finalCtx,job:{...generationTwoJob,backupId:backupJobId},deps:noStorage},
+   {name:'receipt wrong source course',ctx:finalCtx,job:{...generationTwoJob,sourceWorkspaceId:otherId},deps:noStorage},
+   {name:'receipt wrong billing account',ctx:finalCtx,job:{...generationTwoJob,targetBillingAccountId:crypto.randomUUID()},deps:noStorage},
+ ];
+ for(const scenario of scopeCases){
+   for(const invoke of [restoreReviewHistoricalArchive,resumePreparedReviewHistoricalArchive]){
+     await expect(invoke({...scenario.ctx,requestId:crypto.randomUUID()},scenario.job,scenario.deps),scenario.name)
+       .rejects.toMatchObject({code:'not_found'});
+   }
+   expect(faultBaseline(),scenario.name).toBe(faultStateBefore);
+ }
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(faultInventoryBefore);
+
+ // Mutate only the response of the real catalog RPC at the Worker
+ // boundary. All receipt/reservation authorization reads still reach
+ // disposable PostgreSQL; no forged metadata is written into the DB.
+ type CatalogFault={name:string;outer?:Record<string,unknown>;evidence?:Record<string,unknown>;code:string;reads:number};
+ const differentHash='0'.repeat(64);
+ const catalogFaults:CatalogFault[]=[
+   {name:'unexpected outer field',outer:{extra:true},code:'upstream_unavailable',reads:0},
+   {name:'wrong creator',outer:{creatorId:teacher.id},code:'upstream_unavailable',reads:0},
+   {name:'wrong storage path',outer:{objectKey:storedKey},code:'upstream_unavailable',reads:0},
+   {name:'wrong storage request id',outer:{storageRequestId:crypto.randomUUID()},code:'upstream_unavailable',reads:0},
+   {name:'unknown encryption format',outer:{encryptionFormat:'CTBE9999'},code:'upstream_unavailable',reads:0},
+   {name:'invalid key version',outer:{keyVersion:0},code:'upstream_unavailable',reads:0},
+   {name:'unexpected provenance field',evidence:{extra:true},code:'state_conflict',reads:0},
+   {name:'wrong provenance format',evidence:{format:'invalid'},code:'state_conflict',reads:0},
+   {name:'wrong provenance environment',evidence:{environmentId:crypto.randomUUID()},code:'state_conflict',reads:0},
+   {name:'wrong provenance backup',evidence:{backupId},code:'state_conflict',reads:0},
+   {name:'wrong provenance source',evidence:{sourceWorkspaceId:ws.id},code:'state_conflict',reads:0},
+   {name:'wrong provenance owner',evidence:{ownerId:teacher.id},code:'state_conflict',reads:0},
+   {name:'wrong provenance session',evidence:{sessionId:teacher.sessionId},code:'state_conflict',reads:0},
+   {name:'wrong archive length',evidence:{byteLength:faultCiphertext.byteLength},code:'state_conflict',reads:0},
+   {name:'wrong ciphertext hash',outer:{storedSha256:differentHash},code:'state_conflict',reads:1},
+   {name:'wrong sealed billing identity',outer:{billingAccountId:crypto.randomUUID()},code:'state_conflict',reads:1},
+   {name:'wrong archive digest',evidence:{archiveSha256:differentHash},code:'state_conflict',reads:1},
+   {name:'wrong metadata digest',evidence:{metadataSha256:differentHash},code:'state_conflict',reads:1},
+   {name:'wrong captured draft revision',evidence:{draftRevision:'999999999'},code:'state_conflict',reads:1},
+   {name:'wrong captured timestamp',evidence:{createdAt:'2000-01-01T00:00:00.000Z'},code:'state_conflict',reads:1},
+ ];
+ for(const fault of catalogFaults){
+   const job={...holdJob,jobId:crypto.randomUUID()};
+   let catalogReads=0,planWrites=0,executionWrites=0;
+   const sourceReads:string[]=[];
+   const ctx={...finalCtx,requestId:crypto.randomUUID(),deps:{...finalCtx.deps,
+     fetch:(async(input,init)=>{
+       const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+       if(url.pathname.endsWith('/rpc/review_reserve_archive_restore')&&typeof init?.body==='string'&&
+         (JSON.parse(init.body) as {p_plan:unknown}).p_plan!=null)planWrites++;
+       if(url.pathname.endsWith('/rpc/review_execute_archive_restore'))executionWrites++;
+       const response=await localFetch(input,init);
+       if(!url.pathname.endsWith('/rpc/review_read_backup_archive_seal'))return response;
+       expect(response.ok,fault.name).toBe(true);
+       catalogReads++;
+       const raw=await response.json() as {evidence:Record<string,unknown>};
+       expect(raw).toMatchObject({evidence:{backupId:backupJobId,sourceWorkspaceId:otherId}});
+       return new Response(JSON.stringify({...raw,...fault.outer,evidence:{...raw.evidence,...fault.evidence}}),
+         {status:response.status,headers:{'Content-Type':'application/json'}});
+     }) as typeof fetch}};
+   await expect(restoreReviewHistoricalArchive(ctx,job,{
+     ...noStorage,bucket:{...noStorage.bucket,get:(async(key:string)=>{
+       sourceReads.push(key);expect(key,fault.name).toBe(jobObjectKey);
+       return bucket.get(key);
+     }) as R2Bucket['get']},
+   }),fault.name).rejects.toMatchObject({code:fault.code});
+   expect(catalogReads,fault.name).toBe(1);
+   expect(sourceReads,fault.name).toEqual(fault.reads?[jobObjectKey]:[]);
+   expect({planWrites,executionWrites},fault.name).toEqual({planWrites:0,executionWrites:0});
+   expect(await readReviewArchiveRestoreReceipt(finalCtx,{...job,environmentId}),fault.name).toBeNull();
+   expect(faultBaseline(),fault.name).toBe(faultStateBefore);
+ }
+ expect(await restoreReviewHistoricalArchive(finalCtx,generationTwoJob,noStorage)).toEqual(generationTwoReceipt);
+ expect(await resumePreparedReviewHistoricalArchive(finalCtx,generationTwoJob,noStorage)).toEqual(generationTwoReceipt);
+ expect((await bucket.list()).objects.map(o=>o.key).sort()).toEqual(faultInventoryBefore);
+ expect(await rpc('review_capture_backup_closure_source',roundTripSourceArgs)).toEqual(faultSourceBefore);
+ expect(faultBaseline()).toBe(faultStateBefore);
+
  // Seed only synthetic expired reservations. The existing registry guards
  // also run in this fixture, including expiry before delete_pending.
  const cleanupFixtures=['owned','foreign','absent'].map(kind=>({
