@@ -3,7 +3,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const {buildReview}=require('../scripts/build-online-migration-review.cjs');
+const {buildReview,buildVersionedCandidate}=require('../scripts/build-online-migration-review.cjs');
 const inventory=require('../docs/backend/ONLINE_RELEASE_SQL.json');
 const root=path.resolve(__dirname,'..');
 const read=file=>fs.readFileSync(path.join(root,file));
@@ -57,4 +57,21 @@ test('populated fixture checks the stored legacy identifier, not the RPC DTO ali
     assert.match(source,/w\.legacy_id='it_ws_1'/,file);
     assert.doesNotMatch(source,/w\.local_workspace_id\b/,file);
   }
+});
+
+test('versioned schema candidate contains the identical reviewed schema body without fixture SQL',()=>{
+  const review=buildReview(inventory);
+  const versioned=buildVersionedCandidate(inventory);
+  const body=sql=>sql.match(/^-- BEGIN PINNED SCHEMA BODY\n([\s\S]*?)^-- END PINNED SCHEMA BODY$/m)?.[1];
+  assert.ok(body(review));
+  assert.equal(body(review),body(versioned));
+  assert.match(versioned,/^-- UNAPPROVED VERSIONED SCHEMA CANDIDATE:/);
+  assert.match(versioned,/COMMIT;\n$/);
+  assert.doesNotMatch(versioned,/^-- FIXTURE (PRECONDITIONS|PRESERVATION CHECK)$/m);
+  assert.doesNotMatch(versioned,/online_legacy_rows|online_fixture_digest|it_ws_1|@example\.test/);
+  assert.doesNotMatch(versioned,/^\s*ROLLBACK;\s*$/mi);
+  assert.equal(versioned,buildVersionedCandidate(inventory));
+  const changed=structuredClone(inventory);
+  changed.deploymentAuthorized=true;
+  assert.throws(()=>buildVersionedCandidate(changed));
 });

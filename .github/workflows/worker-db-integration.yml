@@ -166,38 +166,43 @@ jobs:
           test -z "$(git status --porcelain -- supabase/migrations)"
           # The preceding rollback rehearsal must have succeeded on this fixture.
           # CLI creates the timestamp; never invent a version or promote this
-          # fixture-only file into the repository's real migration inventory.
+          # unapproved candidate into the repository's real migration inventory.
           cli=(npm exec --yes --package=supabase@2.79.0 -- supabase)
           "${cli[@]}" migration new --help
           "${cli[@]}" migration up --help
           "${cli[@]}" migration list --help
-          "${cli[@]}" migration new classtime_online_fixture_ledger_rehearsal
+          "${cli[@]}" migration new classtime_online_schema_candidate_rehearsal
           shopt -s nullglob
-          files=(supabase/migrations/*_classtime_online_fixture_ledger_rehearsal.sql)
+          files=(supabase/migrations/*_classtime_online_schema_candidate_rehearsal.sql)
           test "${#files[@]}" -eq 1
           migration="${files[0]}"
-          [[ "$migration" =~ ^supabase/migrations/([0-9]{14})_classtime_online_fixture_ledger_rehearsal\.sql$ ]]
+          [[ "$migration" =~ ^supabase/migrations/([0-9]{14})_classtime_online_schema_candidate_rehearsal\.sql$ ]]
           version="${BASH_REMATCH[1]}"
           [[ "$version" > 20261210042218 ]]
           test ! -s "$migration"
-          # Use the exact verified rollback candidate. Change only the terminal
-          # transaction boundary, retaining the synthetic fixture pre/post
-          # conditions. This is NOT a production migration generator.
-          node --input-type=module - "$RUNNER_TEMP/online-migration-review.sql" "$migration" <<'JS'
-          import {readFileSync,writeFileSync} from 'node:fs';
-          const [, , input, output] = process.argv;
-          const source = readFileSync(input,'utf8');
-          if (!source.startsWith('-- REVIEW ONLY: disposable synthetic populated fixture; never a hosted database.\n') ||
-              !source.endsWith('\nROLLBACK;\n') ||
-              (source.match(/^-- SOURCE: /gm) ?? []).length !== 36 ||
-              /^\s*COMMIT;\s*$/mi.test(source)) throw Error('Unexpected rollback candidate');
-          const file = '-- DISPOSABLE CLI LEDGER REHEARSAL ONLY; NOT APPROVED FOR DEPLOYMENT.\n' +
-            source.slice(0,-'ROLLBACK;\n'.length) + 'COMMIT;\n';
-          writeFileSync(output,file);
-          JS
+          # Same pinned DDL body as the rollback rehearsal; omit all test-only
+          # pre/post SQL from the versioned candidate.
+          node scripts/build-online-migration-review.cjs --versioned-review > "$migration"
           review_db() {
             docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"
           }
+          # Generate projections from the original columns, once, and reuse
+          # them after commit. Compare only digests in memory, never upload
+          # data or the original projection list. CI synthetic fixture only.
+          projections="$RUNNER_TEMP/online-original-projections.sql"
+          review_db -At <<'SQL' > "$projections"
+          select format(
+            'select %L,count(*),coalesce(md5(string_agg(h,'','' order by h)),md5('''')) from (select md5(to_jsonb(r)::text) h from (select %s from only %I.%I) r) hashes;',
+            n.nspname||'.'||c.relname,
+            string_agg(format('%I',a.attname),', ' order by a.attnum),
+            n.nspname,c.relname)
+          from pg_class c join pg_namespace n on n.oid=c.relnamespace
+          join pg_attribute a on a.attrelid=c.oid and a.attnum>0 and not a.attisdropped
+          where n.nspname in ('auth','public','private') and c.relkind='r'
+          group by n.nspname,c.relname order by n.nspname,c.relname;
+          SQL
+          test "$(wc -l < "$projections")" -ge 105
+          original_digest="$(review_db -At < "$projections" | sha256sum | cut -d' ' -f1)"
           before="$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations;")"
           [[ "$before" =~ ^[0-9]+$ ]]
           test "$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations where version='$version';")" = 0
@@ -206,6 +211,9 @@ jobs:
           "${cli[@]}" migration list --local
           test "$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations where version='$version';")" = 1
           test "$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations;")" = "$((before+1))"
+          test "$original_digest" = "$(review_db -At < "$projections" | sha256sum | cut -d' ' -f1)"
+          rm -f "$projections"
+          echo 'PASS: original synthetic table projections identical across CLI commit'
           # New schema committed, but no operational permission is created.
           review_db -Atc "select not exists(select 1 from private.multi_teacher_promotion) and not exists(select 1 from private.review_legacy_owner_approval) and not exists(select 1 from private.review_email_usage_source) and private.review_email_account_budget(clock_timestamp())='disabled' and exists(select 1 from public.workspaces w join private.classroom_owner o on o.owner_id=w.created_by where w.legacy_id='it_ws_1' and not private.can_read_workspace(w.id,o.owner_id));" | grep -qx t
           # A second migration up must recognize the exact ledger version
@@ -218,7 +226,7 @@ jobs:
           echo 'PASS: generated version recorded once; full fixture preserved and promotion disabled; real migration tree unchanged'
       - uses: actions/upload-artifact@v4
         with:
-          name: online-disposable-versioned-ledger-rehearsal
+          name: online-unapproved-versioned-schema-candidate
           path: ${{ runner.temp }}/online-ledger-rehearsal/*.sql
           if-no-files-found: error
       - name: Online entry approval and revocation against committed disposable migration

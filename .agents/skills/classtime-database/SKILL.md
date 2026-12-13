@@ -113,3 +113,5 @@ Keep request_id in both target evidence and the shared identity trigger for atte
 - 온라인 정식 전환 후보 조립은 `scripts/build-online-migration-review.cjs`가 고정 36개 review SQL의 검증 바이트를 사용한다. 일회용 기존 단일 교사 fixture의 원래 열·행 수·정렬 해시를 적용 전후 비교하고 롤백한다. 합성 DB 외 실행 금지. 실제 원격 데이터 조회 및 신규 운영 ledger 등록 없음.
 
 - populated fixture의 105개 기존 테이블 보존 및 rollback은 #371 CI 통과. 후속 CLI ledger 리허설은 동일 SQL의 terminal boundary만 COMMIT으로 변경한 합성 전용 timestamp 파일을 CLI로 생성해 local migration up/list, 정확히 한 버전 기록과 재실행 방지를 검사한다. artifact로 이동하고 실제 migration 트리를 보존한다. 신규 CI 미확인, 원격 적용 금지.
+
+- 버전 SQL 후보는 합성 fixture 전후 SQL 없이 동일한 pinned schema body를 사용한다. CLI commit 전후 원래 열 projection digest를 대조하고 승격/메일 비활성 및 재실행 방지를 검증한다. 신규 CI 미확인, 실제 migration inventory/remote 변경 없음.
