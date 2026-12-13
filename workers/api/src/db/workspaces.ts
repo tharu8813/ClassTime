@@ -1,3 +1,4 @@
+import { ApiError } from '../errors.ts';
 import type { DbContext } from './context.ts';
 import { privilegedDb } from './privileged.ts';
 
@@ -45,6 +46,81 @@ export interface WorkspaceVersionRow {
   created_at: string;
   retain_until: string;
   can_restore: boolean;
+}
+
+export async function listReviewWorkspaceBackups(ctx: DbContext, workspaceId: string, limit: number, cursor?: { createdAt: string; id: string }): Promise<unknown[]> {
+  const result = await privilegedDb(ctx).rpc<{status: string; rows?: unknown[]}>(
+    'review_list_workspace_backups',
+    { p_actor_id: ctx.actorId, p_session_id: ctx.sessionId, p_workspace_id: workspaceId,
+      p_limit: limit, p_cursor_created_at: cursor?.createdAt ?? null, p_cursor_id: cursor?.id ?? null },
+    { schema: 'api', readOnly: true },
+  );
+  if (result?.status === 'denied') throw new ApiError('not_found');
+  if (result?.status === 'invalid') throw new ApiError('invalid_request');
+  if (result?.status !== 'ok' || !Array.isArray(result.rows) || result.rows.length > limit + 1) throw new ApiError('upstream_unavailable');
+  return result.rows;
+}
+
+/** Internal review source, never send this response to the renderer. */
+export async function captureReviewBackupDraftSource(ctx: DbContext, workspaceId: string): Promise<unknown> {
+  const result = await privilegedDb(ctx).rpc<{status: string}>(
+    'review_capture_backup_draft_source',
+    {p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_workspace_id:workspaceId},
+    {schema:'api',readOnly:true},
+  );
+  if (result?.status === 'denied') throw new ApiError('not_found');
+  if (result?.status === 'too_large') throw new ApiError('payload_too_large');
+  if (result?.status === 'invalid_source') throw new ApiError('state_conflict');
+  if (result?.status !== 'ok') throw new ApiError('upstream_unavailable');
+  return result;
+}
+
+/** Internal review learning source; never expose the data or raw storage keys. */
+export async function captureReviewBackupLearningSource(ctx: DbContext, workspaceId: string): Promise<unknown> {
+  const result = await privilegedDb(ctx).rpc<{status: string}>(
+    'review_capture_backup_learning_source',
+    {p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_workspace_id:workspaceId},
+    {schema:'api',readOnly:true},
+  );
+  if (result?.status === 'denied') throw new ApiError('not_found');
+  if (result?.status === 'too_large') throw new ApiError('payload_too_large');
+  if (result?.status === 'invalid_source') throw new ApiError('state_conflict');
+  if (result?.status !== 'ok') throw new ApiError('upstream_unavailable');
+  return result;
+}
+
+/** Internal review dependency-closure source; never expose raw keys over HTTP. */
+export async function captureReviewBackupClosureSource(ctx: DbContext, workspaceId: string): Promise<unknown> {
+  const result = await privilegedDb(ctx).rpc<{status: string}>(
+    'review_capture_backup_closure_source',
+    {p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_workspace_id:workspaceId},
+    {schema:'api',readOnly:true},
+  );
+  if (result?.status === 'denied') throw new ApiError('not_found');
+  if (result?.status === 'too_large') throw new ApiError('payload_too_large');
+  if (result?.status === 'invalid_source') throw new ApiError('state_conflict');
+  if (result?.status !== 'ok') throw new ApiError('upstream_unavailable');
+  return result;
+}
+
+/** Review-only server evidence reader. Do not accept actor/session from clients,
+ * do not return evidence over HTTP. The preflight checks exact response scope. */
+export async function readReviewRestoreTargetEvidence(ctx: DbContext, input: {
+  actorId:string;sessionId:string;sourceWorkspaceId:string;targetWorkspaceId:string;
+  targetBillingAccountId:string;accountIds:string[];targetIds:string[];targetKeys:string[];
+}):Promise<unknown> {
+  if(input.actorId!==ctx.actorId||input.sessionId!==ctx.sessionId)throw new ApiError('state_conflict');
+  const result=await privilegedDb(ctx).rpc<unknown>('review_restore_target_evidence',{
+    p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_source_workspace_id:input.sourceWorkspaceId,
+    p_target_workspace_id:input.targetWorkspaceId,p_target_billing_account_id:input.targetBillingAccountId,
+    p_account_ids:input.accountIds,p_target_ids:input.targetIds,p_target_keys:input.targetKeys,
+  },{schema:'api',readOnly:true});
+  if(result!==null&&typeof result==='object'&&'status' in result){
+    if(result.status==='denied')throw new ApiError('not_found');
+    if(result.status==='invalid')throw new ApiError('state_conflict');
+    throw new ApiError('upstream_unavailable');
+  }
+  return result;
 }
 
 export interface DraftSyncRow {
@@ -269,4 +345,28 @@ export async function createWorkspaceVersion(ctx: DbContext, workspaceId: string
     throw new Error('create_workspace_version returned no row');
   }
   return rows[0]!;
+}
+
+/** Internal owner-only capture; the SQL text must reach R2 unchanged. */
+export async function captureReviewWorkspaceVersionSource(ctx: DbContext, workspaceId: string):Promise<unknown> {
+  return privilegedDb(ctx).rpc<unknown>('review_capture_workspace_version_source',{
+    p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_workspace_id:workspaceId,
+  },{schema:'api',readOnly:true});
+}
+
+export async function sealReviewWorkspaceVersion(ctx: DbContext, workspaceId: string, revision: number, input: {
+  objectRequestId:string;sha256:string;label:string;
+}):Promise<WorkspaceVersionRow> {
+  const result=await privilegedDb(ctx).rpc<{status:string;row?:WorkspaceVersionRow}>('review_seal_workspace_version',{
+    p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_workspace_id:workspaceId,p_expected_revision:revision,
+    p_object_request_id:input.objectRequestId,p_manifest_sha256:input.sha256,p_label:input.label,
+  },{schema:'api',readOnly:false});
+  if(result?.status==='denied') throw new ApiError('not_found');
+  if(result?.status==='stale') throw new ApiError('revision_conflict');
+  if(result?.status==='too_large') throw new ApiError('payload_too_large');
+  if(result?.status==='invalid_source'||result?.status==='already_exists') throw new ApiError('state_conflict');
+  if(result?.status!=='ok'||!result.row||result.row.workspace_id!==workspaceId||
+    Number(result.row.draft_revision)!==revision||result.row.object_request_id!==input.objectRequestId||
+    result.row.can_restore!==false) throw new ApiError('upstream_unavailable');
+  return result.row;
 }

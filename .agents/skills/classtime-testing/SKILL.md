@@ -87,3 +87,12 @@ metadata:
 - `scripts/run-tests.cjs`, `.github/workflows/ci.yml`, `tests/helpers/`
 
 - 레거시 `core/multi-runner.cjs` C# 임시 MSBuild 프로젝트는 persistent build servers, Roslyn shared compilation, MSBuild node reuse를 비활성화한다. Windows 30초 timeout 회귀를 줄이되 실제 제한/테스트를 완화하지 않는다. 호출 계약 테스트와 기존 실제 실행·채점 테스트 모두 유지한다.
+- F3d Windows 검증에서 실제 Electron 개발 UI와 루프백 합성 API를 함께 쓸 수 있다. [Windows 후보 보고서](../../../docs/roadmaps/MULTI_TEACHER_F3D_WINDOWS_QA.md)의 일회용 Auth·DB·Worker 연결 근거 및 설치 검증과 환경별로 기록한다. 로컬 런타임으로 건너뜀을 재확인할 때 세션 범위의 PATH 및 전용 테스트 환경변수를 사용한다.
+
+- F3f-2a-2b-3i-2: `backup-learning-relations.test.ts` exercises archive round trips and
+  rejects damaged envelopes, malformed metadata and unsupported manifests.
+  `multi-teacher.integration.test.ts` verifies the archive-to-preflight path with
+  disposable DB evidence and a test R2 bucket. Keep archive bytes out of CI artifacts.
+
+
+- #362~365의 경로별 CI는 각각 5/5, 2/2, 6/6, 5/5 통과했다. 최종 통합 후보의 Windows 설치 검토 및 전체 CI는 새 HEAD 기준으로 재확인한다. 과거 CI를 현재 HEAD의 통과로 간주하지 않는다.

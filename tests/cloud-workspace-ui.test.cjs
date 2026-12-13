@@ -430,6 +430,27 @@ test('sync conflict dialog: compares versions and resolves without auto-overwrit
   assert.deepEqual(resolutions, [{ workspaceId: 'ws-1', strategy: 'save_copy' }]);
 });
 
+test('shared conflict dialog hides copy and drops replies after access changes', async t => {
+  const dom = installDom(t);
+  const { openSyncConflictDialog } = await import('../src/shared/cloud-workspace-ui.mjs');
+  const {promise: response, resolve} = Promise.withResolvers();
+  let current = true, resolved = false;
+  const result = openSyncConflictDialog({workspaceId: 'shared'}, {
+    canSaveCopy: false,
+    isCurrent: () => current,
+    client: {resolveConflict: () => response},
+    onResolved: () => { resolved = true; }
+  });
+  const dialog = dom.body.find(n => n.tag === 'dialog');
+  assert.equal(Boolean(dialog.find(n => n.tag === 'button' && n.textContent === '별도 복사본 저장')), false);
+  assert.match(dialog.text(), /별도 복사본을 만들 수 없습니다/);
+  dialog.find(n => n.tag === 'button' && n.textContent === '클라우드 버전 불러오기').dispatchEvent(new Event('click'));
+  current = false;
+  resolve({ok: true});
+  assert.equal(await result, null);
+  assert.equal(resolved, false);
+});
+
 test('start screen, offline UX, session expiry preservation, and status bar sync states', async t => {
   let syncCalls = 0;
   let stored = createWorkspace('클라우드 수업');
@@ -449,6 +470,7 @@ test('start screen, offline UX, session expiry preservation, and status bar sync
     }
     if (channel === 'cloud:workspace-sync') {
       syncCalls++;
+      if (syncCalls === 2) return { ok: true, status: 'conflict', conflict: { local: { revision: 2 }, cloud: { revision: 3 } } };
       return { ok: true, cloud: { workspaceId: payload.workspaceId } };
     }
     return { ok: true };
@@ -492,7 +514,310 @@ test('start screen, offline UX, session expiry preservation, and status bar sync
   await tick();
   assert.match(ide.getStatus('sync').text, /로그인 만료/);
 
-  // Conflict event surfaces conflict status
-  dom.emitWorkspace({ workspaceId: 'ws-cloud-1', syncState: 'conflict', conflict: { local: { revision: 2 }, cloud: { revision: 3 } } });
+  // A real engine event carries cloudWorkspaceId and the event type.
+  const conflict = { local: { revision: 2 }, cloud: { revision: 3 } };
+  dom.emitWorkspace({ type: 'conflict_detected', cloudWorkspaceId: 'unrelated-course', conflict });
+  assert.match(ide.getStatus('sync').text, /로그인 만료/);
+  dom.emitWorkspace({ type: 'conflict_detected', cloudWorkspaceId: 'ws-cloud-1', conflict });
   assert.equal(ide.getStatus('sync').text, '충돌 발생');
+  dom.emitCloud({ account: { signedIn: true }, status: { connectivity: 'online' } });
+  await ide.getMenus().flatMap(menu => menu.items).find(item => item.label === '지금 클라우드 동기화').run();
+  assert.equal(syncCalls, 2);
+  assert.equal(ide.getStatus('sync').text, '충돌 발생', 'A direct sync conflict must survive the IPC response');
+});
+
+test('review cloud manager separates owner/shared courses and disables owner-only actions', async t => {
+  const calls=[];
+  installDom(t, async (channel,payload)=>{
+    calls.push([channel,payload]);
+    if(channel==='cloud:auth-state')return {configured:true,signedIn:true};
+    if(channel==='cloud:status')return {connectivity:'online'};
+    if(channel==='cloud:workspace-list')return {ok:true,items:[
+      {id:'owner',title:'내 자바 강의',permissions:['owner','edit','grade','clone']},
+      {id:'shared',title:'공동 파이썬 강의',permissions:['edit','grade']},
+      {id:'unknown',title:'권한 미확인 강의'}
+    ]};
+    return {ok:true};
+  });
+  const {renderCloudWorkspaceManager}=await import('../src/shared/cloud-workspace-ui.mjs');
+  const host=new Element('div');const invites=[];let inbox=0;
+  const manager=renderCloudWorkspaceManager(host,{collaborationReview:{enabled:true,onInvite:x=>invites.push(x),onInbox:()=>inbox++}});
+  await flush();
+  const owner=host.find(n=>n.dataset?.workspaceId==='owner');
+  const shared=host.find(n=>n.dataset?.workspaceId==='shared');
+  const unknown=host.find(n=>n.dataset?.workspaceId==='unknown');
+  const btn=(root,text)=>root.find(n=>n.tag==='button'&&n.textContent===text);
+  assert.ok(owner.text().includes('내 강의'));
+  assert.ok(shared.text().includes('공동 관리 강의'));
+  assert.ok(unknown.text().includes('권한 확인 필요'));
+  assert.equal(btn(owner,'교사 초대').disabled,false);
+  assert.equal(btn(shared,'교사 초대'),undefined);
+  for(const label of ['복제','로컬 내보내기','삭제'])assert.equal(btn(shared,label).disabled,true);
+  assert.equal(btn(shared,'이름 변경').disabled,false);
+  assert.equal(btn(unknown,'열기').disabled,true);
+  btn(shared,'삭제').dispatchEvent(new Event('click'));await flush();
+  assert.ok(!calls.some(([ch])=>ch==='cloud:workspace-delete'));
+  const currentOwner=host.find(n=>n.dataset?.workspaceId==='owner');
+  btn(currentOwner,'교사 초대').dispatchEvent(new Event('click'));await flush();
+  assert.deepEqual(invites,[{workspaceId:'owner',title:'내 자바 강의'}]);
+  btn(host,'교사 초대함').dispatchEvent(new Event('click'));
+  // action() intentionally dispatches handlers in a Promise microtask.
+  await flush();
+  assert.equal(inbox,1);
+  const select=host.find(n=>n.tag==='select'&&n.getAttribute('aria-label')==='강의 소유 구분');
+  select.value='shared';select.dispatchEvent(new Event('change'));
+  assert.ok(host.find(n=>n.dataset?.workspaceId==='shared'));
+  assert.equal(host.find(n=>n.dataset?.workspaceId==='owner'),undefined);
+  manager.dispose();
+});
+
+test('review teacher picker searches, selects only returned targets and discards stale account results', async t => {
+  const dom=installDom(t,async()=>({ok:true}));
+  const {createCollaborationDialogs}=await import('../src/shared/cloud-collaboration-dialogs.mjs');
+  const id='d1000000-0000-4000-8000-000000000001';
+  const teacher='d1000000-0000-4000-8000-000000000002';
+  const calls=[];let current=true;let changed=0;let resolve;
+  const dialogs=createCollaborationDialogs({review:true,isCurrent:()=>current,onChanged:()=>changed++,
+    invoke:async(channel,payload)=>{calls.push([channel,payload]);return new Promise(r=>{resolve=r;});}});
+  assert.equal(createCollaborationDialogs({invoke:async()=>{},isCurrent:()=>true}),null);
+  dialogs.onInvite({workspaceId:id,title:'Synthetic course'});
+  const btn=label=>dom.body.find(n=>n.tag==='button'&&n.textContent===label);
+  const input=dom.body.find(n=>n.tag==='input');
+  assert.equal(btn('초대 보내기').disabled,true);
+  input.value='x';btn('검색').dispatchEvent(new Event('click'));await flush();
+  assert.equal(calls.length,0);
+  input.value='가상';btn('검색').dispatchEvent(new Event('click'));await flush();
+  assert.deepEqual(calls,[['cloud:workspace-collaboration-search',{workspaceId:id,query:'가상'}]]);
+  resolve({ok:true,items:[{id:teacher,displayName:'가상 교사'}]});await flush();
+  const old=btn('가상 교사');
+  input.value='다른';input.dispatchEvent(new Event('input'));
+  old.dispatchEvent(new Event('click'));await flush();
+  assert.equal(btn('초대 보내기').disabled,true);
+  btn('검색').dispatchEvent(new Event('click'));await flush();
+  resolve({ok:true,items:[{id:teacher,displayName:'다른 교사'}]});await flush();
+  btn('다른 교사').dispatchEvent(new Event('click'));await flush();
+  assert.equal(btn('초대 보내기').disabled,false);
+  btn('초대 보내기').dispatchEvent(new Event('click'));await flush();
+  assert.deepEqual(calls[2],['cloud:workspace-collaboration-invite',{workspaceId:id,teacherId:teacher}]);
+  current=false;resolve({ok:true,invitation:{id:teacher}});await flush();
+  assert.equal(changed,0);
+  assert.equal(dom.body.find(n=>n.tag==='dialog'),undefined);
+  dialogs.dispose();
+});
+
+test('review roster dialog pages and confirms membership termination before refreshing',async t=>{
+ let confirm=false,confirmed=0,changed=0;
+ const dom=installDom(t,async channel=>{if(channel==='window:confirm'){confirmed++;return confirm;}return {ok:true};});
+ const {createCollaborationDialogs}=await import('../src/shared/cloud-collaboration-dialogs.mjs');
+ const workspaceId='d1000000-0000-4000-8000-000000000001';
+ const pendingId='d1000000-0000-4000-8000-000000000002';
+ const acceptedId='d1000000-0000-4000-8000-000000000003';
+ const calls=[];let ended=false;
+ const dialogs=createCollaborationDialogs({review:true,isCurrent:()=>true,onChanged:()=>changed++,
+  invoke:async(channel,payload)=>{
+   calls.push([channel,payload]);
+   if(channel==='cloud:workspace-collaboration-end'){ended=true;return {ok:true,status:'revoked'};}
+   if(ended)return {ok:true,items:[],nextCursor:null};
+   if(payload.cursor===pendingId)return {ok:true,items:[{id:acceptedId,status:'accepted',eligible:true,displayName:'공동 교사'}],nextCursor:null};
+   return {ok:true,items:[{id:pendingId,status:'pending',eligible:true,displayName:'대기 교사',expiresAt:'2026-12-18T00:00:00Z'}],nextCursor:pendingId};
+  }});
+ dialogs.onRoster({workspaceId,title:'Synthetic course'});await flush();
+ const btn=label=>dom.body.find(n=>n.tag==='button'&&n.textContent===label);
+ assert.ok(dom.body.text().includes('수락 대기 중'));
+ btn('다음 페이지').dispatchEvent(new Event('click'));await flush();
+ assert.deepEqual(calls[1],['cloud:workspace-collaboration-roster',{workspaceId,cursor:pendingId}]);
+ assert.ok(dom.body.text().includes('공동 관리 중'));
+ btn('권한 철회').dispatchEvent(new Event('click'));await flush();
+ assert.equal(confirmed,1);assert.equal(calls.length,2);
+ confirm=true;
+ btn('권한 철회').dispatchEvent(new Event('click'));await flush();
+ assert.deepEqual(calls[2],['cloud:workspace-collaboration-end',{invitationId:acceptedId}]);
+ assert.deepEqual(calls[3],['cloud:workspace-collaboration-roster',{workspaceId,cursor:null}]);
+ assert.equal(changed,1);
+ assert.ok(dom.body.text().includes('공동 관리 권한을 철회했습니다.'));
+ dialogs.dispose();
+});
+
+
+test('manager clears old account rows and rejects delayed list results and detached buttons',async t=>{
+ let generation=1,resolveOld,hold=false,calls=[];
+ const dom=installDom(t,async(channel,payload)=>{
+  calls.push([channel,payload]);
+  if(channel==='cloud:auth-state')return {configured:true,signedIn:true,email:'same@example.invalid',loginGeneration:generation};
+  if(channel==='cloud:status')return {connectivity:'online'};
+  if(channel==='cloud:workspace-list'){
+   if(hold)return new Promise(r=>{resolveOld=r;});
+   return {ok:true,items:[{id:'course-'+generation,title:'Course '+generation,permissions:['owner','edit','grade','clone']}]};
+  }
+  return {ok:true};
+ });
+ const {renderCloudWorkspaceManager}=await import('../src/shared/cloud-workspace-ui.mjs');
+ const host=new Element('div');let opened=0,disposed=0;
+ const manager=renderCloudWorkspaceManager(host,{onOpenWorkspace:()=>opened++,collaborationReview:{enabled:true,dispose:()=>disposed++}});
+ await flush();
+ const row=host.find(n=>n.dataset?.workspaceId==='course-1');
+ assert.ok(row);
+ const stale=row.find(n=>n.tag==='button'&&n.textContent==='열기');
+ hold=true;
+ const request=manager.refresh();await flush();
+ assert.equal(typeof resolveOld,'function');
+ generation=2;hold=false;
+ dom.emitCloud({account:{configured:true,signedIn:true,email:'same@example.invalid',loginGeneration:generation}});
+ await flush();
+ assert.ok(host.find(n=>n.dataset?.workspaceId==='course-2'));
+ resolveOld({ok:true,items:[{id:'old-response',title:'Private old account'}]});
+ await request;await flush();
+ assert.equal(host.find(n=>n.dataset?.workspaceId==='old-response'),undefined);
+ stale.dispatchEvent(new Event('click'));await flush();
+ assert.equal(opened,0);
+ assert.equal(calls.filter(([channel])=>channel==='cloud:workspace-open').length,0);
+ assert.ok(disposed>0);
+ dom.emitCloud({account:{configured:true,signedIn:false,loginGeneration:3}});
+ await flush();
+ assert.equal(host.find(n=>n.dataset?.workspaceId==='course-2'),undefined);
+ manager.dispose();
+});
+
+test('review manager rejects cached collaboration lists rather than rendering stale grants',async t=>{
+ installDom(t,async(channel)=>{
+  if(channel==='cloud:auth-state')return {configured:true,signedIn:true,loginGeneration:1};
+  if(channel==='cloud:status')return {connectivity:'offline'};
+  if(channel==='cloud:workspace-list')return {ok:true,cached:true,items:[{id:'old',title:'Revoked course',permissions:['edit','grade']}]};
+  return {ok:true};
+ });
+ const {renderCloudWorkspaceManager}=await import('../src/shared/cloud-workspace-ui.mjs');
+ const host=new Element('div');
+ const manager=renderCloudWorkspaceManager(host,{collaborationReview:{enabled:true}});
+ await flush();
+ assert.equal(host.find(n=>n.dataset?.workspaceId==='old'),undefined);
+ assert.ok(host.text().includes('공동 관리 권한은 온라인에서 다시 확인해야 합니다.'));
+ manager.dispose();
+});
+
+
+test('bound manager acquires expected login lease before list, closes old dialogs and refreshes under new login',async t=>{
+ const id='d1000000-0000-4000-8000-000000000001';
+ const leases=['d1000000-0000-4000-8000-000000000002','d1000000-0000-4000-8000-000000000003'];
+ let generation=1,resolveSearch,denyLease=false;
+ const calls=[];
+ const invoke=async(channel,payload)=>{
+  calls.push([channel,payload]);
+  if(channel==='cloud:auth-state')return {configured:true,signedIn:true,loginGeneration:generation};
+  if(channel==='cloud:status')return {connectivity:'online'};
+  if(channel==='cloud:workspace-collaboration-session')return denyLease?{ok:false}:{ok:true,reviewSessionId:leases[generation-1]};
+  if(channel==='cloud:workspace-list')return {ok:true,items:[{id,title:'Course '+generation,permissions:['owner','edit','grade','clone']}]};
+  if(channel==='cloud:workspace-collaboration-search')return new Promise(r=>{resolveSearch=r;});
+  if(channel==='cloud:workspace-collaboration-inbox')return {ok:true,items:[]};
+  if(channel==='cloud:workspace-collaboration-roster')return {ok:true,items:[],nextCursor:null};
+  return {ok:true};
+ };
+ const dom=installDom(t,invoke);
+ const {renderCloudWorkspaceManager}=await import('../src/shared/cloud-workspace-ui.mjs');
+ const host=new Element('div');
+ const manager=renderCloudWorkspaceManager(host,{collaborationReview:{enabled:true,invoke}});
+ await flush();
+ const sessionIndex=calls.findIndex(([ch])=>ch==='cloud:workspace-collaboration-session');
+ assert.ok(sessionIndex>=0&&sessionIndex<calls.findIndex(([ch])=>ch==='cloud:workspace-list'));
+ assert.deepEqual(calls[sessionIndex][1],{loginGeneration:1});
+ const btn=(root,label)=>root.find(n=>n.tag==='button'&&n.textContent===label);
+ const stale=btn(host,'교사 초대');
+ stale.dispatchEvent(new Event('click'));await flush();
+ const dialog=dom.body.find(n=>n.tag==='dialog');
+ assert.ok(dialog);
+ dialog.find(n=>n.tag==='input').value='교사';
+ btn(dialog,'검색').dispatchEvent(new Event('click'));await flush();
+ assert.equal(typeof resolveSearch,'function');
+ assert.deepEqual(calls.find(([ch])=>ch==='cloud:workspace-collaboration-search')[1],{workspaceId:id,query:'교사',reviewSessionId:leases[0]});
+ generation=2;dom.emitCloud({account:{configured:true,signedIn:true,loginGeneration:2}});await flush();
+ assert.equal(dom.body.find(n=>n.tag==='dialog'),undefined);
+ assert.ok(host.text().includes('Course 2'));
+ resolveSearch({ok:true,items:[{id:leases[0],displayName:'Old private result'}]});await flush();
+ assert.ok(!dom.body.text().includes('Old private result'));
+ stale.dispatchEvent(new Event('click'));await flush();
+ assert.equal(dom.body.find(n=>n.tag==='dialog'),undefined);
+ btn(host,'교사 초대함').dispatchEvent(new Event('click'));await flush();
+ assert.deepEqual(calls.find(([ch])=>ch==='cloud:workspace-collaboration-inbox')[1],{reviewSessionId:leases[1]});
+ manager.dispose();
+ assert.equal(dom.body.find(n=>n.tag==='dialog'),undefined);
+});
+
+test('bound manager fails closed without a lease and does not load account rows',async t=>{
+ const calls=[];
+ const invoke=async(channel,payload)=>{
+  calls.push([channel,payload]);
+  if(channel==='cloud:auth-state')return {configured:true,signedIn:true,loginGeneration:1};
+  if(channel==='cloud:status')return {connectivity:'online'};
+  if(channel==='cloud:workspace-collaboration-session')return {ok:false,error:{code:'unauthorized'}};
+  return {ok:true};
+ };
+ installDom(t,invoke);
+ const {renderCloudWorkspaceManager}=await import('../src/shared/cloud-workspace-ui.mjs');
+ const host=new Element('div');
+ const manager=renderCloudWorkspaceManager(host,{collaborationReview:{enabled:true,invoke}});
+ await flush();
+ assert.ok(host.text().includes('공동 관리 세션을 확인하지 못했습니다.'));
+ assert.equal(host.find(n=>n.tag==='button'&&n.textContent==='교사 초대함').disabled,true);
+ assert.ok(!calls.some(([ch])=>ch==='cloud:workspace-list'));
+ manager.dispose();
+});
+
+
+test('bound manager removes online-only rows on disconnect and rebinds after reconnect',async t=>{
+ const id='d1000000-0000-4000-8000-000000000011';
+ const lease='d1000000-0000-4000-8000-000000000012';
+ let connectivity='online',bindings=0;
+ const invoke=async(channel)=>{
+  if(channel==='cloud:auth-state')return {configured:true,signedIn:true,loginGeneration:1};
+  if(channel==='cloud:status')return {connectivity};
+  if(channel==='cloud:workspace-collaboration-session'){bindings++;return {ok:true,reviewSessionId:lease};}
+  if(channel==='cloud:workspace-list')return {ok:true,items:[{id,title:'Online course',permissions:['owner','edit']}]};
+  if(channel==='cloud:workspace-collaboration-inbox')return {ok:true,items:[]};
+  return {ok:true};
+ };
+ const dom=installDom(t,invoke);
+ const {renderCloudWorkspaceManager}=await import('../src/shared/cloud-workspace-ui.mjs');
+ const host=new Element('div');
+ const manager=renderCloudWorkspaceManager(host,{collaborationReview:{enabled:true,invoke}});
+ await flush();
+ assert.ok(host.find(n=>n.dataset?.workspaceId===id));
+ host.find(n=>n.tag==='button'&&n.textContent==='교사 초대함').dispatchEvent(new Event('click'));await flush();
+ assert.ok(dom.body.find(n=>n.tag==='dialog'));
+ connectivity='offline';dom.emitCloud({status:{connectivity}});await flush();
+ assert.equal(host.find(n=>n.dataset?.workspaceId===id),undefined);
+ assert.equal(dom.body.find(n=>n.tag==='dialog'),undefined);
+ assert.equal(host.find(n=>n.tag==='button'&&n.textContent==='교사 초대함').disabled,true);
+ connectivity='online';dom.emitCloud({status:{connectivity}});await flush();
+ assert.equal(bindings,2);
+ assert.ok(host.find(n=>n.dataset?.workspaceId===id));
+ manager.dispose();
+});
+
+
+test('review invalidation closes active Editor, skips stale open response, and leaves unrelated local workspace alone',async t=>{
+ const calls=[];
+ const dom=installDom(t,async(channel,payload)=>{
+  calls.push([channel,payload]);
+  if(channel==='workspace:recent')return [];
+  return {ok:true};
+ });
+ const {renderTeacherWorkspace,setOpenedWorkspace,hasOpenWorkspace,flushWorkspace}=await import('../src/teacher-workspace.mjs');
+ const workspace=createWorkspace('Revocable review course');
+ const access={id:'d1000000-0000-4000-8000-000000000051',workspaceId:'d1000000-0000-4000-8000-000000000052',loginGeneration:1};
+ const saved={workspace,revision:1,reviewAccess:access};
+ setOpenedWorkspace(saved);
+ const ide=createFakeIde();
+ renderTeacherWorkspace(ide);await flush();
+ assert.equal(hasOpenWorkspace(),true);
+ assert.equal(ide.getWorkAreaVisible(),true);
+ dom.emitWorkspace({reviewAccessInvalidated:{reviewAccessId:access.id,code:'forbidden'}});
+ await flush();
+ assert.equal(hasOpenWorkspace(),false);
+ assert.equal(ide.getWorkAreaVisible(),false);
+ assert.equal(setOpenedWorkspace(saved),false);
+ assert.equal(hasOpenWorkspace(),false);
+ await flushWorkspace();
+ assert.equal(calls.filter(([channel])=>channel==='workspace:save').length,0);
+ setOpenedWorkspace({workspace:createWorkspace('Local unaffected'),revision:1});
+ dom.emitWorkspace({reviewAccessInvalidated:{reviewAccessId:access.id,code:'forbidden'}});
+ assert.equal(hasOpenWorkspace(),true);
 });

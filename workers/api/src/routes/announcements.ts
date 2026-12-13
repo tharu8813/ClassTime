@@ -2,11 +2,12 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { AnnouncementCreate, Uuid } from '../../../../packages/api-contract/src/index.ts';
 import { dbContext } from '../db/context.ts';
-import { createAnnouncement, listAnnouncements, withdrawAnnouncement } from '../db/announcements.ts';
+import { createAnnouncement, listAnnouncements, reviewListAnnouncements, withdrawAnnouncement } from '../db/announcements.ts';
 import { readJsonBody } from '../http/body.ts';
 import { decodeCursor, encodeCursor, parsePageLimit, parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import { requireClassroomOwner, assertMixedReadOwnerAgreement } from '../middleware/classroom-owner.ts';
+import { requireReviewStaff } from '../middleware/review-staff-access.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { toAnnouncement } from '../services/announcements.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
@@ -17,10 +18,15 @@ import type { AppEnv } from '../context.ts';
  * `/v1/workspaces/:wsId/publication/announcements*`
  * (LEARNING_SUBMISSION_API_CONTRACT.md §1.3).
  */
-export const announcementRoutes = new Hono<AppEnv>();
+
 
 const AnnouncementCursor = z.strictObject({ createdAt: z.string(), id: Uuid });
 
+/** Shared routes; review mode is chosen only by isolated app construction. */
+export function createAnnouncementRoutes(review = false): Hono<AppEnv> {
+const announcementRoutes = new Hono<AppEnv>();
+const gate = (action:'edit') => review === true ? requireReviewStaff(true,action) : requireClassroomOwner;
+const operation = (name:string) => review === true ? 'review-multi-teacher:'+name : name;
 /** GET /v1/workspaces/:wsId/publication/announcements — list announcements (staff or enrolled student). */
 announcementRoutes.get(
   '/v1/workspaces/:wsId/publication/announcements',
@@ -33,8 +39,9 @@ announcementRoutes.get(
     const cursor = rawCursor ? decodeCursor(rawCursor, AnnouncementCursor) : undefined;
 
     const ctx = dbContext(c);
-    await assertMixedReadOwnerAgreement(ctx);
-    const rows = await listAnnouncements(ctx, {
+    if(review!==true)await assertMixedReadOwnerAgreement(ctx);
+    else c.header('Cache-Control','private, no-store');
+    const rows = await (review===true?reviewListAnnouncements:listAnnouncements)(ctx, {
       workspaceId,
       limit,
       cursorCreatedAt: cursor?.createdAt,
@@ -56,7 +63,7 @@ announcementRoutes.post(
   '/v1/workspaces/:wsId/publication/announcements',
   requireAuth({ liveSession: true }),
   userRateLimit,
-  requireClassroomOwner,
+  gate('edit'),
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
@@ -65,7 +72,7 @@ announcementRoutes.post(
     const { status, data } = await withIdempotency(
       {
         actorId: c.get('auth').actorId,
-        operation: `announcement:${workspaceId}`,
+        operation: operation(`announcement:${workspaceId}`),
         key,
         body: JSON.stringify(body),
         waitUntil: waitUntilFor(c),
@@ -89,7 +96,7 @@ announcementRoutes.delete(
   '/v1/workspaces/:wsId/publication/announcements/:announcementId',
   requireAuth({ liveSession: true }),
   userRateLimit,
-  requireClassroomOwner,
+  gate('edit'),
   async (c) => {
     const workspaceId = parseUuidParam(c.req.param('wsId'), 'wsId');
     const announcementId = parseUuidParam(c.req.param('announcementId'), 'announcementId');
@@ -97,3 +104,8 @@ announcementRoutes.delete(
     return c.json({ data: toAnnouncement(row) }, 200);
   },
 );
+
+return announcementRoutes;
+}
+
+export const announcementRoutes = createAnnouncementRoutes();

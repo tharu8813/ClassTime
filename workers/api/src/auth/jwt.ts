@@ -31,6 +31,8 @@ export interface VerifiedToken {
   sub: string;
   sessionId: string;
   exp: number;
+  /** Verified issuer AMR only; absent for non-password or malformed/anonymous sessions. */
+  passwordAuthenticatedAt?: number;
 }
 
 export const issuerFor = (supabaseUrl: string): string => `${supabaseUrl.replace(/\/+$/, '')}/auth/v1`;
@@ -70,7 +72,23 @@ export async function verifyWithKeySet(
   }
   if (role !== 'authenticated') throw new ApiError('unauthorized', { cause: new Error('role is not authenticated') });
   if (typeof exp !== 'number') throw new ApiError('unauthorized', { cause: new Error('exp missing') });
-  return { sub: sub.toLowerCase(), sessionId: sessionId.toLowerCase(), exp };
+  // AMR is read only after signature, issuer and audience validation.
+  // Do not derive authentication method from user/app metadata or the request.
+  const amr = payload['amr'];
+  const issuedAt = payload.iat;
+  let passwordAuthenticatedAt: number | undefined;
+  if (payload['is_anonymous'] === false && payload['client_id'] === undefined
+      && Number.isSafeInteger(issuedAt) && typeof issuedAt === 'number' && Array.isArray(amr)) {
+    for (const entry of amr) {
+      if (entry && typeof entry === 'object' && entry.method === 'password'
+          && typeof entry.timestamp === 'number' && Number.isSafeInteger(entry.timestamp)
+          && entry.timestamp > 0 && entry.timestamp <= issuedAt) {
+        passwordAuthenticatedAt = Math.max(passwordAuthenticatedAt ?? 0, entry.timestamp);
+      }
+    }
+  }
+  return { sub: sub.toLowerCase(), sessionId: sessionId.toLowerCase(), exp,
+    ...(passwordAuthenticatedAt === undefined ? {} : { passwordAuthenticatedAt }) };
 }
 
 function mapJoseError(error: unknown): ApiError {

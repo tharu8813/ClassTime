@@ -136,3 +136,10 @@ export async function getStorageUsage(ctx: DbContext, organizationId?: string): 
   );
   return Array.isArray(rows) && rows.length > 0 ? rows[0]! : null;
 }
+
+export async function reviewStorageLookup(ctx: DbContext, requestId: string, requireWrite = false): Promise<ActorStorageObjectRow | null> {
+ const rows=await privilegedDb(ctx).rpc<ActorStorageObjectRow[]>('review_storage_lookup',{
+   p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_request_id:requestId,p_require_write:requireWrite,
+ },{schema:'api',readOnly:true});
+ return Array.isArray(rows)&&rows.length===1?rows[0]!:null;
+}

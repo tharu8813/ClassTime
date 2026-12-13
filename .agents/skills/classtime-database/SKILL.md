@@ -94,3 +94,18 @@ metadata:
 - CLI 생성 리허설 파일은 명시적 BEGIN/COMMIT으로 LOCK TABLE과 전환을 함께 수행한다. legacy fixture의 외부 rollback에 넣을 때 검증된 첫/마지막 트랜잭션 경계만 제거한다. `api.classroom_owner_matches(uuid)` 검토본은 service_role 전용 boolean 응답이며 운영자 UUID를 반환하지 않는다. Worker 연동 및 실제 원격 적용은 별도 작업이다.
 
 - #188 성공한 CLI 생성 SQL `20261210042218_classtime_private_classroom_rehearsal.sql`을 동일 SHA-256으로 복원해 pending 등록. 역사적 54개 SQL 회귀 후 정확한 파일을 복원하고 local migration up 및 비공개 회귀를 검증한다. 원격 이력/owner는 변경하지 않는다.
+
+
+- F3e 승격 승인 게이트 후보는 `supabase/review/promotion-candidates/`에 보관하고 일회용 복구 DB에서 배포 승인 일치, ACL 및 철회와 롤백을 검증한다. 기존 마이그레이션 파일은 그대로 보존한다.
+
+## Restore review (#201)
+
+Keep request_id in both target evidence and the shared identity trigger for attempts, submissions and grading. Storage identity is already immutable. See [restore handoff](../../../docs/backend/BACKUP_ARCHIVE_REVIEW_HANDOFF.md) for the shared lock, isolation and operator checks. DEVFLOW_STOP, canRestore=false.
+
+- Keep the operator scope empty outside disposable fixtures. Do not grant direct access to review_restore_operations. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)
+
+- 복구 운영 검토: 환경 매핑의 `FOR SHARE NOWAIT`로 조회와 조사 확인을 범위 변경과 직렬화한다. 충돌 시 거부하며 조회/확인 경합 회귀를 추가했다. #361 기준 CI 성공, 후속 CI 미확인.
+
+- 복구 검토 조회는 released_at 기준 heldBytes를 계산하고 역사적 reservedBytes를 유지한다. 기존 환경 범위, ACL 및 세션 확인 유지. 검토 SQL만 변경, 실제 마이그레이션 없음.
+
+- `private.review_storage_capacity_accounting`은 검토용 security_invoker 집계 뷰이며 anon/authenticated/service_role ACL을 모두 회수한다. 전체 DB 원장 수치이고 환경별 권한을 확장하지 않는다. 기존 migration 변경 없음. 신규 CI 미확인.

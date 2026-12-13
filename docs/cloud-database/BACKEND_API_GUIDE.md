@@ -24,3 +24,10 @@
 | privacy_requests | 2.2·2.9 | 실제 본인 확인 및 완료 검증 |
 
 환경 변수 이름은 확정되었다: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`(공개), `SUPABASE_SECRET_KEY`(서버 secret, 아직 등록 안 됨), `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`(계획), `JOIN_CODE_HMAC_SECRET`(계획), R2 바인딩 `CLASSTIME_STORAGE`. 실제 값은 문서와 Git에 포함하지 않는다.
+
+
+검토 전용 복구 운영 조회는 관리자 환경 매핑을 트랜잭션 내 공유 행 잠금으로 고정한다. 범위 변경 중에는 조회를 거부한다. 운영 API 공개 및 물리 삭제 권한은 부여하지 않는다. [STEP 16 운영 검토](../backend/STEP16_OPERATIONS.md) 참조.
+
+검토용 복구 조회 DTO의 `reservedBytes`는 최초 예약량, `heldBytes`는 현재 해제되지 않은 예약량이다. 만료만으로 보류량을 0으로 만들지 않는다. 두 값 모두 십진수 문자열이며 실제 R2 사용량을 의미하지 않는다.
+
+저장소 전체 원장 집계는 DB 소유자 검토 전용이며 Worker API에 노출하지 않는다. 환경 범위 없는 일반 registry 수치를 기존 복구 목록에 합치지 않는다. 운영 설명은 [STEP 16](../backend/STEP16_OPERATIONS.md) 참조.

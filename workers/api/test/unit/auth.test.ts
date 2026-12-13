@@ -10,6 +10,7 @@ import {
   nowSeconds,
   TEST_SUPABASE_URL,
   TEST_USER_ID,
+  TEST_SESSION_ID,
   unsignedToken,
   validClaims,
 } from '../helpers/tokens.ts';
@@ -208,5 +209,48 @@ describe('remote JWKS (Supabase /auth/v1/.well-known/jwks.json)', () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed'));
     await expect(verifyAgainstSupabase(await signer.sign(validClaims()), TEST_SUPABASE_URL, noWait))
       .rejects.toMatchObject({ code: 'upstream_unavailable' });
+  });
+});
+
+
+describe('verified password AMR for future admin challenge service', () => {
+  it('propagates signed password AMR after normal token/session verification', async () => {
+    const sessionCalls: unknown[] = [];
+    let live = true;
+    const { app, request, signer } = await makeTestApp({
+      fetch: async (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+        expect(url.origin).toBe(TEST_SUPABASE_URL);
+        expect(url.pathname).toBe('/rest/v1/rpc/verify_live_session');
+        expect(init?.method).toBe('POST');
+        sessionCalls.push(JSON.parse(String(init?.body)));
+        return Response.json(live);
+      },
+    });
+    app.get('/v1/test-admin-amr', requireAuth({ liveSession: true }), c =>
+      c.json({ passwordAuthenticatedAt: c.get('auth').passwordAuthenticatedAt ?? null }));
+    const now = nowSeconds();
+    for (const [claims, expected] of [
+      [{ is_anonymous: false, iat: now, amr: [{ method: 'password', timestamp: now-1 }] }, now-1],
+      [{ is_anonymous: false, iat: now, amr: [{ method: 'otp', timestamp: now-1 }] }, null],
+      [{ is_anonymous: false, iat: now, user_metadata: { amr: [{ method: 'password', timestamp: now-1 }] } }, null],
+      [{ is_anonymous: true, iat: now, amr: [{ method: 'password', timestamp: now-1 }] }, null],
+      [{ is_anonymous: false, iat: now, client_id: 'oauth-client', amr: [{ method: 'password', timestamp: now-1 }] }, null],
+      [{ is_anonymous: false, iat: now, amr: [{ method: 'password', timestamp: now+1 }] }, null],
+      [{ is_anonymous: false, iat: now, amr: [{ method: 'password', timestamp: String(now-1) }] }, null],
+    ] as const) {
+      const token = await signer.sign(validClaims(claims));
+      const res = await request('/v1/test-admin-amr', { headers: bearer(token) });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ passwordAuthenticatedAt: expected });
+    }
+    expect(sessionCalls).toHaveLength(7);
+    for (const call of sessionCalls) expect(call).toEqual({ p_user_id: TEST_USER_ID, p_session_id: TEST_SESSION_ID });
+    live = false;
+    const token = await signer.sign(validClaims({
+      is_anonymous: false, iat: now, amr: [{ method: 'password', timestamp: now-1 }],
+    }));
+    await expect401(await request('/v1/test-admin-amr', { headers: bearer(token) }), 'session_revoked');
+    expect(sessionCalls).toHaveLength(8);
   });
 });

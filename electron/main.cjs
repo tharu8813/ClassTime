@@ -35,6 +35,8 @@ const { blockedSwitch } = require('./packaged-guards.cjs');
 const { writeAtomic: writeAtomicFile } = require('../core/atomic-file.cjs');
 if (app.isPackaged && blockedSwitch({ hasSwitch: name => app.commandLine.hasSwitch(name), argv: process.argv })) app.exit(1);
 const ROLE = determineRole({ packaged: app.isPackaged });
+const { allowsLocalCollaborationReview, registerLocalCollaborationReview } = require('./cloud/sync/collaboration-review-bootstrap.cjs');
+let collaborationReviewIsolatedProfile = false, collaborationReviewEnabled = false;
 const APP_TITLE = ROLE === 'teacher' ? 'ClassTime Editor' : 'ClassTime Student';
 const APP_ICON = path.join(__dirname, 'icons', `${ROLE}.png`);
 app.setName(ROLE === 'teacher' ? 'ClassTime Teacher' : 'ClassTime Student');
@@ -58,6 +60,14 @@ if (!app.isPackaged) {
   if (documentsArgument) {
     const directory = path.resolve(documentsArgument.slice('--classtime-documents='.length)); fsSync.mkdirSync(directory, { recursive: true }); app.setPath('documents', directory);
   }
+}
+// A fresh profile prevents review traffic from reusing a real saved session or cache.
+// No automatic deletion: the temporary directory can be inspected after shutdown.
+if (allowsLocalCollaborationReview({packaged:app.isPackaged,role:ROLE,env:process.env,
+    config:require('./cloud/config.cjs').safeResolveCloudConfig({packaged:app.isPackaged})})) {
+  const profile = fsSync.mkdtempSync(path.join(require('node:os').tmpdir(),'classtime-teacher-review-'));
+  app.setPath('userData',profile);
+  collaborationReviewIsolatedProfile = true;
 }
 protocol.registerSchemesAsPrivileged([{
   scheme: 'classtime', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
@@ -365,7 +375,7 @@ async function registerHandlers() {
   else for (const channel of ['toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel', 'toolchain:activate', 'toolchain:verify', 'toolchain:remove']) {
     guardedIpc.handle(channel, () => { throw new Error('실행 환경 저장소를 열지 못했습니다. 앱 설정 > 고급의 오류 로그를 확인하세요.'); });
   }
-  guardedIpc.handle('app:info', () => ({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged }));
+  guardedIpc.handle('app:info', () => ({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged, ...(collaborationReviewEnabled ? { collaborationReview: true } : {}) }));
   guardedIpc.handle('lesson:open', () => chooseOpen('classtime', normalizeLesson));
   guardedIpc.handle('toolchains:select-jdk', async () => {
     const choice = await dialog.showOpenDialog({ properties: ['openDirectory'] });
@@ -510,12 +520,19 @@ async function registerHandlers() {
   // default session stays fully offline (configureOffline). Tokens never reach a renderer.
   const cloudSession = session.fromPartition('classtime-cloud-api', { cache: false });
   cloudSession.setPermissionRequestHandler((_w, _p, callback) => callback(false));
+  let cloudGrading, gradingLoginGeneration;
   cloudServices = require('./cloud/ipc.cjs').createCloudServices({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged,
     userData: app.getPath('userData'), safeStorage, fetch: (url, init) => cloudSession.fetch(url, init), isOnline: () => net.isOnline(),
     log: message => settingsService?.log(message),
     notify: payload => {
+      if(collaborationReviewEnabled)workspaceApi?.checkActiveCloudAccess?.({offline:payload?.status?.connectivity==='offline'});
       cloudWorkspaceSync?.handleAccountChange?.(cloudServices.auth.getAccountId?.() || null);
       cloudWorkspaceSync?.handleConnectivityChange?.(payload?.status?.connectivity);
+      const nextGradingGeneration = cloudServices.auth.getLoginGeneration();
+      if (nextGradingGeneration !== gradingLoginGeneration) {
+        gradingLoginGeneration = nextGradingGeneration;
+        cloudGrading?.service.handleAccountChange();
+      }
       cloudEnrollment?.service?.handleAccountChange?.();
       cloudLearning?.service?.handleAccountChange?.(cloudServices.auth.getAccountId?.() || null);
       cloudLearning?.service?.handleConnectivityChange?.(payload?.status?.connectivity);
@@ -523,10 +540,16 @@ async function registerHandlers() {
     } });
   require('./cloud/ipc.cjs').registerCloudHandlers(guardedIpc, { services: cloudServices, shell: require('electron').shell });
   if (ROLE === 'teacher' && workspaceApi) {
+    collaborationReviewEnabled = registerLocalCollaborationReview({
+      ipc:guardedIpc,workspaceApi,services:cloudServices,userData:app.getPath('userData'),
+      fetch:(url,init)=>cloudSession.fetch(url,init),version:app.getVersion(),
+      packaged:app.isPackaged,role:ROLE,env:process.env,isolatedProfile:collaborationReviewIsolatedProfile
+    });
     cloudWorkspaceSync = require('./cloud/sync/engine.cjs').createCloudWorkspaceSyncEngine({
       auth: cloudServices.auth,
       api: cloudServices.api,
       status: cloudServices.status,
+      collaborationReview: collaborationReviewEnabled,
       userData: app.getPath('userData'),
       log: message => settingsService?.log(message),
       onEvent: payload => {
@@ -536,36 +559,33 @@ async function registerHandlers() {
         }
       }
     });
+    if(collaborationReviewEnabled){
+      workspaceApi.setOnReviewInvalidated(payload=>{
+        if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('cloud:workspace-changed',{reviewAccessInvalidated:payload});
+      });
+      // Short-lived permission checks are local-review only. No overlapping
+      // revalidation for the same open file and no background production traffic.
+      const reviewCheck=setInterval(()=>{void workspaceApi.revalidateActiveCloudAccess().catch(()=>{});},5000);
+      reviewCheck.unref?.();
+      app.once('before-quit',()=>clearInterval(reviewCheck));
+    }
     cloudWorkspaceSync.recoverOnStartup();
     cloudServices.status.setQueueProvider(() => cloudWorkspaceSync.getQueueSummary());
     workspaceApi.setOnSaved(saved => cloudWorkspaceSync.notifyLocalSave(saved));
-    require('./cloud/sync/ipc.cjs').registerCloudWorkspaceHandlers(guardedIpc, { engine: cloudWorkspaceSync, workspaceApi, dialog: fileDialogs });
+    require('./cloud/sync/ipc.cjs').registerCloudWorkspaceHandlers(guardedIpc, { engine: cloudWorkspaceSync, workspaceApi, dialog: fileDialogs, reviewAuth: collaborationReviewEnabled ? cloudServices.auth : null });
     require('./cloud/publish/ipc.cjs').registerCloudPublishHandlers(guardedIpc, { api: cloudServices.api, auth: cloudServices.auth, syncEngine: cloudWorkspaceSync, workspaceApi, log: message => settingsService?.log(message), onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:publish-event', payload); } });
     // Phase 6C: online submission management and official regrading with the shared core/gradebook.cjs engine.
-    require('./cloud/grading/ipc.cjs').registerCloudGradingHandlers(guardedIpc, { api: cloudServices.api, auth: cloudServices.auth, syncEngine: cloudWorkspaceSync, workspaceApi, gradebookApi, getToolchains, dbService, dialog: fileDialogs, appVersion: app.getVersion(), log: message => settingsService?.log(message), onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:grading-event', payload); } });
+    cloudGrading = require('./cloud/grading/ipc.cjs').registerCloudGradingHandlers(guardedIpc, { api: cloudServices.api, auth: cloudServices.auth, syncEngine: cloudWorkspaceSync, workspaceApi, gradebookApi, getToolchains, dbService, dialog: fileDialogs, appVersion: app.getVersion(), log: message => settingsService?.log(message), onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:grading-event', payload); } });
   }
   if (ROLE === 'student' && learning) {
-    cloudEnrollment = require('./cloud/enrollment/ipc.cjs').registerCloudEnrollmentHandlers(guardedIpc, {
-      auth: cloudServices.auth,
-      api: cloudServices.api,
-      status: cloudServices.status,
+    ({ cloudEnrollment, cloudLearning } = require('./cloud/student-ipc.cjs').registerStudentCloudHandlers(guardedIpc, {
+      services: cloudServices,
       userData: app.getPath('userData'),
       learning,
       log: message => settingsService?.log(message),
-      onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:enrollment-event', payload); }
-    });
-    // Phase 6B: Student online learning sync & submissions
-    cloudLearning = require('./cloud/learning/ipc.cjs').registerCloudLearningHandlers(guardedIpc, {
-      auth: cloudServices.auth,
-      api: cloudServices.api,
-      status: cloudServices.status,
-      userData: app.getPath('userData'),
-      learning,
-      enrollmentService: cloudEnrollment.service,
-      log: message => settingsService?.log(message),
-      onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:learning-event', payload); }
-    });
-    cloudServices.status.addQueueProvider?.('learning', () => cloudLearning.service.getQueueSummary());
+      onEnrollmentEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:enrollment-event', payload); },
+      onLearningEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:learning-event', payload); }
+    }));
   }
 }
 // Renderer pages stay offline. The main process handles app updates, requested toolchain downloads

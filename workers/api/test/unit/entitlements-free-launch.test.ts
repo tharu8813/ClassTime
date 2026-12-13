@@ -76,6 +76,7 @@ function freeLaunchFakeDb(options: {
 function makeSystemCtx(requestId: string, fetcher: typeof fetch): SystemDbContext {
   return {
     requestId,
+    isolatedDelete: (storage, key) => storage.delete(key),
     env: {
       SUPABASE_URL: 'http://supabase.test',
       SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_only',
@@ -189,11 +190,17 @@ describe('Phase 8A free launch policy', () => {
     const dbDisabled = freeLaunchFakeDb({ cleanupEnabled: false });
     const deletedKeys: string[] = [];
     const fakeBucket = {
+      head: async () => ({ customMetadata: { requestId: 'old.bin' } }),
       delete: async (key: string) => {
         deletedKeys.push(key);
       },
     } as unknown as R2Bucket;
 
+    const { isolatedDelete, ...ordinary } = makeSystemCtx('ordinary', async () => {
+      throw Error('Cleanup touched DB without a delete capability');
+    });
+    expect(await runAutomaticStorageCleanup(ordinary, fakeBucket))
+      .toMatchObject({ skipped: true, reason: 'physical_cleanup_disabled' });
     const skipped = await runAutomaticStorageCleanup(makeSystemCtx('req-1', dbDisabled.fetch), fakeBucket);
     expect(skipped.skipped).toBe(true);
     expect(skipped.reason).toBe('flag_disabled');
@@ -207,6 +214,17 @@ describe('Phase 8A free launch policy', () => {
     expect(executed.deletedR2Objects).toBe(1);
     expect(deletedKeys).toEqual(['workspaces/w1/files/old.bin']);
     expect(executed.markedDeletedRows).toBe(1);
+    for (const object of [null, { customMetadata: { requestId: 'foreign' } },
+      { customMetadata: { requestId: 'old.bin', restoreJobId: 'held' } },
+      { customMetadata: { backupWriteToken: 'archive' } }]) {
+      const guarded = freeLaunchFakeDb({ cleanupEnabled: true });
+      const result = await runAutomaticStorageCleanup(makeSystemCtx('req-3', guarded.fetch),
+        { ...fakeBucket, head: async () => object } as unknown as R2Bucket);
+      expect(result.deletedR2Objects).toBe(0);
+      expect(result.markedDeletedRows).toBe(0);
+      expect(guarded.callsTo('POST', '/rest/v1/rpc/mark_storage_objects_deleted')).toHaveLength(0);
+    }
+    expect(deletedKeys).toEqual(['workspaces/w1/files/old.bin']);
     expect(TEST_USER_ID).toBeTruthy();
   });
 });

@@ -32,11 +32,14 @@ import { hmacJoinCode } from '../services/publications.ts';
 import { waitUntilFor } from '../services/wait-until.ts';
 import { uuidToOpaqueId } from '../storage/opaque-id.ts';
 import type { AppEnv } from '../context.ts';
+import { reviewStorageLookup } from '../db/storage.ts';
+import { readReviewSafePublicPublication } from '../services/publication-read-gate.ts';
 
 /**
  * `/v1/enrollments*` (PUBLICATION_ENROLLMENT_API_CONTRACT.md §1.2).
  */
-export const enrollmentRoutes = new Hono<AppEnv>();
+export function createEnrollmentRoutes(review=false):Hono<AppEnv>{
+const enrollmentRoutes = new Hono<AppEnv>();
 
 const EnrollmentCursor = z.strictObject({ requestedAt: z.string(), id: Uuid });
 
@@ -168,6 +171,17 @@ enrollmentRoutes.get('/v1/enrollments/:enrollmentId/lesson', requireAuth({ liveS
     throw new ApiError('not_found');
   }
 
+  if(review===true){
+    c.header('Cache-Control','private, no-store');
+    const record=await reviewStorageLookup(dbContext(c),row.manifest_request_id,false);
+    if(!record||record.status!=='ready'||record.purpose!=='publication_student'||
+      record.workspace_id!==row.workspace_id||record.request_id!==row.manifest_request_id||
+      record.sha256!==row.manifest_sha256||record.object_key.split('/')[2]!==row.snapshot_id)
+      throw new ApiError('not_found');
+    const bucket=c.env.CLASSTIME_STORAGE;
+    if(!bucket)throw new ApiError('upstream_unavailable');
+    await readReviewSafePublicPublication(bucket,record);
+  }
   if (matchesIfNoneMatch(c.req.header('If-None-Match'), row.manifest_sha256)) {
     return c.body(null, 304, { ETag: `"${row.manifest_sha256}"` });
   }
@@ -190,3 +204,7 @@ enrollmentRoutes.get('/v1/enrollments/:enrollmentId/lesson', requireAuth({ liveS
 
   return c.json({ data }, 200, { ETag: `"${row.manifest_sha256}"` });
 });
+
+return enrollmentRoutes;
+}
+export const enrollmentRoutes=createEnrollmentRoutes();

@@ -169,6 +169,10 @@ Windows 전용 테스트와 일부 실제 언어 런타임 테스트는 환경�
 
 내장 JDK는 `fetch:java`로 준비됩니다. `vendor/`의 다른 런타임은 해당 파일이 준비되어 있을 때 패키징 설정에 따라 포함되며, `fetch:java`가 Python·GCC·.NET·JDT LS를 모두 다운로드하는 것은 아닙니다. 추가 실행 환경은 앱의 실행 환경 관리 기능과 [런타임 설계 문서](docs/RUNTIME_DESIGN.md)를 참고하세요.
 
+### 기존 설치가 있는 PC에서 후보 확인
+
+설치 프로그램의 `/DIR`은 설치 경로를 지정한다. AppId, HKCU 파일 연결 및 시작 메뉴 등록은 같은 Windows 계정에서 기존 제품과 공유한다. 설치본은 별도 데이터 경로와 디버깅 스위치를 제한하므로 깨끗한 Windows 계정이나 VM에서 설치·업그레이드·재실행·제거를 검증한다. 합성 수업·워크스페이스 파일로 오프라인 사용을 확인한다. 기존 형식의 `.classtime`을 열 때 새 형식 사본에는 원본과 다른 파일명을 지정한다. [F3d 후보 검증 기록](docs/roadmaps/MULTI_TEACHER_F3D_WINDOWS_QA.md)을 참고한다.
+
 ### 설치 파일 해시 확인
 
 릴리스에 업로드할 파일의 SHA-256을 확인하려면 다음 명령을 실행합니다.
@@ -294,3 +298,16 @@ Get-ChildItem .\\release\\private-windows\\*-Setup.exe | Get-AuthenticodeSignatu
 - 비공개 설치본은 공개 GitHub 업데이트를 조회/다운로드/설치하지 않는다. 일반 오프라인 설치본의 stable/beta 업데이트 동작은 유지한다. 비공개 업데이트는 승인된 수동 설치본 교체로만 준비하며 별도의 자동 업데이트 배포 채널은 구현하지 않았다.
 - 역할별 기존 AppId, 설치 경로와 사용자 데이터 위치는 유지한다. 별도 병행 설치가 아니므로 실제 운영 PC에서 시험하지 않는다. 테스트 환경에서 일반판 → 비공개 후보 및 비공개 후보 → 다음 승인 후보의 수동 설치 후 데이터, safeStorage 세션(동일 승인 Auth 환경에서만), 학습/제출 큐와 파일 연결을 확인한다. 다른 Auth 환경의 기존 세션 재사용을 가정하지 않는다. 기존 일반판으로 돌아가려면 백업과 승인된 복구 절차를 사용한다.
 - 실제 설치 파일 생성, Authenticode 서명 상태와 서명자 검토, 설치/업그레이드/제거, Windows GUI, 두 PC/원격 검증은 로컬 담당자가 증적을 남겨야 한다. SHA-256은 파일 일치 확인이며 코드 서명이나 서버 승인 자체를 보장하지 않는다. ASAR 검사 범위는 역할·프로필·필수 파일·fuse이며 모든 종속성의 비밀값 검사를 대체하지 않는다.
+
+
+## GitHub 호스팅 러너 설치 리허설
+
+[Windows installer review](.github/workflows/windows-installer-review.yml)는 임시 Windows
+러너에서 PR의 정확한 HEAD로 오프라인 Student와 Editor를 빌드한다. 설치 파일과
+`candidate.json`은 CI artifact에 보관한다. 시나리오는 신규 설치·실행·재실행, 내장
+Java 기동, 고정 SHA-256으로 검증한 2.0.0에서 업그레이드, 사용자 프로필의 합성 파일 보존,
+레지스트리 파일 연결 및 제거를 검사한다. 창 핸들 검사는 Windows 화면 내용을 검증하지 않는다.
+Monaco, 앱 내부 Java 채점, 설정 UI의 저장·복원 및 수업 표시 내용은 별도의 격리 화면 검증이 필요하다.
+
+
+STEP 16 최종 통합 검토 브랜치 `chore/step16-final-integration`도 같은 저장소의 main 대상 Draft PR에서 기존 Windows installer review를 실행한다. 기존 codex 통합 후보의 허용 조건은 유지한다. 설치·업그레이드·연결·제거 및 패키지 검사이며 운영 배포가 아니다. 신규 CI 결과를 확인하기 전 검증 완료로 간주하지 않는다.

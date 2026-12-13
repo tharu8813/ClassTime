@@ -19,6 +19,11 @@ class Element extends EventTarget {
   set className(value) { this._classes = new Set(String(value).split(/\s+/).filter(Boolean)); }
   append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } }
   insertBefore(node, before) { node.remove(); const index = this.children.indexOf(before); this.children.splice(index < 0 ? this.children.length : index, 0, node); node.parentElement = this; }
+  get localName() { return this.tag; }
+  replaceWith(replacement) {
+    this.parentElement?.insertBefore(replacement, this);
+    this.remove();
+  }
   replaceChildren() { this.children = []; }
   remove() { const siblings = this.parentElement?.children; if (siblings) siblings.splice(siblings.indexOf(this), 1); }
   setAttribute(name, value) { this.attributes[name] = String(value); }
@@ -92,6 +97,16 @@ test('IDE 프레임은 메뉴·사이드 뷰·하단 패널·상태 표시줄을
   assert.ok(ide.element.find(node => node.textContent === '자동 저장됨'));
   ide.setStatus('save', '');
   assert.equal(ide.element.find(node => node.classList.contains('ide-status-item')).hidden, true);
+
+  const actions = [];
+  const conflict = ide.setStatus('save', '충돌 발생', { run: () => actions.push('conflict') });
+  assert.equal(conflict.localName, 'button');
+  await conflict.onclick();
+  const retry = ide.setStatus('save', '다시 동기화', { run: () => actions.push('retry') });
+  assert.equal(retry, conflict, 'An actionable status keeps its focus when its action changes');
+  await retry.onclick();
+  assert.deepEqual(actions, ['conflict', 'retry']);
+  assert.equal(ide.setStatus('save', '저장됨').localName, 'span');
 });
 
 test('패널 배치·접힘·활성 뷰는 다시 열어도 유지된다', async t => {

@@ -1,6 +1,8 @@
 import { env } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { signSvixPayload } from '../../src/email/svix.ts';
+import { createApp } from '../../src/app.ts';
+import { createResendWebhookRoutes } from '../../src/routes/webhooks-resend.ts';
+import { sha256Hex, signSvixPayload } from '../../src/email/svix.ts';
 import { JobRegistry } from '../../src/jobs/registry.ts';
 import { handleScheduled } from '../../src/jobs/scheduled.ts';
 import { makeTestApp } from '../helpers/app.ts';
@@ -183,6 +185,73 @@ describe('POST /v1/webhooks/resend', () => {
     );
     expect(res.status).toBe(503);
     expect(dbCalls).toHaveLength(0);
+  });
+});
+
+describe('review-only signed Resend webhook routing', () => {
+  const bindings: Env = {
+    ...env, SUPABASE_SECRET_KEY: 'sb_secret_test', RESEND_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
+  };
+  const payload = JSON.stringify({
+    type: 'email.bounced',
+    data: { email_id: 'fake-otp-provider-id', to: ['synthetic@example.invalid'], subject: 'not persisted' },
+  });
+  async function fixture(reply: unknown, upstreamStatus=200) {
+    const calls: Array<{path:string;body:unknown}> = [];
+    const app = await makeTestApp({
+      fetch: async (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+        calls.push({ path: url.pathname, body: init?.body ? JSON.parse(String(init.body)) : null });
+        return Response.json(reply,{status:upstreamStatus});
+      },
+    }, undefined, deps => createApp(deps, undefined, {resendWebhook:createResendWebhookRoutes(true)}));
+    return { app, calls };
+  }
+  async function request(app: Awaited<ReturnType<typeof makeTestApp>>, body=payload, signedBody=body, offset=0, config=bindings) {
+    const ts = Math.floor(Date.now()/1000)+offset;
+    const id='review-event-1';
+    const signature=await signSvixPayload(TEST_WEBHOOK_SECRET,id,ts,signedBody);
+    return app.request('/v1/webhooks/resend',{
+      method:'POST',body,headers:{
+        'Content-Type':'application/json',
+        'Content-Length':String(new TextEncoder().encode(body).byteLength),
+        'svix-id':id,'svix-timestamp':String(ts),'svix-signature':signature,
+      },
+    },config);
+  }
+  it('routes verified negative events and duplicate replies through review RPC only; forwards minimal metadata',async()=>{
+    for(const duplicate of [false,true]){
+      const f=await fixture([{duplicate,applied:!duplicate,delivery_status:null}]);
+      const res=await request(f.app);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({data:{received:true,duplicate,applied:!duplicate,deliveryStatus:null}});
+      expect(f.calls).toEqual([{path:'/rest/v1/rpc/review_apply_outbox_webhook',body:{
+        p_event_id:'review-event-1',p_event_type:'email.bounced',p_provider_message_id:'fake-otp-provider-id',
+        p_payload_sha256:await sha256Hex(payload),
+      }}]);
+      expect(JSON.stringify(f.calls)).not.toContain('synthetic@example.invalid');
+    }
+  });
+  it('rejects tampered, expired, malformed signed payloads and missing secret before DB',async()=>{
+    const f=await fixture([]);
+    expect((await request(f.app,payload+' ',payload)).status).toBe(400);
+    expect((await request(f.app,payload,payload,-600)).status).toBe(400);
+    expect((await request(f.app,'{')).status).toBe(400);
+    expect((await request(f.app,'{}')).status).toBe(400);
+    expect((await request(f.app,payload,payload,0,{...bindings,RESEND_WEBHOOK_SECRET:undefined})).status).toBe(503);
+    expect(f.calls).toHaveLength(0);
+  });
+  it('does not acknowledge malformed replies or fall back on upstream failure',async()=>{
+    for(const reply of [[],{},[{duplicate:false,applied:'yes',delivery_status:null}],
+      [{duplicate:true,applied:true,delivery_status:null}],
+      [{duplicate:false,applied:false,delivery_status:'unknown'}]]){
+      const f=await fixture(reply);
+      expect((await request(f.app)).status).toBe(502);
+      expect(f.calls.map(x=>x.path)).toEqual(['/rest/v1/rpc/review_apply_outbox_webhook']);
+    }
+    const f=await fixture({message:'not available'},503);
+    expect((await request(f.app)).status).toBeGreaterThanOrEqual(500);
+    expect(f.calls.map(x=>x.path)).toEqual(['/rest/v1/rpc/review_apply_outbox_webhook']);
   });
 });
 

@@ -10,12 +10,13 @@ import {
 import type { DbContext } from '../db/context.ts';
 import {
   recordGradingRun,
+  recordReviewGradingRun,
   type ManualGradeRow,
   type ResubmissionRequestRow,
   type StudentFeedbackRow,
 } from '../db/grading.ts';
 import { isoTimestamp } from '../db/upstream.ts';
-import { isApiError } from '../errors.ts';
+import { ApiError, isApiError } from '../errors.ts';
 import { opaqueIdToUuid, uuidToOpaqueId } from '../storage/opaque-id.ts';
 
 export function toGradingRun(raw: Record<string, unknown>): GradingRun {
@@ -112,14 +113,15 @@ export function toWorkspaceGradebook(raw: Record<string, unknown>): WorkspaceGra
 export async function recordGradingRunsBatch(
   ctx: DbContext,
   workspaceId: string,
-  items: readonly BatchGradingRunItem[],
+  items: readonly (BatchGradingRunItem & { expectedRevision?: string })[],
+  review = false,
 ): Promise<BatchGradingRunItemResult[]> {
   const results: BatchGradingRunItemResult[] = [];
 
   for (const item of items) {
     try {
       const detailsRequestId = item.detailsObjectId ? opaqueIdToUuid(item.detailsObjectId, 'detailsObjectId') : null;
-      const res = await recordGradingRun(ctx, {
+      const input = {
         workspaceId,
         submissionId: item.submissionId,
         requestId: item.requestId,
@@ -130,7 +132,11 @@ export async function recordGradingRunsBatch(
         detailsRequestId,
         tests: item.tests,
         recordAsOfficialGrade: item.recordAsOfficialGrade,
-      });
+      };
+      if (review && item.expectedRevision === undefined) throw new ApiError('invalid_request');
+      const res = review
+        ? await recordReviewGradingRun(ctx, { ...input, expectedRevision: item.expectedRevision! })
+        : await recordGradingRun(ctx, input);
 
       const gradingRun = toGradingRun(res['gradingRun'] as Record<string, unknown>);
       const officialGrade = res['officialGrade']

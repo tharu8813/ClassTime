@@ -1,5 +1,7 @@
 # ClassTime 2.0 단일 교사·비공개 교육 운영 정책
 
+> 후속 사용자 결정: [#201](https://github.com/tharu8813/ClassTime/issues/201) 및 [다중 교사 전환 설계](MULTI_TEACHER_CLASSROOM_DESIGN.md)가 향후 목표에 우선한다. 아래는 기존 단일 교사 전환의 역사적 정책 및 현재 fail-closed 구현 기준이다. 새 권한 모델 검증 및 별도 원격 승인 전 기존 단일 교사 제한을 유지한다.
+
 기준일: 2026-12-10. 결정 근거: [#95](https://github.com/tharu8813/ClassTime/issues/95), [#140](https://github.com/tharu8813/ClassTime/issues/140).
 이 문서는 **사용자가 확정한 제품 방향과 향후 구현의 수락 기준**이다. 코드나 원격 설정이 이미 적용되었다는 의미가 아니다. 기존 공개 출시 전략보다 우선한다.
 

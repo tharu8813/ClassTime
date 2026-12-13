@@ -51,6 +51,8 @@ let cloudMeta = null, publishMeta = null, syncState = 'saved', pendingSyncCount 
 let connectivity = 'unknown', authExpired = false;
 let startScreenView = 'home', disposeCloudManager = () => {}, ideRef = null;
 let cloudEventUnsub = null, publishEventUnsub = null;
+let activeReviewAccess = null;
+const invalidatedReviewAccess = new Set();
 let refreshPublishBadge = () => {};
 async function refreshPublishStatus() {
   const wsId = cloudMeta?.workspaceId;
@@ -67,8 +69,13 @@ async function refreshPublishStatus() {
 // gradebook tab stays disabled until there is one.
 export function hasOpenWorkspace() { return !!state; }
 export function setOpenedWorkspace(saved) {
+  if(saved?.reviewAccess?.id && invalidatedReviewAccess.has(saved.reviewAccess.id)) {
+    toast('이미 종료된 공동 관리 편집 세션입니다. 강의를 다시 열어 주세요.','error');
+    return false;
+  }
+  activeReviewAccess = saved?.reviewAccess || null;
   state = saved; generation++; savedReadinessEpoch = ++readinessEpoch;
-  cloudMeta = saved?.cloud || (saved?.workspace?.cloudWorkspaceId ? { workspaceId: saved.workspace.cloudWorkspaceId } : null);
+  cloudMeta = saved?.cloud || (activeReviewAccess ? { workspaceId: activeReviewAccess.workspaceId } : saved?.workspace?.cloudWorkspaceId ? { workspaceId: saved.workspace.cloudWorkspaceId } : null);
   publishMeta = null;
   syncState = connectivity === 'offline' ? 'offline' : 'saved';
   pendingSyncCount = 0; syncError = ''; conflictInfo = null; startScreenView = 'home';
@@ -732,14 +739,19 @@ function updateSyncStatusBar() {
 async function openConflictResolution() {
   if (!state) return;
   const wsId = cloudMeta?.workspaceId || state.workspace.id;
+  const opened = generation, reviewAccess = activeReviewAccess?.id;
+  const isCurrent = () => opened === generation && reviewAccess === activeReviewAccess?.id;
   let detail = conflictInfo;
   if (!detail?.local || !detail?.cloud) {
     const res = await getCloudClient().getConflictDetail({ workspaceId: wsId });
+    if (!isCurrent()) return;
     if (res?.ok === false) { toast(res.error?.message || '충돌 정보를 불러오지 못했습니다.', 'error'); return; }
     detail = res?.conflict || res?.data || res || detail || { workspaceId: wsId };
   }
   await openSyncConflictDialog({ ...detail, workspaceId: wsId }, {
     client: getCloudClient(),
+    canSaveCopy: !reviewAccess,
+    isCurrent,
     onResolved: ({ result }) => {
       if (result?.workspace) { setOpenedWorkspace(result); rerenderWorkspace(); }
       else { conflictInfo = null; syncState = 'saved'; pendingSyncCount = 0; updateSyncStatusBar(); }
@@ -754,18 +766,20 @@ async function syncWorkspaceNow() {
     updateSyncStatusBar();
     return;
   }
+  const session = generation, epoch = readinessEpoch;
   syncState = 'syncing'; syncError = ''; updateSyncStatusBar();
   const res = await getCloudClient().syncNow({
     workspaceId: cloudMeta.workspaceId,
     workspace: structuredClone(state.workspace),
     revision: state.revision
   });
-  if (res?.ok === false) {
+  if (session !== generation || epoch !== readinessEpoch) return;
+  if (res?.status === 'conflict' || res?.error?.code === 'revision_conflict') {
+    syncState = 'conflict';
+    conflictInfo = res.conflict || { workspaceId: cloudMeta.workspaceId };
+  } else if (res?.ok === false) {
     const code = res.error?.code;
-    if (code === 'revision_conflict') {
-      syncState = 'conflict';
-      conflictInfo = res.conflict || { workspaceId: cloudMeta.workspaceId };
-    } else if (code === 'unauthorized' || code === 'session_expired') {
+    if (code === 'unauthorized' || code === 'session_expired') {
       authExpired = true; syncState = 'auth_expired';
     } else {
       syncState = 'failed'; syncError = res.error?.message || '동기화에 실패했습니다.';
@@ -783,13 +797,13 @@ function status(message, tone = '') {
 }
 function persist(reason = 'autosave') {
   if (!state) return queue;
-  const document = structuredClone(state.workspace), session = generation, epoch = readinessEpoch;
+  const document = structuredClone(state.workspace), session = generation, epoch = readinessEpoch, reviewAccessId = activeReviewAccess?.id;
   queue = queue.catch(() => {}).then(async () => {
     if (session !== generation) return;
     status('저장 중…', 'info');
     if (cloudMeta) { syncState = 'saving'; updateSyncStatusBar(); }
     try {
-      const saved = await api.invoke('workspace:save', { workspace: document, revision: state.revision, reason });
+      const saved = await api.invoke('workspace:save', { workspace: document, revision: state.revision, reason, ...(reviewAccessId?{reviewAccessId}:{}) });
       if (session !== generation) return saved; // Never update the newly opened workspace with an old save response.
       state.revision = saved.revision;
       if (epoch === readinessEpoch) status(saved.warning || `${reason === 'manual' ? '저장됨' : '자동 저장됨'} · 저장본 ${saved.revision}`, saved.warning ? 'warn' : '');
@@ -812,6 +826,7 @@ function persist(reason = 'autosave') {
   return queue;
 }
 function changed() {
+  if(!state)return;
   readinessEpoch++;
   pendingReadiness();
   status('변경됨 · 자동 저장 대기', 'info');
@@ -1115,10 +1130,28 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       }
     } else if (event?.type === 'workspace') {
       const p = event.payload || {};
-      if (!state || (p.workspaceId && cloudMeta?.workspaceId && p.workspaceId !== cloudMeta.workspaceId)) return;
-      if (p.syncState) syncState = p.syncState;
+      if(p.reviewAccessInvalidated?.reviewAccessId){
+        const id=p.reviewAccessInvalidated.reviewAccessId;
+        invalidatedReviewAccess.add(id);
+        if(activeReviewAccess?.id===id){
+          clearTimeout(timer);timer=null;
+          generation++;historyToken++;readinessEpoch++;
+          state=null;activeReviewAccess=null;cloudMeta=null;publishMeta=null;conflictInfo=null;
+          activeProblem=null;authoringProblem=null;pendingSyncCount=0;syncError='';syncState='saved';startScreenView='home';
+          disposeWorkspaceEditor();
+          status('공동 관리 접근이 종료되었습니다. 마지막 저장본은 로컬에 남아 있습니다.','warn');
+          workspaceStateListener?.(false);
+          rerenderWorkspace();
+          toast('권한 또는 연결이 변경되어 강의를 닫았습니다. 저장되지 않은 변경 사항은 반영되지 않을 수 있습니다.','warn');
+        }
+        return;
+      }
+      const eventWorkspaceId = p.cloudWorkspaceId ?? p.workspaceId;
+      if (!state || (eventWorkspaceId && eventWorkspaceId !== cloudMeta?.workspaceId)) return;
+      const nextSyncState = p.type === 'conflict_detected' ? 'conflict' : p.syncState;
+      if (nextSyncState) syncState = nextSyncState;
       if (typeof p.pendingCount === 'number') pendingSyncCount = p.pendingCount;
-      if (p.syncState === 'conflict') conflictInfo = p.conflict || { workspaceId: cloudMeta?.workspaceId };
+      if (nextSyncState === 'conflict') conflictInfo = p.conflict || { workspaceId: cloudMeta?.workspaceId };
       if (p.lastError !== undefined) syncError = p.lastError || '';
       updateSyncStatusBar();
     }
@@ -1288,8 +1321,18 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const welcome = el('main', 'results-page start-page teacher-start-page');
         if (startScreenView === 'cloud' || startScreenView === 'trash') {
           const managerHost = el('section', 'start-card teacher-start-shell view-enter');
-          disposeCloudManager = renderCloudWorkspaceManager(managerHost, {
+          // Wait for the main-process capability, never enable review from a
+          // renderer query, localStorage or a failed capability request.
+          let managerDisposed=false, manager=null;
+          disposeCloudManager=()=>{managerDisposed=true;manager?.dispose();};
+          managerHost.append(el('p','small-muted','클라우드 관리 화면을 준비하는 중…'));
+          void (async()=>{
+            const info=await api.invoke('app:info');
+            if(managerDisposed)return;
+            manager=renderCloudWorkspaceManager(managerHost,{
             client: getCloudClient(),
+            collaborationReview: info?.role==='teacher' && info?.packaged===false && info?.collaborationReview===true
+              ? {enabled:true,invoke:(channel,payload)=>api.invoke(channel,payload)} : null,
             initialTab: startScreenView === 'trash' ? 'trash' : 'active',
             onBack: () => { startScreenView = 'home'; render(); },
             onOpenWorkspace: loaded => withWorkspaceSwitch(async () => {
@@ -1304,7 +1347,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
               client: getCloudClient(),
               onImported: () => { startScreenView = 'cloud'; render(); }
             })
-          }).dispose;
+            });
+          })().catch(()=>{
+            if(managerDisposed)return;
+            clear(managerHost);
+            managerHost.append(el('p','small-muted','클라우드 관리 화면을 시작하지 못했습니다.'),action('다시 시도',render,'button primary'));
+          });
           welcome.append(managerHost);
           ide.editorArea.append(welcome);
           ide.setMenus(baseMenus());

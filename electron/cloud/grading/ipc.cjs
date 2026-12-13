@@ -3,7 +3,7 @@
 // electron/ipc-security.cjs keeps these channels to the Editor's trusted main window; payloads are validated here.
 const { CloudError, toPublicError } = require('../errors.cjs');
 const { createCloudGradingService, extractIssue } = require('./service.cjs');
-const { SUBMISSION_STATUSES, SUBMISSION_SORTS } = require('./client.cjs');
+const { SUBMISSION_STATUSES, SUBMISSION_SORTS, gradeRevision } = require('./client.cjs');
 
 const GRADING_CLOUD_CHANNELS = Object.freeze([
   'cloud:grading-list-submissions',
@@ -75,7 +75,12 @@ function failure(error) {
 function registerCloudGradingHandlers(ipc, { service = null, onEvent = () => {}, ...deps } = {}) {
   const svc = service || createCloudGradingService({ ...deps, onEvent });
   const handle = (channel, keys, run) => ipc.handle(channel, async (_event, payload) => {
-    try { return { ok: true, ...(await run(payloadOf(payload, keys))) }; }
+    const generation = deps.auth?.getLoginGeneration?.();
+    try {
+      const result = await run(payloadOf(payload, keys));
+      if (deps.auth?.getLoginGeneration?.() !== generation) throw new CloudError('sync_cancelled');
+      return { ok: true, ...result };
+    }
     catch (error) { return failure(error); }
   });
 
@@ -98,11 +103,14 @@ function registerCloudGradingHandlers(ipc, { service = null, onEvent = () => {},
   handle('cloud:grading-load-submission-code', ['cloudWorkspaceId', 'submissionId'], p =>
     svc.loadSubmissionCode({ cloudWorkspaceId: uuid(p.cloudWorkspaceId), submissionId: uuid(p.submissionId) }));
 
-  handle('cloud:grading-grade-submission', ['cloudWorkspaceId', 'submissionId', 'recordAsOfficialGrade', 'confirmLimitedExternal'], p =>
-    svc.gradeSubmission({
+  handle('cloud:grading-grade-submission', ['cloudWorkspaceId', 'submissionId', 'recordAsOfficialGrade', 'confirmLimitedExternal', 'expectedRevision'], p => {
+    if (p.expectedRevision !== undefined && !gradeRevision(p.expectedRevision)) throw new CloudError('invalid_request');
+    return svc.gradeSubmission({
       cloudWorkspaceId: uuid(p.cloudWorkspaceId), submissionId: uuid(p.submissionId),
-      recordAsOfficialGrade: optionalBool(p.recordAsOfficialGrade, true), confirmLimitedExternal: optionalBool(p.confirmLimitedExternal, false)
-    }));
+      recordAsOfficialGrade: optionalBool(p.recordAsOfficialGrade, true), confirmLimitedExternal: optionalBool(p.confirmLimitedExternal, false),
+      ...(p.expectedRevision === undefined ? {} : { expectedRevision: p.expectedRevision })
+    });
+  });
 
   handle('cloud:grading-grade-batch', ['cloudWorkspaceId', 'submissionIds', 'recordAsOfficialGrade', 'confirmLimitedExternal'], p => {
     if (!Array.isArray(p.submissionIds) || !p.submissionIds.length || p.submissionIds.length > 1000) throw new CloudError('invalid_request');
@@ -114,12 +122,14 @@ function registerCloudGradingHandlers(ipc, { service = null, onEvent = () => {},
 
   handle('cloud:grading-cancel-batch', ['jobId'], p => svc.cancelBatch({ jobId: uuid(p.jobId) }));
 
-  handle('cloud:grading-record-manual-grade', ['cloudWorkspaceId', 'submissionId', 'score', 'passed', 'reason'], p => {
+  handle('cloud:grading-record-manual-grade', ['cloudWorkspaceId', 'submissionId', 'score', 'passed', 'reason', 'expectedRevision'], p => {
+    if (p.expectedRevision !== undefined && !gradeRevision(p.expectedRevision)) throw new CloudError('invalid_request');
     if (typeof p.score !== 'number' || !Number.isFinite(p.score) || p.score < 0 || p.score > 100_000) throw new CloudError('invalid_request', { message: '점수가 올바르지 않습니다.' });
     if (typeof p.passed !== 'boolean') throw new CloudError('invalid_request');
     return svc.recordManualGrade({
       cloudWorkspaceId: uuid(p.cloudWorkspaceId), submissionId: uuid(p.submissionId),
-      score: Math.round(p.score * 100) / 100, passed: p.passed, reason: requiredText(p.reason, 500, '성적을 수정하는 사유를 입력하세요.')
+      score: Math.round(p.score * 100) / 100, passed: p.passed, reason: requiredText(p.reason, 500, '성적을 수정하는 사유를 입력하세요.'),
+      ...(p.expectedRevision === undefined ? {} : { expectedRevision: p.expectedRevision })
     });
   });
 

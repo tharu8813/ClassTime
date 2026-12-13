@@ -59,3 +59,35 @@
 기준 main `23577a07808760937d547c30d9abd623876c384c`, push CI 3종 성공. #192~195 모두 병합: 다운로드 HTTP no-store, 전환 게이트 정리, join/withdraw cache hit 현재 상태 재검증. #185 홈페이지 자동 Pages 배포는 승인 전 보류. #95/#118/#143 인수인계 댓글 갱신. #101/#106/#108 장기 보류 유지.
 
 다음 단계는 [DB·R2 백업 및 복구](../backend/PRIVATE_CLASSROOM_BACKUP_RECOVERY.md), 실제 Windows QA, 사용자 승인된 DB/owner 전환과 별도 Worker 배포, 합성 계정 E2E, 개인정보/학교/보호자 절차, 비공개 설치본 검증. 코드 통합/CI 성공이 실제 원격 운영 준비 완료를 의미하지 않는다. 실제 플랜·백업 목록/복구 테스트 및 Windows GUI 아직 미확인. DEVFLOW_STOP 유지.
+
+
+## 6. 후속 사용자 결정: 다중 교사 및 운영자 콘솔
+
+기준 main 0b7b4144bcb25a2755a73152eda2163970170270, #199 병합 및 main CI 2종 성공. #200 head 0238a43 R2 합성 복원 5/5 및 전체 CI 성공, draft 병합 대기. #201은 [관리자 승인형 다중 교사 전환](../backend/MULTI_TEACHER_CLASSROOM_DESIGN.md): 설계 단계. 기존 단일 교사 제한은 전환 전 유지, 구독·결제·기관·공개 운영 보류. 실제 서비스 관리자 로그인/이메일 확인, 교사 승인/초대/공유 구현 및 검증은 미완료. #185 Pages 자동 배포는 승인 전 HOLD. DEVFLOW_STOP.
+
+## 7. 다중 교사 로컬 개발 인수인계 (2026-12-11)
+
+| 단계 | PR | 확인 범위 |
+|---|---|---|
+| F3c-2c | [#257](https://github.com/tharu8813/ClassTime/pull/257) | `40dc0be` CI 4/4. 일회용 workerd, Auth/DB, R2, 캐시 및 세션 철회 검증 |
+| F3c-2d-1 | [#258](https://github.com/tharu8813/ClassTime/pull/258) | `7657c6d` CI 4/4. 실제 교사 웹 신청·승인 반영·로그아웃 |
+| F3c-2d-2 | [#259](https://github.com/tharu8813/ClassTime/pull/259) | `c385992` CI 4/4. 관리자 검토 페이지의 OTP·승인·거절과 API/DB의 정지·철회·감사 검증 |
+| F3c-2d-3 | [#260](https://github.com/tharu8813/ClassTime/pull/260) | 실제 Editor 두 프로필과 Student 연결 테스트 통과 (f87b9d8, Worker DB integration). 클릭 흐름·채점 변경·복구 및 Windows 설치본은 별도 검증 |
+
+[#201](https://github.com/tharu8813/ClassTime/issues/201)의 검토 스택은 #202에서 시작해 각 선행 PR을 base로 이어진다. #255의 `b0a9090`과 #256의 `acffd18`은 동일 동작을 검증한다. `22103c6`과 `b0a9090`의 로컬 merge-tree는 충돌 없이 `22103c6`의 tree와 일치했다. #185와 #200은 별도로 추적한다.
+
+관리자 교사 목록·상태 관리 UI, 실제 Editor의 화면 클릭 흐름, 채점 변경, 백업·복원, Windows 설치본은 별도 검증 대상으로 남아 있다. 운영 전환에는 권한 마이그레이션 승격, 기존 강의·학생·성적 보존, 논리 DB 및 R2 복구, 메일 예산 검토가 필요하다. [다중 교사 승격 조건](../backend/MULTI_TEACHER_PROMOTION_GATES.md) 참조. DEVFLOW_STOP 유지.
+
+## 8. F3d Windows 배포 후보 (2026-12-12)
+
+[#262](https://github.com/tharu8813/ClassTime/pull/262)는 #261의 브랜치를 기반으로 한다. API 미구성 Student 시작과 구버전 수업 파일의 실행 인수 열기를 복구하고, Editor 동기화 충돌 및 권한 철회 피드백을 보완했다. [F3d Windows 검증](MULTI_TEACHER_F3D_WINDOWS_QA.md)에 후보 커밋·설치 파일 무결성, Windows 및 일회용 CI 검증, #202–#262 의존성 및 보류 조건을 기록한다. DEVFLOW_STOP 유지.
+
+
+### STEP 16 통합 검토 후속
+
+#361 (9d8bd446) 통합 Draft PR의 8개 워크플로 및 12개 작업 통과, #362 (6b8d4bf) 후속 관리자 환경 권한 보호의 5개 워크플로 통과. 공식 완료 기준 21단계의 세부 원본은 미확인으로 15/21 유지. 오프라인 증거 완전성 점검 후보를 추가하되 승인이나 배포를 자동화하지 않는다. 기존 Phase 계획은 역사적 기록이며 현재 목표의 STEP 17~21이라고 가정하지 않는다. [STEP 16 운영 검토](../backend/STEP16_OPERATIONS.md) 참조.
+
+
+### STEP 16 최종 통합 검토 후보 (2026-12-13)
+
+#362~365의 개별 CI는 각각 5/5, 2/2, 6/6, 5/5 성공했다. #365 c5adb76은 #361 이후 30개 커밋, 16개 파일 변경이며 기존 main 0b7b4144의 모든 커밋을 포함한다. 새 통합 Draft 후보 chore/step16-final-integration에 누적 이력을 유지한다. 신규 HEAD 전체 CI 및 Windows 설치본 검증은 미확인이다. 기존 PR은 닫거나 병합하지 않는다. 후속 개발은 실제 차단 이슈 또는 승인된 전환 준비로 제한하고, 운영 권한/데이터/메일/배포/병합 승인은 별도로 둔다. [운영 전환 조건](../backend/STEP16_OPERATIONS.md). 기존 15/21 유지, DEVFLOW_STOP.

@@ -7,6 +7,7 @@ async function main() {
   const page = await startPage();
   if (!page) return;
   $('[data-mock-links]').hidden = page.config.mode !== 'mock';
+  $('[data-teacher-preview]').hidden = page.config.mode !== 'mock';
 }
 
 main();

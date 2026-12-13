@@ -45,6 +45,9 @@ const allow = new Set([
   'cloud:workspace-version-create', 'cloud:workspace-backups', 'cloud:workspace-backup-create',
   'cloud:workspace-storage-usage', 'cloud:workspace-queue-state', 'cloud:workspace-queue-retry',
   'cloud:workspace-queue-flush', 'cloud:workspace-auto-sync',
+  // Main registers these only in a fresh, explicit local teacher review profile.
+  'cloud:workspace-collaboration-session', 'cloud:workspace-collaboration-invite', 'cloud:workspace-collaboration-inbox',
+  'cloud:workspace-collaboration-roster', 'cloud:workspace-collaboration-search', 'cloud:workspace-collaboration-respond', 'cloud:workspace-collaboration-end',
   'cloud:publish-status', 'cloud:publish-lesson-selection', 'cloud:publish-local-selection', 'cloud:publish-validate', 'cloud:publish-publish', 'cloud:publish-unpublish',
   'cloud:publish-settings', 'cloud:publish-snapshots', 'cloud:publish-join-code-issue', 'cloud:publish-join-code-revoke',
   'cloud:publish-enrollments', 'cloud:publish-enrollment-update', 'cloud:publish-visibility-set', 'cloud:publish-deadline-set',

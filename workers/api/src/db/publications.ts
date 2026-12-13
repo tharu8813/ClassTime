@@ -85,10 +85,11 @@ export async function createPublicationSnapshot(ctx: DbContext, input: {
     privateManifestSha256: string;
     problems: { problemId: string; gradingVersion: number }[];
     studentDependencyRequestIds: string[];
+    privateDependencyRequestIds?: string[];
   },
 ): Promise<PublicationSnapshotRow> {
   const rows = await privilegedDb(ctx).rpc<PublicationSnapshotRow[]>(
-    'create_publication_snapshot',
+    input.privateDependencyRequestIds === undefined ? 'create_publication_snapshot' : 'review_create_publication_snapshot',
     {
       p_actor_id: ctx.actorId,
       p_workspace_id: input.workspaceId,
@@ -98,7 +99,9 @@ export async function createPublicationSnapshot(ctx: DbContext, input: {
       p_private_manifest_key: input.privateManifestKey,
       p_private_manifest_sha256: input.privateManifestSha256,
       p_problems: input.problems,
-      p_student_dependency_keys: [],
+      ...(input.privateDependencyRequestIds === undefined ? {p_student_dependency_keys: []} : {
+        p_session_id:ctx.sessionId,p_private_dependency_request_ids:input.privateDependencyRequestIds,
+      }),
       p_student_dependency_request_ids: input.studentDependencyRequestIds,
     },
     { schema: 'api', readOnly: false },
@@ -291,4 +294,11 @@ export async function setProblemDeadline(ctx: DbContext, workspaceId: string, pr
     throw new Error('set_problem_deadline returned no row');
   }
   return rows[0]!;
+}
+
+export async function reviewCurrentStudentManifestRef(ctx: DbContext, workspaceId: string, snapshotId: string): Promise<{ student_manifest_key: string; student_manifest_sha256: string } | null> {
+ const rows=await privilegedDb(ctx).rpc<{student_manifest_key:string;student_manifest_sha256:string}[]>('review_current_student_manifest',{
+   p_actor_id:ctx.actorId,p_session_id:ctx.sessionId,p_workspace_id:workspaceId,p_snapshot_id:snapshotId,
+ },{schema:'api',readOnly:true});
+ return Array.isArray(rows)&&rows.length===1?rows[0]!:null;
 }

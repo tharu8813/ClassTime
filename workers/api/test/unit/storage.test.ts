@@ -108,6 +108,32 @@ describe('storage API (/v1/storage/*)', () => {
     });
   });
 
+  it('preserves a concurrent writer and never adopts a PUT with a lost reply', async () => {
+    const id = crypto.randomUUID();
+    const key = 'workspaces/' + WS_ID + '/student/files/' + id;
+    const db = fakeDb({ roles: ['teacher'] }, {
+      'POST /rest/v1/rpc/get_storage_object_for_actor': () => Response.json([{
+        request_id: id, object_key: key, billing_account_id: PERSONAL_ACCOUNT_ID,
+        workspace_id: WS_ID, purpose: 'workspace_file', status: 'reserved', reserved_bytes: 1,
+        size_bytes: null, sha256: null, reservation_expires_at: new Date(Date.now() + 60000).toISOString(),
+      }]),
+    });
+    const { request, signer } = await makeTestApp({ fetch: db.fetch });
+    const token = await signer.sign(validClaims());
+    const upload = (value: number) => request('/v1/storage/uploads/' + uuidToOpaqueId(id), {
+      method: 'PUT', body: new Uint8Array([value]),
+      headers: { ...bearer(token), 'Content-Type': 'application/octet-stream', 'Content-Length': '1' },
+    }, serverEnv());
+    const original = await env.CLASSTIME_STORAGE.put(key, new Uint8Array([7]), {
+      customMetadata: { requestId: id },
+    });
+    for (const value of [8, 7]) {
+      expect((await upload(value)).status).toBe(409);
+      expect((await env.CLASSTIME_STORAGE.head(key))?.version).toBe(original.version);
+    }
+    expect(db.callsTo('POST', '/rest/v1/rpc/complete_storage_object')).toHaveLength(0);
+  });
+
   it('reserves, uploads to R2, verifies SHA-256, downloads with ETag/304, and deletes', async () => {
     const payload = new TextEncoder().encode('print("hello classtime")\n');
     const hash = await sha256Hex(payload);

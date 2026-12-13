@@ -584,3 +584,208 @@ test('병렬 블롭 업로드 부분 실패 시 일관된 오류 전파 및 대�
   assert.equal(qItems[0].status, 'failed', 'non-retryable 422 during parallel blob upload must pause item as failed');
   assert.equal(qItems[0].lastErrorCode, 'quota_exceeded');
 });
+
+
+test('review list rejects stale responses across account switch and same account relogin, never reads legacy cache',async t=>{
+  const {createCloudCache}=require('../electron/cloud/sync/cache.cjs');
+  const {CloudError}=require('../electron/cloud/errors.cjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-review-list-'));
+  let account='teacher-a',generation=1,mode='pending',release,entered;
+  const cache=createCloudCache({userData:dir});
+  const auth={getAccountId:()=>account,getLoginGeneration:()=>generation};
+  const api={request:async()=>{
+    if(mode==='offline')throw new CloudError('network_unavailable');
+    if(mode==='success')return {data:[{id:'current',title:'현재 강의'}]};
+    entered();
+    return new Promise(r=>{release=r;});
+  }};
+  const engine=createCloudWorkspaceSyncEngine({auth,api,userData:dir,collaborationReview:true});
+  t.after(()=>{engine.close();fs.rmSync(dir,{recursive:true,force:true});});
+  await cache.saveWorkspaceList(account,[{id:'old',title:'철회된 공동 강의'}]);
+  let ready=new Promise(r=>{entered=r;});
+  const old=engine.listCloudWorkspaces();await ready;
+  account='teacher-b';generation++;engine.handleAccountChange(account);
+  release({data:[{title:'이전 계정 강의'}]});
+  await assert.rejects(old,{code:'sync_cancelled'});
+  assert.equal(cache.loadWorkspaceList(account),null);
+  ready=new Promise(r=>{entered=r;});
+  const trash=engine.listCloudTrash();await ready;
+  generation++;
+  release({data:[{title:'이전 로그인 휴지통'}]});
+  await assert.rejects(trash,{code:'sync_cancelled'});
+  account='teacher-a';generation++;engine.handleAccountChange(account);
+  mode='offline';
+  await assert.rejects(engine.listCloudWorkspaces(),{code:'network_unavailable'});
+  mode='success';
+  assert.deepEqual((await engine.listCloudWorkspaces()).items,[{id:'current',title:'현재 강의'}]);
+  assert.equal(cache.loadWorkspaceList(account).items[0].id,'old','review must not update or replay existing offline list');
+});
+
+test('authenticated JSON retry cannot switch accounts during retry delay or token acquisition',async()=>{
+  let generation=1,calls=0;
+  const auth={getLoginGeneration:()=>generation,getAccessToken:async()=> 'synthetic-token'};
+  const api=createApiClient({baseUrl:'http://127.0.0.1:8787',auth,
+    fetch:async()=>{calls++;return new Response('{}',{status:503});},
+    sleep:async()=>{generation++;}});
+  await assert.rejects(api.request('GET','/v1/workspaces'),{code:'sync_cancelled'});
+  assert.equal(calls,1);
+  const other=createApiClient({baseUrl:'http://127.0.0.1:8787',auth:{...auth,getAccessToken:async()=>{generation++;return 'next-token';}},
+    fetch:async()=>{calls++;return new Response('{}');}});
+  await assert.rejects(other.request('GET','/v1/workspaces'),{code:'sync_cancelled'});
+  assert.equal(calls,1);
+});
+
+
+test('whole workspace operation rejects login transition between GET and PATCH',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-workflow-'));
+  let generation=1,release,entered;
+  const calls=[];
+  const auth={getAccountId:()=>TEACHER_USER.id,getLoginGeneration:()=>generation};
+  const api={request:async(method,url)=>{
+    calls.push([method,url]);entered();
+    return new Promise(r=>{release=r;});
+  }};
+  const engine=createCloudWorkspaceSyncEngine({auth,api,userData:dir,collaborationReview:true});
+  t.after(()=>{engine.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const ready=new Promise(r=>{entered=r;});
+  const task=engine.renameCloudWorkspace({cloudWorkspaceId:'d1000000-0000-4000-8000-000000000001',title:'새 이름'});
+  await ready;generation++;
+  engine.handleAccountChange(TEACHER_USER.id);
+  release({data:{draftRevision:1}});
+  await assert.rejects(task,{code:'sync_cancelled'});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][0],'GET');
+});
+
+test('review managed workspace must be authorized online before opening cached file',async t=>{
+  const {CloudError}=require('../electron/cloud/errors.cjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-review-open-'));
+  const id='d1000000-0000-4000-8000-000000000002';
+  let denied=null;
+  const auth={getAccountId:()=>TEACHER_USER.id,getLoginGeneration:()=>1};
+  const api={request:async(method,url)=>{
+    if(denied)throw new CloudError(denied);
+    return {data:{id,draftRevision:1},etag:'"1"'};
+  }};
+  const engine=createCloudWorkspaceSyncEngine({auth,api,userData:dir,collaborationReview:true});
+  t.after(()=>{engine.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const created=await engine.createCloudWorkspace({title:'가상 공동 강의'});
+  const bytes=fs.readFileSync(created.targetPath);
+  assert.equal((await engine.openCloudWorkspace({cloudWorkspaceId:id})).targetPath,created.targetPath);
+  for(const code of ['network_unavailable','forbidden','not_found']){
+    denied=code;
+    await assert.rejects(engine.openCloudWorkspace({cloudWorkspaceId:id}),{code});
+    assert.deepEqual(fs.readFileSync(created.targetPath),bytes);
+  }
+});
+
+test('same-account relogin cancels old queue claim without completing or corrupting the resumed item',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-review-queue-'));
+  const id='d1000000-0000-4000-8000-000000000003';
+  let generation=1,hold=false,entered,release;
+  const auth={getAccountId:()=>TEACHER_USER.id,getLoginGeneration:()=>generation};
+  const api={request:async(method,url)=>{
+    if(hold){entered();return new Promise(r=>{release=r;});}
+    return {data:{id,draftRevision:1},etag:'"1"'};
+  }};
+  const engine=createCloudWorkspaceSyncEngine({auth,api,userData:dir,collaborationReview:true});
+  t.after(()=>{engine.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const created=await engine.createCloudWorkspace({title:'대기열 검증'});
+  const item=engine.enqueueSync(created.targetPath);
+  assert.ok(item);
+  const ready=new Promise(r=>{entered=r;});
+  hold=true;const flush=engine.flushQueue();await ready;
+  generation++;engine.handleAccountChange(TEACHER_USER.id);
+  release({data:{id,draftRevision:1}});await flush;
+  assert.equal(engine.getQueueState().items.find(row=>row.id===item.id)?.status,'pending');
+  hold=false;
+  await engine.flushQueue();
+  assert.equal(engine.getQueueState().items.some(row=>row.id===item.id),false);
+});
+
+
+test('review cloud copy paths require ownership and preserve linked source on rejection',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-review-portable-'));
+ const id='d1000000-0000-4000-8000-000000000013';
+ const target=path.join(dir,'export.classworkspace');
+ let permissions=['edit','grade'];
+ const calls=[];
+ const auth={getAccountId:()=>TEACHER_USER.id,getLoginGeneration:()=>1};
+ const api={request:async(method,url)=>{
+  calls.push([method,url]);
+  if(method==='POST'&&url==='/v1/workspaces')return {data:{id,draftRevision:1}};
+  if(method==='GET'&&url==='/v1/workspaces/'+id)return {data:{id,permissions,deletedAt:null,draftRevision:1}};
+  if(method==='POST'&&url==='/v1/workspaces/'+id+':clone')return {data:{id:'d1000000-0000-4000-8000-000000000014'}};
+  assert.fail('Unexpected request '+method+' '+url);
+ }};
+ const engine=createCloudWorkspaceSyncEngine({auth,api,userData:dir,collaborationReview:true});
+ t.after(()=>{engine.close();fs.rmSync(dir,{recursive:true,force:true});});
+ const created=await engine.createCloudWorkspace({title:'Protected course'});
+ const before=fs.readFileSync(created.targetPath);
+ await assert.rejects(engine.exportWorkspace({cloudWorkspaceId:id,targetPath:target}),{code:'forbidden'});
+ await assert.rejects(engine.downloadWorkspace({cloudWorkspaceId:id,targetPath:target}),{code:'forbidden'});
+ await assert.rejects(engine.duplicateCloudWorkspace({cloudWorkspaceId:id}),{code:'forbidden'});
+ await assert.rejects(engine.createBackup({cloudWorkspaceId:id,filename:created.targetPath}),{code:'forbidden'});
+ await assert.rejects(engine.listBackups({cloudWorkspaceId:id}),{code:'forbidden'});
+ const count=calls.length;
+ await assert.rejects(engine.importLocalFile({sourcePath:created.targetPath}),{code:'forbidden'});
+ assert.throws(()=>engine.unlinkWorkspace({filename:created.targetPath}),{code:'forbidden'});
+ assert.equal(calls.length,count);
+ assert.equal(fs.existsSync(target),false);
+ assert.deepEqual(fs.readFileSync(created.targetPath),before);
+ permissions=['owner','edit','grade'];
+ await assert.rejects(engine.duplicateCloudWorkspace({cloudWorkspaceId:id}),{code:'forbidden'});
+ permissions.push('clone');
+ assert.equal((await engine.duplicateCloudWorkspace({cloudWorkspaceId:id})).workspace.id,'d1000000-0000-4000-8000-000000000014');
+ assert.equal(calls.filter(([method,url])=>method==='POST'&&url.endsWith(':clone')).length,1);
+});
+
+
+test('review export file dialog cannot resume under a different login',async()=>{
+ const {registerCloudWorkspaceHandlers}=require('../electron/cloud/sync/ipc.cjs');
+ const handlers=new Map();
+ let generation=1,release,entered,exports=0;
+ const ready=new Promise(r=>{entered=r;});
+ registerCloudWorkspaceHandlers({handle:(name,fn)=>handlers.set(name,fn)},{
+  engine:{exportWorkspace:async()=>{exports++;return {};}},
+  workspaceApi:{},
+  reviewAuth:{getAccountId:()=>TEACHER_USER.id,getLoginGeneration:()=>generation},
+  dialog:{showSaveDialog:async()=>{entered();return new Promise(r=>{release=r;});}}
+ });
+ const pending=handlers.get('cloud:workspace-export-local')({},{
+  workspaceId:'d1000000-0000-4000-8000-000000000015'
+ });
+ await ready;generation++;
+ release({canceled:false,filePath:'synthetic.classworkspace'});
+ const result=await pending;
+ assert.equal(result.ok,false);
+ assert.equal(result.error.code,'sync_cancelled');
+ assert.equal(exports,0);
+});
+
+
+test('review version requests server capture without uploading a local metadata stub',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-review-version-'));
+ const id='d1000000-0000-4000-8000-000000000016';
+ const auth={getAccountId:()=>TEACHER_USER.id,getLoginGeneration:()=>1};
+ let permissions=['owner','edit','grade'],revision=7;
+ const posts=[];
+ const api={request:async(method,url,options)=>{
+   if(method==='GET'&&url==='/v1/workspaces/'+id)return {data:{id,permissions,deletedAt:null,draftRevision:revision}};
+   if(method==='POST'&&url==='/v1/workspaces/'+id+'/versions'){
+     posts.push(options);
+     return {data:{id:'d1000000-0000-4000-8000-000000000017',canRestore:false}};
+   }
+   assert.fail('Unexpected request '+method+' '+url);
+ }};
+ const engine=createCloudWorkspaceSyncEngine({auth,api,userData:dir,collaborationReview:true});
+ t.after(()=>{engine.close();fs.rmSync(dir,{recursive:true,force:true});});
+ assert.equal((await engine.createVersion({cloudWorkspaceId:id,label:'version'})).canRestore,false);
+ assert.deepEqual(posts[0].body,{label:'version'});
+ assert.equal(posts[0].ifMatch,'7');
+ permissions=['edit','grade'];
+ await assert.rejects(engine.createVersion({cloudWorkspaceId:id,label:'denied'}),{code:'forbidden'});
+ permissions=['owner','edit','grade'];revision=Number.MAX_SAFE_INTEGER+1;
+ await assert.rejects(engine.createVersion({cloudWorkspaceId:id,label:'invalid'}),{code:'state_conflict'});
+ assert.equal(posts.length,1);
+});

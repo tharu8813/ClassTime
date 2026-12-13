@@ -529,7 +529,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     try {
       if (busy || runConsole?.running) { toast('실행 또는 정답 확인이 끝난 뒤 파일을 다시 열어 주세요.', 'error'); return; }
       activeCloudEnrollment = null;
-      await openInfo(await fileOp('inspect', { path }));
+      await openInfo(await fileOp('launch', { path }));
     } catch (error) { showError(error); }
   });
   api.onFileStatus?.(state => {

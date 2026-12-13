@@ -10,6 +10,8 @@ metadata:
 
 # ClassTime 보안
 
+- 백업 암호화 검토의 CTBE0001은 환경별 서버 키를 버전으로 선택하고 HKDF로 백업별 키를 분리한다. AES-256-GCM 인증 데이터에 환경·백업·수업·소유자·결제 범위와 포맷을 묶는다. 복원 검토는 DB가 승인한 암호문 바이트의 전체 SHA-256을 먼저 확인한다.
+
 ## 언제 사용하나
 
 - 권한 검사, IPC 채널, RLS 정책을 만들거나 바꿀 때
@@ -19,6 +21,8 @@ metadata:
 - 에이전트가 원격 서비스에 쓰기 작업을 하려 할 때(먼저 [references/agent-permissions.md](references/agent-permissions.md))
 
 ## 현재 상태 (2026-12-10)
+
+**[후속 설계 #201]** [관리자 승인형 다중 교사 전환](../../../docs/backend/MULTI_TEACHER_CLASSROOM_DESIGN.md)이 새 목표다. 이메일 확인+관리자 승인 교사, 강의별 초대 수락, 별도 관리자 비밀번호/이메일 확인 및 live session/UUID/DB role을 검증한다. 아래 단일 교사 기록은 현재 구현/전환 전 보안 기준이며 새 정책의 CI 및 원격 승인 전까지 유지한다. 기존 admin/teacher role이나 legacy share만으로 새 권한을 활성화하지 않는다. DEVFLOW_STOP.
 
 **[미구현/검증 필요]** [비공개 운영 정책](../../../docs/backend/PRIVATE_CLASSROOM_POLICY.md)과 #140을 우선한다. 단일 교사/관리자 권한은 서버에서 강제하고, 일반 계정의 역할 위조 및 교사 직접 API 호출 우회를 거부해야 한다. 강의 참여 승인과 학생 간 데이터 격리, 미게시 초안 비노출, 세션 해지·차단 및 학생 코드 보존을 검증한다. Worker 교사 전용 API와 관리자 API에 서버 전용 운영자 UUID 검사를 추가하는 1차 구현을 진행한다. 기존 세션/DB 권한 경계는 유지하며 혼합 경로와 DB 역할 제한, 승인 필수화 및 실제 원격 검증은 남아 있다. 원격에서 강제된 상태로 간주하지 않는다. 학교 승인과 개인정보/미성년자 보호 및 백업 복원 전 실제 학생 사용을 시작하지 않는다. **[구현]** 기존 RLS/IPC/샌드박스/세션 경계와 원격 변경 승인 절차는 그대로 유지한다.
 
@@ -94,3 +98,9 @@ metadata:
 - Worker 브라우저 Origin은 `account-cors.ts`의 정확한 계정 도메인 두 개에만 허용한다. 와일드카드 및 credentials 금지, 인증·인가 경계는 별개다. 허용되지 않은 Origin의 일반 요청·사전 요청을 `account-cors.test.ts`에서 검증한다.
 
 - 비공개 운영의 관리자 일반 플래그 API/UI에서 `payment_checkout` 및 `free_launch_mode` 전환과 `email_dispatch`/`automatic_storage_cleanup` 활성화는 차단하고, 자동 동작의 긴급 비활성화는 유지한다. 실제 원격 설정 변경은 별도 승인 대상이다.
+
+- Final archive security regression candidate checks actual effective privileges for tracked archive RPC overloads and private tables, exact metadata-only catalog projection, disabled public archive creation/restore and storage-free internal receipt replay. Isolated CI pending; no hosted authorization change. DEVFLOW_STOP; canRestore=false.
+
+- Inspection acknowledgement is append-only and does not authorize restore, deletion or quota release. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)
+
+- 복구 관리자 환경 매핑 변경은 검토 SQL의 공유 행 잠금으로 조회 및 조사 확인과 직렬화한다. 권한 범위 변경 진행 중에는 거부한다. 조사 확인은 삭제·해제·복구 권한이 아니다. 후속 CI 미확인.
