@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { assessFreeze, PLAN } = require('../scripts/backup-write-freeze.cjs');
+const { assessFreeze, PLAN, SNAPSHOT_SQL } = require('../scripts/backup-write-freeze.cjs');
 const { evaluate, FREEZE_STEPS } = require('../scripts/backup-verification-status.cjs');
 
 const roles = { authenticator: true, service_role: true, supabase_auth_admin: true, postgres: true };
@@ -119,7 +119,7 @@ function hosted() {
   const window = {from:at(0),to:at(500),complete:true};
   r.criteriaVersion = 2;
   r.environment = 'supabase-hosted';
-  r.backupId = r.approval.backupId = 'fixture';
+  r.backupId = r.approval.backupId = 'CT-20261220T000100000Z';
   Object.assign(r.worker,{frozenAt:at(0),originalVersionId:'v-open',trafficPercent:100,openStatus:201,endProbeStatus:503});
   r.cron = {...window,versionId:'v-frozen',registered:0,scheduledHandler:false,configurationUnchanged:true,
     executedRuns:0,dueRuns:0,skippedRuns:0,executionLogRef:'fixture'};
@@ -189,4 +189,38 @@ test('v2 self-hosted retains all four role checks; status re-evaluates raw recor
   assert.equal(evaluate({...evidence,backupId:'other'}).approval.WriteFreezeVerified,false);
   assert.equal(evaluate({...evidence,writeFreeze:assessFreeze(r)}).approval.WriteFreezeVerified,false);
   assert.throws(()=>assessFreeze({...r,criteriaVersion:3}));
+});
+
+
+test('v2 distinguishes a measured empty schema from a missing or invalid counter', () => {
+  assert.equal(assessFreeze(hosted()).checks.dbWriteCountersStable, 'PASS');
+  for (const side of ['before','after']) {
+    for (const value of [undefined, null, 0, 'unknown', '-1']) {
+      const r=hosted();
+      r[side].tuples.api=value;
+      assert.equal(assessFreeze(r).checks.dbWriteCountersStable,'FAIL');
+    }
+  }
+  // The collector must start with existing catalog namespaces, not just table statistics.
+  assert.match(SNAPSHOT_SQL,/from pg_namespace ns\s+left join pg_stat_all_tables st/);
+  assert.match(SNAPSHOT_SQL,/when count\(st\.relid\) = 0 then '0'/);
+  assert.match(SNAPSHOT_SQL,/else null end as n/);
+});
+
+test('v2 rejects noncanonical IDs and mismatched approval IDs', () => {
+  const r=hosted();
+  r.backupId=r.approval.backupId='fixture';
+  assert.equal(assessFreeze(r).passed,false);
+  const other=hosted();
+  other.approval.backupId='CT-20261220T000200000Z';
+  assert.equal(assessFreeze(other).checks.approval,'FAIL');
+});
+
+test('operator binds folder and partial evidence to the approved ID and remains fail-closed', () => {
+  const script=require('node:fs').readFileSync(require('node:path').join(__dirname,'../scripts/backup-write-freeze/run-final-backup.ps1'),'utf8');
+  assert.ok(script.includes('$out = Join-Path $OutRoot $approval.backupId'));
+  assert.ok(script.includes('criteriaVersion = 2; backupId = $approval.backupId'));
+  assert.ok(script.includes("approval = @{scope='write-freeze'; backupId=$approval.backupId;"));
+  assert.ok(script.includes("explicit READ WRITE allowed on the current backup connection"));
+  assert.ok(script.includes("cronSkipped: v2 needs whole-window execution logs"));
 });
