@@ -322,7 +322,7 @@ describe.skipIf(!enabled)('Database write freeze (disposable stack)', () => {
       // RPCs to STABLE functions run read-only in PostgREST and stay available (the guard itself is one).
       const stableRpc = await until(async () => { const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/classtime_write_freeze_guard`, { method: 'POST',
         headers: { ...serverHeaders(), 'Content-Type': 'application/json' }, body: '{}' }); return r.status === 404 ? undefined : r; }, 'schema reload');
-      expect(stableRpc.status).toBe(200);
+      expect(stableRpc.status).toBe(204); // void function, read-only transaction passed the guard
 
       const direct = await patchProfile(user, 'During freeze');
       expect([direct.status, await pgCode(direct)]).toEqual([405, '25006']); // read_only_sql_transaction
