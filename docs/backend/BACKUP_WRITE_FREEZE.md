@@ -1,6 +1,6 @@
 # 백업 쓰기 동결 절차
 
-[비공개 백업·복구 승인 게이트](PRIVATE_CLASSROOM_BACKUP_RECOVERY.md) 3장 1단계("승인된 유지보수 절차로 쓰기 중지")의 실행 절차다. **준비만 완료, 미실행.** 실제 동결 적용·서비스 중단·운영 백업은 각각 사용자 승인이 필요하다. 2026-12-13 백업은 동결 증거가 없으므로 `PRELIMINARY_ONLY`로 보존하며 이 절차로 소급 승격하지 않는다.
+[비공개 백업·복구 승인 게이트](PRIVATE_CLASSROOM_BACKUP_RECOVERY.md) 3장 1단계("승인된 유지보수 절차로 쓰기 중지")의 실행 절차다. **2026-12-14 dev에서 v19용 절차 실행, [최종 판정](BACKUP_VERIFICATION_STATUS.md)은 동결 기준 미충족.** 실제 동결 적용·서비스 중단·운영 백업은 각각 사용자 승인이 필요하다. 2026-12-13 백업은 동결 증거가 없으므로 `PRELIMINARY_ONLY`로 보존하며 이 절차로 소급 승격하지 않는다.
 
 ## 1. 쓰기 경로 조사 (2026-12-14, main `fb8c9f17` 기준)
 
@@ -31,7 +31,7 @@
 | API로 설정 해제 시도 | `rpc/set_config` 호출 | 노출되지 않음 |
 | 해제 후 복구 | 설정 제거·연결 교체 뒤 쓰기·로그인 | 정상 |
 
-DB 기본값만으로는 부족하다(2026-12-14 CI와 복원 VM에서 확인): PostgREST는 변경 요청마다 `BEGIN ... READ WRITE`를 명시해 기본값을 덮어쓰므로, 기본값만 켠 상태에서 사용자 토큰의 `profiles` PATCH가 성공했다. 그래서 PostgREST 사전 요청 가드를 함께 쓴다. GET과 STABLE 함수 RPC는 PostgREST가 읽기 전용으로 열기 때문에 계속 동작한다(Worker의 세션 생존 확인 포함). 호스팅 Supabase에서 `postgres`가 `alter role authenticator set pgrst.db_pre_request`를 실행할 수 있는지는 원격에서 미확인이다. 실행 전 승인 단계에서 같은 권한으로 리허설한다.
+DB 기본값만으로는 부족하다(2026-12-14 CI와 복원 VM에서 확인): PostgREST는 변경 요청마다 `BEGIN ... READ WRITE`를 명시해 기본값을 덮어쓰므로, 기본값만 켠 상태에서 사용자 토큰의 `profiles` PATCH가 성공했다. 그래서 PostgREST 사전 요청 가드를 함께 쓴다. GET과 STABLE 함수 RPC는 PostgREST가 읽기 전용으로 열기 때문에 계속 동작한다(Worker의 세션 생존 확인 포함). dev 백업 기록에서 authenticator 사전 요청 설정과 해제를 확인했다. 실행 전 승인 단계에서 같은 권한으로 리허설한다.
 
 남는 우회 경로: DB 비밀번호를 가진 운영자의 직접 연결(대시보드 SQL 포함)은 세션에서 `set default_transaction_read_only = off`로 끌 수 있다. 이것은 API로는 도달할 수 없다. 그래서 동결 판정은 설정값이 아니라 쓰기 거부 프로브, 트랜잭션 ID 보유 세션 0, 튜플 카운터 불변, R2 분석을 함께 쓴다. 카운터와 분석은 보조 증거이며 단독으로 판정하지 않는다. 이전 Worker 버전은 배포 교체로 사라지고, 배포 시점에 진행 중이던 요청은 3단계 대기로 끝난다. R2 쓰기 토큰은 Worker 바인딩 외에 확인되지 않았다. 확인할 수 없는 경우를 대비해 R2 분석 0건을 함께 요구한다.
 

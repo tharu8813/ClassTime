@@ -10,6 +10,8 @@ metadata:
 
 # ClassTime 배포와 환경
 
+백업 승인에는 [최종 판정](../../../docs/backend/BACKUP_VERIFICATION_STATUS.md)과 [동결 기준](../../../docs/backend/BACKUP_WRITE_FREEZE.md)을 적용한다. 신규 백업의 R2 34행 예외는 승인됐지만 동결 대기 60초는 300초 기준에 미달한다. summary의 자동 플래그 대신 backup-write-freeze.cjs assess 결과를 backup-verification-status.cjs에 전달한다. 배포는 별도 승인이다.
+
 ## 언제 사용하나
 
 - Worker 배포, Supabase 마이그레이션 적용, 시크릿·환경 변수 설정을 요청받았을 때
