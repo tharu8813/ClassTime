@@ -75,3 +75,15 @@ test('versioned schema candidate contains the identical reviewed schema body wit
   changed.deploymentAuthorized=true;
   assert.throws(()=>buildVersionedCandidate(changed));
 });
+
+test('owner succession storage digest uses the archived primary key',()=>{
+  const archived=read('supabase/migrations/20261207150926_classtime_storage_registry_and_retention_schema.sql').toString('utf8');
+  const storage=archived.match(/create table public\.storage_objects\(([\s\S]*?)\n\);/i)?.[1];
+  assert.ok(storage);
+  assert.match(storage,/\bobject_key text primary key\b/);
+  assert.doesNotMatch(storage,/(?:^|\n)\s*id\s/);
+  const succession=read('supabase/review/promotion-candidates/online_populated_owner_succession_regression.sql').toString('utf8');
+  assert.equal((succession.match(/ORDER BY x\.object_key\) FROM public\.storage_objects x/g)||[]).length,2);
+  assert.doesNotMatch(succession,/ORDER BY x\.id\) FROM public\.storage_objects x/);
+  assert.match(succession,/^ROLLBACK;\s*$/m);
+});

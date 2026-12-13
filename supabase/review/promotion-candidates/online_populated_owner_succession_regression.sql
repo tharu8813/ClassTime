@@ -37,7 +37,7 @@ BEGIN
     (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM public.workspaces x),
     (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM public.lessons x),
     (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM public.problems x),
-    (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM public.storage_objects x)
+    (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.object_key) FROM public.storage_objects x)
   )::text) INTO data_before;
   IF NOT EXISTS(SELECT 1 FROM public.lessons WHERE workspace_id=w)
     OR NOT EXISTS(SELECT 1 FROM public.problems WHERE workspace_id=w)
@@ -58,10 +58,14 @@ BEGIN
   t:=clock_timestamp();
   IF generation IS NULL OR private.review_finish_email_usage(generation,0,100,0,3000,t+interval '12 hours',t+interval '10 days') IS DISTINCT FROM true
   THEN RAISE EXCEPTION 'Synthetic usage refresh failed'; END IF;
+  -- Separate statements guarantee the order of state-changing calls.
   IF api.review_email_send_permit('admin',challenge,1,a,s,email_hash,85) IS DISTINCT FROM 'allowed'
-    OR api.review_bind_admin_provider(a,s,challenge,'fixture-online-succession-provider') IS DISTINCT FROM true
-    OR private.review_finish_admin_delivery(a,s,challenge,decode(repeat('ab',32),'hex'),true) IS DISTINCT FROM 'delivered'
-    OR private.review_consume_admin_challenge(a,s,challenge,decode(repeat('ab',32),'hex'),true) IS DISTINCT FROM 'verified'
+  THEN RAISE EXCEPTION 'Synthetic permit denied'; END IF;
+  IF api.review_bind_admin_provider(a,s,challenge,'fixture-online-succession-provider') IS DISTINCT FROM true
+  THEN RAISE EXCEPTION 'Synthetic provider binding failed'; END IF;
+  IF private.review_finish_admin_delivery(a,s,challenge,decode(repeat('ab',32),'hex'),true) IS DISTINCT FROM 'delivered'
+  THEN RAISE EXCEPTION 'Synthetic delivery failed'; END IF;
+  IF private.review_consume_admin_challenge(a,s,challenge,decode(repeat('ab',32),'hex'),true) IS DISTINCT FROM 'verified'
   THEN RAISE EXCEPTION 'Synthetic additional proof failed'; END IF;
 
   IF private.review_bootstrap_legacy_owner(other_teacher,s,ref) IS DISTINCT FROM false
@@ -97,7 +101,7 @@ BEGIN
     (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM public.workspaces x),
     (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM public.lessons x),
     (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM public.problems x),
-    (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM public.storage_objects x)
+    (SELECT jsonb_agg(to_jsonb(x) ORDER BY x.object_key) FROM public.storage_objects x)
   )::text) INTO data_after;
   IF data_before IS DISTINCT FROM data_after THEN RAISE EXCEPTION 'Existing educational rows changed during authorization'; END IF;
   IF has_function_privilege('service_role','private.review_bootstrap_legacy_owner(uuid,uuid,uuid)','execute')

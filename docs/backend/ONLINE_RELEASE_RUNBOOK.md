@@ -125,3 +125,5 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 ### 기존 운영자 승계의 전체 후보 DB 리허설
 
 #375의 Worker DB integration은 전체 36개 SQL과 합성 usage collector, 공유 permit, 연결 lifecycle을 통과했다. 나머지 CI는 확인 후 통합한다. 후속 검증은 full versioned schema를 커밋한 기존 singleton 합성 DB에서 기존 로그인 세션/강의 ID를 사용한다. 미승인·추가 인증 누락 거부, 합성 usage sample 및 실제 quota-aware challenge/proof 절차, 별도의 합성 결정 참조를 통한 1회 승계, 일반 자가 승인 차단, 타 교사/세션 거부, 역할 삭제 후 영구 은퇴를 확인한다. 기존 강의/수업/문제/저장소 원장 행의 해시를 대조한다. 트랜잭션 전체 롤백 후 승인·증명·사용량·발송이 남지 않음을 검사한다. 실제 관리자 자격, 승인 참조, 이메일, 사용자 자료 및 원격 작업은 없다. 신규 CI 미확인. 실제 운영자 신원 확인과 독립 승인, 백업은 별도 조건이다.
+
+- #376 첫 실행에서 실제 저장소 원장의 `id` 열을 잘못 참조해 계정 승계 리허설이 중단됐다. 원본 DDL의 기본 키 `object_key`로 두 해시 정렬을 수정하고 회귀 테스트를 추가했다. 상태 변경을 수반하는 permit/bind/delivery/consume 호출은 별도 순차 SQL 문으로 분리했다. 운영 스키마 변경 없음; 새 CI 미확인.
