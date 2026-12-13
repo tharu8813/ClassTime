@@ -274,3 +274,5 @@ Never turn an uncertain PUT or DELETE into success from elapsed time or object p
 
 - `src/online-entry.ts` + `wrangler.online-candidate.jsonc`: `createOnlineCandidate` 조합만 노출. 기본 `src/index.ts`/`wrangler.jsonc`는 그대로이다. `REVIEW_ADMIN_CHALLENGE_SECRET`이 없으면 503을 반환하고 프로필 헤더를 보내지 않는다(fail closed). 배포·비밀값 등록은 사용자 승인 필요. 절차: `docs/backend/ONLINE_RELEASE_RUNBOOK.md`.
 
+
+- 온라인 진입점은 고정 개발 프로젝트와 정확한 BUILD_COMMIT/ONLINE_PROMOTION_APPROVAL_ID를 매 요청 `api.multi_teacher_promotion_allowed`로 대조한다. 프로필 헤더는 승인 성공 후에만 반환한다. 새 RATE_LIMIT_PROMOTION 바인딩은 별도 운영 승인 및 NAT 부하 검증 대상이다. 기본 진입점과 메일 비활성 경계는 유지한다. 커밋 변수 자체를 배포 무결성 증거로 간주하지 않는다.

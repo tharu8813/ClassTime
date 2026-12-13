@@ -64,7 +64,7 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 
 1. 위 "승인 순서" 1~4단계(대상 확정, 쓰기 동결, 보존·복구 리허설, 계정 승계 계획)를 마친다.
 2. 0~2단계 SQL 중 필요한 범위를 고른 **새 정식 마이그레이션**을 리뷰하고, 개발 프로젝트에 적용 승인을 받는다. 적용한 뒤 `/v1/health`가 아직 프로필 헤더를 보내지 않는지 확인한다.
-3. 비밀값 3개를 개발 Worker에 등록하는 승인을 받는다. 이 작업만으로는 동작이 바뀌지 않는다(기본 진입점 유지).
+3. 비밀값 3개와 승인된 정확한 BUILD_COMMIT, ONLINE_PROMOTION_APPROVAL_ID, 전용 RATE_LIMIT_PROMOTION 바인딩을 개발 Worker에 등록하는 승인을 받는다. 이 작업만으로는 동작이 바뀌지 않는다(기본 진입점 유지). 승인 행 작성은 별도 사용자 승인 대상이며 현재 작성하지 않는다.
 4. `npx wrangler deploy -c wrangler.online-candidate.jsonc` 배포 승인을 받는다. 배포 뒤에는 먼저 비활성 상태와 서버 호환성만 확인한다. 관리자 → 교사 승인 → 공동 교사 초대·수락 → 학생 수강의 실제 온라인 검증은 7단계의 메일 승격 및 별도 승인 이후에 수행한다. 실패 시 쓰기를 중단하고 신규 스키마와 이전 Worker의 호환성 및 보존 조건을 검토한 뒤 승인받아 복귀한다. 자동으로 기본 진입점에 배포하지 않는다. 기존 단일 교사 클라이언트는 프로필 헤더 유무와 관계없이 계속 동작한다.
 5. 관리자 웹(admin-dev)과 계정 웹(account-dev)의 Pages·DNS 배포 승인을 받는다.
 6. 저장소 밖 프로필 파일(`{"profile":"private-multi-teacher-v1","endpoints":{...}}`)로 `node scripts/package-windows.cjs all --private-config <절대경로>`를 실행해 설치본을 만들고, `verify-package-security.cjs`로 검사한 뒤 배포 승인을 받는다.
@@ -88,4 +88,10 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 
 기존 33개 검토 SQL 뒤에 quota, collector, 기존 promotion gate 및 합성 차단 회귀를 순서대로 적용하는 검토 후보를 추가한다. 일회용 DB의 ROLLBACK 패스에만 포함되고 기존 COMMIT 패스와 연결 E2E는 기존 33개를 유지한다. 승인 행, 계정 binding, 발송 플래그 또는 복구 권한을 생성하지 않는다. 전후 카탈로그 지문 및 비활성 상태, RLS·RPC ACL을 검증한다. 신규 CI 결과는 별도 확인한다. `separatePromotionReview`로 기존 gate 파일의 SHA-256을 고정한다.
 
-이는 정식 마이그레이션으로 승격할 SQL의 조합과 의존성을 검토하기 위한 리허설이며, 새 버전 파일을 `supabase/migrations/`에 추가하지 않는다. 실제 승계·운영 환경 증거, 복구/외부 쓰기 경계와 메일 승인, 승인 기록에 결합한 Worker 요청 차단 및 전체 스택의 연결 E2E가 남았다. 기존 gate RPC는 현재 온라인 Worker에 연결되지 않았으므로 실제 배포 권한을 부여하지 않는다. 승인 전 DEVFLOW_STOP, canRestore=false, deploymentAuthorized=false.
+이는 정식 마이그레이션으로 승격할 SQL의 조합과 의존성을 검토하기 위한 리허설이며, 새 버전 파일을 `supabase/migrations/`에 추가하지 않는다. 실제 승계·운영 환경 증거, 복구/외부 쓰기 경계와 메일 승인, 승인 기록에 결합한 Worker 요청 차단 및 전체 스택의 연결 E2E가 남았다. gate RPC의 온라인 Worker 연결 후보를 추가했지만 실제 승인 행이나 배포 권한은 생성하지 않는다. 승인 전 DEVFLOW_STOP, canRestore=false, deploymentAuthorized=false.
+
+### 온라인 진입점의 승격 승인 검사
+
+기본값 `BUILD_COMMIT=dev`, 빈 `ONLINE_PROMOTION_APPROVAL_ID`는 거부한다. 온라인 진입점은 고정 개발 Auth/DB origin, 정확한 40자리 소문자 commit, nil이 아닌 approval UUID, 유효한 challenge secret 및 별도 rate limiter를 요구한다. 매 요청에서 owner-only 승격 기록의 RPC 결과가 엄격하게 true일 때만 후보 라우터를 호출한다. 요청 헤더·쿼리 값은 승인 식별자로 사용하지 않는다. 오류, 거부, 비정상 응답, 리디렉션, 제한기 장애 시 닫힌 상태를 유지한다. 기본 진입점·메일 및 예약 작업은 변경하지 않는다. 승인 철회는 이후 요청에 적용되며 이미 진행 중인 쓰기를 취소하지 않는다.
+
+커밋 변수는 코드 자체의 서명이나 불변 빌드 증명이 아니다. 실제 배포 산출물의 SHA와 대상 프로젝트를 검증한 뒤 승인자가 기록을 생성하고, 외부 설정 변경 권한을 통제해야 한다. 현재 RPC는 한 프로젝트의 승인 행 및 역할·필수 RPC 존재 여부를 확인하며 실제 운영 근거, 메일 준비, R2 쓰기 통제의 증명은 별도이다. 전용 IP 제한(600/60초)은 합성 후보 값이며 학교 NAT 환경의 처리량과 DB 비용/부하 검증이 필요하다. 승인 행, 원격 설정, 배포, 발송 없음.
