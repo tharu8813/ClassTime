@@ -69,3 +69,13 @@ test('synthetic CLI refuses input before initializing a server and redacts error
     assert.equal(report[key], false);
   }
 });
+
+test('Supabase rehearsal refuses additional inputs without contacting Docker', () => {
+  const result = spawnSync(process.execPath,
+    [require.resolve('../scripts/synthetic-pg17-recovery.cjs'), '--supabase', 'private-marker'],
+    { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, '');
+  assert.doesNotMatch(result.stdout, /private-marker/);
+  assert.equal(JSON.parse(result.stdout).stage, 'arguments');
+});

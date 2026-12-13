@@ -19,7 +19,9 @@ const win = process.platform === 'win32';
 const bin = win ? path.join(process.env.SystemDrive + '/', 'ClassTime-Tools/PostgreSQL/bin') : '/usr/lib/postgresql/17/bin';
 
 function run() {
-  if (process.argv.length !== 2) throw Error();
+  const docker = process.argv.length === 3 && process.argv[2] === '--supabase';
+  if (!docker && process.argv.length !== 2) throw Error();
+  report.backend = docker ? 'supabase' : 'native';
   report.stage = 'temporary-directory';
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-synthetic-pg17-'));
   const bundle = path.join(root, 'bundle');
@@ -31,6 +33,7 @@ function run() {
   let snapshot;
 
   function cluster(name, work) {
+    if (docker) return require('./synthetic-supabase-container.cjs').disposableSupabase(report, name, work);
     const data = path.join(root, name);
     const port = String(randomInt(49152, 65536));
     const secret = randomBytes(32).toString('hex');
@@ -42,14 +45,14 @@ function run() {
     }
     function exec(tool, args, input, client = false) {
       const result = spawnSync(path.join(bin, tool + (win ? '.exe' : '')), args, {
-        stdio: tool === 'pg_ctl' ? 'ignore' : 'pipe', cwd: root, input, encoding: 'utf8', windowsHide: true, timeout: 60000,
+        stdio: tool === 'pg_ctl' ? 'ignore' : 'pipe', cwd: root, input, windowsHide: true, timeout: 60000,
         env: client ? { ...env, PGPASSWORD: secret, PGREQUIREAUTH: 'scram-sha-256' } : env,
       });
       if (result.status !== 0 || result.error) throw Error(tool);
-      return result.stdout?.trim();
+      return result.stdout;
     }
     const connection = ['-h', '127.0.0.1', '-p', port, '-U', 'fixture_admin', '-w', '-d', 'postgres'];
-    const sql = input => exec('psql', [...connection, '-X', '-qAt', '-v', 'ON_ERROR_STOP=1'], input, true);
+    const sql = input => exec('psql', [...connection, '-X', '-qAt', '-v', 'ON_ERROR_STOP=1'], input, true).toString().trim();
     report.stage = name + '-init';
     if (!/PostgreSQL\) 17\./.test(exec('postgres', ['--version']))) throw Error();
     fs.writeFileSync(pass, secret + '\n', { flag: 'wx', mode: 0o600 });
@@ -88,10 +91,13 @@ function run() {
       snapshot = sql(read('snapshot.sql'));
       compare(before, registry(JSON.parse(snapshot)));
       report.stage = 'dump';
-      exec('pg_dump', [...connection, '-Fc', '-f', dump], undefined, true);
+      // Supabase already provisions its internal schemas in each fresh cluster.
+      const scope = docker ? ['--schema=rehearsal'] : [];
+      const archive = exec('pg_dump', [...connection, '-Fc', ...scope], undefined, true);
+      fs.writeFileSync(dump, archive, { flag: 'wx' });
       report.stage = 'archive';
-      checkArchive(exec('pg_restore', ['--list', dump]));
-      exec('pg_restore', ['--file', os.devNull, dump]);
+      checkArchive(exec('pg_restore', ['--list'], archive).toString());
+      exec('pg_restore', ['--file', docker ? '/dev/null' : os.devNull], archive);
     });
     report.stage = 'manifest';
     compare(before, scan(bundle, keys));
@@ -104,7 +110,8 @@ function run() {
       report.stage = 'target-restore';
       verifyCustomBundle(backup, manifest);
       sql(fs.readFileSync(path.join(backup, 'roles.sql')));
-      exec('pg_restore', [...connection, '--exit-on-error', '--single-transaction', path.join(backup, 'fixture.dump')], undefined, true);
+      exec('pg_restore', [...connection, '--exit-on-error', '--single-transaction'],
+        fs.readFileSync(path.join(backup, 'fixture.dump')), true);
       report.stage = 'target-verify';
       const restored = sql(read('snapshot.sql'));
       if (restored !== snapshot) throw Error();
@@ -122,7 +129,7 @@ function run() {
   } finally {
     if (safe) {
       fs.rmSync(root, { recursive: true, maxRetries: 3 });
-      report.cleaned = true;
+      report.cleaned = !docker || report.containerCleaned === true;
     }
   }
   report.stage = 'synthetic-complete';

@@ -12,3 +12,18 @@
 - 오류 시 단계명만 보고하고 종료 코드 1을 반환한다. 정상 종료를 확인할 수 없는 임시 클러스터는 보존한다. 강제 종료나 호스트 장애 후에는 현재 실행의 임시 경로와 프로세스 소유를 확인한다. 다른 클러스터나 일괄 경로 삭제 금지.
 
 회귀 검증은 `node --test tests/backup-rehearsal.test.cjs tests/synthetic-pg17-recovery.test.cjs`로 실행한다.
+
+## Windows Docker Desktop에서 Supabase 확장 검증
+
+공식 [supabase/postgres](https://github.com/supabase/postgres) 17.12.0.006의 고정 digest를 로컬 Linux 엔진에 미리 준비한다. 아래 첫 명령만 레지스트리에 접근한다.
+
+```powershell
+docker --host npipe:////./pipe/dockerDesktopLinuxEngine pull supabase/postgres@sha256:1fe65f6411963e7aee04b9bbf4dbec784879cf179e447ca54b040454bb01e6a7
+node scripts/synthetic-pg17-recovery.cjs --supabase
+```
+
+사용자별 설치의 로컬 Linux 엔진 파이프만 사용한다. 추가 인수를 거부한다. 원본·대상 컨테이너는 별도로 생성하며 네트워크, 포트 게시, 호스트 바인드, Docker 로그를 사용하지 않는다. 데이터와 WAL 및 /tmp는 tmpfs에 둔다. 각 컨테이너의 실제 Vault에서 무작위 합성 값의 암호화와 복호화를 확인하고 롤백 후 잔여 행이 없는지 검사한다. 원본 키를 가져오거나 서로 다른 키 간 복호화를 검증하지 않는다.
+
+기본 이미지의 내부 스키마는 양쪽에 이미 있으므로 이 모드의 CUSTOM 덤프는 합성 rehearsal 스키마만 포함한다. 호스트의 임시 파일과 WSL 스왑은 암호화가 보장되지 않는다. 실제 덤프에 이 범위를 적용하지 않는다. Supabase 사전 검사에서 Storage나 마이그레이션 이력이 없으면 전체 호환성은 미확인이다. 실제 서비스 버전에 맞는 초기화와 별도 검증이 필요하며 대체 테이블을 만들지 않는다.
+
+오류 시 현재 실행에서 생성한 컨테이너 ID만 정상 종료하고 제거한다. containerCleaned와 cleaned를 모두 확인한다. Docker 응답 단절이나 강제 종료로 정리가 미확인된 경우 기존 자원을 일괄 삭제하지 않는다.
