@@ -84,7 +84,8 @@ function Probe-Account([string]$phase) {
   $name = (Status GET "$Rest/profiles?select=display_name&id=eq.$($probeState.uid)" @{ apikey = $Publishable; Authorization = "Bearer $($probeState.access)" } $null).b | ConvertFrom-Json
   $res.postgrestUser = Status PATCH "$Rest/profiles?id=eq.$($probeState.uid)" $bearer (Json @{ display_name = $name[0].display_name })
   if ($ServiceProbe) {
-    $svc = @{ apikey = $env:CT_PROBE_SECRET; Authorization = "Bearer $($env:CT_PROBE_SECRET)"; Prefer = 'return=minimal' }
+    # sb_secret_ keys are not JWTs: the gateway accepts them only in the apikey header and maps them to service_role.
+    $svc = @{ apikey = $env:CT_PROBE_SECRET; Prefer = 'return=minimal' }
     $res.postgrestService = Status PATCH "$Rest/profiles?id=eq.$($probeState.uid)" $svc (Json @{ display_name = $name[0].display_name })
   }
   if ($SignupProbeEmail) {
@@ -262,20 +263,24 @@ try {
   Need ($before.sequences -ceq $after.sequences) 'no sequence advanced during the window'
   Stop-Job $sampler; Remove-Job $sampler -Force; $sampler = $null
   $sampleLines = @(Get-Content -LiteralPath $samplesFile)
-  $samples = @($sampleLines | ForEach-Object { $f = $_ -split ' '; [ordered]@{ at = $f[0]; exit = [int]$f[1]; foreignAdminSessions = $f[2] } })
+  $samples = @($sampleLines | ForEach-Object { $f = $_ -split ' '; [ordered]@{ at = $f[0]; exit = [int]$f[1]; foreignAdminSessions = $f[2]; sessions = $f[3] } })
   Need ($samples.Count -ge 30 -and @($samples | Where-Object { $_.exit -ne 0 -or $_.foreignAdminSessions -cne '0' }).Count -eq 0) "no foreign client session in $($samples.Count) samples"
   $r2Checked = ($inv2 | ConvertFrom-Json).Count
   $w = Probe-Worker; $p = Probe-Rest
   Need ($w.s -eq 503 -and $p.s -eq 405) 'freeze held for the whole backup'
   $result = 'BACKUP_TAKEN'
+} catch {
+  # Keep the first failure; release problems below are reported separately and never replace it.
+  $primaryError = $_
+  Say "STOPPED: $($_.Exception.Message)"
 } finally {
   if ($sampler) { Stop-Job $sampler -ErrorAction SilentlyContinue; Remove-Job $sampler -Force -ErrorAction SilentlyContinue }
   $dbCleared = $false; $workerRestored = $false
   if ($frozenDb) {
     try {
       Psql (Get-Content -Raw (Join-Path $Sql 'release.sql')) | Out-Null
-      $dbCleared = (Psql "select to_regprocedure('public.classtime_write_freeze_guard()') is null and current_setting('default_transaction_read_only')='off' and not exists (select 1 from pg_db_role_setting s left join pg_roles r on r.oid=s.setrole, unnest(s.setconfig) c where (s.setrole=0 or r.rolname in ('postgres','authenticator','service_role','supabase_auth_admin')) and c ~ '^(default_transaction_read_only=on|pgrst.db_pre_request=public.classtime_write_freeze_guard)$')") -eq 't'
-      Need $dbCleared 'database freeze settings removed'
+      $dbCleared = (Psql "select current_setting('default_transaction_read_only')='off' and not exists (select 1 from pg_db_role_setting s left join pg_roles r on r.oid=s.setrole, unnest(s.setconfig) c where (s.setrole=0 or r.rolname in ('postgres','authenticator','service_role','supabase_auth_admin')) and c ~ '^(default_transaction_read_only=on|pgrst.db_pre_request=public.classtime_write_freeze_guard)$')") -eq 't'
+      Need $dbCleared 'database freeze settings removed (guard left as a no-op until PostgREST reloads)'
     } catch { Say "RELEASE FAILED: database. Run again with -ReleaseOnly. $($_.Exception.Message)" }
   }
   if ($frozenWorker) {
@@ -286,12 +291,26 @@ try {
     }
     catch { Say "RELEASE FAILED: Worker. Run: npx wrangler versions deploy $Original@100 -y (in $FreezeSource) or roll back to version 19 in the dashboard." }
   }
-  foreach ($n in 'CT_PROBE_SECRET', 'CT_PROBE_PASSWORD', 'PGPASSWORD', 'RCLONE_CONFIG_R2_ACCESS_KEY_ID', 'RCLONE_CONFIG_R2_SECRET_ACCESS_KEY') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
+  $guardRemoved = $false; $releaseVerified = $false
   if ($frozenDb -or $frozenWorker) {
-    Start-Sleep -Seconds 10
-    $w = Probe-Worker; $p = Probe-Rest
-    Say "after release: worker $($w.s) (expect 401), rest $($p.s) (expect not 405)"
-    Need ($dbCleared -and $workerRestored -and $w.s -eq 401 -and $p.s -eq 401) 'release verified'
+    # PostgREST and the Worker need time to reconnect; poll instead of judging one early response.
+    for ($i = 0; $i -lt 24 -and -not $releaseVerified; $i++) {
+      Start-Sleep -Seconds 5
+      $w = Probe-Worker; $p = Probe-Rest
+      $releaseVerified = $dbCleared -and $workerRestored -and $w.s -eq 401 -and $p.s -eq 401
+    }
+    Say "after release: worker $($w.s) (expect 401), rest $($p.s) (expect 401), verified=$releaseVerified"
+    if ($releaseVerified -and $frozenDb) {
+      try {
+        # Dropping the guard while PostgREST still calls it returns 404 (seen on 2026-12-13); wait for the reload.
+        Start-Sleep -Seconds 120
+        Psql 'drop function if exists public.classtime_write_freeze_guard()' | Out-Null
+        $guardRemoved = (Psql "select to_regprocedure('public.classtime_write_freeze_guard()') is null") -eq 't'
+        $p = Probe-Rest
+        Say "guard removed=$guardRemoved, rest after drop $($p.s) (expect 401)"
+        $releaseVerified = $guardRemoved -and $p.s -eq 401
+      } catch { Say "RELEASE FAILED: guard drop. $($_.Exception.Message)" }
+    }
     $releasedAt = (Get-Date).ToUniversalTime().ToString('o')
     if ($ProbeEmail -and $probeDuring) {
       $probeAfter = Probe-Account 'after'
@@ -324,7 +343,7 @@ try {
         drain = @{ blockedAt = $freezeAt; waitedSeconds = $waited; maxRequestSeconds = 60; openUploads = 0 }; before = $before; after = $after
         listing = @{ before = ($inv | ConvertFrom-Json).Count; after = ($inv2 | ConvertFrom-Json).Count; identical = ($inv -ceq $inv2) }
         r2Check = @{ checked = $r2Checked; mismatches = 0; missing = 0 }
-        released = @{ at = $releasedAt; workerVersionId = $Original; roleSettingsCleared = $dbCleared; guardRemoved = $dbCleared; probeStatus = $w.s; loginAndWriteOK = [bool]$loginAndWriteOK }
+        released = @{ at = $releasedAt; workerVersionId = $Original; roleSettingsCleared = $dbCleared; guardRemoved = $guardRemoved; probeStatus = $w.s; loginAndWriteOK = [bool]$loginAndWriteOK }
         residualRisks = @('adminExplicitReadWrite')
         operatorSupplied = @('db.probes from probes + Postgres log SQLSTATE', 'signup probe', 'postgrestService probe', 'db.sessionsRecycled', 'cron', 'access review fields', 'r2Window', 'r2Operations', 'references') }
       [IO.File]::WriteAllText((Join-Path $out 'freeze-records.v3.json'), ($v3 | ConvertTo-Json -Depth 8))
@@ -335,5 +354,20 @@ try {
       ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $out 'sha256-manifest.json')
     Say "backup folder: $out"
   }
+  if ($out -and (Test-Path $out) -and $result -ne 'BACKUP_TAKEN') {
+    # Partial evidence only: what ran, what stopped it and hashes of the files present. Nothing is marked verified.
+    $failure = [ordered]@{ criteriaVersion = $CriteriaVersion; backupId = $approval.backupId; result = $result; WriteFreezeVerified = $false
+      stoppedBy = $(if ($primaryError) { $primaryError.Exception.Message } else { $null }); releaseVerified = $releaseVerified
+      guardRemoved = $guardRemoved; workerRestored = $workerRestored; loginAndWriteOK = [bool]$loginAndWriteOK; Evidence = $Log }
+    [IO.File]::WriteAllText((Join-Path $out 'failure-evidence.json'), ($failure | ConvertTo-Json -Depth 6))
+    $base = (Resolve-Path $out).Path.TrimEnd('\') + '\'
+    Get-ChildItem $out -Recurse -File | Where-Object { $_.Name -ne 'sha256-manifest.json' } |
+      ForEach-Object { [ordered]@{ Path = $_.FullName.Substring($base.Length).Replace('\', '/'); SHA256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash; Bytes = $_.Length } } |
+      ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $out 'sha256-manifest.json')
+  }
+  foreach ($n in 'CT_PROBE_SECRET', 'CT_PROBE_PASSWORD', 'PGPASSWORD', 'RCLONE_CONFIG_R2_ACCESS_KEY_ID', 'RCLONE_CONFIG_R2_SECRET_ACCESS_KEY') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
   Say "result: $result"
+  if (($frozenDb -or $frozenWorker) -and -not $releaseVerified) { Say 'RELEASE NOT VERIFIED: check the service, then run -ReleaseOnly if needed.' }
 }
+if ($primaryError) { throw $primaryError }
+if (($frozenDb -or $frozenWorker) -and -not $releaseVerified) { throw 'STOP: release not verified' }

@@ -240,3 +240,24 @@ test('the operator script has one copy of each section and intact anchored patte
   assert.ok(text.includes("-cmatch '^[0-9]+$')"));
   assert.ok(text.includes("-cnotmatch '^CT-[0-9]{8}T[0-9]{9}Z$'"));
 });
+
+test('release keeps the first failure, probes before clearing secrets and never drops the guard early', () => {
+  const fs = require('node:fs');
+  const dir = require('node:path').join(__dirname, '../scripts/backup-write-freeze');
+  const ps = fs.readFileSync(dir + '/run-final-backup.ps1', 'utf8');
+  const release = fs.readFileSync(dir + '/release.sql', 'utf8');
+  // 2026-12-13: the guard was dropped while PostgREST still called it, so requests returned 404.
+  assert.ok(!/^drop function/m.test(release));
+  assert.ok(release.indexOf('$$ begin end $$') < release.indexOf('reset pgrst.db_pre_request'));
+  assert.ok(ps.indexOf("Start-Sleep -Seconds 120") < ps.indexOf("drop function if exists public.classtime_write_freeze_guard()"));
+  // The password was removed before the post-release login probe ran.
+  assert.ok(ps.indexOf("Probe-Account 'after'") < ps.indexOf("foreach ($n in 'CT_PROBE_SECRET'"));
+  // A release error no longer hides the error that stopped the backup.
+  assert.ok(/\} catch \{\s+# Keep the first failure[\s\S]*\$primaryError = \$_/.test(ps));
+  assert.ok(ps.trimEnd().includes('if ($primaryError) { throw $primaryError }'));
+  assert.ok(ps.includes("'failure-evidence.json'"));
+  // One early 404 during reconnect is not a verdict; the release is polled.
+  assert.ok(/for \(\$i = 0; \$i -lt 24 -and -not \$releaseVerified/.test(ps));
+  // sb_secret_ keys are not JWTs and go only in the apikey header.
+  assert.ok(!/Authorization = "Bearer \$\(\$env:CT_PROBE_SECRET\)"/.test(ps));
+});

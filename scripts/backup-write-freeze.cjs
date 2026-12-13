@@ -266,7 +266,8 @@ if (require.main === module) {
     } else if (cmd === 'sql' && !file) {
       console.log(SNAPSHOT_SQL);
     } else if (cmd === 'access-sql' && !file) {
-      console.log('select ' + FOREIGN_SESSIONS);
+      // "<count> <user/app/client/start,...>" so each sample names the session it counted.
+      console.log("select " + FOREIGN_SESSIONS + "::text || ' ' || coalesce((select string_agg(usename || '/' || coalesce(nullif(replace(application_name, ' ', '_'), ''), '-') || '/' || coalesce(host(client_addr), 'local') || '/' || to_char(backend_start, 'HH24:MI:SS'), ',') from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and backend_type = 'client backend' and usename not in ('authenticator','supabase_auth_admin','supabase_admin','supabase_storage_admin','pgbouncer','supabase_read_only_user') and coalesce(application_name,'') not like 'classtime-backup%'), '-')");
     } else if (cmd === 'assess' && file) {
       const raw = JSON.parse(require('node:fs').readFileSync(file, 'utf8'));
       const record = raw.criteriaVersion === 3 ? assessFreezeV3(raw) : assessFreeze(raw);
