@@ -10,7 +10,7 @@ begin
   then raise exception 'Expected synthetic singleton fixture only'; end if;
   select o.owner_id into strict legacy_owner from private.classroom_owner o;
   select w.id into strict legacy_workspace from public.workspaces w
-    where w.local_workspace_id='it_ws_1' and w.created_by=legacy_owner;
+    where w.legacy_id='it_ws_1' and w.created_by=legacy_owner;
   if private.can_read_workspace(legacy_workspace,legacy_owner) is distinct from true
     or exists(select 1 from public.service_feature_flags where code in ('email_dispatch','automatic_storage_cleanup') and enabled)
   then raise exception 'Expected original singleton access with sends and cleanup disabled'; end if;

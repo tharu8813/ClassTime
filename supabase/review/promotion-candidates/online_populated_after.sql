@@ -10,7 +10,7 @@ begin
   end loop;
   select o.owner_id into strict legacy_owner from private.classroom_owner o;
   select w.id into strict legacy_workspace from public.workspaces w
-    where w.local_workspace_id='it_ws_1' and w.created_by=legacy_owner;
+    where w.legacy_id='it_ws_1' and w.created_by=legacy_owner;
   -- Preservation is NOT authorization. The old owner needs independent,
   -- explicit approval; the migration must not grant it automatically.
   if exists(select 1 from private.review_legacy_owner_approval)

@@ -41,3 +41,20 @@ test('builder uses already checked bytes and rejects invalid inputs',()=>{
   assert.throws(()=>buildReview(inventory,file=>file===inventory.disposableReview[0].path
     ?Buffer.concat([read(file),Buffer.from('\n-- unexpected change')]):read(file)),/SHA-256/);
 });
+
+test('populated fixture checks the stored legacy identifier, not the RPC DTO alias',()=>{
+  const archived=read('supabase/migrations/20261207145639_classtime_workspace_lesson_problem_drafts.sql').toString('utf8');
+  const workspace=archived.match(/create table public\.workspaces\(([\s\S]*?)\n\);/i)?.[1];
+  assert.ok(workspace);
+  assert.match(workspace,/\blegacy_id text\b/);
+  assert.doesNotMatch(workspace,/\blocal_workspace_id\b/);
+  for(const file of [
+    'supabase/review/promotion-candidates/online_populated_before.sql',
+    'supabase/review/promotion-candidates/online_populated_after.sql',
+    '.github/workflows/worker-db-integration.yml',
+  ]){
+    const source=read(file).toString('utf8');
+    assert.match(source,/w\.legacy_id='it_ws_1'/,file);
+    assert.doesNotMatch(source,/w\.local_workspace_id\b/,file);
+  }
+});

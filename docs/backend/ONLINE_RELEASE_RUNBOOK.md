@@ -101,3 +101,5 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 `scripts/build-online-migration-review.cjs`는 고정된 33개 검토 SQL + quota/collector/promotion gate 3개(총 36개)의 SHA-256과 순서를 검사하고, 검증한 동일 바이트를 합성 fixture 전용 BEGIN/ROLLBACK 검토 파일로 조립한다. 기존 4개 pending은 선행 조건이며 재실행하지 않는다. CI는 기존 단일 교사 API 테스트가 만든 계정·강의·초안·객체 원장 기록이 있는 일회용 DB에서 실행한다. 원래 auth/public/private 일반 테이블의 원래 열과 행 수·정렬된 행 해시를 트랜잭션 안에서 비교한다. 계정/권한/발송 승격이 자동 생성되지 않고 기존 단일 교사 접근은 롤백 이후 복귀해야 한다. 해시·사용자 행·키는 산출물에 넣지 않는다. SQL 검토 파일만 artifact로 남긴다.
 
 기존 소유자 자료가 보존되어도 신규 권한 모델의 별도 승인 전에는 해당 강의 접근이 차단될 수 있다. 이 차이를 정식 전환 승인 조건으로 유지한다. 합성 fixture의 테이블 해시 비교는 실제 학습 전체 데이터/물리 R2 백업과 복원 시험을 대신하지 않는다. 정식 timestamp migration 생성과 ledger 검증, 실제 자료 보존 및 별도 승계·메일 승인까지는 남아 있다. 신규 CI 미확인. 실제 운영 배포 및 원격 DB 작업 금지.
+
+- #371 첫 실행에서 SQL 조립 테스트 2/2는 통과했으나 populated fixture의 precondition이 `w.local_workspace_id`를 조회하여 중단됐다. 원본 테이블과 create/list RPC의 alias를 대조해 실제 열 `w.legacy_id`로 적용 전·후·롤백 확인을 모두 수정하고 원본 DDL 대조 회귀를 추가했다. 데이터 보존 검증의 성공 여부는 새 CI에서 확인한다.
