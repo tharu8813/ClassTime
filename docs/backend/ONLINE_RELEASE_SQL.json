@@ -1,0 +1,165 @@
+{
+  "format": 1,
+  "deploymentAuthorized": false,
+  "canRestore": false,
+  "archive": {
+    "path": "supabase/migration-manifest.json",
+    "sha256": "58b4d56123eb179ed3fc7385bc476ecaa65b689fcc2bd2e24fae6d9c14a4e9dd"
+  },
+  "pending": [
+    {
+      "path": "supabase/migrations/20261209150000_classtime_phase7a_email_outbox_rpcs.sql",
+      "sha256": "e0a1f59fc982c70ba3fc5cb67b5a6cb4a87cbe0221acbfa02a8f56c1cb6dd8c4"
+    },
+    {
+      "path": "supabase/migrations/20261209150100_classtime_phase7b_privacy_rpcs.sql",
+      "sha256": "2a0f8d01eed0bd6973ddf3d81af1a35ca79c7d4296a481fbc0e01f060d705158"
+    },
+    {
+      "path": "supabase/migrations/20261209150200_classtime_free_launch_policy.sql",
+      "sha256": "66256caa9620e788a3129dd2773879f68c8fb1520fccb8da2f06c561874c2c1f"
+    },
+    {
+      "path": "supabase/migrations/20261210042218_classtime_private_classroom_rehearsal.sql",
+      "sha256": "39cab6bbbb57d0501306a8cc150dbf9d6d2e134e5dff338ab2b15b5eceb92439"
+    }
+  ],
+  "disposableReview": [
+    {
+      "path": "supabase/review/student_progress_history_conflict_fix.sql",
+      "sha256": "60b01d961f942dab5d1e7832aacd2dbbbbf511d4d9744b14eb2b8154ac138e08"
+    },
+    {
+      "path": "supabase/review/multi_teacher_foundation.sql",
+      "sha256": "39098a153a7de329220507a40b239d55fb789d0640ebfe8f631d2aa8df8251b5"
+    },
+    {
+      "path": "supabase/review/multi_teacher_approval_lifecycle.sql",
+      "sha256": "d4574c4600a4a3d597887482209011fdee092dea1f171f0ad92734ac9bfd4ba5"
+    },
+    {
+      "path": "supabase/review/multi_teacher_course_collaboration.sql",
+      "sha256": "4fae4751588438ec9783f88a8b16be133ba3ba2e167151ad4a3d732af0bf9336"
+    },
+    {
+      "path": "supabase/review/admin_email_challenge_lifecycle.sql",
+      "sha256": "39772c8432c3c49286d9fd37d9578405765ee906f005ac340d511bea5d3e1f0e"
+    },
+    {
+      "path": "supabase/review/admin_email_challenge_bridge.sql",
+      "sha256": "334b004512198a8336cd795f5efed82d22e7edda202e88def27b639338a76dc0"
+    },
+    {
+      "path": "supabase/review/multi_teacher_bridge.sql",
+      "sha256": "68f412448821f52d3a61b34078231fc3bf6ccbc6f71d53d92949f58f0b52c57b"
+    },
+    {
+      "path": "supabase/review/multi_teacher_workspace_cutover.sql",
+      "sha256": "17d071ae94eb3a6c6063165d5b11011f22a316c771f3153da3705808b901a9c2"
+    },
+    {
+      "path": "supabase/review/multi_teacher_storage_cutover.sql",
+      "sha256": "5a6f7d7f766a56f2d84a832ca49b5f578feeb6ce060b41b763b3761af3117a65"
+    },
+    {
+      "path": "supabase/review/multi_teacher_worker_gate.sql",
+      "sha256": "742852bc58fe31b286e7d01f69831aa689a00e640008cc5934c59651eb31dde8"
+    },
+    {
+      "path": "supabase/review/multi_teacher_mixed_access.sql",
+      "sha256": "8a21dabf3581bb9a9d319f872910f7d18c66408c2e3e22cd3c151aa4f92bc6a7"
+    },
+    {
+      "path": "supabase/review/shared_email_budget.sql",
+      "sha256": "052a969daa48ed884dcd18e39556f4f207ebc7485127391b9b018311e9265d60"
+    },
+    {
+      "path": "supabase/review/shared_email_outbox_lifecycle.sql",
+      "sha256": "009938c33b39425bc077b1de9c36126fa35ec832b26730fb2b7f0c84100ec3a0"
+    },
+    {
+      "path": "supabase/review/shared_email_outbox_recovery.sql",
+      "sha256": "0ceb537f2184b65e979e80cc09a105a23a81a61fe34ad6185107ecd2c7871e3a"
+    },
+    {
+      "path": "supabase/review/shared_email_outbox_webhook.sql",
+      "sha256": "b54f45620af58d81629cb5819d5f6adb7b6906ebc51945568fd29f8a39057606"
+    },
+    {
+      "path": "supabase/review/admin_email_bounce.sql",
+      "sha256": "0ddd6c65bf17d091c9e6074a48491bdaa4e0bd4664e070bfc93ccc9f54335e12"
+    },
+    {
+      "path": "supabase/review/shared_email_provider_integrity.sql",
+      "sha256": "ffc80423d934657b2322711fd2c604c7e1c5166b046ddafc4e9a526f22dbe4b4"
+    },
+    {
+      "path": "supabase/review/multi_teacher_legacy_owner_bootstrap.sql",
+      "sha256": "21a978c6271741eddc29a8fed311b99402c75fae47743a9b16416bf34af221fd"
+    },
+    {
+      "path": "supabase/review/multi_teacher_legacy_status.sql",
+      "sha256": "d9b3f087ab3447ef3a1811735f0ca91e9e0a8496fb4628356c243a5e26ba41de"
+    },
+    {
+      "path": "supabase/review/multi_teacher_manual_grade_replay.sql",
+      "sha256": "d8b57af551da521ae8af2729db591eddce911b0d3f3b620c47de9a4d2b7eb6bb"
+    },
+    {
+      "path": "supabase/review/multi_teacher_backup_catalog.sql",
+      "sha256": "2ec73be8de347defe43d96c1841cb3a50e8024eb324b3dbf2b6f773e10006572"
+    },
+    {
+      "path": "supabase/review/multi_teacher_backup_draft_source.sql",
+      "sha256": "c9026f3370332a3ac417daf2d9aead4f1e5a3043f718b41bcf83a35f34f945d8"
+    },
+    {
+      "path": "supabase/review/multi_teacher_backup_learning_source.sql",
+      "sha256": "432fca016f7cbef75aa97af3a64e5da7efeb5c9dae8ff0c4df01b1dd4502d2ad"
+    },
+    {
+      "path": "supabase/review/multi_teacher_backup_closure_source.sql",
+      "sha256": "1b654c80d8a6adcbf0731df5232c5aa21e406802e32548dbaf490e68b9326f36"
+    },
+    {
+      "path": "supabase/review/multi_teacher_publication_private_pins.sql",
+      "sha256": "9148334ced81b789a0c7d5cea52d9924a6f22674daea682432a2c28c1ef79d95"
+    },
+    {
+      "path": "supabase/review/multi_teacher_workspace_version_source.sql",
+      "sha256": "dd0a285583d42a0f40ff11998c782b08c23ee5dcf4938bf517e5e3e8d6726eb5"
+    },
+    {
+      "path": "supabase/review/multi_teacher_restore_target_evidence.sql",
+      "sha256": "50073320ac5fac3954077b7c0e48e2f08047a7251ec440dd62c86fca30046878"
+    },
+    {
+      "path": "supabase/review/multi_teacher_backup_archive_catalog.sql",
+      "sha256": "6fcbffb2a55017460979ef24a6972817b737eca1fd90a5892340abecbbcf49dc"
+    },
+    {
+      "path": "supabase/review/multi_teacher_backup_archive_storage.sql",
+      "sha256": "cedbe2558fe08881e11cb7b914eca08c2c0db01c7fdcf98f722deeb8aa98de46"
+    },
+    {
+      "path": "supabase/review/multi_teacher_backup_archive_cleanup.sql",
+      "sha256": "e75af8625a1c1ada9f5fed1b9374ec6612354ef012051ed55c0aaf3607c9e14a"
+    },
+    {
+      "path": "supabase/review/multi_teacher_restore_empty_archive.sql",
+      "sha256": "e6dce7cd25d304a1e502366d342a2dd80f8cb01cd5783fb8e852ab6aae3f21ba"
+    },
+    {
+      "path": "supabase/review/multi_teacher_restore_reservations.sql",
+      "sha256": "a6a8c665e66c47d95cc888af66c0459a03c3197afc5aca9599685540d872c521"
+    },
+    {
+      "path": "supabase/review/multi_teacher_restore_operations.sql",
+      "sha256": "1a186b2e16990527c249ae067f9278ec052b1add77ad6c49da6ce1b10d75273c"
+    }
+  ],
+  "separateQuotaReview": {
+    "path": "supabase/review/shared_email_quota_retry_guard.sql",
+    "sha256": "defac75bbd6aeef449fe4f65101b157b9617687e21cfe7a19b690bed62adca31"
+  }
+}
