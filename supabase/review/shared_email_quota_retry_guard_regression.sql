@@ -27,6 +27,10 @@ begin
  -- usage is already including them. This deliberately double-counts.
  if api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h,85) is distinct from 'budget_exhausted'
  then raise exception 'In-flight permits ignored'; end if;
+ -- A provider billing reset can occur within the UTC day.
+ update private.review_email_account_usage set monthly_used=0,daily_used=10;
+ if private.review_email_account_budget(t) is distinct from 'allowed'
+ then raise exception 'Independent billing/day usage rejected'; end if;
  update private.review_email_account_usage set monthly_used=10,daily_used=1;
  if api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h,85) is distinct from 'allowed'
  then raise exception 'Fresh provider snapshot denied'; end if;

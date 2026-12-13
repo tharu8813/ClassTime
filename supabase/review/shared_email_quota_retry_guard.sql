@@ -11,8 +11,8 @@ create table private.review_email_account_usage (
  monthly_reset_at timestamptz not null,
  check(observed_from<=observed_at and observed_at<=observed_from+interval '30 seconds'),
  check(observed_at<daily_reset_at and observed_at<monthly_reset_at),
- check(daily_reset_at<=observed_at+interval '25 hours' and monthly_reset_at<=observed_at+interval '32 days'),
- check(monthly_used>=daily_used)
+ -- Billing may reset midday; daily usage can exceed the new monthly count.
+ check(daily_reset_at<=observed_at+interval '25 hours' and monthly_reset_at<=observed_at+interval '32 days')
 );
 alter table private.review_email_account_usage enable row level security;
 revoke all on private.review_email_account_usage from public,anon,authenticated,service_role;
