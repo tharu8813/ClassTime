@@ -78,6 +78,7 @@ export interface LiveHistoryRow {
   feedback: string;
   reviewed_revision: number | string;
   review_object_request_id: string | null;
+  review_sha256: string | null;
   recorded_by_name: string;
   recorded_at: string;
 }

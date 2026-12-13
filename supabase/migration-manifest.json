@@ -410,8 +410,8 @@
     {
       "version": "20261214090000",
       "name": "classtime_live_learning_monitor",
-      "bytes": 24469,
-      "md5": "a64cc164ac61c79c220005b60cfda370",
+      "bytes": 24501,
+      "md5": "64ffdd6e1663da4da274d8defbfe5c00",
       "path": "supabase/migrations/20261214090000_classtime_live_learning_monitor.sql"
     }
   ]

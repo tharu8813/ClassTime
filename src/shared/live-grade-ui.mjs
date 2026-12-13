@@ -67,6 +67,48 @@ export function renderLiveResultCard(host, grade) {
   host.append(card);
 }
 
+/**
+ * 학생 화면의 결과 반영기. 받은 결과를 문제별로 저장하고 문제 목록 배지를 갱신하며, 현재 문제만 결과 카드로 보여 준 뒤 읽음 처리한다.
+ * 다른 문제의 결과는 목록 배지(새 결과)만 바꾼다. 선택 문제 이동·포커스·편집기·실행 상태는 건드리지 않는다.
+ * @param {{ getSelected: () => string|null, getNav: (id: string) => any, getResultHost: () => any, acknowledge: (id: string, grade: any) => void }} deps
+ */
+export function createLiveGradeView({ getSelected, getNav, getResultHost, acknowledge }) {
+  const grades = new Map();
+  function acknowledgeVisible() {
+    const selected = getSelected();
+    const grade = selected ? grades.get(selected) : null;
+    if (!grade?.unread) return;
+    grade.unread = false;
+    acknowledge(selected, grade);
+    const nav = getNav(selected);
+    if (nav) decorateLiveGrade(nav.button, grade, nav);
+  }
+  function showCurrent() {
+    const selected = getSelected(), host = getResultHost();
+    if (!host) return;
+    renderLiveResultCard(host, selected ? grades.get(selected) : null);
+    acknowledgeVisible();
+  }
+  return {
+    grades,
+    get: id => grades.get(id),
+    apply(items) {
+      if (!Array.isArray(items)) return;
+      for (const item of items) {
+        if (!item?.problemId) continue;
+        grades.set(item.problemId, { ...item });
+        const nav = getNav(item.problemId);
+        if (nav?.button?.isConnected) decorateLiveGrade(nav.button, grades.get(item.problemId), nav);
+      }
+      const selected = getSelected();
+      if (selected && grades.has(selected) && getResultHost()?.isConnected) showCurrent();
+    },
+    decorate(id, nav) { decorateLiveGrade(nav.button, grades.get(id), nav); },
+    showCurrent,
+    clear() { grades.clear(); }
+  };
+}
+
 /** 상태 표시줄 문구: 실제 동기화 시각과 연결 상태. */
 export function liveStatusText({ connection = null, lastSyncedAt = null, otherSessionActive = false } = {}) {
   const parts = [];

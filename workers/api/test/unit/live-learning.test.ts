@@ -95,7 +95,7 @@ describe('live learning API (presence, live grades, teacher monitor)', () => {
       }]),
       'POST /rest/v1/rpc/list_live_review_grades': () => Response.json([{
         grade_id: 7, supersedes_grade_id: 6, passed: false, score: 5, max_points: 20, reason: '', feedback: '', reviewed_revision: 1,
-        review_object_request_id: OBJ_REQ_ID, recorded_by_name: '교사', recorded_at: NOW,
+        review_object_request_id: OBJ_REQ_ID, review_sha256: 'a'.repeat(64), recorded_by_name: '교사', recorded_at: NOW,
       }]),
     });
     const { request, signer } = await makeTestApp({ fetch: db.fetch });
@@ -106,7 +106,7 @@ describe('live learning API (presence, live grades, teacher monitor)', () => {
     expect(detail.items[0]).toMatchObject({ draftRevision: 2, draftObjectId: uuidToOpaqueId(OBJ_REQ_ID), liveGradeCount: 2 });
     expect(detail.items[0]?.liveGrade).toMatchObject({ gradeId: '7', reviewedRevision: 1 });
     const history = dataEnvelope(LiveReviewGradeHistory).parse(await (await request(`/v1/workspaces/${WS_ID}/live-learning/${EN_ID}/problems/${PR_ID}/grades`, { headers: bearer(token) }, serverEnv())).json()).data;
-    expect(history.items[0]).toMatchObject({ supersedesGradeId: '6', recordedByName: '교사' });
+    expect(history.items[0]).toMatchObject({ supersedesGradeId: '6', recordedByName: '교사', reviewObjectId: uuidToOpaqueId(OBJ_REQ_ID), reviewSha256: 'a'.repeat(64) });
 
     const denied = fakeDb({ roles: ['teacher'] }, { 'POST /rest/v1/rpc/get_live_learning_overview': () => pgError(400, 'P0001', 'Authorized workspace grader required') });
     const other = await makeTestApp({ fetch: denied.fetch }, signer);

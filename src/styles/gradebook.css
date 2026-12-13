@@ -224,3 +224,9 @@
 .live-learning-detail { display: grid; gap: var(--space-half); }
 .live-online { color: var(--ok); font-weight: 600; }
 .live-pending { color: var(--warn); font-weight: 600; }
+
+/* 공통 읽기 전용 코드 뷰어(code-viewer.mjs): 제출 코드·실시간 학습 현황 */
+.code-viewer { display: grid; gap: var(--space-half); min-width: 0; }
+.code-viewer-toolbar { flex-wrap: wrap; }
+.code-viewer-host { height: 420px; min-height: 240px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.code-viewer-host:has(> .gradebook-table-wrap) { height: auto; min-height: 0; max-height: 520px; overflow: auto; border: 0; }

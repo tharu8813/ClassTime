@@ -365,6 +365,7 @@ create or replace function api.list_live_review_grades(
   feedback text,
   reviewed_revision bigint,
   review_object_request_id uuid,
+  review_sha256 text,
   recorded_by_name text,
   recorded_at timestamptz
 )
@@ -379,7 +380,7 @@ begin
   end if;
   return query
   select g.id, g.supersedes_grade_id, g.passed, g.score, g.max_points, g.reason, g.feedback,
-    s.draft_revision, so.request_id, coalesce(prof.display_name, ''), g.recorded_at
+    s.draft_revision, so.request_id, s.sha256, coalesce(prof.display_name, ''), g.recorded_at
   from public.live_review_grades g
   join public.live_review_snapshots s on s.id = g.review_snapshot_id
   left join public.storage_objects so on so.object_key = s.object_key

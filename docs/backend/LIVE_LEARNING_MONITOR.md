@@ -66,7 +66,10 @@ Supabase Realtime 대신 **기존 인증 Worker API 폴링**을 택했다(외부
 ## 7. 데스크톱
 
 - 학생: `electron/cloud/learning/presence.cjs`(세션 ID는 앱 실행 단위), IPC `cloud:learning-presence`, `cloud:learning-live-grades`, `cloud:learning-ack-live-grade`. 읽음 상태는 문제별 학습 상태 저장소(`liveGradeSeenId`)에 남겨 재실행·재연결 후에도 유지된다. UI `src/shared/live-grade-ui.mjs`.
-- 교사: IPC `cloud:grading-live-*` 5개, UI `src/shared/live-learning-ui.mjs`(온라인 채점 창 탭). 학생 코드는 읽기 전용 텍스트로만 표시한다.
+- 교사: IPC `cloud:grading-live-*` 5개, UI `src/shared/live-learning-ui.mjs`(온라인 채점 창 탭).
+- 코드 뷰어: `src/shared/code-viewer.mjs`가 제출 코드와 실시간 학습 현황(현재 초안·채점 시점 코드)을 함께 표시한다. Monaco 읽기 전용(`readOnly`·`domReadOnly`)으로 언어별 구문 강조, 줄 번호, 파일 탭, 코드 검색(Ctrl+F·[코드 검색])을 제공하고, 학생 코드는 모델 값(텍스트)으로만 넣는다. Monaco가 없으면 같은 모듈이 텍스트 표로 표시한다. 같은 경로 파일은 새 리비전이 와도 스크롤·커서를 유지한다. 제출 코드의 피드백 줄 선택은 편집기 선택(텍스트 표에서는 줄 번호 버튼)으로 한다.
+- 자동 갱신: [자동 갱신 일시 중지]/[다시 시작]. 교사가 코드 뷰어에 포커스를 두는 동안에는 화면을 다시 그리지 않고 뷰어 내용만 제자리에서 바꾼다.
+- 과거 채점 코드: 채점 이력 행의 [채점 시점 코드]가 `reviewObjectId`·`reviewSha256`(채점한 리비전의 불변 초안 manifest)을 기존 초안 다운로드 경로로 열고 SHA-256을 검증한다. 학생이 이후 코드를 바꿔도 그 시점 코드·답안을 다시 볼 수 있다. 객체 접근 권한은 기존 저장소 범위 검사를 그대로 쓴다.
 - 역할 경계는 기존 접두사 규칙(`cloud:learning-*` 학생 전용, `cloud:grading-*` 교사 전용, `electron/ipc-security.cjs`)을 그대로 따른다.
 
 ## 8. 개인정보
@@ -75,11 +78,27 @@ Supabase Realtime 대신 **기존 인증 Worker API 폴링**을 택했다(외부
 
 ## 9. 검증
 
-- `supabase/tests/live_learning_monitor_regression.sql`(일회용 로컬 Postgres, 전부 롤백): 접속·문제 이동·숨김 문제·다중 PC·종료 정리·차단 수강, TTL 오프라인, 권한 없는 교사·학생 차단, 정답·오답·점수 상한·재전송·요청 재사용·동시 채점·오래된 리비전, 불변성·제출 위조 없음·정리 제외, 학생 본인 결과만, 지정 교사 변경 시 즉시 차단.
+- `supabase/tests/live_learning_monitor_regression.sql`(일회용 로컬 Postgres, 전부 롤백): 접속·문제 이동·숨김 문제·다중 PC·종료 정리·차단 수강, TTL 오프라인, 권한 없는 교사·학생 차단, 정답·오답·점수 상한·재전송·요청 재사용·동시 채점·오래된 리비전, 불변성·제출 위조 없음·정리 제외, 채점 이력의 시점 객체 포인터(D5), 학생 현재 초안에서 빠진 채점 시점 객체를 정리 실행기가 고르지 않고 참조 보존 트리거가 삭제 표시를 거부함(D6·D7, 참조 없는 대조 객체는 정리 대상이 됨), 학생 본인 결과만, 지정 교사 변경 시 즉시 차단.
 - `workers/api/test/unit/live-learning.test.ts`, `tests/cloud-live-learning.test.cjs`.
 
 ## 10. 남은 일
 
 - 원격 마이그레이션 적용·Worker 배포(사용자 승인 필요), 설치본에서 학생·교사 2대 실사용 검증.
-- 교사 화면 코드 뷰어는 기존 제출 코드 뷰어와 같은 읽기 전용 텍스트 표다(Monaco 읽기 전용 뷰어로의 교체는 두 화면 공통 후속 작업).
-- 채점 이력의 과거 리비전 코드 열람(현재는 최신 초안만 열람).
+- 공동 교사 검토 SQL(`supabase/review/multi_teacher_*`) 위에서 이 회귀 SQL을 실행하려면 그 모델의 교사 승인 fixture가 필요하다. 현재는 지정 교사 fixture만 있다.
+
+## 11. 통합 적용 순서와 호환성 (원격 미적용)
+
+저장소 manifest의 pending은 백업 담당 작업이 다루는 4개와 이 기능의 1개, 모두 5개다. 원격 적용은 최종 백업 완료와 사용자 승인 뒤 아래 순서로만 한다.
+
+| 순서 | 마이그레이션 | 이 기능과의 관계 |
+|---|---|---|
+| 1 | `20261209150000_classtime_phase7a_email_outbox_rpcs` | 객체 이름 겹침 없음 |
+| 2 | `20261209150100_classtime_phase7b_privacy_rpcs` | 객체 이름 겹침 없음 |
+| 3 | `20261209150200_classtime_free_launch_policy` | `run_storage_retention_cleanup`·`mark_storage_objects_deleted`가 `storage_live_references`를 읽는다. 이 기능은 그 뷰에 출처 1개를 더할 뿐 정의를 바꾸지 않는다. |
+| 4 | `20261210042218_classtime_private_classroom_rehearsal` | 지정 교사 판정(`private.can_grade_workspace`, `api.classroom_owner_matches`)을 제공한다. 이 기능의 교사 API(`requireClassroomOwner`)가 의존한다. |
+| 5 | `20261214090000_classtime_live_learning_monitor` | 1~4 뒤에 적용. 새 표 2개, `student_presence` 열 2개, `storage_live_references` 재정의(기존 14개 출처 그대로 + `live_review_snapshots`), api 함수 6개. |
+
+- 확인 방법(일회용 로컬 Postgres 17): 1~3 + 기존 원격 마이그레이션 위에서 이전 단계 회귀(스키마 계약 표 83개 포함)를 실행한 뒤 4·5를 파일별 트랜잭션으로 적용하고 이후 단계 회귀(`workspace_storage`, `learning_phase6_security`, `live_learning_monitor`, `private_classroom_promoted`)를 실행했다. 이어서 CI 순서의 검토 SQL 34개를 같은 DB에 적용했고 오류가 없었다(이 기능의 RPC 권한은 재정의된 `can_grade_workspace`를 그대로 따른다).
+- CI: `cloud-database-replay`·`worker-db-integration`은 이전 단계를 재현할 때 4보다 뒤인 마이그레이션도 함께 빼 두었다가 4와 함께 되돌린다(`supabase migration up`은 시간순 적용). 이전 단계 스키마 계약 수치는 바뀌지 않는다.
+- 백업: 최종 백업은 `pg_dump` 전체 덤프라 표 목록 등록이 필요 없다. 백업 시점 스키마로 복원한 뒤에는 1~5를 순서대로 적용한 다음 최신 Worker를 연결한다. 백업 이전에 5를 먼저 적용하지 않는다.
+- Worker 배포는 5 적용 뒤에 한다. 5 없이 새 Worker를 배포하면 live-learning 경로가 RPC 없음 오류를 낸다. 기존 경로에는 영향이 없다.

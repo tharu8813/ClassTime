@@ -130,6 +130,29 @@ begin
   begin delete from public.live_review_snapshots where enrollment_id=en; raise exception 'D3 snapshot deletable';
   exception when insufficient_privilege then null; end;
   if not exists(select 1 from public.storage_live_references where object_key=d and source='live_review_snapshots') then raise exception 'D4 reviewed draft not retained'; end if;
+  -- D5. 채점 이력은 채점 시점 리비전의 불변 초안 객체(요청 ID·SHA-256)를 가리켜 과거 코드를 다시 열 수 있다.
+  select * into r from api.list_live_review_grades(u,w,en,pr) order by grade_id limit 1;
+  if r.review_object_request_id<>rq_d or r.review_sha256<>h or r.reviewed_revision<>1 then raise exception 'D5 review revision pointer'; end if;
+  -- D6. 학생 현재 초안에서 빠진 채점 시점 객체도 정리 실행기가 삭제 대상으로 고르지 않는다(대조: 참조 없는 객체는 고른다).
+  execute 'reset role';
+  -- 정리 플래그는 서비스 관리자(지정 교사 + admin 역할)만 바꿀 수 있다. 롤백되는 fixture 안에서만 켠다.
+  insert into public.user_roles(user_id,role) values(u,'admin');
+  update public.service_feature_flags set enabled=true, updated_by=u where code='automatic_storage_cleanup';
+  insert into public.storage_objects(object_key,billing_account_id,workspace_id,request_id,purpose,reserved_bytes,reservation_expires_at)
+   values('student-progress/'||w||'/'||en||'/'||pr||'/orphan',a,w,gen_random_uuid(),'student_draft',10,now()+interval '1 hour');
+  update public.storage_objects set status='ready',size_bytes=10,sha256=h where object_key='student-progress/'||w||'/'||en||'/'||pr||'/orphan';
+  -- 시간 이동만 fixture에서 처리한다: 검증 시각은 트리거가 불변으로 지키므로 이 한 문장만 트리거를 건너뛰고 바로 되돌린다.
+  -- 정리 실행기·참조 보존 트리거 자체는 아래에서 그대로 실행된다.
+  set local session_replication_role = replica;
+  update public.storage_objects set verified_at=now()-interval '2 days' where object_key in(d,'student-progress/'||w||'/'||en||'/'||pr||'/orphan');
+  set local session_replication_role = origin;
+  execute 'set local role service_role';
+  select * into r from api.run_storage_retention_cleanup(500);
+  if r.skipped or d = any(r.object_keys_to_delete) or (select status from public.storage_objects where object_key=d)<>'ready' then raise exception 'D6 reviewed draft cleaned'; end if;
+  if not ('student-progress/'||w||'/'||en||'/'||pr||'/orphan') = any(r.object_keys_to_delete) then raise exception 'D6 cleanup control did not run'; end if;
+  begin update public.storage_objects set status='delete_pending' where object_key=d; raise exception 'D7 referenced object marked';
+  exception when raise_exception then if sqlerrm<>'Object is still referenced' then raise; end if; end;
+  if api.mark_storage_objects_deleted(array[d])<>0 then raise exception 'D7 reviewed draft deleted'; end if;
 
   -- E. 학생 결과 조회
   select * into r from api.touch_student_presence(v,en,sess2,pr,false);

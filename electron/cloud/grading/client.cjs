@@ -442,7 +442,7 @@ function createGradingClient({ api, uuid = randomUUID } = {}) {
       items: list(res.data?.items).map(raw => {
         const grade = sanitizeLiveGrade(raw);
         if (!grade) return null;
-        return { ...grade, supersedesGradeId: gradeIdText(raw.supersedesGradeId), reviewObjectId: opaqueOrNull(raw.reviewObjectId), recordedByName: displayName(raw.recordedByName) };
+        return { ...grade, supersedesGradeId: gradeIdText(raw.supersedesGradeId), reviewObjectId: opaqueOrNull(raw.reviewObjectId), reviewSha256: shaOrNull(raw.reviewSha256), recordedByName: displayName(raw.recordedByName) };
       }).filter(Boolean)
     };
   }

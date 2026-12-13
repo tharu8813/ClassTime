@@ -1703,7 +1703,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           return;
         }
         await flushWorkspace();
-        await openCloudGradingDialog({ client: getGradingClient(), cloudWorkspaceId: cloudMeta.workspaceId, workspace: w });
+        await openCloudGradingDialog({ client: getGradingClient(), cloudWorkspaceId: cloudMeta.workspaceId, workspace: w, monaco });
       };
       const onlineGradingBtn = action('온라인 제출', openOnlineGrading, 'button subtle', 'chart');
       actions.append(preview, publishBadgeSlot, onlinePublishBtn, onlineGradingBtn, action('학생용 수업 파일 만들기', publish, 'button primary', 'export'));

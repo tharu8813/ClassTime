@@ -1,11 +1,14 @@
 // 실시간 학습 현황 탭(ClassTime Editor 온라인 채점 창). docs/backend/LIVE_LEARNING_MONITOR.md
 // - 학생 목록·상세는 10초 간격 변경분 폴링(인증된 Worker API). 탭이 보일 때만 폴링한다.
-// - 학생 코드는 읽기 전용 텍스트(textContent)로만 표시하며 수정 경로가 없다.
+// - 학생 코드는 공통 읽기 전용 뷰어(code-viewer.mjs, Monaco)로만 표시하며 수정 경로가 없다.
+// - 채점 이력의 각 행은 채점 시점 리비전의 불변 초안 객체를 가리켜, 이후 학생이 코드를 바꿔도 그 시점 코드를 다시 연다.
+// - 자동 갱신은 일시 중지·다시 시작할 수 있고, 코드가 갱신돼도 같은 파일의 스크롤 위치를 유지한다.
 // - 추후 채점 문제만 정답·오답·점수·사유·피드백을 기록한다. 기록은 화면에서 확인한 초안 리비전에 고정되고,
 //   그 사이 학생 코드가 바뀌었거나 다른 교사가 먼저 채점했으면 서버가 거부(409)하고 최신 상태를 다시 불러온다.
 import { el, action, clear, toast } from './dom.mjs';
 import { formatDateTime } from './cloud-workspace-client.mjs';
-import { describeGradingError, formatScore, splitCodeLines } from './cloud-grading-client.mjs';
+import { describeGradingError, formatScore } from './cloud-grading-client.mjs';
+import { createReadOnlyCodeViewer } from './code-viewer.mjs';
 
 export const LIVE_POLL_MS = 10_000;
 
@@ -47,23 +50,57 @@ function table(headers) {
   return { wrap, body };
 }
 
-export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isActive, showError }) {
+export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isActive, showError, monaco = null }) {
   const state = {
     overview: null, filters: { search: '', online: 'all', sort: 'name' },
-    enrollmentId: null, detail: null, problemId: null, code: null, codeKey: null, activeFile: 0,
+    enrollmentId: null, detail: null, problemId: null, code: null, codeKey: null,
+    // viewing: 채점 이력에서 연 과거 리비전 { gradeId, revision, objectId, sha256, code }. null이면 현재 초안.
+    viewing: null, paused: false,
     history: null, form: { passed: null, score: '', reason: '', feedback: '' }, saving: false
   };
-  let timer = null, stopped = true, token = 0;
+  let timer = null, stopped = true, token = 0, viewer = null;
+
+  function codeViewer() {
+    return (viewer ||= createReadOnlyCodeViewer({ monaco, label: '학생 코드 (읽기 전용)' }));
+  }
+
+  function resetProblemView() {
+    state.code = null; state.codeKey = null; state.viewing = null;
+    viewer?.dispose(); viewer = null;
+  }
 
   async function poll() {
-    if (stopped) return;
+    if (stopped || state.paused) return;
     const my = ++token;
     const res = await client.getLiveOverview(cloudWorkspaceId);
     if (stopped || my !== token) return;
     if (res?.ok) state.overview = res; else showError(res?.error);
     if (state.enrollmentId) await loadDetail({ quiet: true });
     if (!stopped && isActive()) rerender({ auto: true });
-    timer = setTimeout(poll, LIVE_POLL_MS);
+    if (!stopped && !state.paused) timer = setTimeout(poll, LIVE_POLL_MS);
+  }
+
+  function setPaused(paused) {
+    state.paused = paused;
+    clearTimeout(timer); timer = null;
+    if (!paused && !stopped) void poll();
+    rerender();
+  }
+
+  function pauseButton() {
+    return state.paused
+      ? action('자동 갱신 다시 시작', () => setPaused(false), 'button primary compact', 'play')
+      : action('자동 갱신 일시 중지', () => setPaused(true), 'button subtle compact', 'pause');
+  }
+
+  async function openRevision(entry) {
+    if (!entry.reviewObjectId || !entry.reviewSha256) { toast('이 채점 시점 코드를 찾을 수 없습니다.', 'error'); return; }
+    state.viewing = { gradeId: entry.gradeId, revision: entry.reviewedRevision, objectId: entry.reviewObjectId, sha256: entry.reviewSha256, code: null };
+    rerender();
+    const res = await client.loadLiveDraftCode({ cloudWorkspaceId, draftObjectId: entry.reviewObjectId, draftSha256: entry.reviewSha256 });
+    if (state.viewing?.gradeId !== entry.gradeId) return;
+    state.viewing.code = res?.ok ? res : { error: res?.error };
+    rerender();
   }
 
   async function loadDetail({ quiet = false } = {}) {
@@ -83,7 +120,7 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
     // 초안 객체는 리비전마다 새 객체라 ID가 같으면 다시 받을 필요가 없다.
     const key = item.draftObjectId ? `${item.draftObjectId}:${item.draftSha256}` : null;
     if (key && key !== state.codeKey) {
-      state.codeKey = key; state.code = null; state.activeFile = 0;
+      state.codeKey = key; state.code = null;
       const res = await client.loadLiveDraftCode({ cloudWorkspaceId, draftObjectId: item.draftObjectId, draftSha256: item.draftSha256 });
       state.code = res?.ok ? res : { error: res?.error };
     } else if (!key) { state.code = null; state.codeKey = null; }
@@ -130,12 +167,12 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
       node.addEventListener('change', () => { state.filters[key] = node.value; rerender(); });
       return node;
     };
-    bar.append(search,
+    bar.append(pauseButton(), search,
       sel([['all', '전체'], ['online', '온라인'], ['offline', '오프라인']], 'online', '접속 상태'),
       sel([['name', '이름순'], ['progress', '진행률순'], ['pending', '채점 대기순'], ['recent', '최근 접속순']], 'sort', '정렬'));
     wrap.append(bar);
     if (!state.overview) { wrap.append(el('p', 'small-muted', '학습 현황을 불러오는 중…')); return wrap; }
-    wrap.append(el('p', 'small-muted', `서버 기준 ${formatDateTime(state.overview.serverTime)} · ${LIVE_POLL_MS / 1000}초마다 자동 갱신 · ${state.overview.offlineAfterSeconds}초 이상 신호가 없으면 오프라인`));
+    wrap.append(el('p', 'small-muted', `서버 기준 ${formatDateTime(state.overview.serverTime)} · ${state.paused ? '자동 갱신 일시 중지됨' : `${LIVE_POLL_MS / 1000}초마다 자동 갱신`} · ${state.overview.offlineAfterSeconds}초 이상 신호가 없으면 오프라인`));
     const rows = filterLiveStudents(state.overview.items, state.filters);
     if (!rows.length) { wrap.append(el('p', 'small-muted', '조건에 맞는 학생이 없습니다.')); return wrap; }
     const { wrap: tw, body } = table(['학생', '상태', '마지막 접속', '현재 문제', '완료', '정답/오답', '채점 대기', '진행률', '마지막 동기화', '']);
@@ -152,7 +189,7 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
         el('td', '', row.lastDraftSyncedAt ? formatDateTime(row.lastDraftSyncedAt) : '-'));
       const open = el('td');
       open.append(action('열기', async () => {
-        state.enrollmentId = row.enrollmentId; state.detail = null; state.problemId = null; state.code = null; state.codeKey = null;
+        state.enrollmentId = row.enrollmentId; state.detail = null; state.problemId = null; resetProblemView();
         rerender(); await loadDetail(); rerender();
       }, 'button subtle compact'));
       tr.append(open);
@@ -165,25 +202,27 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
   function renderCode() {
     const section = el('section', 'test-card cloud-grading-code');
     const item = currentItem();
-    section.append(el('h3', '', `작성 중인 코드 (읽기 전용) · 리비전 ${item?.draftRevision ?? '-'}`));
-    if (!item?.draftObjectId) { section.append(el('p', 'small-muted', '아직 동기화된 코드가 없습니다.')); return section; }
-    section.append(el('p', 'small-muted', `마지막 동기화 ${formatDateTime(item.draftUpdatedAt)}`));
-    if (!state.code) { section.append(el('p', 'small-muted', '코드를 내려받아 SHA-256을 확인하는 중…')); return section; }
-    if (state.code.error) { section.append(el('p', 'field-warning', describeGradingError(state.code.error).message)); return section; }
-    const files = state.code.files || [];
-    if (state.code.manifest?.quizAnswer) section.append(el('p', '', `작성한 답안: ${state.code.manifest.quizAnswer.values.join(' · ') || '(빈 답안)'}`));
+    const past = state.viewing;
+    if (past) {
+      section.append(el('h3', '', `채점 시점 코드 (읽기 전용) · 리비전 ${past.revision}`));
+      const note = el('p', 'warning-note', item?.draftRevision && item.draftRevision !== past.revision
+        ? `과거 채점 기록의 코드입니다. 학생의 현재 코드는 리비전 ${item.draftRevision}입니다.`
+        : '과거 채점 기록의 코드입니다.');
+      section.append(note, action('현재 코드 보기', () => { state.viewing = null; state.codeKey = null; void loadProblem({ quiet: true }).then(() => rerender()); rerender(); }, 'button subtle compact', 'refresh'));
+    } else {
+      section.append(el('h3', '', `작성 중인 코드 (읽기 전용) · 리비전 ${item?.draftRevision ?? '-'}`));
+      if (!item?.draftObjectId) { section.append(el('p', 'small-muted', '아직 동기화된 코드가 없습니다.')); return section; }
+      section.append(el('p', 'small-muted', `마지막 동기화 ${formatDateTime(item.draftUpdatedAt)}${state.paused ? ' · 자동 갱신 일시 중지됨' : ''}`));
+    }
+    const code = past ? past.code : state.code;
+    if (!code) { section.append(el('p', 'small-muted', '코드를 내려받아 SHA-256을 확인하는 중…')); return section; }
+    if (code.error) { section.append(el('p', 'field-warning', describeGradingError(code.error).message)); return section; }
+    if (code.manifest?.quizAnswer) section.append(el('p', '', `${past ? '채점 시점 답안' : '작성한 답안'}: ${code.manifest.quizAnswer.values.join(' · ') || '(빈 답안)'}`));
+    const files = code.files || [];
     if (!files.length) return section;
-    const tabs = el('div', 'row-buttons');
-    files.forEach((file, index) => tabs.append(action(file.path, () => { state.activeFile = index; rerender(); },
-      index === state.activeFile ? 'button primary compact' : 'button subtle compact')));
-    section.append(tabs);
-    const file = files[state.activeFile] || files[0];
-    const { wrap, body } = table(['줄', '코드']);
-    splitCodeLines(file.content).forEach((line, i) => {
-      const tr = el('tr'); const code = el('code', '', line); code.style.whiteSpace = 'pre';
-      const td = el('td'); td.append(code); tr.append(el('td', '', String(i + 1)), td); body.append(tr);
-    });
-    section.append(wrap);
+    const view = codeViewer();
+    view.setFiles(files, past ? `review:${past.objectId}` : `draft:${state.codeKey}`);
+    section.append(view.element);
     return section;
   }
 
@@ -214,11 +253,15 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
     submit.disabled = state.saving;
     card.append(choice, field('점수(선택)', score), field('채점 사유(선택)', reason), field('학생에게 보일 피드백(선택)', feedback), submit);
     if (state.history?.length) {
-      const { wrap, body } = table(['시각', '결과', '점수', '리비전', '채점자', '사유·피드백']);
+      const { wrap, body } = table(['시각', '결과', '점수', '리비전', '채점자', '사유·피드백', '']);
       for (const h of state.history) {
         const tr = el('tr');
+        if (state.viewing?.gradeId === h.gradeId) tr.setAttribute('aria-selected', 'true');
         tr.append(el('td', '', formatDateTime(h.recordedAt)), el('td', '', h.passed ? '정답' : '오답'), el('td', '', `${formatScore(h.score)}/${formatScore(h.maxPoints)}`),
           el('td', '', String(h.reviewedRevision)), el('td', '', h.recordedByName), el('td', '', [h.reason, h.feedback].filter(Boolean).join(' / ')));
+        const open = el('td');
+        if (h.reviewObjectId && h.reviewSha256) open.append(action('채점 시점 코드', () => openRevision(h), 'button subtle compact'));
+        tr.append(open);
         body.append(tr);
       }
       card.append(el('h4', '', '채점 이력'), wrap);
@@ -229,7 +272,9 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
   function renderDetail() {
     const wrap = el('div', 'live-learning-detail');
     const student = state.overview?.items.find(row => row.enrollmentId === state.enrollmentId);
-    wrap.append(action('← 학생 목록', () => { state.enrollmentId = null; state.detail = null; rerender(); }, 'button subtle compact'),
+    const top = el('div', 'row-buttons');
+    top.append(action('← 학생 목록', () => { state.enrollmentId = null; state.detail = null; state.problemId = null; resetProblemView(); rerender(); }, 'button subtle compact'), pauseButton());
+    wrap.append(top,
       el('h3', '', `${student?.studentDisplayName || '학생'} · ${student?.online ? '온라인' : '오프라인'}`));
     if (!state.detail) { wrap.append(el('p', 'small-muted', '불러오는 중…')); return wrap; }
     const { wrap: tw, body } = table(['문제', '상태', '확인 횟수', '리비전', '마지막 동기화', '결과', '']);
@@ -241,6 +286,7 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
         el('td', '', item.draftUpdatedAt ? formatDateTime(item.draftUpdatedAt) : '-'), el('td', '', problemResultLabel(item)));
       const open = el('td');
       open.append(action('보기', async () => {
+        if (state.problemId !== item.problemId) resetProblemView();
         state.problemId = item.problemId; state.form = { passed: null, score: '', reason: '', feedback: '' }; state.history = null;
         rerender(); await loadProblem(); rerender();
       }, 'button subtle compact'));
@@ -255,6 +301,11 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
     render() { return state.enrollmentId ? renderDetail() : renderList(); },
     start() { if (!stopped) return; stopped = false; void poll(); },
     stop() { stopped = true; token++; clearTimeout(timer); timer = null; },
+    dispose() { this.stop(); resetProblemView(); },
+    // 교사가 코드 뷰어 안에 포커스를 둔 동안에는 화면 전체를 다시 그리지 않고 뷰어 내용만 제자리에서 바꾼다.
+    refreshViewerInPlace() {
+      if (viewer && !state.viewing && state.code?.files) viewer.setFiles(state.code.files, `draft:${state.codeKey}`);
+    },
     state
   };
 }

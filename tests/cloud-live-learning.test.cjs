@@ -88,3 +88,78 @@ test('presence stops on revoked enrollment and keeps retrying while offline', as
   await clock.advance(100_000);
   assert.equal(sent, before);
 });
+
+test('read state survives an app restart and reconnect (persisted per problem, new grade is unread again)', async () => {
+  const store = memoryStore();
+  let grades = [
+    { problemId: 'p1', gradeId: '4', passed: true, reviewedRevision: 1, currentRevision: 1 },
+    { problemId: 'p2', gradeId: '5', passed: false, reviewedRevision: 1, currentRevision: 1 }
+  ];
+  const client = {
+    putPresence: async args => ({ accepted: true, otherSessionActive: false, lastSeenAt: 'x', heartbeatSeconds: 25, latestLiveGradeId: args.closing ? null : String(grades.length + 3) }),
+    listLiveGrades: async () => grades
+  };
+  const run = async () => {
+    const events = [];
+    const p = createPresenceTracker({ client, store, getAccountId: () => 'acc', emit: e => events.push(e), ...fakeClock(), uuid: () => 'sess' });
+    await p.update({ enrollmentId: EN, problemId: 'p1' });
+    return { p, latest: () => events.filter(e => e.type === 'live_grades').at(-1).items.map(i => [i.problemId, i.unread]) };
+  };
+  const first = await run();
+  await first.p.acknowledge({ enrollmentId: EN, problemId: 'p1', gradeId: '4' });
+  await first.p.stop();
+  const second = await run(); // 프로그램 재실행(새 추적기, 같은 저장소)
+  assert.deepEqual(second.latest(), [['p1', false], ['p2', true]]);
+  await second.p.stop();
+  grades = [{ ...grades[0], gradeId: '7', passed: false }, grades[1]]; // 교사가 p1 결과를 수정
+  const third = await run();
+  assert.deepEqual(third.latest(), [['p1', true], ['p2', true]]);
+  await third.p.stop();
+});
+
+test('student view: several results at once, current problem card + ack, other problems only highlighted, no focus or navigation', async t => {
+  class Node extends EventTarget {
+    constructor(tag) { super(); Object.assign(this, { tag, children: [], attributes: {}, dataset: {}, textContent: '', className: '', isConnected: true, focusCalls: 0, clickCalls: 0 }); const c = new Set(); this.classList = { add: (...n) => n.forEach(x => c.add(x)), remove: (...n) => n.forEach(x => c.delete(x)), contains: n => c.has(n) }; }
+    append(...nodes) { for (const n of nodes) if (n && typeof n !== 'string') { n.parentElement = this; this.children.push(n); } }
+    replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+    remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(c => c !== this); }
+    querySelector(sel) { return sel === ':scope > .nav-task-live' ? this.children.find(c => String(c.className).split(' ').includes('nav-task-live')) || null : null; }
+    setAttribute(k, v) { this.attributes[k] = String(v); }
+    getAttribute(k) { return this.attributes[k] ?? null; }
+    focus() { this.focusCalls++; }
+    click() { this.clickCalls++; }
+    text() { return [this.textContent, ...this.children.map(c => c.text())].join(' '); }
+  }
+  const original = { document: global.document, window: global.window };
+  t.after(() => Object.assign(global, original));
+  global.document = { createElement: tag => new Node(tag), createElementNS: (_n, tag) => new Node(tag) };
+  global.window = { addEventListener() {}, removeEventListener() {} };
+  const { createLiveGradeView } = await import('../src/shared/live-grade-ui.mjs');
+  const nav = { p1: { button: new Node('button'), deferredGrading: true, started: true }, p2: { button: new Node('button'), deferredGrading: true, started: true }, p3: { button: new Node('button'), deferredGrading: true, started: true } };
+  Object.values(nav).forEach(n => n.button.setAttribute('aria-label', '문제'));
+  const host = new Node('div');
+  let selected = 'p2';
+  const acks = [];
+  const view = createLiveGradeView({ getSelected: () => selected, getNav: id => nav[id], getResultHost: () => host, acknowledge: (id, g) => acks.push([id, g.gradeId]) });
+  view.apply([
+    { problemId: 'p1', gradeId: '4', passed: true, score: 10, maxPoints: 10, unread: true, reviewedRevision: 1 },
+    { problemId: 'p2', gradeId: '5', passed: false, score: 3, maxPoints: 10, unread: true, feedback: '출력 형식', reviewedRevision: 2, currentRevision: 3, changedSinceReview: true },
+    { problemId: 'p3', gradeId: '6', passed: true, score: 5, maxPoints: 5, unread: true, reviewedRevision: 1 }
+  ]);
+  assert.equal(selected, 'p2', 'selected problem never changes');
+  assert.deepEqual(acks, [['p2', '5']], 'only the visible problem is marked read');
+  assert.ok(host.text().includes('오답') && host.text().includes('출력 형식') && host.text().includes('현재 리비전 3'));
+  assert.ok(nav.p1.button.classList.contains('live-unread') && nav.p1.button.text().includes('새 결과') && nav.p1.button.text().includes('정답'));
+  assert.ok(nav.p3.button.classList.contains('live-unread'));
+  assert.ok(!nav.p2.button.classList.contains('live-unread') && nav.p2.button.classList.contains('live-incorrect'));
+  assert.match(nav.p1.button.getAttribute('aria-label'), /새 채점 결과\(정답\)/);
+  const touched = [host, ...Object.values(nav).map(n => n.button)];
+  assert.ok(touched.every(n => n.focusCalls === 0 && n.clickCalls === 0), 'no focus steal or simulated navigation');
+  // 같은 배지를 다시 그려도 중복되지 않는다.
+  view.apply([{ problemId: 'p1', gradeId: '4', passed: true, score: 10, maxPoints: 10, unread: true, reviewedRevision: 1 }]);
+  assert.equal(nav.p1.button.children.filter(c => String(c.className).includes('nav-task-live')).length, 1);
+  // 학생이 p1로 이동하면 그때 읽음 처리된다.
+  selected = 'p1'; view.showCurrent();
+  assert.deepEqual(acks.at(-1), ['p1', '4']);
+  assert.ok(!nav.p1.button.classList.contains('live-unread'));
+});

@@ -1696,7 +1696,7 @@ paths:
     get:
       tags: [grading]
       operationId: listLiveReviewGrades
-      summary: Teacher live-review history for one problem (LiveReviewGradeHistory)
+      summary: Teacher live-review history for one problem (LiveReviewGradeHistory; each item carries the reviewed revision draft manifest reviewObjectId + reviewSha256)
       x-status: implemented
       x-phase: LIVE
       x-db: "R api.list_live_review_grades (M-LIVE)"

@@ -37,4 +37,4 @@
 
 ## 실시간 학습 현황 (2026-12-14, 원격 미적용)
 
-학생 접속 heartbeat·본인 실시간 채점 결과와 교사 현황·상세·추후 채점 결과 기록 API 6개. 설계·권한·동시성: [LIVE_LEARNING_MONITOR.md](../backend/LIVE_LEARNING_MONITOR.md). RPC는 `api.touch_student_presence`, `api.list_my_live_review_grades`, `api.get_live_learning_overview`, `api.get_live_student_detail`, `api.list_live_review_grades`, `api.record_live_review_grade`(모두 service_role 전용, 교사 권한은 `private.can_grade_workspace`).
+학생 접속 heartbeat·본인 실시간 채점 결과와 교사 현황·상세·추후 채점 결과 기록 API 6개. 설계·권한·동시성: [LIVE_LEARNING_MONITOR.md](../backend/LIVE_LEARNING_MONITOR.md). RPC는 `api.touch_student_presence`, `api.list_my_live_review_grades`, `api.get_live_learning_overview`, `api.get_live_student_detail`, `api.list_live_review_grades`, `api.record_live_review_grade`(모두 service_role 전용, 교사 권한은 `private.can_grade_workspace`). 채점 이력 항목은 채점한 리비전의 불변 초안 manifest(`reviewObjectId`·`reviewSha256`)를 함께 돌려주어 과거 채점 시점 코드를 다시 열 수 있다. 통합 적용 순서는 설계 문서 11장.

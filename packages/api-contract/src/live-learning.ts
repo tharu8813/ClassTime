@@ -119,7 +119,9 @@ export type LiveStudentDetail = z.infer<typeof LiveStudentDetail>;
 
 export const LiveReviewGradeHistoryItem = LiveReviewGradeSummary.extend({
   supersedesGradeId: z.string().regex(/^[1-9][0-9]{0,18}$/).nullable(),
+  /** 채점 시점 리비전의 불변 초안 manifest 객체. 이후 학생 코드가 바뀌어도 이 객체로 그 시점 코드를 다시 연다. */
   reviewObjectId: OpaqueId.nullable(),
+  reviewSha256: Sha256.nullable(),
   recordedByName: z.string(),
 });
 export type LiveReviewGradeHistoryItem = z.infer<typeof LiveReviewGradeHistoryItem>;

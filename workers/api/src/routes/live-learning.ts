@@ -197,6 +197,7 @@ liveLearningRoutes.get(
         feedback: row.feedback ?? '',
         reviewedRevision: int(row.reviewed_revision),
         reviewObjectId: row.review_object_request_id ? uuidToOpaqueId(row.review_object_request_id) : null,
+        reviewSha256: row.review_object_request_id ? row.review_sha256 : null,
         recordedByName: row.recorded_by_name ?? '',
         recordedAt: isoTimestamp(row.recorded_at),
       })),
