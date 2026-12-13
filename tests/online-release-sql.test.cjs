@@ -1,5 +1,7 @@
 'use strict';
 const test = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
 const assert = require('node:assert/strict');
 const { checkCandidate } = require('../scripts/check-online-release-sql.cjs');
 const inventory = require('../docs/backend/ONLINE_RELEASE_SQL.json');
@@ -28,5 +30,28 @@ test('SQL inventory rejects missing, reordered, substituted or stale dependencie
 test('SQL inventory cannot authorize deployment or restoration', () => {
   for (const key of ['deploymentAuthorized', 'canRestore']) {
     assert.throws(() => checkCandidate({ ...inventory, [key]: true }), /review-only/);
+  }
+});
+
+test('SQL inventory rejects quota replay without the exact rollback boundary', () => {
+  const workflow = '.github/workflows/cloud-database-replay.yml';
+  const root = path.resolve(__dirname, '..');
+  const original = fs.readFileSync(path.join(root, workflow), 'utf8');
+  const savepoint = "printf 'SAVEPOINT quota_retry_guard;\\n'";
+  const rollback = "printf 'ROLLBACK TO SAVEPOINT quota_retry_guard;\\n'";
+  const candidate = 'cat supabase/review/shared_email_quota_retry_guard.sql';
+  for (const change of [
+    text => text.replace(rollback, "printf 'RELEASE SAVEPOINT quota_retry_guard;\\n'"),
+    text => text.replace(savepoint, '# missing savepoint'),
+    text => text.replace(candidate, '# missing candidate'),
+    text => text.replace(candidate, candidate + '\n            ' + candidate),
+    text => text.replace(rollback, '# rollback removed'),
+  ]) {
+    const changed = change(original);
+    assert.notEqual(changed, original, 'mutation must change the workflow');
+    const read = file => file === workflow
+      ? Buffer.from(changed)
+      : fs.readFileSync(path.join(root, file));
+    assert.throws(() => checkCandidate(inventory, read), /Quota candidate rollback-only workflow order/);
   }
 });

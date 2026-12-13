@@ -39,6 +39,28 @@ function checkCandidate(candidate, read = readLocal) {
   }
   names.forEach((name, i) => verify(candidate.disposableReview[i], 'supabase/review/' + name + '.sql'));
   verify(candidate.separateQuotaReview, 'supabase/review/shared_email_quota_retry_guard.sql');
+  // Also verify the separately tested quota candidate stays inside its
+  // rollback-only boundary. A matching file digest alone cannot prove this.
+  const quotaName = 'shared_email_quota_retry_guard';
+  if (names.includes(quotaName)) throw new Error('Quota candidate mixed into disposable review inventory');
+  const replay = read('.github/workflows/cloud-database-replay.yml').toString('utf8').replace(/\r\n/g, '\n');
+  const expectedQuotaBlock = [
+    "cat supabase/review/shared_email_budget.sql",
+    "cat supabase/review/shared_email_outbox_lifecycle.sql",
+    "cat supabase/review/shared_email_budget_regression.sql",
+    "printf 'SAVEPOINT quota_retry_guard;\\n'",
+    "cat supabase/review/shared_email_quota_retry_guard.sql",
+    "cat supabase/review/shared_email_quota_retry_guard_regression.sql",
+    "printf 'ROLLBACK TO SAVEPOINT quota_retry_guard;\\n'",
+    "cat supabase/review/shared_email_outbox_recovery.sql",
+  ].join('\n');
+  const lines = replay.split('\n').map(line => line.trim());
+  if (!lines.join('\n').includes(expectedQuotaBlock)
+      || lines.filter(line => line === expectedQuotaBlock.split('\n')[4]).length !== 1
+      || lines.filter(line => line === expectedQuotaBlock.split('\n')[5]).length !== 1) {
+    throw new Error('Quota candidate rollback-only workflow order changed');
+  }
+
   return { pending: 4, disposableReview: names.length, separateQuotaReview: 1, deploymentAuthorized: false, canRestore: false };
 }
 
