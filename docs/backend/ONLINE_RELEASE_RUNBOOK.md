@@ -49,7 +49,7 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 | 설치본 프로필 `private-multi-teacher-v1` | `electron/cloud/config.cjs` | 무결성 검사된 ASAR 안의 `build-cloud.json`에서만 읽는다. 허용 값은 개발 프로젝트(api-dev, account-dev, ubwtikzzocuusknonxwp)와 CI용 `.invalid` 고정값 두 종류뿐이다. 실행 시 환경 변수는 무시한다. |
 | 온라인 전송 검사 | `electron/cloud/online-contract.cjs` | 요청마다 인증 정보 없이 `/v1/health`를 먼저 확인한다. `X-ClassTime-Classroom: private-multi-teacher-v1`이 없거나 리디렉션되면 인증 요청을 보내지 않는다(`upstream_unavailable`). 기존 Worker에 붙으면 로그인 자체가 막힌다. |
 | Editor 공동 교사 화면 | `collaboration-review-bootstrap.cjs`의 `allowsInstalledCollaboration` | 패키지된 교사 앱, 위 프로필 설정 객체, 온라인 전송 검사가 모두 있을 때만 등록한다. 권한 재검사는 30초 간격이다. 학생 앱에는 등록하지 않는다. |
-| Worker 온라인 진입점 | `workers/api/src/online-entry.ts`, `wrangler.online-candidate.jsonc` | 기본 진입점(`src/index.ts`)은 그대로이다. `REVIEW_ADMIN_CHALLENGE_SECRET`(64자리 16진수)이 없거나 잘못되면 모든 요청에 503을 반환하고 프로필 헤더를 보내지 않는다. 관리자 인증 메일은 기존 조건(`EMAIL_FROM_NOTICE`, `RESEND_API_KEY`, `email_dispatch` 플래그, 소유자 확인, 공용 발송 허가)을 그대로 거친다. |
+| Worker 온라인 진입점 | `workers/api/src/online-entry.ts`, `wrangler.online-candidate.jsonc` | 기본 진입점(`src/index.ts`)은 그대로이다. `REVIEW_ADMIN_CHALLENGE_SECRET`(64자리 16진수)이 없거나 잘못되면 모든 요청에 503을 반환하고 프로필 헤더를 보내지 않는다. 이 후보에서는 실제 관리자 메일 송신 어댑터가 항상 실패를 반환하고 예약 작업도 실행하지 않는다. 합성 E2E만 가짜 송신기를 주입한다. 별도 메일 승격 전에는 관리자 추가 인증을 실사용할 수 없다. |
 | CORS | `workers/api/src/online-candidate.ts` | `/v1/health`, `/v1/multi-teacher/admin/*`는 admin-dev.class-time.app만 허용한다. `/v1/multi-teacher/application`은 account-dev.class-time.app만 허용한다. 나머지는 기존 `accountCors`를 쓴다. 관리자 웹 원격 주소는 승인 전까지 미확정이다. |
 
 ### 추가로 필요한 서버 비밀값
@@ -68,6 +68,6 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 4. `npx wrangler deploy -c wrangler.online-candidate.jsonc` 배포 승인을 받는다. 배포 뒤에는 합성 계정으로 관리자 → 교사 승인 → 공동 교사 초대·수락 → 학생 수강 순서로 확인한다. 실패하면 `npx wrangler deploy`(기본 진입점)로 되돌린다. 기존 단일 교사 클라이언트는 프로필 헤더 유무와 관계없이 계속 동작한다.
 5. 관리자 웹(admin-dev)과 계정 웹(account-dev)의 Pages·DNS 배포 승인을 받는다.
 6. 저장소 밖 프로필 파일(`{"profile":"private-multi-teacher-v1","endpoints":{...}}`)로 `node scripts/package-windows.cjs all --private-config <절대경로>`를 실행해 설치본을 만들고, `verify-package-security.cjs`로 검사한 뒤 배포 승인을 받는다.
-7. 메일 발송(`email_dispatch`)은 마지막에 따로 승인받는다.
+7. 메일은 별도 quota SQL 통합·신뢰할 수 있는 사용량 수집기·지문 검증·기존 발송 경로 차단 검증과 별도 코드/배포 승인이 필요하다. 기존 `email_dispatch` 플래그만 켜서는 이 후보에서 실제 메일을 발송할 수 없다. 관리자 추가 인증이 필요한 실제 역할 E2E 및 전환은 이 조건 충족 전 보류한다.
 
 세부 조건은 [백업과 복구](PRIVATE_CLASSROOM_BACKUP_RECOVERY.md), [STEP 16 운영 조건](STEP16_OPERATIONS.md), [메일 운영](EMAIL_OPERATIONS_GUIDE.md)을 따른다.

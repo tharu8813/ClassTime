@@ -29,3 +29,13 @@ describe('online Worker entry', () => {
     expect(denied.status).toBe(401);
   });
 });
+
+
+describe('online candidate scheduled boundary', () => {
+  it('does not start any job or read provider bindings even for a stale trigger', () => {
+    const env = new Proxy({} as Env, { get() { throw new Error('Unexpected environment access'); } });
+    const execution = { waitUntil() { throw new Error('Unexpected scheduled job'); } } as unknown as ExecutionContext;
+    const controller = { scheduledTime: 0, cron: '*/5 * * * *', noRetry() {} } as ScheduledController;
+    expect(() => entry.scheduled(controller, env, execution)).not.toThrow();
+  });
+});
