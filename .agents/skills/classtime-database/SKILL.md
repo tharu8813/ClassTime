@@ -115,3 +115,5 @@ Keep request_id in both target evidence and the shared identity trigger for atte
 - populated fixture의 105개 기존 테이블 보존 및 rollback은 #371 CI 통과. 후속 CLI ledger 리허설은 동일 SQL의 terminal boundary만 COMMIT으로 변경한 합성 전용 timestamp 파일을 CLI로 생성해 local migration up/list, 정확히 한 버전 기록과 재실행 방지를 검사한다. artifact로 이동하고 실제 migration 트리를 보존한다. 신규 CI 미확인, 원격 적용 금지.
 
 - 버전 SQL 후보는 합성 fixture 전후 SQL 없이 동일한 pinned schema body를 사용한다. CLI commit 전후 원래 열 projection digest를 대조하고 승격/메일 비활성 및 재실행 방지를 검증한다. 신규 CI 미확인, 실제 migration inventory/remote 변경 없음.
+
+- full versioned populated DB의 singleton 승계 회귀는 기존 합성 Auth 세션, quota-aware 합성 추가 인증, 1회 결정 참조와 은퇴/재활성화 차단을 검증한다. 강의/수업/문제/객체 원장 해시 유지와 전체 롤백, 발송 OFF를 확인한다. 실제 운영자나 원격 DB 변경 없음; 신규 CI 미확인.

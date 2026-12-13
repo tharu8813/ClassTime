@@ -233,6 +233,18 @@ jobs:
         env:
           CLASSTIME_ONLINE_PROMOTION_INTEGRATION: '1'
         run: npm run test:integration --prefix workers/api -- online-promotion.integration.test.ts
+      - name: Rehearse independent legacy owner succession on committed populated schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          [[ "$SUPABASE_URL" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]
+          test ! -f supabase/.temp/project-ref
+          mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
+          test "${#db[@]}" -eq 1
+          docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/review/promotion-candidates/online_populated_owner_succession_regression.sql
+          docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc "select not exists(select 1 from private.review_legacy_owner_approval) and not exists(select 1 from private.review_admin_email_proofs) and not exists(select 1 from private.review_email_usage_source) and not exists(select 1 from private.multi_teacher_promotion) and not exists(select 1 from public.service_feature_flags where code in ('email_dispatch','automatic_storage_cleanup') and enabled);" | grep -qx t
+          echo 'PASS: synthetic succession rolled back; no approval, proof, usage or dispatch remains'
       - name: Reset disposable stack and apply multi-teacher review SQL (CI only)
         shell: bash
         run: |

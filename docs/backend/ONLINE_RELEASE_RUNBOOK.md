@@ -121,3 +121,7 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 ### 전체 SQL 연결 lifecycle 후보
 
 #374의 정식 형태 후보는 3/3 CI 통과했다. 동일 36개 SQL의 CLI commit 전후 기존 105개 테이블 projection digest가 일치하고 승인 철회 및 이력 중복 방지 검증도 통과했다. 후속 CI는 reset 후 기존 rollback/catalog 검증을 유지하고, 33개 baseline 대신 검증한 36개 버전 후보를 일회용 DB에 적용하여 기존 다중 교사 Auth/브라우저/Electron/R2 lifecycle을 실행한다. 합성 usage source, 실제 owner-only begin/finish 트랜잭션, 합성 provider 응답과 service-role permit을 연결한다. 최초 표본 없이 발송 허가를 거부하고 refresh 중 이전 표본 무효화, 중복 허가 거부, 실제 허가 수와 합성 발송 수 일치 및 종료 후 source/flag 비활성화를 검사한다. 실제 provider 요청/키, hosted 승인, 운영 migration 등록 없음. 실제 연결 CI는 미확인이다. 온라인 entry 승인 테스트는 별도로 유지하며 실제 발송 Worker에는 수집기를 import하지 않는다.
+
+### 기존 운영자 승계의 전체 후보 DB 리허설
+
+#375의 Worker DB integration은 전체 36개 SQL과 합성 usage collector, 공유 permit, 연결 lifecycle을 통과했다. 나머지 CI는 확인 후 통합한다. 후속 검증은 full versioned schema를 커밋한 기존 singleton 합성 DB에서 기존 로그인 세션/강의 ID를 사용한다. 미승인·추가 인증 누락 거부, 합성 usage sample 및 실제 quota-aware challenge/proof 절차, 별도의 합성 결정 참조를 통한 1회 승계, 일반 자가 승인 차단, 타 교사/세션 거부, 역할 삭제 후 영구 은퇴를 확인한다. 기존 강의/수업/문제/저장소 원장 행의 해시를 대조한다. 트랜잭션 전체 롤백 후 승인·증명·사용량·발송이 남지 않음을 검사한다. 실제 관리자 자격, 승인 참조, 이메일, 사용자 자료 및 원격 작업은 없다. 신규 CI 미확인. 실제 운영자 신원 확인과 독립 승인, 백업은 별도 조건이다.
