@@ -1,7 +1,7 @@
 begin;
 do $$
 begin
-  if (select count(*) from supabase_migrations.schema_migrations) <> 55
+  if (select count(*) from supabase_migrations.schema_migrations) <> 56
      or (select count(*) from private.classroom_owner) <> 1
      or (select count(*) from auth.users) <> 3
      or (select count(*) from public.workspaces) <> 1

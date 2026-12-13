@@ -25,7 +25,7 @@ if [[ "$(sql postgres -Atc "select rolsuper from pg_roles where rolname=current_
 fi
 [[ "$(sql postgres -Atc "select rolsuper from pg_roles where rolname=current_user")" == t ]]
 sql postgres -c "do \$\$ begin
-  if (select count(*) from supabase_migrations.schema_migrations) <> 55
+  if (select count(*) from supabase_migrations.schema_migrations) <> 56
      or not exists(select 1 from supabase_migrations.schema_migrations where version='20261210042218')
      or to_regclass('private.classroom_owner') is null
      or exists(select 1 from private.classroom_owner)
@@ -114,7 +114,7 @@ if ! cmp -s "$temp/source.snapshot" "$temp/target.snapshot"; then
 fi
 probe_rls "$target"
 sql "$target" < supabase/review/backup_recovery_verify.sql
-echo 'PASS: ClassTime 55-migration logical backup/restore, data fingerprints, ACL, RLS and owner/student RPC regression.'
+echo 'PASS: ClassTime 56-migration logical backup/restore, data fingerprints, ACL, RLS and owner/student RPC regression.'
 # Read-only aggregate inventory and rollback rehearsal on the populated clone.
 docker exec -i "$container_id" psql -X -U postgres -d "$target" -v ON_ERROR_STOP=1 < supabase/review/multi_teacher_migration_preflight.sql
 {

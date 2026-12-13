@@ -1,4 +1,4 @@
--- REVIEW ONLY. Run after the 55-migration replay inside a rollback transaction.
+-- REVIEW ONLY. Run after the 56-migration replay inside a rollback transaction.
 -- No role grants, active workspace shares, API RPCs, or singleton changes.
 create table private.teacher_applications (
   id uuid primary key default gen_random_uuid(),
