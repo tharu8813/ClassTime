@@ -94,23 +94,30 @@ test('connected disposable lifecycle requires the full pinned versioned candidat
   }
 });
 
-test('restored backup promotion requires quota and collector after legacy proof and before rollback',()=>{
+test('restored backup promotion requires quota and collector after legacy proof and before rollback, for LF and CRLF',()=>{
   const file='scripts/classtime-db-recovery-rehearsal.sh';
   const root=path.resolve(__dirname,'..');
-  const original=fs.readFileSync(path.join(root,file),'utf8');
+  const original=fs.readFileSync(path.join(root,file),'utf8').replace(/\r\n/g,'\n');
   const quota='cat supabase/review/shared_email_quota_retry_guard.sql';
   const collector='cat supabase/review/shared_email_usage_collector.sql';
   const gate='cat supabase/review/promotion-candidates/20261212000000_classtime_multi_teacher_promotion_gate.sql';
   const regression='cat supabase/review/promotion-candidates/promotion_gate_regression.sql';
-  for(const change of [
+  const changes=[
     text=>text.replace(quota,'# missing quota'),
     text=>text.replace(collector,'# missing collector'),
-    text=>text.replace(quota,collector).replace(collector,quota).replace('  '+collector+'\n  '+gate,'  '+quota+'\n  '+gate),
+    text=>text.replace(quota+'\n  '+collector,collector+'\n  '+quota),
     text=>text.replace(gate,gate+'\n  '+gate),
     text=>text.replace(regression+"\n  printf 'ROLLBACK;\\n'",regression+"\n  printf 'COMMIT;\\n'"),
-  ]){
-    const mutated=change(original);
-    assert.notEqual(mutated,original);
-    assert.throws(()=>checkCandidate(inventory,p=>p===file?Buffer.from(mutated):fs.readFileSync(path.join(root,p))),/Restored backup promotion dependency order/);
+  ];
+  for(const eol of ['\n','\r\n']){
+    const readWithRecovery=source=>p=>p===file
+      ?Buffer.from(source.replace(/\n/g,eol))
+      :fs.readFileSync(path.join(root,p));
+    assert.equal(checkCandidate(inventory,readWithRecovery(original)).deploymentAuthorized,false);
+    for(const change of changes){
+      const mutated=change(original);
+      assert.notEqual(mutated,original,'mutation must alter normalized recovery source');
+      assert.throws(()=>checkCandidate(inventory,readWithRecovery(mutated)),/Restored backup promotion dependency order/);
+    }
   }
 });
