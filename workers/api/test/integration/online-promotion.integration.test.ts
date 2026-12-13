@@ -58,7 +58,7 @@ it.skipIf(!enabled)('actual promotion RPC controls the online entry and revocati
     RATE_LIMIT_PROMOTION:{limit:async()=>({success:true})},
   } as unknown as Env;
   const ctx={waitUntil(){},passThroughOnException(){}} as unknown as ExecutionContext;
-  const handler=createOnlineEntry({fetch:localTransport});
+  const handler=createOnlineEntry({fetch:localTransport},commit);
   const request=(path='/v1/health',method='GET',bindings=env)=>handler.fetch(
     new Request('https://api.example.invalid'+path,{method}) as unknown as Incoming,bindings,ctx);
   const blocked=async(r:Response)=>{
@@ -66,6 +66,7 @@ it.skipIf(!enabled)('actual promotion RPC controls the online entry and revocati
     expect(r.headers.has('X-ClassTime-Classroom')).toBe(false);
   };
   try{
+    await blocked(await createOnlineEntry({fetch:localTransport}).fetch(new Request('https://api.example.invalid/v1/health') as unknown as Incoming,env,ctx));
     await blocked(await request());
     await blocked(await request('/v1/multi-teacher/application','POST'));
     // A non-owner administrator's synthetic row must not activate anything.

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import entry, { createOnlineEntry } from '../../src/online-entry.ts';
 import defaultEntry from '../../src/index.ts';
+import type { AppDeps } from '../../src/deps.ts';
 const commit='a'.repeat(40);
+const createBoundEntry=(overrides:Partial<AppDeps>={})=>createOnlineEntry(overrides,commit);
 const approval='d1000000-0000-4000-8000-000000000001';
 const project='https://ubwtikzzocuusknonxwp.supabase.co';
 const secret='01'.repeat(32);
@@ -21,7 +23,7 @@ const blocked=async(r:Response)=>{
 describe('online Worker approval boundary',()=>{
  it('missing/invalid secret, commit, project, approval or limiter never reaches the DB',async()=>{
   let calls=0;
-  const handler=createOnlineEntry({fetch:async()=>{calls++;return Response.json(true);}});
+  const handler=createBoundEntry({fetch:async()=>{calls++;return Response.json(true);}});
   for(const changes of [
     {REVIEW_ADMIN_CHALLENGE_SECRET:undefined},{REVIEW_ADMIN_CHALLENGE_SECRET:'0'.repeat(64)},
     {REVIEW_ADMIN_CHALLENGE_SECRET:'AB'.repeat(32)},{REVIEW_ADMIN_CHALLENGE_SECRET:'01'.repeat(31)},
@@ -39,7 +41,7 @@ describe('online Worker approval boundary',()=>{
  });
  it('requires a fresh literal true from the exact server RPC for every request',async()=>{
   let value:unknown=true;const calls:unknown[]=[];
-  const handler=createOnlineEntry({fetch:async(input,init)=>{
+  const handler=createBoundEntry({fetch:async(input,init)=>{
     expect(String(input)).toBe(project+'/rest/v1/rpc/multi_teacher_promotion_allowed');
     expect(init?.method).toBe('POST');expect(init?.redirect).toBe('manual');
     const headers=new Headers(init?.headers);
@@ -72,10 +74,23 @@ describe('online Worker approval boundary',()=>{
     async()=>new Response(null,{status:302,headers:{Location:'https://other.invalid'}}),
     async()=>{throw Error('synthetic timeout');},
   ]){
-    await blocked(await createOnlineEntry({fetch}).fetch(req(),base,ctx));
+    await blocked(await createBoundEntry({fetch}).fetch(req(),base,ctx));
   }
-  const handler=createOnlineEntry({fetch:async()=>{throw Error('must not fetch');}});
+  const handler=createBoundEntry({fetch:async()=>{throw Error('must not fetch');}});
   await blocked(await handler.fetch(req(),{...base,SUPABASE_SECRET_KEY:undefined},ctx));
+ });
+ it('cannot activate an unstamped or differently stamped bundle by changing environment variables',async()=>{
+  let calls=0;
+  const fetch=async()=>{calls++;return Response.json(true);};
+  for(const built of ['unbound','b'.repeat(40),'0'.repeat(40),'A'.repeat(40)]){
+    await blocked(await createOnlineEntry({fetch},built).fetch(req(),base,ctx));
+  }
+  await blocked(await entry.fetch(req(),base,ctx));
+  expect(calls).toBe(0);
+  const handler=createOnlineEntry({fetch},commit);
+  expect((await handler.fetch(req(),base,ctx)).status).toBe(200);
+  await blocked(await handler.fetch(req(),{...base,BUILD_COMMIT:'b'.repeat(40)},ctx));
+  expect(calls).toBe(1);
  });
  it('default unconfigured entry does not advertise readiness',async()=>{
   await blocked(await entry.fetch(req(),{BUILD_COMMIT:'dev'} as Env,ctx));

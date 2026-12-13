@@ -47,9 +47,41 @@ jobs:
           size="$(grep 'Total Upload' bundle.log || true)"
           echo "### Worker bundle" >> "$GITHUB_STEP_SUMMARY"
           echo "${size:-not reported}" >> "$GITHUB_STEP_SUMMARY"
-      - name: Bundle online candidate (dry run, no deploy)
+      - name: Bundle unbound online candidate (dry run, no deploy)
         working-directory: workers/api
         run: npx wrangler deploy --config wrangler.online-candidate.jsonc --dry-run --outdir dist-online-review
+      - name: Stamp exact checked-out commit into review bundle (dry run only)
+        working-directory: workers/api
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          git diff --quiet
+          git diff --cached --quiet
+          stamp=src/online-build-identity.ts
+          grep -qx "export const onlineBuildCommit: string = 'unbound';" "$stamp"
+          commit="$(git rev-parse HEAD)"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          test "$commit" != 0000000000000000000000000000000000000000
+          # No deploy credentials or non-dry-run command. Restore the
+          # tracked source even when Wrangler or verification fails.
+          trap 'git show HEAD:workers/api/src/online-build-identity.ts > "$stamp"' EXIT
+          printf "export const onlineBuildCommit: string = '%s';\n" "$commit" > "$stamp"
+          npx wrangler deploy --config wrangler.online-candidate.jsonc --dry-run --outdir dist-online-stamped-review
+          mapfile -t bundles < <(find dist-online-stamped-review -maxdepth 1 -type f -name '*.js')
+          test "${#bundles[@]}" -eq 1
+          grep -Fq "$commit" "${bundles[0]}"
+          mkdir -p "$RUNNER_TEMP/online-stamped-review"
+          cp "${bundles[0]}" "$RUNNER_TEMP/online-stamped-review/"
+          printf '%s\n' "$commit" > "$RUNNER_TEMP/online-stamped-review/checkout-commit.txt"
+          printf '%s\n' 'UNAPPROVED REVIEW ONLY; deploymentAuthorized=false; canRestore=false' > "$RUNNER_TEMP/online-stamped-review/STATUS.txt"
+          (cd "$RUNNER_TEMP/online-stamped-review" && sha256sum -- *.js checkout-commit.txt STATUS.txt > SHA256SUMS)
+          echo "PASS: exact checkout commit embedded in review bundle: $commit"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: online-stamped-review-bundle
+          path: ${{ runner.temp }}/online-stamped-review/
+          if-no-files-found: error
       - name: Dependency audit (runtime dependencies, report only)
         continue-on-error: true
         run: npm audit --omit=dev --prefix workers/api

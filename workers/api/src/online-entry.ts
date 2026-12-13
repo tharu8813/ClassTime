@@ -3,6 +3,7 @@ import type { AppEnv } from './context.ts';
 import { defaultDeps, type AppDeps } from './deps.ts';
 import { createOnlineCandidate } from './online-candidate.ts';
 import { onlinePromotionAllowed, promotionIdentity } from './db/online-promotion.ts';
+import { onlineBuildCommit } from './online-build-identity.ts';
 
 /**
  * Separate online candidate. Never mount it from the default entry.
@@ -13,7 +14,7 @@ import { onlinePromotionAllowed, promotionIdentity } from './db/online-promotion
 const unavailable=()=>Response.json({error:{code:'upstream_unavailable'}},
   {status:503,headers:{'Cache-Control':'no-store'}});
 
-export function createOnlineEntry(overrides:Partial<AppDeps>={}) {
+export function createOnlineEntry(overrides:Partial<AppDeps>={},bundleCommit:string=onlineBuildCommit) {
   const deps:AppDeps={...defaultDeps,...overrides};
   let cached:{secret:string;app:Hono<AppEnv>}|null=null;
   function appFor(env:Env):Hono<AppEnv>|null {
@@ -27,7 +28,7 @@ export function createOnlineEntry(overrides:Partial<AppDeps>={}) {
   return {
     async fetch(request,env,ctx) {
       const app=appFor(env);
-      if(!app||!promotionIdentity(env))return unavailable();
+      if(!app||!promotionIdentity(env,bundleCommit))return unavailable();
       // This extra candidate-only rate limit protects the DB approval probe.
       // Fail closed on a missing binding or limiter outage; no raw IP logged.
       try{
@@ -40,7 +41,7 @@ export function createOnlineEntry(overrides:Partial<AppDeps>={}) {
             headers:{'Cache-Control':'no-store','Retry-After':'60'}});
         }
       }catch{return unavailable();}
-      if(!await onlinePromotionAllowed({env,deps,requestId:crypto.randomUUID()}))return unavailable();
+      if(!await onlinePromotionAllowed({env,deps,requestId:crypto.randomUUID()},bundleCommit))return unavailable();
       // Revocation blocks the next request. It cannot undo an already
       // dispatched write; route-level session/permission checks still apply.
       return app.fetch(request,env,ctx);

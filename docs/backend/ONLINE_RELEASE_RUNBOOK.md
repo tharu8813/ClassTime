@@ -127,3 +127,7 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 #375의 Worker DB integration은 전체 36개 SQL과 합성 usage collector, 공유 permit, 연결 lifecycle을 통과했다. 나머지 CI는 확인 후 통합한다. 후속 검증은 full versioned schema를 커밋한 기존 singleton 합성 DB에서 기존 로그인 세션/강의 ID를 사용한다. 미승인·추가 인증 누락 거부, 합성 usage sample 및 실제 quota-aware challenge/proof 절차, 별도의 합성 결정 참조를 통한 1회 승계, 일반 자가 승인 차단, 타 교사/세션 거부, 역할 삭제 후 영구 은퇴를 확인한다. 기존 강의/수업/문제/저장소 원장 행의 해시를 대조한다. 트랜잭션 전체 롤백 후 승인·증명·사용량·발송이 남지 않음을 검사한다. 실제 관리자 자격, 승인 참조, 이메일, 사용자 자료 및 원격 작업은 없다. 신규 CI 미확인. 실제 운영자 신원 확인과 독립 승인, 백업은 별도 조건이다.
 
 - #376 첫 실행에서 실제 저장소 원장의 `id` 열을 잘못 참조해 계정 승계 리허설이 중단됐다. 원본 DDL의 기본 키 `object_key`로 두 해시 정렬을 수정하고 회귀 테스트를 추가했다. 상태 변경을 수반하는 permit/bind/delivery/consume 호출은 별도 순차 SQL 문으로 분리했다. 운영 스키마 변경 없음; 새 CI 미확인.
+
+### 번들 커밋 식별 및 운영자 승계 검증 결과
+
+#376의 수정 커밋 0c3d0101은 4/4 CI 통과했다. 기존 합성 데이터와 추가 인증·1회 승계·영구 은퇴·롤백을 실제 일회용 DB에서 검증했다. 후속 Worker는 runtime BUILD_COMMIT이 코드에 포함된 onlineBuildCommit과 동일하지 않으면 DB 호출 전 거부한다. 소스 기본값은 unbound이므로 일반 빌드나 환경 변수만 등록한 번들은 항상 닫혀 있다. Worker API CI는 tracked checkout의 정확한 HEAD(일반 PR checkout의 경우 merge ref commit일 수 있음)를 일시적으로 코드에 기록해 dry-run 번들을 생성하고 SHA-256과 정확한 checkout SHA를 산출물로 보존한다. CI는 소스를 복원한다. 기존 단순 deploy 명령으로는 활성화할 수 없으며, 실제 배포는 승인된 정확한 번들과 source identity/해시를 독립 검증할 별도 절차가 필요하다. 빌드 커밋 내장은 서명 또는 공급망 인증이 아니며, 임의 번들 제작자나 클라우드 배포 권한을 가진 관리자의 조작을 방지하지 못한다. 승인 ID·실제 호스팅 대상·쓰기 통제·메일 및 운영 자료 검증은 별도. 새 CI 미확인. 원격 작업 없음.

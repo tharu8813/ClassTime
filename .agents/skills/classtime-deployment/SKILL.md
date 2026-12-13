@@ -131,3 +131,5 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 - populated fixture 전환 리허설은 생성된 review SQL artifact를 사용한다. BEGIN/ROLLBACK 고정, pending 재실행 없음, 기존 원래 열 보존과 미승인 소유자 차단 및 롤백 후 접근 복귀를 검증한다. 실제 마이그레이션 등록 또는 배포 승인으로 간주하지 않는다.
 
 - #371 populated fixture 보존 및 rollback 통과 후, disposable CLI-generated migration ledger 검증을 별도로 수행한다. 합성 파일은 운영 migration이 아니며 repo migrations에 남기지 않는다. 로컬 버전 기록, 기본 비활성, 재실행 방지와 reset 후 기존 연결 검증을 요구한다. 원격 변경·승인 없음.
+
+- online candidate의 일반 source dry-run은 unbound로 유지한다. Worker API CI는 exact checkout HEAD를 일시 삽입한 dry-run 검토 번들과 SHA256SUMS를 남기고 원본을 복원한다. PR merge ref SHA와 head SHA를 혼동하지 않는다. 환경 변수 변경만으로 다른 번들을 활성화할 수 없다. 실제 승인된 배포 절차, 해시 검증 및 권한 통제는 별도 승인 대상. 신규 CI 미확인.
