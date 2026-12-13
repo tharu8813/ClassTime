@@ -47,6 +47,9 @@ jobs:
           size="$(grep 'Total Upload' bundle.log || true)"
           echo "### Worker bundle" >> "$GITHUB_STEP_SUMMARY"
           echo "${size:-not reported}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Bundle online candidate (dry run, no deploy)
+        working-directory: workers/api
+        run: npx wrangler deploy --config wrangler.online-candidate.jsonc --dry-run --outdir dist-online-review
       - name: Dependency audit (runtime dependencies, report only)
         continue-on-error: true
         run: npm audit --omit=dev --prefix workers/api

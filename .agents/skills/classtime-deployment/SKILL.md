@@ -121,3 +121,5 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 
 - 설치본 프로필 `private-multi-teacher-v1`(개발 엔드포인트 또는 CI `.invalid` 고정값만 허용)은 `release/private-windows`에 생성된다. CI `windows-installer-review.yml`이 고정값으로 두 역할을 빌드하고 검사한다. Worker 온라인 진입점 배포 전에는 설치본이 인증 요청을 보내지 않는다. 활성화 순서: `docs/backend/ONLINE_RELEASE_RUNBOOK.md`.
 
+
+- 온라인 합성 설치 후보는 일회용 Windows에서 실제 설치·ASAR 해시 대조·재시작·기존 합성 프로필 보존·제거를 각각 확인한다. `-OnlineFixture`는 고정 `.invalid` 프로필만 허용한다. 온라인 Worker 설정의 번들 검증은 `--dry-run`만 사용한다. 실제 운영 주소, 계정, 키 및 배포는 별도 승인 대상이다.

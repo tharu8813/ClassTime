@@ -85,6 +85,14 @@ jobs:
              packageSecurity='passed (both online roles)';
              installers=@($installers | ForEach-Object { @{ name=$_.Name; bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash } }) } |
             ConvertTo-Json -Depth 5 | Tee-Object -FilePath release/private-windows/candidate.json
+      - name: Exercise online fixture installation, startup and uninstall
+        run: ./scripts/review-windows-installer.ps1 -OnlineFixture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-online-installation-evidence
+          path: ${{ runner.temp }}/classtime-install-review/online-*.log
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: windows-online-candidates-${{ github.event.pull_request.head.sha || github.sha }}
