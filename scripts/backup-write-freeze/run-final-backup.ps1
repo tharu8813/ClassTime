@@ -106,7 +106,8 @@ try {
   Need ($w.s -eq 503 -and $w.b -match 'write_freeze') "Worker refuses writes ($($w.s))"
   Need ($p.s -eq 405 -and $p.b -match '25006') "PostgREST refuses writes ($($p.s))"
   Need ((Psql "select current_setting('default_transaction_read_only')") -eq 'on') 'new direct DB sessions are read-only'
-  $counter = "select sum(n_tup_ins + n_tup_upd + n_tup_del) || ':' || (select xact_commit from pg_stat_database where datname = 'postgres') from pg_stat_all_tables where schemaname in ('public','private','api','auth','storage')"
+  # Auxiliary only (stats are flushed lazily): row-change counters, recorded, never decisive.
+  $counter = "select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0) from pg_stat_all_tables where schemaname in ('public','private','api','auth','storage')"
   $c1 = Psql $counter
 
   # ---------- backup ----------
@@ -124,7 +125,8 @@ try {
   Need ($inv -eq $inv2) 'R2 listing identical before and after'
 
   # ---------- evidence again, still frozen ----------
-  Need ((Psql $counter) -eq $c1) 'no table writes and no new commits from others during the backup (auxiliary)'
+  $c2 = Psql $counter
+  Say "auxiliary row-change counter before/after backup: $c1 / $c2"
   $w = Probe-Worker; $p = Probe-Rest
   Need ($w.s -eq 503 -and $p.s -eq 405) 'freeze held for the whole backup'
   $result = 'BACKUP_TAKEN'
