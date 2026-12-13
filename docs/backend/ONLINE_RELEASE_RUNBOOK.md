@@ -103,3 +103,7 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 기존 소유자 자료가 보존되어도 신규 권한 모델의 별도 승인 전에는 해당 강의 접근이 차단될 수 있다. 이 차이를 정식 전환 승인 조건으로 유지한다. 합성 fixture의 테이블 해시 비교는 실제 학습 전체 데이터/물리 R2 백업과 복원 시험을 대신하지 않는다. 정식 timestamp migration 생성과 ledger 검증, 실제 자료 보존 및 별도 승계·메일 승인까지는 남아 있다. 신규 CI 미확인. 실제 운영 배포 및 원격 DB 작업 금지.
 
 - #371 첫 실행에서 SQL 조립 테스트 2/2는 통과했으나 populated fixture의 precondition이 `w.local_workspace_id`를 조회하여 중단됐다. 원본 테이블과 create/list RPC의 alias를 대조해 실제 열 `w.legacy_id`로 적용 전·후·롤백 확인을 모두 수정하고 원본 DDL 대조 회귀를 추가했다. 데이터 보존 검증의 성공 여부는 새 CI에서 확인한다.
+
+### 버전 파일과 로컬 migration ledger 리허설
+
+#371의 커밋 30866548은 4/4 CI를 통과했다. 일회용 populated DB의 원래 105개 테이블 데이터/열 해시가 일치하고 미승인 소유자의 자동 승격 없이 롤백 후 기존 접근이 복귀했다. [CI](https://github.com/tharu8813/ClassTime/actions/runs/49084710772). 후속 검증은 동일한 일회용 스택에서 고정 Supabase CLI 2.79.0의 migration new로 버전을 생성한다. 검증된 36개 SQL과 합성 전후 검증을 그대로 포함하고 마지막 ROLLBACK만 COMMIT으로 바꾼 fixture 전용 파일을 local migration up으로 적용한다. ledger에 정확히 한 버전이 추가되고 두 번째 up이 재실행하지 않는지, 승인·발송이 닫혀 있는지 검증한다. 파일은 CI artifact로 이동하며 저장소의 정식 migrations 파일은 원본 그대로 유지한다. 이후 기존 local reset 및 연결 E2E를 수행한다. 신규 CI는 아직 미확인이다. 이 artifact는 합성 fixture 검증을 내장한 리허설 파일이므로 운영 적용 대상이 아니다. 실제 배포용 버전 확정과 운영 적용은 별도 검토·승인 대상이다.

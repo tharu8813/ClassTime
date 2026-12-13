@@ -129,3 +129,5 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 - 온라인 후보의 승격 RPC는 매 요청 fail-closed, 기본 BUILD_COMMIT=dev 및 빈 승인 ID는 차단한다. 실제 산출물과 빌드 커밋의 대조, 승인 행, 전용 제한기 등록·부하 검증과 배포는 별도 승인 대상이다. DEVFLOW_STOP 유지.
 
 - populated fixture 전환 리허설은 생성된 review SQL artifact를 사용한다. BEGIN/ROLLBACK 고정, pending 재실행 없음, 기존 원래 열 보존과 미승인 소유자 차단 및 롤백 후 접근 복귀를 검증한다. 실제 마이그레이션 등록 또는 배포 승인으로 간주하지 않는다.
+
+- #371 populated fixture 보존 및 rollback 통과 후, disposable CLI-generated migration ledger 검증을 별도로 수행한다. 합성 파일은 운영 migration이 아니며 repo migrations에 남기지 않는다. 로컬 버전 기록, 기본 비활성, 재실행 방지와 reset 후 기존 연결 검증을 요구한다. 원격 변경·승인 없음.

@@ -154,6 +154,73 @@ jobs:
           name: online-migration-rollback-review
           path: ${{ runner.temp }}/online-migration-review.sql
           if-no-files-found: error
+      - name: Verify CLI-generated versioned online migration on disposable populated DB
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          [[ "$SUPABASE_URL" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]
+          test ! -f supabase/.temp/project-ref
+          mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
+          test "${#db[@]}" -eq 1
+          test -z "$(git status --porcelain -- supabase/migrations)"
+          # The preceding rollback rehearsal must have succeeded on this fixture.
+          # CLI creates the timestamp; never invent a version or promote this
+          # fixture-only file into the repository's real migration inventory.
+          cli=(npm exec --yes --package=supabase@2.79.0 -- supabase)
+          "${cli[@]}" migration new --help
+          "${cli[@]}" migration up --help
+          "${cli[@]}" migration list --help
+          "${cli[@]}" migration new classtime_online_fixture_ledger_rehearsal
+          shopt -s nullglob
+          files=(supabase/migrations/*_classtime_online_fixture_ledger_rehearsal.sql)
+          test "${#files[@]}" -eq 1
+          migration="${files[0]}"
+          [[ "$migration" =~ ^supabase/migrations/([0-9]{14})_classtime_online_fixture_ledger_rehearsal\.sql$ ]]
+          version="${BASH_REMATCH[1]}"
+          [[ "$version" > 20261210042218 ]]
+          test ! -s "$migration"
+          # Use the exact verified rollback candidate. Change only the terminal
+          # transaction boundary, retaining the synthetic fixture pre/post
+          # conditions. This is NOT a production migration generator.
+          node --input-type=module - "$RUNNER_TEMP/online-migration-review.sql" "$migration" <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const [, , input, output] = process.argv;
+          const source = readFileSync(input,'utf8');
+          if (!source.startsWith('-- REVIEW ONLY: disposable synthetic populated fixture; never a hosted database.\n') ||
+              !source.endsWith('\nROLLBACK;\n') ||
+              (source.match(/^-- SOURCE: /gm) ?? []).length !== 36 ||
+              /^\s*COMMIT;\s*$/mi.test(source)) throw Error('Unexpected rollback candidate');
+          const file = '-- DISPOSABLE CLI LEDGER REHEARSAL ONLY; NOT APPROVED FOR DEPLOYMENT.\n' +
+            source.slice(0,-'ROLLBACK;\n'.length) + 'COMMIT;\n';
+          writeFileSync(output,file);
+          JS
+          review_db() {
+            docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"
+          }
+          before="$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations;")"
+          [[ "$before" =~ ^[0-9]+$ ]]
+          test "$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations where version='$version';")" = 0
+          sha256sum "$migration"
+          "${cli[@]}" migration up --local
+          "${cli[@]}" migration list --local
+          test "$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations where version='$version';")" = 1
+          test "$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations;")" = "$((before+1))"
+          # New schema committed, but no operational permission is created.
+          review_db -Atc "select not exists(select 1 from private.multi_teacher_promotion) and not exists(select 1 from private.review_legacy_owner_approval) and not exists(select 1 from private.review_email_usage_source) and private.review_email_account_budget(clock_timestamp())='disabled' and exists(select 1 from public.workspaces w join private.classroom_owner o on o.owner_id=w.created_by where w.legacy_id='it_ws_1' and not private.can_read_workspace(w.id,o.owner_id));" | grep -qx t
+          # A second migration up must recognize the exact ledger version
+          # instead of executing the non-idempotent DDL again.
+          "${cli[@]}" migration up --local
+          test "$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations;")" = "$((before+1))"
+          mkdir -p "$RUNNER_TEMP/online-ledger-rehearsal"
+          mv "$migration" "$RUNNER_TEMP/online-ledger-rehearsal/"
+          test -z "$(git status --porcelain -- supabase/migrations)"
+          echo 'PASS: generated version recorded once; full fixture preserved and promotion disabled; real migration tree unchanged'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: online-disposable-versioned-ledger-rehearsal
+          path: ${{ runner.temp }}/online-ledger-rehearsal/*.sql
+          if-no-files-found: error
       - name: Reset disposable stack and apply multi-teacher review SQL (CI only)
         shell: bash
         run: |
