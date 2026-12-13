@@ -4,6 +4,7 @@ import { bodyLimit } from './middleware/body-limit.ts';
 import { clientVersion } from './middleware/client-version.ts';
 import { onError, onNotFound } from './middleware/errors.ts';
 import { requestContext } from './middleware/request-id.ts';
+import { writeFreeze } from './middleware/write-freeze.ts';
 import { billingTrialRoutes } from './routes/billing-trial.ts';
 import { catalogRoutes } from './routes/catalog.ts';
 import { enrollmentRoutes } from './routes/enrollments.ts';
@@ -28,6 +29,7 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   const app = new Hono<AppEnv>({ strict: true });
 
   app.use('*', requestContext(deps));
+  app.use('*', writeFreeze); // backup write freeze, off unless WRITE_FREEZE='true'
   app.use('*', bodyLimit());
   app.use('*', clientVersion);
 
