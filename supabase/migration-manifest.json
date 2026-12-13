@@ -406,6 +406,13 @@
       "bytes": 32582,
       "md5": "708a03aa01d2d5c950f5b6679d4076d3",
       "path": "supabase/migrations/20261210042218_classtime_private_classroom_rehearsal.sql"
+    },
+    {
+      "version": "20261214090000",
+      "name": "classtime_live_learning_monitor",
+      "bytes": 24469,
+      "md5": "a64cc164ac61c79c220005b60cfda370",
+      "path": "supabase/migrations/20261214090000_classtime_live_learning_monitor.sql"
     }
   ]
 }

@@ -219,3 +219,8 @@
 .gradebook-refresh-error { display: grid; gap: 12px; align-items: start; justify-items: start; padding: 16px; border: 1px solid var(--border); border-radius: var(--card-radius); }
 .gradebook-refresh-error[hidden] { display: none; }
 .gradebook-refresh-error p { margin: 0; overflow-wrap: anywhere; }
+
+/* 실시간 학습 현황 탭 */
+.live-learning-detail { display: grid; gap: var(--space-half); }
+.live-online { color: var(--ok); font-weight: 600; }
+.live-pending { color: var(--warn); font-weight: 600; }

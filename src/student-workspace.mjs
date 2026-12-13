@@ -20,6 +20,7 @@ import { mountCloudAccountButton } from './shared/cloud-account.mjs';
 import { createCloudEnrollmentClient, formatEnrollmentError } from './shared/cloud-enrollment-client.mjs';
 import { renderOnlineEnrollmentSection, mountOnlineLessonSyncControl } from './shared/cloud-enrollment-ui.mjs';
 import { createCloudLearningClient, formatLearningError } from './shared/cloud-learning-client.mjs';
+import { decorateLiveGrade, renderLiveResultCard, liveStatusText, LIVE_SYNC_NOTICE } from './shared/live-grade-ui.mjs';
 import {
   mountCloudLearningControls,
   openMultiConflictResolveDialog,
@@ -73,6 +74,52 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   const CLOUD_AUTOSAVE_MIN_INTERVAL_MS = 60_000;
   const enrollmentClient = preview ? null : createCloudEnrollmentClient(api);
   const learningClient = preview ? null : createCloudLearningClient(api);
+  // 실시간 학습 현황: 교사 채점 결과(문제별 최신)와 접속 상태. 다른 문제를 풀고 있을 때는 목록만 갱신한다.
+  const liveGrades = new Map(); // problemId -> grade(+unread, changedSinceReview)
+  const liveNoticeShown = new Set();
+  const navButtons = new Map(); // problemId -> { button, deferredGrading, started }
+  let liveResultHost = null, liveConnection = { connection: null, lastSyncedAt: null, otherSessionActive: false };
+  function updateLiveStatus() {
+    if (!ide || !activeCloudEnrollment) return;
+    const text = liveStatusText(liveConnection);
+    ide.setStatus('live', text || null, { side: 'right', title: `${text}\n${LIVE_SYNC_NOTICE}`, tone: liveConnection.connection === 'online' ? '' : 'warn' });
+  }
+  function acknowledgeVisibleLiveGrade() {
+    const grade = selected ? liveGrades.get(selected) : null;
+    if (!grade?.unread || !activeCloudEnrollment || !learningClient) return;
+    grade.unread = false;
+    void learningClient.acknowledgeLiveGrade(activeCloudEnrollment.enrollmentId, selected, grade.gradeId).catch(() => {});
+    const nav = navButtons.get(selected);
+    if (nav) decorateLiveGrade(nav.button, grade, nav);
+  }
+  function applyLiveGrades(items) {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      liveGrades.set(item.problemId, { ...item });
+      const nav = navButtons.get(item.problemId);
+      if (nav?.button?.isConnected) decorateLiveGrade(nav.button, liveGrades.get(item.problemId), nav);
+    }
+    // 현재 문제의 결과만 결과 카드로 즉시 보여 준다(포커스·편집기·실행 상태는 건드리지 않음).
+    if (selected && liveGrades.has(selected) && liveResultHost?.isConnected) {
+      renderLiveResultCard(liveResultHost, liveGrades.get(selected));
+      acknowledgeVisibleLiveGrade();
+    }
+  }
+  function startLivePresence(enrollmentId) {
+    if (preview || !learningClient || !enrollmentId) return;
+    if (!liveNoticeShown.has(enrollmentId)) { liveNoticeShown.add(enrollmentId); toast(LIVE_SYNC_NOTICE, 'info'); }
+    void learningClient.updatePresence(enrollmentId, selected).catch(() => {});
+    void learningClient.listLiveGrades(enrollmentId).then(res => {
+      if (res?.ok && activeCloudEnrollment?.enrollmentId === enrollmentId) applyLiveGrades(res.items);
+    }).catch(() => {});
+  }
+  function stopLivePresence() {
+    if (!activeCloudEnrollment || !learningClient) return;
+    void learningClient.stopPresence().catch(() => {});
+    liveGrades.clear();
+    liveConnection = { connection: null, lastSyncedAt: null, otherSessionActive: false };
+    ide?.setStatus?.('live', null);
+  }
   if (!preview) {
     api.onCloudChange?.(payload => {
       if (payload?.account) lastCloudAccount = payload.account;
@@ -85,6 +132,19 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     });
     learningClient?.onEvent?.(payload => {
       if (!activeCloudEnrollment || (payload?.enrollmentId && payload.enrollmentId !== activeCloudEnrollment.enrollmentId)) return;
+      if (payload.type === 'live_grades') {
+        applyLiveGrades(payload.items);
+        return;
+      }
+      if (payload.type === 'presence_status') {
+        liveConnection = { ...liveConnection, connection: payload.connection || null, otherSessionActive: payload.otherSessionActive === true };
+        updateLiveStatus();
+        return;
+      }
+      if (payload.type === 'autosave_status' && payload.status === 'saved' && payload.savedAt) {
+        liveConnection = { ...liveConnection, lastSyncedAt: payload.savedAt };
+        updateLiveStatus();
+      }
       if (payload.type === 'autosave_status') {
         cloudLearningState = {
           ...cloudLearningState,
@@ -338,6 +398,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const run = (async () => {
       await flush();
       if (!current()) return;
+      startLivePresence(enrollmentId);
       const res = await learningClient.syncProgress(enrollmentId).catch(() => null);
       if (!current() || !res?.ok || !Array.isArray(res.items)) return;
       const conflictItems = res.items.filter(item => item.hasConflict || item.remoteNewer);
@@ -443,6 +504,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (busy) return;
     const info = await fileOp('choose');
     if (info) {
+      stopLivePresence();
       activeCloudEnrollment = null;
       await openInfo(info);
     }
@@ -528,6 +590,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (ideEditing) return;
     try {
       if (busy || runConsole?.running) { toast('실행 또는 정답 확인이 끝난 뒤 파일을 다시 열어 주세요.', 'error'); return; }
+      stopLivePresence();
       activeCloudEnrollment = null;
       await openInfo(await fileOp('launch', { path }));
     } catch (error) { showError(error); }
@@ -544,6 +607,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   });
   async function home() {
     if (session) await closeFile();
+    stopLivePresence();
     session = file = null; pending = {}; selected = lastSaved = null; activeCloudEnrollment = null;
     resetLearningView();
     const layout = renderShell(), page = el('main', 'results-page start-page student-start-page'); layout.append(page);
@@ -706,6 +770,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         await flushCloudDraft({ reason: 'flush', problemId: selected }).catch(() => {});
         selected = target.id;
         workspace({ highlightFiles: true, focusProblem });
+        if (activeCloudEnrollment && learningClient) void learningClient.updatePresence(activeCloudEnrollment.enrollmentId, selected).catch(() => {});
       });
     }
     const projectFiles = (session.projects?.[problemId]?.files || []).map(file => ({ ...file, id: `project:${file.path}`, readOnly: true }));
@@ -787,6 +852,11 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         button.disabled = !state.unlocked;
         bindContextMenu(button, () => [buttonMenuAction(button, '문제 열기'), copyMenuAction('문제 이름 복사', item.title), copyMenuAction('문제 상태 복사', button.title)]);
         if (item.id === selected) selectedButton = button;
+        if (activeCloudEnrollment) {
+          const nav = { button, deferredGrading: !!item.deferredGrading, started: !!(state.used || state.needsCheck || pending[item.id]) };
+          navButtons.set(item.id, nav);
+          decorateLiveGrade(button, liveGrades.get(item.id), nav);
+        }
         list.append(button);
       }
     }
@@ -802,6 +872,14 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     properties.append(el('h3', '', problem.title));
     const attemptInfo = el('p', 'attempt-count');
     properties.append(attemptInfo);
+    liveResultHost = null;
+    if (activeCloudEnrollment) {
+      liveResultHost = el('div', 'live-result-host');
+      properties.append(liveResultHost);
+      renderLiveResultCard(liveResultHost, liveGrades.get(selected));
+      acknowledgeVisibleLiveGrade();
+      updateLiveStatus();
+    }
     const tools = el('section', 'test-card problem-tools');
     const facts = el('dl', 'problem-facts');
     const fact = (label, value) => {

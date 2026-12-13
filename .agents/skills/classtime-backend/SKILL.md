@@ -269,3 +269,8 @@ Never turn an uncertain PUT or DELETE into success from elapsed time or object p
 - 복구 운영 조회 DTO는 최초 예약량과 현재 보류량을 십진수 문자열로 분리한다. DB와 브라우저 계약 동시 갱신; 해제 상태와 보류량의 불일치를 거부한다. 신규 CI 미확인.
 
 - 저장소 전체 DB 용량 진단은 환경별 복구 목록 DTO와 구분한다. registry에 환경 ID가 없으므로 신규 전역 관리자 API를 만들지 않는다. 복구 조회 권한과 기존 API 계약 유지.
+
+
+## 실시간 학습 현황 (2026-12-14)
+
+학생 presence heartbeat(25초, TTL 75초)와 `deferredGrading` 문제의 교사 실시간 채점은 학생 `submissions`를 만들지 않고 불변 초안 리비전 포인터(`live_review_snapshots`)와 추가 전용 결과(`live_review_grades`)에 기록한다. 오래된 리비전·동시 채점은 409 `revision_conflict`. 구현·규칙: `docs/backend/LIVE_LEARNING_MONITOR.md`. 마이그레이션 `20261214090000`은 원격 미적용.

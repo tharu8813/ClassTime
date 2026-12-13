@@ -7,6 +7,7 @@ import {
   STATUS_FILTERS, SORT_OPTIONS, describeSubmissionStatus, describeGradingError, describeTestOutcome, describeBatchProgress,
   batchPercent, feedbackLocation, formatScore, limitedConfirmDetail, nextLineSelection, splitCodeLines
 } from './cloud-grading-client.mjs';
+import { createLiveLearningTab } from './live-learning-ui.mjs';
 
 const PAGE_SIZE = 50;
 
@@ -97,6 +98,24 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       job: null
     };
     let closed = false, searchTimer = null, listToken = 0;
+    // 실시간 학습 현황 탭: 탭이 보일 때만 폴링한다. 자동 갱신은 교사가 입력 중이면 화면을 다시 그리지 않는다.
+    const live = createLiveLearningTab({
+      client, cloudWorkspaceId,
+      isActive: () => !closed && state.tab === 'live' && !state.detailId,
+      showError: err => showError(err),
+      rerender: ({ auto = false, keepFocus = null } = {}) => {
+        if (closed || state.tab !== 'live' || state.detailId) return;
+        const focused = document.activeElement;
+        if (auto && focused && body.contains(focused) && /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName)) return;
+        const caret = keepFocus?.selectionStart ?? null;
+        renderBody();
+        if (keepFocus) {
+          const next = body.querySelector('input[type="search"]');
+          next?.focus();
+          if (next && caret !== null) next.setSelectionRange(caret, caret);
+        }
+      }
+    });
 
     const unsubscribe = client.subscribe(event => {
       if (closed || !event || event.cloudWorkspaceId !== cloudWorkspaceId) return;
@@ -110,6 +129,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       if (closed) return;
       closed = true;
       clearTimeout(searchTimer);
+      live.stop();
       if (state.job?.jobId && !['done', 'cancelled'].includes(state.job.phase)) void client.cancelBatch(state.job.jobId);
       unsubscribe?.();
       closeDialog(dialog, previous);
@@ -153,10 +173,11 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
 
     function renderTabs() {
       clear(tabsNav);
-      for (const [id, label] of [['submissions', '제출 목록'], ['gradebook', '온라인 성적표'], ['announcements', '수업 공지']]) {
+      for (const [id, label] of [['submissions', '제출 목록'], ['live', '실시간 학습 현황'], ['gradebook', '온라인 성적표'], ['announcements', '수업 공지']]) {
         const btn = action(label, () => {
           state.tab = id; state.detailId = null;
           renderTabs(); renderBody();
+          if (id === 'live') live.start(); else live.stop();
           if (id === 'gradebook') void loadGradebook();
           if (id === 'announcements' && !state.announcementsLoaded) void loadAnnouncements();
         }, state.tab === id && !state.detailId ? 'button primary compact' : 'button subtle compact');
@@ -713,6 +734,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       if (closed) return;
       clear(body);
       if (state.detailId) body.append(renderDetail());
+      else if (state.tab === 'live') body.append(live.render());
       else if (state.tab === 'gradebook') body.append(renderGradebookTab());
       else if (state.tab === 'announcements') body.append(renderAnnouncementsTab());
       else body.append(renderSubmissionsTab());
@@ -725,6 +747,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
     else dialog.open = true;
     renderTabs();
     renderBody();
+    if (state.tab === 'live') live.start();
     void loadSubmissions();
     void loadGradebook();
   });
