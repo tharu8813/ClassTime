@@ -40,4 +40,34 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 5. **전환.** DB 변경, Worker 비활성 배포, Auth·Pages·DNS, 비공개 설치본 배포, 발송 활성화는 각각 별도 승인한다. 우선 합성 계정으로 기존·새 클라이언트와 세 역할을 검증한다. 사고 대응 담당자가 근거를 확인하기 전 쓰기와 예약 발송을 열지 않는다.
 6. **중단과 롤백.** 권한 누출, 누락, 해시 불일치, 오류 증가 시 쓰기와 발송을 멈추고 증거를 보존한다. 커밋 전은 트랜잭션을 중단한다. 커밋 후에는 스키마 호환이 확인된 이전 Worker·웹 버전만 승인받아 복귀한다. 호환되지 않으면 유지보수 상태에서 수정 마이그레이션을 검토한다. 새 쓰기와 불확실한 R2 작업은 격리해 차분 재적용과 대조를 먼저 검증한다. 덮어쓰기·삭제·재전송·실제 복구를 자동 실행하지 않는다.
 
+## 온라인 다중 교사 설치 후보 (2026-12-13 추가)
+
+**deploymentAuthorized=false 유지.** 아래 코드는 준비만 되어 있고, 어떤 기능 플래그·환경 변수로도 켜지지 않는다. 켜지는 조건은 설치본 프로필과 서버 배포 두 가지이며, 둘 다 별도 승인 대상이다.
+
+| 구성 요소 | 위치 | 활성 조건과 실패 시 동작 |
+|---|---|---|
+| 설치본 프로필 `private-multi-teacher-v1` | `electron/cloud/config.cjs` | 무결성 검사된 ASAR 안의 `build-cloud.json`에서만 읽는다. 허용 값은 개발 프로젝트(api-dev, account-dev, ubwtikzzocuusknonxwp)와 CI용 `.invalid` 고정값 두 종류뿐이다. 실행 시 환경 변수는 무시한다. |
+| 온라인 전송 검사 | `electron/cloud/online-contract.cjs` | 요청마다 인증 정보 없이 `/v1/health`를 먼저 확인한다. `X-ClassTime-Classroom: private-multi-teacher-v1`이 없거나 리디렉션되면 인증 요청을 보내지 않는다(`upstream_unavailable`). 기존 Worker에 붙으면 로그인 자체가 막힌다. |
+| Editor 공동 교사 화면 | `collaboration-review-bootstrap.cjs`의 `allowsInstalledCollaboration` | 패키지된 교사 앱, 위 프로필 설정 객체, 온라인 전송 검사가 모두 있을 때만 등록한다. 권한 재검사는 30초 간격이다. 학생 앱에는 등록하지 않는다. |
+| Worker 온라인 진입점 | `workers/api/src/online-entry.ts`, `wrangler.online-candidate.jsonc` | 기본 진입점(`src/index.ts`)은 그대로이다. `REVIEW_ADMIN_CHALLENGE_SECRET`(64자리 16진수)이 없거나 잘못되면 모든 요청에 503을 반환하고 프로필 헤더를 보내지 않는다. 관리자 인증 메일은 기존 조건(`EMAIL_FROM_NOTICE`, `RESEND_API_KEY`, `email_dispatch` 플래그, 소유자 확인, 공용 발송 허가)을 그대로 거친다. |
+| CORS | `workers/api/src/online-candidate.ts` | `/v1/health`, `/v1/multi-teacher/admin/*`는 admin-dev.class-time.app만 허용한다. `/v1/multi-teacher/application`은 account-dev.class-time.app만 허용한다. 나머지는 기존 `accountCors`를 쓴다. 관리자 웹 원격 주소는 승인 전까지 미확정이다. |
+
+### 추가로 필요한 서버 비밀값
+
+`wrangler.online-candidate.jsonc`의 `secrets.required`에 다음 이름을 둔다. 값은 저장소에 두지 않는다.
+- 기존: RESEND_API_KEY, SUPABASE_PUBLISHABLE_KEY
+- 새로 필요: SUPABASE_SECRET_KEY, PRIVATE_CLASSROOM_OWNER_ID, REVIEW_ADMIN_CHALLENGE_SECRET
+
+메일 경로에는 EMAIL_FROM_NOTICE와 RESEND_WEBHOOK_SECRET도 필요하다(위 메일 행).
+
+### 온라인 활성화 실행 순서 (각 단계 별도 승인)
+
+1. 위 "승인 순서" 1~4단계(대상 확정, 쓰기 동결, 보존·복구 리허설, 계정 승계 계획)를 마친다.
+2. 0~2단계 SQL 중 필요한 범위를 고른 **새 정식 마이그레이션**을 리뷰하고, 개발 프로젝트에 적용 승인을 받는다. 적용한 뒤 `/v1/health`가 아직 프로필 헤더를 보내지 않는지 확인한다.
+3. 비밀값 3개를 개발 Worker에 등록하는 승인을 받는다. 이 작업만으로는 동작이 바뀌지 않는다(기본 진입점 유지).
+4. `npx wrangler deploy -c wrangler.online-candidate.jsonc` 배포 승인을 받는다. 배포 뒤에는 합성 계정으로 관리자 → 교사 승인 → 공동 교사 초대·수락 → 학생 수강 순서로 확인한다. 실패하면 `npx wrangler deploy`(기본 진입점)로 되돌린다. 기존 단일 교사 클라이언트는 프로필 헤더 유무와 관계없이 계속 동작한다.
+5. 관리자 웹(admin-dev)과 계정 웹(account-dev)의 Pages·DNS 배포 승인을 받는다.
+6. 저장소 밖 프로필 파일(`{"profile":"private-multi-teacher-v1","endpoints":{...}}`)로 `node scripts/package-windows.cjs all --private-config <절대경로>`를 실행해 설치본을 만들고, `verify-package-security.cjs`로 검사한 뒤 배포 승인을 받는다.
+7. 메일 발송(`email_dispatch`)은 마지막에 따로 승인받는다.
+
 세부 조건은 [백업과 복구](PRIVATE_CLASSROOM_BACKUP_RECOVERY.md), [STEP 16 운영 조건](STEP16_OPERATIONS.md), [메일 운영](EMAIL_OPERATIONS_GUIDE.md)을 따른다.

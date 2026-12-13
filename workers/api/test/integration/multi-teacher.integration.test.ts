@@ -7,9 +7,7 @@ import { getPlatformProxy,unstable_dev } from 'wrangler';
 import { createLocalJWKSet,generateKeyPair,exportJWK,SignJWT } from 'jose';
 import { verifyWithKeySet } from '../../src/auth/jwt.ts';
 import { fileURLToPath } from 'node:url';
-import { createStorageRoutes } from '../../src/routes/storage.ts';
-import { createEnrollmentRoutes } from '../../src/routes/enrollments.ts';
-import { createApp } from '../../src/app.ts';
+import { createOnlineCandidate } from '../../src/online-candidate.ts';
 import { defaultDeps } from '../../src/deps.ts';
 import { createReviewBackupArchive, verifyReviewBackupArchive } from '../../src/services/backup-archive.ts';
 import { storeReviewBackupArchive } from '../../src/services/backup-archive-storage.ts';
@@ -27,10 +25,6 @@ import { finalizePreparedReviewArchiveRestore, prepareReviewRestoreRegistryTrans
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
-import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
-import { createPublicationRoutes } from '../../src/routes/publications.ts';
-import { createSubmissionRoutes } from '../../src/routes/submissions.ts';
-import { createGradingRoutes } from '../../src/routes/grading.ts';
 import { verifyReviewBackupDraftSource } from '../../src/services/backup-draft-source.ts';
 import { verifyReviewBackupClosureSource } from '../../src/services/backup-closure-source.ts';
 import { verifyReviewBackupStudentManifests } from '../../src/services/backup-student-manifest.ts';
@@ -42,7 +36,6 @@ import { verifyReviewBackupLearningRelations } from '../../src/services/backup-l
 import { buildReviewRestoreIdPlan } from '../../src/services/backup-restore-id-plan.ts';
 import { prepareReviewStudentManifestRewrites } from '../../src/services/backup-student-rewrite.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
-import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 
 // The existing pinned CLI uses a disposable Auth stack that may issue HS256
 // tokens. Verify via the actual Auth user endpoint, then read signed claims.
@@ -106,7 +99,7 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  try {
  const bucket=platform.env.CLASSTIME_STORAGE;
  let code='',mailCount=0,lastChallengeId='';
- const app=createApp({
+ const app=createOnlineCandidate({
   rateLimit:async()=>true,fetch:localFetch,
   async verifyAccessToken(token){
    const r=await localFetch(base+'/auth/v1/user',{headers:{apikey:publishable,Authorization:'Bearer '+token}});
@@ -120,15 +113,14 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    }
    return {sub,sessionId,exp,...(passwordAuthenticatedAt===undefined?{}:{passwordAuthenticatedAt})};
   },
- },createWorkspaceRoutes(true),{grading:createGradingRoutes(true),submission:createSubmissionRoutes(true),storage:createStorageRoutes(true),enrollment:createEnrollmentRoutes(true),publication:createPublicationRoutes(true)});
- app.route('/',createMultiTeacherReviewRoutes({enabled:true,secretHex:'01'.repeat(32),send:async input=>{
+ },{secretHex:'01'.repeat(32),send:async input=>{
   if(input.recipient!==admin.email||!uuid.test(input.challengeId))throw Error('Unexpected local mail fixture');
   const sessionId=sql(`select session_id from private.review_admin_email_challenges where id='${input.challengeId}' and user_id='${admin.id}';`);
   if(!uuid.test(sessionId))throw Error('Missing local challenge session');
   expect(await rpc('review_email_send_permit',{p_kind:'admin',p_entity_id:input.challengeId,p_attempt:1,p_actor_id:admin.id,p_session_id:sessionId,p_recipient_hash:createHash('sha256').update(input.recipient).digest('hex'),p_cap:85})).toBe('allowed');
   expect(await rpc('review_bind_admin_provider',{p_actor_id:admin.id,p_session_id:sessionId,p_challenge_id:input.challengeId,p_provider_message_id:'fixture-'+crypto.randomUUID()})).toBe(true);
   code=input.code;lastChallengeId=input.challengeId;mailCount++;return true;
- }}));
+ }});
  const bindings={CLASSTIME_STORAGE:bucket,SUPABASE_URL:base,SUPABASE_PUBLISHABLE_KEY:publishable,SUPABASE_SECRET_KEY:secret,PRIVATE_CLASSROOM_OWNER_ID:admin.id,API_VERSION:'1.0',BUILD_COMMIT:'integration',MIN_CLIENT_VERSION:'2.0.0',RECOMMENDED_CLIENT_VERSION:'2.0.1',MAINTENANCE_MODE:'false'} as unknown as Env;
  async function request(user:User,path:string,status:number,method='GET',body?:unknown,extra:Record<string,string>={}){
   const json=body===undefined?undefined:JSON.stringify(body);

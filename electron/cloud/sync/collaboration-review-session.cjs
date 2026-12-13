@@ -3,6 +3,7 @@
 // register these channels. Never accept a renderer-supplied endpoint or token.
 const {createApiClient}=require('../api-client.cjs');
 const {CloudError}=require('../errors.cjs');
+const {allowsPackagedCollaboration}=require('../config.cjs');
 const {createCollaborationReviewClient}=require('./collaboration-review-client.cjs');
 function loopback(value){
  try {
@@ -11,9 +12,16 @@ function loopback(value){
    !u.username&&!u.password&&!u.search&&!u.hash&&u.pathname==='/'?u.origin:null;
  }catch{return null;}
 }
-function createCollaborationReviewSessionPort({review=false,config,auth,fetch,version='0.0.0',now=Date.now}={}){
- const base=loopback(config?.apiBaseUrl);
- if(review!==true||config?.source!=='development'||!base||!loopback(config?.supabaseUrl)||
+// Installed online candidate: only a config object produced from the fixed,
+// integrity-checked build marker (never env or renderer input) is accepted.
+function installedBase(config){
+ if(!allowsPackagedCollaboration(config))return null;
+ try{const u=new URL(config.apiBaseUrl);return u.protocol==='https:'?u.origin:null;}catch{return null;}
+}
+function createCollaborationReviewSessionPort({review=false,installed=false,config,auth,fetch,version='0.0.0',now=Date.now}={}){
+ const base=installed===true?installedBase(config):loopback(config?.apiBaseUrl);
+ const local=installed!==true&&config?.source==='development'&&Boolean(loopback(config?.supabaseUrl));
+ if(review!==true||!(local||(installed===true&&base))||!base||
     typeof auth?.captureReviewSession!=='function'||typeof fetch!=='function')return null;
  const bindings=new WeakMap();
  return Object.freeze({

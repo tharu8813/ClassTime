@@ -69,6 +69,9 @@ function resolveCloudConfig({ packaged = true, env = process.env, defaults = DEF
 // Packaging writes a fixed profile inside the integrity-checked ASAR. Never
 // read runtime environment variables or external configuration for installed apps.
 const BUILD_CLOUD_MARKER = require('node:path').join(__dirname, '..', 'build-cloud.json');
+const ONLINE_PROFILE = 'private-multi-teacher-v1';
+const installedOnline = new WeakSet();
+const allowsPackagedCollaboration = config => installedOnline.has(config);
 const OFFLINE_PROFILE = Object.freeze({ profile: 'offline', endpoints: DEFAULT_ENDPOINTS });
 function validateBuildCloudProfile(value) {
   const exact = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj)
@@ -81,7 +84,7 @@ function validateBuildCloudProfile(value) {
     if (Object.values(endpoints).some(v => v !== '')) throw new Error('오프라인 설치본은 클라우드 주소를 포함할 수 없습니다.');
     return OFFLINE_PROFILE;
   }
-  if (profile !== 'private-classroom' || Object.values(endpoints).some(v => typeof v !== 'string' || !v.trim())) {
+  if ((profile !== 'private-classroom' && profile !== ONLINE_PROFILE) || Object.values(endpoints).some(v => typeof v !== 'string' || !v.trim())) {
     throw new Error('비공개 교육용 설치본 설정이 완전하지 않습니다.');
   }
   const normalized = resolveCloudConfig({ packaged: true, defaults: endpoints });
@@ -96,6 +99,19 @@ function validateBuildCloudProfile(value) {
   }
   if (new Set(Object.values(clean)).size !== 3) throw new Error('비공개 설치본의 API·인증·계정 주소를 구분하세요.');
   clean.publishableKey = normalized.publishableKey;
+  if (profile === ONLINE_PROFILE) {
+    // Separate the non-routable CI fixture from the existing development project.
+    const dev = clean.apiBaseUrl === DEV_ENDPOINTS.apiBaseUrl &&
+      clean.webAccountUrl === DEV_ENDPOINTS.webAccountUrl &&
+      clean.supabaseUrl === 'https://ubwtikzzocuusknonxwp.supabase.co' &&
+      /^sb_publishable_[A-Za-z0-9_-]{20,200}$/.test(clean.publishableKey) &&
+      clean.publishableKey !== 'sb_publishable_classtime_fixture_only';
+    const fixture = clean.apiBaseUrl === 'https://api.classtime.invalid' &&
+      clean.webAccountUrl === 'https://account.classtime.invalid' &&
+      clean.supabaseUrl === 'https://auth.classtime.invalid' &&
+      clean.publishableKey === 'sb_publishable_classtime_fixture_only';
+    if (!dev && !fixture) throw new Error('다중 교사 서버와 인증 프로젝트를 확인하세요.');
+  }
   return Object.freeze({ profile, endpoints: Object.freeze(clean) });
 }
 
@@ -119,9 +135,11 @@ function allowsPublicAppUpdates(filename = BUILD_CLOUD_MARKER) {
 // A broken development override must not stop the app: fall back to "not configured".
 function safeResolveCloudConfig(options = {}, log = () => {}) {
   try {
-    const defaults = options.packaged !== false && options.defaults === undefined
-      ? readPackagedCloudProfile().endpoints : options.defaults;
-    return resolveCloudConfig({ ...options, ...(defaults ? { defaults } : {}) });
+    const build = options.packaged !== false && options.defaults === undefined
+      ? readPackagedCloudProfile() : null;
+    const config = resolveCloudConfig({ ...options, defaults: build?.endpoints ?? options.defaults });
+    if (build?.profile === ONLINE_PROFILE) installedOnline.add(config);
+    return config;
   }
   catch (error) {
     log(`클라우드 설정을 사용할 수 없습니다: ${error.message}`);
@@ -130,4 +148,4 @@ function safeResolveCloudConfig(options = {}, log = () => {}) {
   }
 }
 
-module.exports = { BUILD_CLOUD_MARKER, OFFLINE_PROFILE, validateBuildCloudProfile, readPackagedCloudProfile, allowsPublicAppUpdates, DEFAULT_ENDPOINTS, DEV_ENDPOINTS, ENV_NAMES, resolveCloudConfig, safeResolveCloudConfig, normalizeBaseUrl, normalizePublishableKey, decodeJwtPayload };
+module.exports = { ONLINE_PROFILE, allowsPackagedCollaboration, BUILD_CLOUD_MARKER, OFFLINE_PROFILE, validateBuildCloudProfile, readPackagedCloudProfile, allowsPublicAppUpdates, DEFAULT_ENDPOINTS, DEV_ENDPOINTS, ENV_NAMES, resolveCloudConfig, safeResolveCloudConfig, normalizeBaseUrl, normalizePublishableKey, decodeJwtPayload };

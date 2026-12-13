@@ -116,3 +116,8 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 
 
 - STEP 16 최종 통합 검토는 #365 이후 기존 이력을 보존하며 정확한 chore/step16-final-integration 브랜치에서 설치 검토를 실행한다. 운영 승인은 분리, DEVFLOW_STOP 유지. 새 통합 CI 미확인.
+
+### 온라인 다중 교사 설치 후보 (2026-12-13)
+
+- 설치본 프로필 `private-multi-teacher-v1`(개발 엔드포인트 또는 CI `.invalid` 고정값만 허용)은 `release/private-windows`에 생성된다. CI `windows-installer-review.yml`이 고정값으로 두 역할을 빌드하고 검사한다. Worker 온라인 진입점 배포 전에는 설치본이 인증 요청을 보내지 않는다. 활성화 순서: `docs/backend/ONLINE_RELEASE_RUNBOOK.md`.
+

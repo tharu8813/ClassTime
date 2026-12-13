@@ -375,7 +375,7 @@ async function registerHandlers() {
   else for (const channel of ['toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel', 'toolchain:activate', 'toolchain:verify', 'toolchain:remove']) {
     guardedIpc.handle(channel, () => { throw new Error('실행 환경 저장소를 열지 못했습니다. 앱 설정 > 고급의 오류 로그를 확인하세요.'); });
   }
-  guardedIpc.handle('app:info', () => ({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged, ...(collaborationReviewEnabled ? { collaborationReview: true } : {}) }));
+  guardedIpc.handle('app:info', () => ({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged, ...(collaborationReviewEnabled ? { collaborationReview: true, ...(app.isPackaged ? { collaborationOnline: true } : {}) } : {}) }));
   guardedIpc.handle('lesson:open', () => chooseOpen('classtime', normalizeLesson));
   guardedIpc.handle('toolchains:select-jdk', async () => {
     const choice = await dialog.showOpenDialog({ properties: ['openDirectory'] });
@@ -565,7 +565,8 @@ async function registerHandlers() {
       });
       // Short-lived permission checks are local-review only. No overlapping
       // revalidation for the same open file and no background production traffic.
-      const reviewCheck=setInterval(()=>{void workspaceApi.revalidateActiveCloudAccess().catch(()=>{});},5000);
+      // Installed candidate: a slower cadence bounds probe + request traffic.
+      const reviewCheck=setInterval(()=>{void workspaceApi.revalidateActiveCloudAccess().catch(()=>{});},app.isPackaged?30000:5000);
       reviewCheck.unref?.();
       app.once('before-quit',()=>clearInterval(reviewCheck));
     }

@@ -1331,7 +1331,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             if(managerDisposed)return;
             manager=renderCloudWorkspaceManager(managerHost,{
             client: getCloudClient(),
-            collaborationReview: info?.role==='teacher' && info?.packaged===false && info?.collaborationReview===true
+            collaborationReview: info?.role==='teacher' && info?.collaborationReview===true && (info?.packaged===false || info?.collaborationOnline===true)
               ? {enabled:true,invoke:(channel,payload)=>api.invoke(channel,payload)} : null,
             initialTab: startScreenView === 'trash' ? 'trash' : 'active',
             onBack: () => { startScreenView = 'home'; render(); },

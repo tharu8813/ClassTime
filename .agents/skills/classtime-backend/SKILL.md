@@ -269,3 +269,8 @@ Never turn an uncertain PUT or DELETE into success from elapsed time or object p
 - 복구 운영 조회 DTO는 최초 예약량과 현재 보류량을 십진수 문자열로 분리한다. DB와 브라우저 계약 동시 갱신; 해제 상태와 보류량의 불일치를 거부한다. 신규 CI 미확인.
 
 - 저장소 전체 DB 용량 진단은 환경별 복구 목록 DTO와 구분한다. registry에 환경 ID가 없으므로 신규 전역 관리자 API를 만들지 않는다. 복구 조회 권한과 기존 API 계약 유지.
+
+## Online multi-teacher entry (2026-12-13, 미배포)
+
+- `src/online-entry.ts` + `wrangler.online-candidate.jsonc`: `createOnlineCandidate` 조합만 노출. 기본 `src/index.ts`/`wrangler.jsonc`는 그대로이다. `REVIEW_ADMIN_CHALLENGE_SECRET`이 없으면 503을 반환하고 프로필 헤더를 보내지 않는다(fail closed). 배포·비밀값 등록은 사용자 승인 필요. 절차: `docs/backend/ONLINE_RELEASE_RUNBOOK.md`.
+
