@@ -48,7 +48,7 @@ function Wrangler([string[]]$a) {
 }
 function Status($method, $url, $headers, $body) {
   try { $r = Invoke-WebRequest -UseBasicParsing -Method $method -Uri $url -Headers $headers -Body $body -ContentType 'application/json' -TimeoutSec 30; return @{ s = [int]$r.StatusCode; b = $r.Content } }
-  catch { $resp = $_.Exception.Response; if (-not $resp) { throw }; $b = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd(); return @{ s = [int]$resp.StatusCode; b = $b } }
+  catch { $resp = $_.Exception.Response; if (-not $resp) { throw }; $b = "$($_.ErrorDetails.Message)"; return @{ s = [int]$resp.StatusCode; b = $b } }
 }
 # Account-free probes: the Worker gate runs before authentication; the PostgREST guard runs before RLS.
 function Probe-Worker { Status POST "$Api/v1/workspaces" @{ 'ClassTime-Client' = 'editor/2.0.1 (win32-x64)' } '{}' }
