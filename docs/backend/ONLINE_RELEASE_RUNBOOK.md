@@ -65,7 +65,7 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 1. 위 "승인 순서" 1~4단계(대상 확정, 쓰기 동결, 보존·복구 리허설, 계정 승계 계획)를 마친다.
 2. 0~2단계 SQL 중 필요한 범위를 고른 **새 정식 마이그레이션**을 리뷰하고, 개발 프로젝트에 적용 승인을 받는다. 적용한 뒤 `/v1/health`가 아직 프로필 헤더를 보내지 않는지 확인한다.
 3. 비밀값 3개를 개발 Worker에 등록하는 승인을 받는다. 이 작업만으로는 동작이 바뀌지 않는다(기본 진입점 유지).
-4. `npx wrangler deploy -c wrangler.online-candidate.jsonc` 배포 승인을 받는다. 배포 뒤에는 합성 계정으로 관리자 → 교사 승인 → 공동 교사 초대·수락 → 학생 수강 순서로 확인한다. 실패하면 `npx wrangler deploy`(기본 진입점)로 되돌린다. 기존 단일 교사 클라이언트는 프로필 헤더 유무와 관계없이 계속 동작한다.
+4. `npx wrangler deploy -c wrangler.online-candidate.jsonc` 배포 승인을 받는다. 배포 뒤에는 먼저 비활성 상태와 서버 호환성만 확인한다. 관리자 → 교사 승인 → 공동 교사 초대·수락 → 학생 수강의 실제 온라인 검증은 7단계의 메일 승격 및 별도 승인 이후에 수행한다. 실패 시 쓰기를 중단하고 신규 스키마와 이전 Worker의 호환성 및 보존 조건을 검토한 뒤 승인받아 복귀한다. 자동으로 기본 진입점에 배포하지 않는다. 기존 단일 교사 클라이언트는 프로필 헤더 유무와 관계없이 계속 동작한다.
 5. 관리자 웹(admin-dev)과 계정 웹(account-dev)의 Pages·DNS 배포 승인을 받는다.
 6. 저장소 밖 프로필 파일(`{"profile":"private-multi-teacher-v1","endpoints":{...}}`)로 `node scripts/package-windows.cjs all --private-config <절대경로>`를 실행해 설치본을 만들고, `verify-package-security.cjs`로 검사한 뒤 배포 승인을 받는다.
 7. 메일은 별도 quota SQL 통합·신뢰할 수 있는 사용량 수집기·지문 검증·기존 발송 경로 차단 검증과 별도 코드/배포 승인이 필요하다. 기존 `email_dispatch` 플래그만 켜서는 이 후보에서 실제 메일을 발송할 수 없다. 관리자 추가 인증이 필요한 실제 역할 E2E 및 전환은 이 조건 충족 전 보류한다.
@@ -83,3 +83,9 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 ### 이메일 수집기 분리 검토
 
 `separateCollectorReview`는 quota 후보의 동일 savepoint에 추가되며 기존 33개 SQL 목록에는 포함하지 않는다. 계정/환경/키 지문을 별도 승인으로 대조하고 owner-only generation begin/finish를 독립 트랜잭션으로 연결하는 수집기가 필요하다. 전체 접근 키가 필요한 공급자 GET /usage는 발송 Worker에서 호출하지 않는다. 신규 quota-aware job은 등록하지 않는다. 외부 SMTP 집계 지연, 실제 계정 binding 및 운영 전환 검증을 완료하기 전 관리자 readiness와 발송은 비활성이다.
+
+### 정식 마이그레이션 준비: 전체 스택 롤백 검토
+
+기존 33개 검토 SQL 뒤에 quota, collector, 기존 promotion gate 및 합성 차단 회귀를 순서대로 적용하는 검토 후보를 추가한다. 일회용 DB의 ROLLBACK 패스에만 포함되고 기존 COMMIT 패스와 연결 E2E는 기존 33개를 유지한다. 승인 행, 계정 binding, 발송 플래그 또는 복구 권한을 생성하지 않는다. 전후 카탈로그 지문 및 비활성 상태, RLS·RPC ACL을 검증한다. 신규 CI 결과는 별도 확인한다. `separatePromotionReview`로 기존 gate 파일의 SHA-256을 고정한다.
+
+이는 정식 마이그레이션으로 승격할 SQL의 조합과 의존성을 검토하기 위한 리허설이며, 새 버전 파일을 `supabase/migrations/`에 추가하지 않는다. 실제 승계·운영 환경 증거, 복구/외부 쓰기 경계와 메일 승인, 승인 기록에 결합한 Worker 요청 차단 및 전체 스택의 연결 E2E가 남았다. 기존 gate RPC는 현재 온라인 Worker에 연결되지 않았으므로 실제 배포 권한을 부여하지 않는다. 승인 전 DEVFLOW_STOP, canRestore=false, deploymentAuthorized=false.

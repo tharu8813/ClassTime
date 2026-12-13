@@ -8,7 +8,7 @@ const inventory = require('../docs/backend/ONLINE_RELEASE_SQL.json');
 
 test('SQL candidate is pinned, review-only and ordered like disposable CI', () => {
   assert.deepEqual(checkCandidate(inventory), {
-    pending: 4, disposableReview: 33, separateQuotaReview: 1, separateCollectorReview: 1, deploymentAuthorized: false, canRestore: false,
+    pending: 4, disposableReview: 33, separateQuotaReview: 1, separateCollectorReview: 1, separatePromotionReview: 1, deploymentAuthorized: false, canRestore: false,
   });
 });
 
@@ -55,4 +55,25 @@ test('SQL inventory rejects quota replay without the exact rollback boundary', (
       : fs.readFileSync(path.join(root, file));
     assert.throws(() => checkCandidate(inventory, read), /Quota candidate rollback-only workflow order/);
   }
+});
+
+test('full-stack promotion overlay cannot be included in baseline commit pass', () => {
+  const workflow = '.github/workflows/worker-db-integration.yml';
+  const root = path.resolve(__dirname, '..');
+  const original = fs.readFileSync(path.join(root, workflow), 'utf8');
+  const gate = 'cat supabase/review/promotion-candidates/20261212000000_classtime_multi_teacher_promotion_gate.sql';
+  for (const change of [
+    text => text.replace('if [[ "$1" = ROLLBACK ]]; then', 'if [[ "$1" = COMMIT ]]; then'),
+    text => text.replace(gate, '# missing promotion gate'),
+    text => text.replace(gate, gate + '\n              ' + gate),
+    text => text.replace('cat supabase/review/promotion-candidates/online_stack_disabled_regression.sql', '# missing regression'),
+  ]) {
+    const changed = change(original);
+    assert.notEqual(changed, original);
+    assert.throws(() => checkCandidate(inventory, file => file === workflow
+      ? Buffer.from(changed) : fs.readFileSync(path.join(root,file))), /Full-stack promotion rollback boundary/);
+  }
+  const plan=structuredClone(inventory);
+  plan.separatePromotionReview.sha256='0'.repeat(64);
+  assert.throws(()=>checkCandidate(plan),/SHA-256/);
 });

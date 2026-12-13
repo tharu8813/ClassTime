@@ -165,5 +165,9 @@
   "separateCollectorReview": {
     "path": "supabase/review/shared_email_usage_collector.sql",
     "sha256": "70b9e9eaa36b3e85d8c0ef9cb1d5ec21c4c0f21a264edf68671d1fc93ede4ae9"
+  },
+  "separatePromotionReview": {
+    "path": "supabase/review/promotion-candidates/20261212000000_classtime_multi_teacher_promotion_gate.sql",
+    "sha256": "5f87d9d0307548f8733329b888122ba9159b1064e7514569de02058537c88852"
   }
 }
