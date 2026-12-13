@@ -2,6 +2,34 @@
 
 [비공개 백업·복구 승인 게이트](PRIVATE_CLASSROOM_BACKUP_RECOVERY.md) 3장 1단계("승인된 유지보수 절차로 쓰기 중지")의 실행 절차다. **2026-12-14 dev에서 v19용 절차 실행, [최종 판정](BACKUP_VERIFICATION_STATUS.md)은 동결 기준 미충족.** 실제 동결 적용·서비스 중단·운영 백업은 각각 사용자 승인이 필요하다. 2026-12-13 백업은 동결 증거가 없으므로 `PRELIMINARY_ONLY`로 보존하며 이 절차로 소급 승격하지 않는다.
 
+## 후속 사전 점검 (2026-12-14, 신규 백업 실행 보류)
+
+저장소 루트에서 아래 명령만 실행한다. 네트워크, 인증 정보, 볼륨이 필요 없다. 현재 조합에서 종료 코드 1이 예상된다. 이는 로컬 차단 조건 검사이며 원격 검증 성공이나 실행 허가를 뜻하지 않는다.
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -File .\scripts\backup-write-freeze\run-final-backup.ps1 -PreflightOnly
+```
+
+| 판정 필드 | 수집 방법과 현재 제약 |
+|---|---|
+| approval | 신규 창을 명시적으로 승인할 때만 원본 승인 기록을 보존한다. 별도 암호화 볼륨의 JSON을 -ApprovalFile로 전달한다. scope는 write-freeze, approvedBy는 실제 승인자 식별자, approvedAt은 원래 승인 시각(시간대가 있는 ISO 8601)이다. 형식 검사는 신원 확인을 대신하지 않는다. 현재 미승인이다. |
+| workerFrozen | 해당 실행의 동결 버전 ID, WRITE_FREEZE=true, 시작·종료 쓰기 거부 503과 PostgREST 405를 확인한다. |
+| cronSkipped | Cloudflare MCP 조회에서 dev 활성 v19 100%, handlers=[fetch], schedules=[]였다. 동결 소스 8fa8b6fa에도 scheduled 핸들러가 없다. 생략 0회는 기준 1회 미달이다. 대기 시간을 늘리거나 가상 실행을 추가해 통과시킬 수 없다. |
+| databaseWritesBlocked | 기존 freeze.sql은 DB 기본값과 PostgREST 가드를 설정한다. SNAPSHOT_SQL은 네 역할 각각의 pg_db_role_setting을 요구한다. DB 기본값만으로는 모두 false다. 격리 postgres는 supabase_auth_admin 설정을 바꿀 수 없었고 dev에서도 직접 ADMIN OPTION은 없었다. 원격 변경 가능 여부는 미검증이다. 역할별 설정과 원상 복구가 모두 가능한 승인된 관리 경로가 필요하다. |
+| inflightDrained | 실제 300초 이상, 최대 요청 시간과 예약 주기 이상 대기 후 쓰기 세션·업로드 예약 0을 확인한다. |
+| dbWriteCountersStable | 동결 중 덤프 직전과 복사 직후 새 세션에서 동일한 SNAPSHOT_SQL을 실행한다. public, private, api, auth, storage, vault, supabase_migrations 중 표가 있는 스키마별 합계를 각각 비교하고 양쪽 writers=0을 확인한다. |
+| r2WriteOpsZero | 전체 창의 R2 분석 결과를 actionType, requests 단위로 별도 보존한다. 누락·빈 응답·쓰기 발생은 불합격이다. |
+| listingStable | 동결 후 목록과 복사 후 목록을 대소문자까지 비교한다. 동결 전 접근 시험 목록은 증거로 쓰지 않는다. |
+| released | 실패해도 DB 해제와 v19 복귀를 각각 시도하고 가드·설정 제거, 실제 배포와 프로브를 확인한다. 실제 로그인·쓰기와 예약 재개는 별도 확인한다. |
+
+격리 실측은 고정 Supabase 이미지와 disposableSupabase를 사용했다. 네트워크 없는 일회용 DB에서만 관리자로 네 역할을 설정하고 실제 300초 대기했다. 한국 시각 06시 12분 18초에 연속 채취한 두 스냅샷은 네 역할 모두 true, writers 0, vault 2 및 나머지 여섯 스키마 0으로 동일했다. assessFreeze에서 DB 관련 3개 조건을 통과했다. 역할 설정과 DB 기본값을 복구하고 컨테이너를 정리했다. 이 실험은 백업 구간이나 원격 권한을 입증하지 않는다. 나머지 6개를 합성 값으로 채우지 않았다.
+
+기존 기준으로는 현재 v19에서 9/9가 불가능하다. 실제 예약 실행을 생략할 수 있는 승인된 환경과 DB 역할별 설정·복구 수단을 확보한 뒤 수집·해제 절차 전체를 다시 격리 점검한다. 승인 전 신규 배포, 트리거 생성, 권한 변경은 하지 않는다. 이전 백업의 증거는 수정하지 않는다.
+
+실행 준비가 끝나면 이전 컨테이너를 분리하고 새 빈 VeraCrypt 볼륨(예: B:, 읽기·쓰기, 암호 캐시 끔)을 사용한다. 복원 검증 시 해당 새 볼륨을 X: 읽기 전용으로, 별도 빈 작업 볼륨을 R: 읽기·쓰기로 연결한다. 준비 항목은 로컬 Docker, 고정 이미지, Wrangler 인증, 승인된 Supabase 세션 풀러 주소와 DB 암호, 임시 버킷 한정 읽기 키, R2 분석 조회 권한이다. 비밀값은 대화·명령 인수·승인 파일에 넣지 않는다.
+
+summary.json의 FreezeRecords는 부분 기록이다. 실제 Cron 생략 및 R2 분석 원본을 같은 창 기준으로 합쳐 별도 암호화 기록으로 보존하고 assess와 최종 판정기를 순서대로 사용한다. 요약의 자동 승인은 금지한다. 실제 중단 중 로그인·갱신·저장·제출이 실패한다. 해제 실패 시 해당 실행에 사용한 풀러 주소로 -ReleaseOnly를 실행하고 기존 v19 100%와 DB 설정 복구를 독립 확인한다. 정상 서비스에서 해제 명령을 시험하지 않는다.
+
 ## 1. 쓰기 경로 조사 (2026-12-14, main `fb8c9f17` 기준)
 
 | 경로 | 실제 쓰기 | 차단 수단 | 증거 |

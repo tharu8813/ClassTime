@@ -32,6 +32,54 @@ test('identical listings alone never prove a freeze', () => {
   assert.equal(evaluate({ writeFreeze: record }).checks.writeFreezeConsistency.status, 'FAIL');
 });
 
+test('v19 with no Cron cannot count a skipped run, even after a full drain', () => {
+  const r = good();
+  r.drain.waitedSeconds = 300;
+  r.cron = { skippedRuns: 0, schedules: [], handlers: ['fetch'] };
+  const flags = assessFreeze(r);
+  assert.deepEqual(Object.keys(flags).filter(k => !flags[k]), ['cronSkipped']);
+  assert.equal(evaluate({ writeFreeze: flags }).approval.WriteFreezeVerified, false);
+  r.drain.waitedSeconds = 299;
+  assert.equal(assessFreeze(r).inflightDrained, false);
+});
+
+test('both snapshots require each role and matching per-schema counts, not just a total', () => {
+  for (const side of ['before', 'after']) {
+    for (const role of Object.keys(roles)) {
+      const r = good();
+      r[side].readOnlyRoles = { ...roles, [role]: false };
+      assert.equal(assessFreeze(r).databaseWritesBlocked, false, side + ':' + role);
+    }
+    const r = good();
+    r[side].tuples = { public: '99', auth: '21' };
+    assert.equal(assessFreeze(r).dbWriteCountersStable, false);
+    r[side].writers = 1;
+    assert.equal(assessFreeze(r)[side === 'before' ? 'inflightDrained' : 'dbWriteCountersStable'], false);
+  }
+});
+
+test('the window approval requires both an approver and a timestamp', () => {
+  for (const key of ['approvedBy', 'approvedAt']) {
+    const r = good();
+    delete r.approval[key];
+    assert.equal(assessFreeze(r).approval, false);
+  }
+});
+
+if (process.platform === 'win32') {
+  test('the pinned operator preflight stops before any credentials or remote work', () => {
+    const { spawnSync } = require('node:child_process');
+    const script = require('node:path').join(__dirname, '../scripts/backup-write-freeze/run-final-backup.ps1');
+    const run = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', script, '-PreflightOnly'], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(run.status, 1);
+    const message = run.stderr.replace(/\s/g, '');
+    for (const field of ['Missingexplicitwrite-freezeapproval', 'cronSkipped', ...Object.keys(roles)]) {
+      assert.ok(message.includes(field), field);
+    }
+  });
+}
+
 test('each hidden write path breaks the freeze', () => {
   const cases = {
     // An Auth sign-in or token refresh during the window changes auth tuple counters.

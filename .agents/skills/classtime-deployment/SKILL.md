@@ -12,6 +12,8 @@ metadata:
 
 백업 승인에는 [최종 판정](../../../docs/backend/BACKUP_VERIFICATION_STATUS.md)과 [동결 기준](../../../docs/backend/BACKUP_WRITE_FREEZE.md)을 적용한다. 신규 백업의 R2 34행 예외는 승인됐지만 동결 대기 60초는 300초 기준에 미달한다. summary의 자동 플래그 대신 backup-write-freeze.cjs assess 결과를 backup-verification-status.cjs에 전달한다. 배포는 별도 승인이다.
 
+다음 백업 전 run-final-backup.ps1 -PreflightOnly로 확인한다. v19는 Cron이 없어서 실제 생략 1회를 입증할 수 없고 DB 기본 읽기 전용은 역할별 설정 증거가 아니다. 두 조건 모두 해결하기 전에는 실행을 중단한다. 기존 창의 승인 기록이나 테스트 결과를 신규 창에 재사용하지 않는다.
+
 ## 언제 사용하나
 
 - Worker 배포, Supabase 마이그레이션 적용, 시크릿·환경 변수 설정을 요청받았을 때

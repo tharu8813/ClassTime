@@ -2,14 +2,16 @@
 # Separate approval required (docs/backend/BACKUP_WRITE_FREEZE.md). Passwords and R2 keys are typed into hidden
 # prompts, live only in this process's environment, and are never written to disk, logs or the command line.
 #
-#   powershell -ExecutionPolicy Bypass -File run-final-backup.ps1 -OutRoot R:\ -DbHost <pooler host> -RcloneImage rclone/rclone@sha256:<digest>
+#   powershell -NoProfile -File run-final-backup.ps1 -PreflightOnly
 #   powershell -ExecutionPolicy Bypass -File run-final-backup.ps1 -ReleaseOnly -DbHost <pooler host>     # manual release
 #
 # Order: preflight (no changes) -> frozen Worker version -> freeze.sql -> drain and evidence -> pg_dump, roles, R2 copy
 # -> evidence again -> manifest. `finally` ALWAYS runs release.sql and redeploys the original version 19.
 param(
   [string]$OutRoot,
-  [Parameter(Mandatory = $true)][string]$DbHost,
+  [string]$DbHost,
+  [switch]$PreflightOnly,
+  [string]$ApprovalFile,
   [string]$DbUser = 'postgres.ubwtikzzocuusknonxwp',
   [int]$DbPort = 5432,
   [string]$RcloneImage,
@@ -20,7 +22,7 @@ $Ref = 'ubwtikzzocuusknonxwp'
 $Account = 'a0725a28192795b8ea0e576af2ac85c3'
 $PgImage = 'supabase/postgres@sha256:1fe65f6411963e7aee04b9bbf4dbec784879cf179e447ca54b040454bb01e6a7'
 $Original = '23d5cbdd-e5a6-4d47-8b74-0fe32782f3bc'   # version 19, the approved service version
-$FreezeSource = 'C:\Users\wlqor\Desktop\ClassTime-main\.claude\worktrees\v19-repro\workers\api'
+$FreezeSource = Join-Path $PSScriptRoot '../../.claude/worktrees/v19-repro/workers/api'
 $FreezeCommit = '8fa8b6fa'
 $Sql = Join-Path $PSScriptRoot '.'
 $Api = 'https://api-dev.class-time.app'
@@ -54,6 +56,48 @@ function Status($method, $url, $headers, $body) {
 function Probe-Worker { Status POST "$Api/v1/workspaces" @{ 'ClassTime-Client' = 'editor/2.0.1 (win32-x64)' } '{}' }
 function Probe-Rest { Status PATCH "$Rest/profiles?id=eq.00000000-0000-0000-0000-000000000000" @{ apikey = $Publishable; Prefer = 'return=minimal' } '{"display_name":null}' }
 
+function Read-FreezeSnapshot {
+  $snap = (Psql $snapshotSql) | ConvertFrom-Json
+  Need ($snap.writers -eq 0) 'snapshot has zero writers'
+  foreach ($role in 'authenticator','service_role','supabase_auth_admin','postgres') {
+    Need ($snap.readOnlyRoles.$role -is [bool] -and $snap.readOnlyRoles.$role) "$role read-only"
+  }
+  Need (@($snap.tuples.PSObject.Properties.Name).Count -gt 0) 'per-schema counters present'
+  return $snap
+}
+
+if ($PreflightOnly -and $ReleaseOnly) { throw 'Choose only one mode' }
+if (!$ReleaseOnly) {
+  # No credentials, network calls or output directories until the exact source is eligible.
+  $issues = @()
+  if (!$ApprovalFile) { $issues += 'Missing explicit write-freeze approval record' }
+  else {
+    $jsonArgs = @{}
+    if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $jsonArgs.DateKind = 'String' }
+    $approval = Get-Content -LiteralPath $ApprovalFile -Raw -Encoding UTF8 | ConvertFrom-Json @jsonArgs
+    if ($approval.scope -isnot [string] -or $approval.scope -cne 'write-freeze' -or $approval.approvedBy -isnot [string] -or
+        [string]::IsNullOrWhiteSpace($approval.approvedBy) -or $approval.approvedBy.Length -gt 80 -or
+        $approval.approvedAt -isnot [string] -or $approval.approvedAt -notmatch '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$' -or
+        [DateTimeOffset]::Parse($approval.approvedAt) -gt [DateTimeOffset]::UtcNow) {
+      throw 'Invalid write-freeze approval record'
+    }
+  }
+  # v19 exports only fetch. No elapsed time can produce a skipped scheduled run.
+  if ($FreezeCommit -eq '8fa8b6fa') {
+    $issues += 'cronSkipped: v19 has no scheduled handler or trigger; skippedRuns >= 1 is impossible'
+  }
+  $freezeText = Get-Content -LiteralPath (Join-Path $Sql 'freeze.sql') -Raw
+  foreach ($role in 'authenticator','service_role','supabase_auth_admin','postgres') {
+    if ($freezeText -notmatch "(?im)^\s*alter role $role (in database postgres )?set default_transaction_read_only\s*=\s*on\s*;") {
+      $issues += "databaseWritesBlocked: no explicit read-only setting for $role"
+    }
+  }
+  if ($issues.Count) { throw ("STOP before credentials or remote changes: " + ($issues -join '; ')) }
+  if ($PreflightOnly) { return }
+  $snapshotSql = (node (Join-Path $Sql '../backup-write-freeze.cjs') sql) -join "`n"
+  if ($LASTEXITCODE -or !$snapshotSql) { throw 'Snapshot SQL unavailable' }
+}
+if ([string]::IsNullOrWhiteSpace($DbHost)) { throw 'DbHost required' }
 $env:PGHOST = $DbHost; $env:PGPORT = "$DbPort"; $env:PGUSER = $DbUser; $env:PGDATABASE = 'postgres'; $env:PGSSLMODE = 'require'
 $env:PGPASSWORD = Read-Secret 'Supabase database password (hidden)'
 $frozenWorker = $false; $frozenDb = $false; $out = $null; $result = 'STOPPED'
@@ -63,6 +107,7 @@ try {
 
   # ---------- preflight: nothing changes here ----------
   Need ($RcloneImage -match '^rclone/rclone@sha256:[0-9a-f]{64}$') 'rclone image pinned by digest'
+  Need ($OutRoot -match '^[A-Za-z]:\\$' -and $OutRoot -notmatch '^[CDRX]:') 'use a fresh dedicated backup volume'
   $drive = $OutRoot.Substring(0, 1).ToUpper()
   Need ($drive -ne 'X' -and (Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='${drive}:'") ) 'output drive exists and is not the original backup X:'
   Need ((Get-PSDrive $drive).Free -gt 2GB) 'output drive has more than 2 GB free'
@@ -78,7 +123,8 @@ try {
   $env:RCLONE_CONFIG_R2_ENDPOINT = "https://$Account.r2.cloudflarestorage.com"
   $env:RCLONE_CONFIG_R2_ACCESS_KEY_ID = Read-Secret 'R2 read-only access key ID (hidden)'
   $env:RCLONE_CONFIG_R2_SECRET_ACCESS_KEY = Read-Secret 'R2 read-only secret access key (hidden)'
-  New-Item -ItemType Directory -Force (Join-Path $out 'database'), (Join-Path $out 'r2') | Out-Null
+  New-Item -ItemType Directory -Path $out | Out-Null
+  New-Item -ItemType Directory (Join-Path $out 'database'), (Join-Path $out 'r2') | Out-Null
   $rc = @('run', '--rm', '-e', 'RCLONE_CONFIG_R2_TYPE', '-e', 'RCLONE_CONFIG_R2_PROVIDER', '-e', 'RCLONE_CONFIG_R2_ENDPOINT', '-e', 'RCLONE_CONFIG_R2_ACCESS_KEY_ID', '-e', 'RCLONE_CONFIG_R2_SECRET_ACCESS_KEY', '-v', "${out}:/out", $RcloneImage)
   function Rclone([string[]]$a, $logName) { $o = & docker @rc @a --log-file "/out/rclone-$logName.log" --log-level INFO; if ($LASTEXITCODE) { throw "rclone $logName failed" }; ($o -join "`n") }
   $inv = Rclone @('lsjson', '-R', '--files-only', '--hash', 'R2:classtime-dev') 'before'
@@ -97,20 +143,23 @@ try {
   $at = Psql (Get-Content -Raw (Join-Path $Sql 'freeze.sql'))
   $freezeAt = Psql "select now()"
   Say "freeze applied at $freezeAt (recycled $(($at -split "`n")[-1]))"
-  Start-Sleep -Seconds 60   # Worker requests time out well inside this; evidence below, not the wait, decides.
+  $timer = [Diagnostics.Stopwatch]::StartNew()
+  Start-Sleep -Seconds 300
+  $waited = [math]::Floor($timer.Elapsed.TotalSeconds)
+  Need ($waited -ge 300) 'drain waited at least 300 seconds'
   Need ((Psql "select count(*) from pg_db_role_setting s left join pg_roles r on r.oid = s.setrole where (s.setrole = 0 and array_to_string(s.setconfig, ',') ~ 'default_transaction_read_only=on') or (r.rolname = 'authenticator' and array_to_string(s.setconfig, ',') ~ 'db_pre_request=public.classtime_write_freeze_guard')") -eq '2') 'both freeze settings active'
   Need ((Psql "select count(*) from pg_stat_activity where usename in ('authenticator','supabase_auth_admin') and backend_start < '$freezeAt'") -eq '0') 'every API and Auth connection started after the freeze'
   Need ((Psql "select count(*) from pg_stat_activity where backend_xid is not null and pid <> pg_backend_pid()") -eq '0') 'no session holds a write transaction'
   Need ((Psql "select count(*) from public.storage_objects where status <> 'ready' and reservation_expires_at > now()") -eq '0') 'no open upload reservation (the only R2 write path)'
   $w = Probe-Worker; $p = Probe-Rest
   Need ($w.s -eq 503 -and $w.b -match 'write_freeze') "Worker refuses writes ($($w.s))"
+  $frozenStatus = $w.s
   Need ($p.s -eq 405 -and $p.b -match '25006') "PostgREST refuses writes ($($p.s))"
   Need ((Psql "select current_setting('default_transaction_read_only')") -eq 'on') 'new direct DB sessions are read-only'
-  # Auxiliary only (stats are flushed lazily): row-change counters, recorded, never decisive.
-  $counter = "select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0) from pg_stat_all_tables where schemaname in ('public','private','api','auth','storage')"
-  $c1 = Psql $counter
+  $before = Read-FreezeSnapshot
 
   # ---------- backup ----------
+  $inv = Rclone @('lsjson', '-R', '--files-only', '--hash', 'R2:classtime-dev') 'frozen'
   docker run --rm -e PGPASSWORD -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE -v "${out}:/out" $PgImage pg_dump -Fc -f /out/database/postgres.dump
   if ($LASTEXITCODE) { throw 'pg_dump failed' }
   docker run --rm -v "${out}:/out" $PgImage sh -c 'pg_restore -l /out/database/postgres.dump > /out/database/archive-toc.txt'
@@ -122,33 +171,52 @@ try {
   $inv2 = Rclone @('lsjson', '-R', '--files-only', '--hash', 'R2:classtime-dev') 'after'
   [IO.File]::WriteAllText((Join-Path $out 'r2-inventory-before.json'), $inv)
   [IO.File]::WriteAllText((Join-Path $out 'r2-inventory-after.json'), $inv2)
-  Need ($inv -eq $inv2) 'R2 listing identical before and after'
+  Need ($inv -ceq $inv2) 'R2 listing identical before and after'
 
   # ---------- evidence again, still frozen ----------
-  $c2 = Psql $counter
-  Say "auxiliary row-change counter before/after backup: $c1 / $c2"
+  $after = Read-FreezeSnapshot
+  foreach ($schema in @($before.tuples.PSObject.Properties.Name) + @($after.tuples.PSObject.Properties.Name)) {
+    Need ($null -ne $before.tuples.$schema -and $before.tuples.$schema -ceq $after.tuples.$schema) "stable counters for $schema"
+  }
   $w = Probe-Worker; $p = Probe-Rest
   Need ($w.s -eq 503 -and $p.s -eq 405) 'freeze held for the whole backup'
   $result = 'BACKUP_TAKEN'
 } finally {
+  $dbCleared = $false; $workerRestored = $false
   if ($frozenDb) {
-    try { Psql (Get-Content -Raw (Join-Path $Sql 'release.sql')) | Out-Null; Say 'release.sql applied' } catch { Say "RELEASE FAILED: database. Run again with -ReleaseOnly. $($_.Exception.Message)" }
+    try {
+      Psql (Get-Content -Raw (Join-Path $Sql 'release.sql')) | Out-Null
+      $dbCleared = (Psql "select to_regprocedure('public.classtime_write_freeze_guard()') is null and current_setting('default_transaction_read_only')='off' and not exists (select 1 from pg_db_role_setting s left join pg_roles r on r.oid=s.setrole, unnest(s.setconfig) c where (s.setrole=0 or r.rolname in ('postgres','authenticator','service_role','supabase_auth_admin')) and c ~ '^(default_transaction_read_only=on|pgrst.db_pre_request=public.classtime_write_freeze_guard)$')") -eq 't'
+      Need $dbCleared 'database freeze settings removed'
+    } catch { Say "RELEASE FAILED: database. Run again with -ReleaseOnly. $($_.Exception.Message)" }
   }
   if ($frozenWorker) {
-    try { Wrangler @('versions', 'deploy', "$Original@100", '-y', '--message', 'release backup write freeze') | Out-Null; Say 'version 19 redeployed' }
+    try {
+      Wrangler @('versions', 'deploy', "$Original@100", '-y', '--message', 'release backup write freeze') | Out-Null
+      $workerRestored = (Wrangler @('deployments','status')) -match [regex]::Escape($Original)
+      Need $workerRestored 'version 19 redeployed'
+    }
     catch { Say "RELEASE FAILED: Worker. Run: npx wrangler versions deploy $Original@100 -y (in $FreezeSource) or roll back to version 19 in the dashboard." }
   }
+  foreach ($n in 'PGPASSWORD', 'RCLONE_CONFIG_R2_ACCESS_KEY_ID', 'RCLONE_CONFIG_R2_SECRET_ACCESS_KEY') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
   if ($frozenDb -or $frozenWorker) {
     Start-Sleep -Seconds 10
     $w = Probe-Worker; $p = Probe-Rest
     Say "after release: worker $($w.s) (expect 401), rest $($p.s) (expect not 405)"
+    Need ($dbCleared -and $workerRestored -and $w.s -eq 401 -and $p.s -eq 401) 'release verified'
   }
-  foreach ($n in 'PGPASSWORD', 'RCLONE_CONFIG_R2_ACCESS_KEY_ID', 'RCLONE_CONFIG_R2_SECRET_ACCESS_KEY') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
   if ($out -and (Test-Path $out) -and $result -eq 'BACKUP_TAKEN') {
     $summary = [ordered]@{ CreatedUtc = (Get-Date).ToUniversalTime().ToString('o'); Project = $Ref; FreezeAt = $freezeAt; WorkerFrozenVersion = $id
       WorkerRestoredVersion = $Original; FreezeSourceCommit = $FreezeCommit; R2Objects = ($inv | ConvertFrom-Json).Count; R2Bytes = (($inv | ConvertFrom-Json) | Measure-Object Size -Sum).Sum; R2ListingStable = $true
-      R2DownloadCheck = 'PASS'; WriteFreezeVerified = $true; Evidence = $Log }
-    [IO.File]::WriteAllText((Join-Path $out 'summary.json'), ($summary | ConvertTo-Json -Depth 4))
+      R2DownloadCheck = 'PASS'; WriteFreezeVerified = $false; Evidence = $Log
+      FreezeRecords = [ordered]@{
+        approval = @{scope='write-freeze'; approvedBy=$approval.approvedBy; approvedAt=$approval.approvedAt}
+        worker = @{versionId=$id; writeFreezeVar='true'; probeStatus=$frozenStatus}
+        drain = @{waitedSeconds=$waited}; before=$before; after=$after
+        released = @{workerVersionId=$Original; roleSettingsCleared=$dbCleared; probeStatus=$w.s}
+        listing = @{before=($inv | ConvertFrom-Json).Count; after=($inv2 | ConvertFrom-Json).Count; identical=($inv -ceq $inv2)}
+      } }
+    [IO.File]::WriteAllText((Join-Path $out 'summary.json'), ($summary | ConvertTo-Json -Depth 8))
     $base = (Resolve-Path $out).Path.TrimEnd('\') + '\'
     Get-ChildItem $out -Recurse -File | Where-Object { $_.Name -notin 'sha256-manifest.json', 'summary.json' } |
       ForEach-Object { [ordered]@{ Path = $_.FullName.Substring($base.Length).Replace('\', '/'); SHA256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash; Bytes = $_.Length } } |
