@@ -307,7 +307,7 @@ describe.skipIf(!enabled)('Database write freeze (disposable stack)', () => {
     expect((await patchProfile(user, 'Before freeze')).status).toBeLessThan(300);
 
     try {
-      expect(psql('alter database postgres set default_transaction_read_only = on;' + recycle)).toMatch(/^\d+$/);
+      expect(psql('alter database postgres set default_transaction_read_only = on;' + recycle)).toMatch(/^ALTER DATABASE\n\d+$/);
       // Reads recover first: proves the API is up, so the write failures below are the freeze, not an outage.
       await until(async () => ((await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${user.id}&select=id`, {
         headers: { apikey: PUBLISHABLE, Authorization: `Bearer ${user.token}` } })).status === 200 ? true : undefined), 'PostgREST read');
