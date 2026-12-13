@@ -5,6 +5,7 @@ import { notConnectedLiveSessionVerifier } from '../../src/auth/live-session.ts'
 import { requireAuth } from '../../src/middleware/auth.ts';
 import { bearer, makeTestApp } from '../helpers/app.ts';
 import {
+
   createSigner,
   hs256Token,
   nowSeconds,
@@ -14,6 +15,9 @@ import {
   unsignedToken,
   validClaims,
 } from '../helpers/tokens.ts';
+
+// GET /v1/me checks the live session (verify_live_session); these cases exercise what comes after it.
+const live = { liveSession: { isLive: async () => true } };
 
 async function expect401(res: Response, code = 'unauthorized') {
   expect(res.status).toBe(401);
@@ -25,7 +29,7 @@ async function expect401(res: Response, code = 'unauthorized') {
 
 describe('GET /v1/me authentication failures (TEST_STRATEGY 2.1)', () => {
   it('no token → 401', async () => {
-    const { request } = await makeTestApp();
+    const { request } = await makeTestApp(live);
     await expect401(await request('/v1/me'));
   });
 
@@ -35,58 +39,58 @@ describe('GET /v1/me authentication failures (TEST_STRATEGY 2.1)', () => {
     ['Bearer not-a-jwt'],
     ['bearer a.b.c d'],
   ])('malformed Authorization %s → 401', async (header) => {
-    const { request } = await makeTestApp();
+    const { request } = await makeTestApp(live);
     await expect401(await request('/v1/me', { headers: { Authorization: header } }));
   });
 
   it('wrong signature (other key, same kid) → 401', async () => {
-    const { request } = await makeTestApp();
+    const { request } = await makeTestApp(live);
     const attacker = await createSigner('ES256', 'test-key-1');
     await expect401(await request('/v1/me', { headers: bearer(await attacker.sign(validClaims())) }));
   });
 
   it('unknown kid → 401', async () => {
-    const { request } = await makeTestApp();
+    const { request } = await makeTestApp(live);
     const other = await createSigner('ES256', 'unknown-kid');
     await expect401(await request('/v1/me', { headers: bearer(await other.sign(validClaims())) }));
   });
 
   it('wrong iss → 401', async () => {
-    const { request, signer } = await makeTestApp();
+    const { request, signer } = await makeTestApp(live);
     const token = await signer.sign(validClaims({ iss: 'https://evil.example/auth/v1' }));
     await expect401(await request('/v1/me', { headers: bearer(token) }));
   });
 
   it('wrong aud → 401', async () => {
-    const { request, signer } = await makeTestApp();
+    const { request, signer } = await makeTestApp(live);
     const token = await signer.sign(validClaims({ aud: 'anon' }));
     await expect401(await request('/v1/me', { headers: bearer(token) }));
   });
 
   it('expired → 401 token_expired', async () => {
-    const { request, signer } = await makeTestApp();
+    const { request, signer } = await makeTestApp(live);
     const token = await signer.sign(validClaims({ iat: nowSeconds() - 7200, exp: nowSeconds() - 60 }));
     await expect401(await request('/v1/me', { headers: bearer(token) }), 'token_expired');
   });
 
   it('expired within the 30 s clock tolerance → accepted', async () => {
-    const { request, signer } = await makeTestApp();
+    const { request, signer } = await makeTestApp(live);
     const token = await signer.sign(validClaims({ exp: nowSeconds() - 10 }));
     expect((await request('/v1/me', { headers: bearer(token) })).status).toBe(200);
   });
 
   it('missing sub → 401', async () => {
-    const { request, signer } = await makeTestApp();
+    const { request, signer } = await makeTestApp(live);
     await expect401(await request('/v1/me', { headers: bearer(await signer.sign(validClaims({ sub: undefined }))) }));
   });
 
   it('missing session_id → 401', async () => {
-    const { request, signer } = await makeTestApp();
+    const { request, signer } = await makeTestApp(live);
     await expect401(await request('/v1/me', { headers: bearer(await signer.sign(validClaims({ session_id: undefined }))) }));
   });
 
   it('missing exp → 401', async () => {
-    const { request, signer } = await makeTestApp();
+    const { request, signer } = await makeTestApp(live);
     await expect401(await request('/v1/me', { headers: bearer(await signer.sign(validClaims({ exp: undefined }))) }));
   });
 
@@ -96,22 +100,22 @@ describe('GET /v1/me authentication failures (TEST_STRATEGY 2.1)', () => {
     ['role anon', { role: 'anon' }],
     ['role service_role', { role: 'service_role' }],
   ])('invalid %s → 401', async (_name, claims) => {
-    const { request, signer } = await makeTestApp();
+    const { request, signer } = await makeTestApp(live);
     await expect401(await request('/v1/me', { headers: bearer(await signer.sign(validClaims(claims))) }));
   });
 
   it('HS256 token (legacy shared secret) → 401', async () => {
-    const { request } = await makeTestApp();
+    const { request } = await makeTestApp(live);
     await expect401(await request('/v1/me', { headers: bearer(await hs256Token(validClaims())) }));
   });
 
   it('alg none → 401', async () => {
-    const { request } = await makeTestApp();
+    const { request } = await makeTestApp(live);
     await expect401(await request('/v1/me', { headers: bearer(unsignedToken(validClaims())) }));
   });
 
   it('roles in user_metadata/app_metadata are ignored', async () => {
-    const { request, signer } = await makeTestApp();
+    const { request, signer } = await makeTestApp(live);
     const token = await signer.sign(validClaims({ user_metadata: { role: 'admin' }, app_metadata: { roles: ['admin'] } }));
     const res = await request('/v1/me', { headers: bearer(token) });
     expect(res.status).toBe(200);
@@ -120,12 +124,12 @@ describe('GET /v1/me authentication failures (TEST_STRATEGY 2.1)', () => {
 
   it('accepts RS256 keys too', async () => {
     const rsa = await createSigner('RS256', 'rsa-key');
-    const { request } = await makeTestApp({}, rsa);
+    const { request } = await makeTestApp(live, rsa);
     expect((await request('/v1/me', { headers: bearer(await rsa.sign(validClaims())) })).status).toBe(200);
   });
 
   it('failed auth counts against the public IP limit → 429', async () => {
-    const { request } = await makeTestApp({ rateLimit: async (_env, scope) => scope !== 'public' });
+    const { request } = await makeTestApp({ ...live, rateLimit: async (_env, scope) => scope !== 'public' });
     const res = await request('/v1/me', { headers: { Authorization: 'Bearer a.b.c', 'CF-Connecting-IP': '192.0.2.1' } });
     expect(res.status).toBe(429);
     expect(res.headers.get('Retry-After')).toBe('60');
@@ -140,7 +144,7 @@ describe('parseBearer', () => {
 
 describe('verify_live_session interface', () => {
   it('fails closed with 503 when no verifier is connected', async () => {
-    const { app, request, signer } = await makeTestApp({ liveSession: notConnectedLiveSessionVerifier });
+    const { app, request, signer } = await makeTestApp({ ...live, liveSession: notConnectedLiveSessionVerifier });
     app.get('/v1/test-live', requireAuth({ liveSession: true }), (c) => c.json({ data: {} }));
     const res = await request('/v1/test-live', { headers: bearer(await signer.sign(validClaims())) });
     expect(res.status).toBe(503);
@@ -149,7 +153,7 @@ describe('verify_live_session interface', () => {
 
   it('answers 401 session_revoked when the verifier says the session is gone', async () => {
     const seen: unknown[] = [];
-    const { app, request, signer } = await makeTestApp({
+    const { app, request, signer } = await makeTestApp({ ...live,
       liveSession: { isLive: async (input) => { seen.push(input); return false; } },
     });
     app.get('/v1/test-live', requireAuth({ liveSession: true }), (c) => c.json({ data: {} }));

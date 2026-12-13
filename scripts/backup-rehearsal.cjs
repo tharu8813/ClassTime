@@ -13,6 +13,14 @@ const objectFile = key => 'objects/' + hash(key);
 const fail = reason => { throw new Error(reason); };
 
 function verifyBundle(root, manifest) {
+  return verifyFiles(root, manifest, DB_FILES);
+}
+
+function verifyCustomBundle(root, manifest) {
+  return verifyFiles(root, manifest, ['roles.sql', 'fixture.dump']);
+}
+
+function verifyFiles(root, manifest, required) {
   if (!manifest || manifest.version !== 1 || !Array.isArray(manifest.files)
       || !Array.isArray(manifest.objects) || !Array.isArray(manifest.registry)) {
     fail('Invalid backup manifest');
@@ -42,10 +50,10 @@ function verifyBundle(root, manifest) {
     bytes += stat.size;
   }
   for (const entry of manifest.files) {
-    if (!entry || !DB_FILES.includes(entry.name)) fail('Unexpected database file name');
+    if (!entry || !required.includes(entry.name)) fail('Unexpected database file name');
     verifyFile(entry.name, entry);
   }
-  if (manifest.files.length !== DB_FILES.length) fail('Incomplete database file set');
+  if (manifest.files.length !== required.length) fail('Incomplete database file set');
 
   const objectDir = path.join(root, 'objects');
   const objectDirStat = fs.lstatSync(objectDir, { throwIfNoEntry: false });
@@ -70,7 +78,7 @@ function verifyBundle(root, manifest) {
   if (actual.length !== expected.size || actual.some(name => !expected.has(name))) {
     fail('Unexpected backup file');
   }
-  return { databaseFiles: DB_FILES.length, objects: objectKeys.size, bytes };
+  return { databaseFiles: required.length, objects: objectKeys.size, bytes };
 }
 
 // Only creates controlled synthetic data under an exclusive temporary directory.
@@ -112,4 +120,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { verifyBundle, runSyntheticRehearsal, objectFile };
+module.exports = { verifyBundle, verifyCustomBundle, runSyntheticRehearsal, objectFile };

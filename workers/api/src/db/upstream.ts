@@ -1,6 +1,7 @@
 import { ApiError } from '../errors.ts';
 import type { AppDeps } from '../deps.ts';
 import { mapDbError, type DbGrade } from './errors.ts';
+import { assertUpstreamAllowed } from '../middleware/write-freeze.ts';
 
 /**
  * The single HTTP path from the Worker to Supabase (PostgREST and Auth). Used by the grade P/U clients
@@ -37,6 +38,8 @@ export async function supabaseRequest(ctx: UpstreamEnv, request: UpstreamRequest
   if (!env.SUPABASE_URL) {
     throw new ApiError('upstream_unavailable', { cause: new Error('SUPABASE_URL binding missing') });
   }
+  // Backup write freeze: a call with side effects (no `retry`) is refused before it leaves the Worker.
+  assertUpstreamAllowed(env as { WRITE_FREEZE?: string }, request);
   const url = new URL(request.path, env.SUPABASE_URL);
   for (const [name, value] of Object.entries(request.query ?? {})) url.searchParams.set(name, value);
   const headers: Record<string, string> = { Accept: 'application/json', ...request.headers };

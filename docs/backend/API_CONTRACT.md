@@ -139,7 +139,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 
 | 메서드·경로 | 목적 | 역할 | DB | 요청 → 응답 | 주요 오류 | 클라이언트 | P | 선행 |
 |---|---|---|---|---|---|---|---|---|
-| GET `/v1/me` | 내 프로필·역할 | user | U `profiles`, `user_roles` | → `Me` | 401 | S, E, W | 1 | Auth 설정 확인 |
+| GET `/v1/me` | 내 프로필·역할 | user(세션 생존 확인) | U `profiles`, `user_roles` | → `Me` | 401(`session_revoked` 포함) | S, E, W | 1 | Auth 설정 확인 |
 | PATCH `/v1/me/profile` | 표시 이름·로캘·아바타 변경 | user | U(열 권한, M-02 유지) `profiles` | `ProfilePatch` + `If-Match` → `Me` | 400, 404, 409 `revision_conflict`, 412 | S, E, W | 3 | 1 |
 | GET `/v1/me/entitlements` | 요금제·기능·한도 요약 | user | S `billing_entitlements`, `licenses`, `organization_members`, `organizations` + P `plans`·`plan_features` | → `Entitlements` | 401, 503 | S, E | 3 | 1 |
 | GET `/v1/me/sessions` | 로그인된 기기 목록 | user | R `api.list_my_sessions`(M-09, 원격 미적용) | → `SessionList` | 401, 503 | E, W | 3 | M-09 |

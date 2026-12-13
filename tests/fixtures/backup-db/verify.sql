@@ -1,6 +1,13 @@
 -- These are mock application identities, not Supabase Auth users.
 DO $$
 BEGIN
+  IF (SELECT count(*) FROM pg_roles
+      WHERE rolname IN ('fixture_student','fixture_teacher')
+        AND NOT (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication)) <> 2
+     OR EXISTS (SELECT FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member
+                WHERE r.rolname IN ('fixture_student','fixture_teacher')) THEN
+    RAISE EXCEPTION 'Unexpected role attributes or memberships';
+  END IF;
   IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
       WHERE n.nspname='rehearsal' AND c.relname IN ('enrollments','submissions') AND c.relrowsecurity) <> 2 THEN
     RAISE EXCEPTION 'RLS missing';

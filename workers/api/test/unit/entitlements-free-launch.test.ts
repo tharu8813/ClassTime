@@ -214,6 +214,7 @@ describe('Phase 8A free launch policy', () => {
     expect(executed.deletedR2Objects).toBe(1);
     expect(deletedKeys).toEqual(['workspaces/w1/files/old.bin']);
     expect(executed.markedDeletedRows).toBe(1);
+    expect([executed.absentR2Objects, executed.heldR2Objects]).toEqual([0, 0]);
     for (const object of [null, { customMetadata: { requestId: 'foreign' } },
       { customMetadata: { requestId: 'old.bin', restoreJobId: 'held' } },
       { customMetadata: { backupWriteToken: 'archive' } }]) {
@@ -222,6 +223,8 @@ describe('Phase 8A free launch policy', () => {
         { ...fakeBucket, head: async () => object } as unknown as R2Bucket);
       expect(result.deletedR2Objects).toBe(0);
       expect(result.markedDeletedRows).toBe(0);
+      // Absent bytes stay delete_pending (never marked deleted) but are now counted for review.
+      expect([result.absentR2Objects, result.heldR2Objects]).toEqual(object === null ? [1, 0] : [0, 1]);
       expect(guarded.callsTo('POST', '/rest/v1/rpc/mark_storage_objects_deleted')).toHaveLength(0);
     }
     expect(deletedKeys).toEqual(['workspaces/w1/files/old.bin']);
