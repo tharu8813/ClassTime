@@ -13,10 +13,25 @@
 | Cron(5분) | 이메일 발송 작업과 `automation_runs` 기록. 저장소 정리 작업은 Cron에 등록되어 있지 않음 | 같은 변수로 Cron 전체 생략 | `automation_runs` 공백 |
 | 이메일 발송 | Cron 발송 작업(위), Auth 메일은 Auth 쓰기 경로 | 위 두 수단 | 위 두 증거 |
 | R2 업로드·삭제 | Worker 바인딩만. 다른 쓰기 토큰은 확인되지 않음(미확인으로 취급) | Worker 게이트 | R2 분석에서 읽기 외 작업 0건 |
-| Supabase 직접 쓰기 | 대시보드 SQL, `service_role` 보유자, Auth 서버 | 해당 역할 `default_transaction_read_only=on` 후 유휴 세션 종료 | 역할 설정, 트랜잭션 ID 보유 세션 0 |
+| Supabase 직접 쓰기 | 사용자 토큰의 PostgREST 직접 쓰기(예: `profiles` 갱신), `service_role` 보유자, Auth 서버, 대시보드 SQL | DB 기본값 `alter database postgres set default_transaction_read_only = on` 후 API 역할(`authenticator`·`supabase_auth_admin`) 연결 교체 | DB 설정, 쓰기 거부(25006), 트랜잭션 ID 보유 세션 0 |
 | 진행 중 요청·대기열 | 배포 전 시작된 요청, Cron 실행 중 작업 | 5분 이상 및 Cron 1주기 대기 | `writers=0`, 프로브 |
 
-`MAINTENANCE_MODE`·DB `maintenance_mode` 플래그는 `/v1/client-compat`에 점검 표시만 하고 **아무 쓰기도 막지 않는다.** 그래서 이번 변경으로 `workers/api/src/middleware/write-freeze.ts`를 추가했다. 이 게이트는 배포 변수만 보며(DB 쓰기로 해제될 수 없음), 정확히 `'true'`일 때만 동작하고, 본문·버전 검사보다 먼저 모든 쓰기를 같은 방식으로 거부한다. 읽기(GET·HEAD·OPTIONS)와 `/v1/health`는 유지한다.
+클라이언트는 Auth와 PostgREST에 Worker 없이 접근할 수 있으므로 Worker 게이트만으로는 동결이 아니다.
+
+`MAINTENANCE_MODE`·DB `maintenance_mode` 플래그는 `/v1/client-compat`에 점검 표시만 하고 **아무 쓰기도 막지 않는다.** 그래서 이번 변경으로 `workers/api/src/middleware/write-freeze.ts`를 추가했다. 이 게이트는 배포 변수만 보며(DB 쓰기로 해제될 수 없음), 정확히 `'true'`일 때만 동작하고, 본문·버전 검사보다 먼저 모든 쓰기를 같은 방식으로 거부한다. 읽기(GET·HEAD·OPTIONS)와 `/v1/health`는 유지한다. 동결 중 읽기 요청 안에서도 쓰기가 일어나지 않도록 두 겹을 더 두었다. 하나는 Supabase로 가는 단일 경로(`db/upstream.ts`)로, 부수효과 있는 호출(GET이 아니고 재시도 불가로 표시된 호출)을 나가기 전에 거부한다. 다른 하나는 안전 메서드에 R2를 읽기 전용으로만 주는 것이다. 읽기로 표시된 RPC는 모두 SQL에서 `stable`이거나 해당 분기에 쓰기가 없음을 확인했다.
+
+### 1.1 검증(격리 환경)
+
+| 확인 항목 | 방법 | 결과 |
+|---|---|---|
+| 모든 쓰기 HTTP 차단 | 등록된 모든 비안전 경로를 요청(`write-freeze.test.ts`) | 503, 업스트림 호출 0 |
+| GET 내부 쓰기 | 쓰기를 시도하는 GET 처리기로 DB RPC·R2 put 시도 | 503, 읽기 RPC만 나감, 객체 미생성 |
+| Cron·백그라운드 | `handleScheduled` | 작업·기록 0 |
+| Auth·PostgREST 직접 쓰기, RPC | 일회용 실제 Auth·PostgREST 스택에서 DB 기본값 적용(`account-api.integration.test.ts`) | 사용자·service_role 쓰기 405/25006, 로그인·갱신·관리자 생성 실패, 행 불변 |
+| API로 설정 해제 시도 | `rpc/set_config` 호출 | 노출되지 않음 |
+| 해제 후 복구 | 설정 제거·연결 교체 뒤 쓰기·로그인 | 정상 |
+
+남는 우회 경로: DB 비밀번호를 가진 운영자의 직접 연결(대시보드 SQL 포함)은 세션에서 `set default_transaction_read_only = off`로 끌 수 있다. 이것은 API로는 도달할 수 없다. 그래서 동결 판정은 설정값이 아니라 쓰기 거부 프로브, 트랜잭션 ID 보유 세션 0, 튜플 카운터 불변, R2 분석을 함께 쓴다. 카운터와 분석은 보조 증거이며 단독으로 판정하지 않는다. 이전 Worker 버전은 배포 교체로 사라지고, 배포 시점에 진행 중이던 요청은 3단계 대기로 끝난다. R2 쓰기 토큰은 Worker 바인딩 외에 확인되지 않았다. 확인할 수 없는 경우를 대비해 R2 분석 0건을 함께 요구한다.
 
 ## 2. 자동화와 판정
 
@@ -29,18 +44,16 @@ R2 분석은 2026-12-14에 읽기 전용으로 확인했다. 2026-12-11~14 `clas
 ## 3. 실행 절차(승인 후)
 
 1. 승인·안전 조건: 창 시작 시각, 진행 중 배포·마이그레이션·다른 에이전트 작업 없음 확인.
-2. 차단: 같은 Worker 코드를 `WRITE_FREEZE=true`로 배포하고 버전 ID 기록 → 네 역할에 읽기 전용 설정 → 해당 유휴 세션 종료.
+2. 차단: 같은 Worker 코드를 `WRITE_FREEZE=true`로 배포하고 버전 ID 기록 → `postgres`(DB 소유자) 세션에서 `alter database postgres set default_transaction_read_only = on` → `authenticator`·`supabase_auth_admin` 연결 종료(`pg_signal_backend`).
 3. 종료 확인: 5분 이상 및 Cron 1주기 대기, `writers=0`, POST 프로브 503.
 4. 백업: `pg_dump` CUSTOM, 비밀번호 없는 역할 SQL, rclone 복사와 전후 목록. 원본 delete·sync·overwrite 금지.
 5. 전후 검증: 스냅샷 재실행, R2 분석 조회, 목록 비교.
 6. SHA-256 매니페스트 생성, 매니페스트 해시는 백업 볼륨 밖에 보관.
 7. 기록(집계만)을 암호화 볼륨에 보존. Git·CI 금지.
 8. 실패 시: 복사 중지, 부분 백업은 FAILED 표시 후 보존, 9단계로 해제, 실패 단계만 보고.
-9. 복구: 운영자 세션에서 `set default_transaction_read_only = off` 후 역할 설정 해제 → 변수 제거 배포 → 쓰기 프로브 정상 → Cron 재개 확인.
-
-`default_transaction_read_only`는 기본값이라 세션이 스스로 끌 수 있다. 강제 경계가 아니므로 동결 성공은 설정이 아니라 5단계의 카운터·분석 증거로만 판정한다.
+9. 복구: `alter database postgres reset default_transaction_read_only` → 같은 두 역할 연결 교체 → 변수 제거 배포 → 쓰기·로그인 프로브 정상 → Cron 재개 확인. 실패해도 이 단계는 항상 실행한다.
 10. 독립 VM 복원 검증과 상태 산정 실행.
 
 ## 4. 예상 서비스 영향
 
-창 동안 로그인·토큰 갱신·가입·재설정이 실패하고, 모든 저장·제출·게시·관리 작업이 503을 받는다. 읽기 API는 DB가 응답하는 한 유지된다. Resend 웹훅은 재시도되고, Cron 메일 발송은 해제 후로 밀린다. 현재 데이터 규모(DB 약 20MiB, R2 452개 약 6MB)에서 백업 자체는 수 분이며, 대기 포함 창은 15~30분으로 예상한다(실측 아님). 원격은 개발 환경 하나뿐이므로 영향 대상은 개발·검증 사용자다.
+창 동안 로그인·토큰 갱신·가입·재설정이 실패하고(토큰 갱신 실패로 1시간 넘는 창에서는 클라이언트가 로그아웃될 수 있음), 모든 저장·제출·게시·관리 작업이 503을 받는다. 읽기 API는 DB가 응답하는 한 유지된다. Resend 웹훅은 재시도되고, Cron 메일 발송은 해제 후로 밀린다. 현재 데이터 규모(DB 약 20MiB, R2 452개 약 6MB)에서 백업 자체는 수 분이며, 대기 포함 창은 15~30분으로 예상한다(실측 아님). 원격은 개발 환경 하나뿐이므로 영향 대상은 개발·검증 사용자다.
