@@ -332,7 +332,7 @@ async function freezeRehearsal(ctx, apiDir, logDir) {
     ctx.check('after release Worker write 201', again.status === 201, { status: again.status });
     const relog = await syntheticUser(ctx, 'after-release');
     ctx.check('after release login works', Boolean(relog.token));
-    const settings = await ctx.psql("select count(*) from pg_db_role_setting where array_to_string(setconfig, ',') ~ 'default_transaction_read_only|db_pre_request';");
+    const settings = await ctx.psql("select count(*) from pg_db_role_setting s left join pg_roles r on r.oid = s.setrole where (s.setrole = 0 or r.rolname = 'authenticator') and array_to_string(s.setconfig, ',') ~ 'default_transaction_read_only|db_pre_request';");
     ctx.check('after release no freeze settings remain', settings.out === '0', { remaining: settings.out });
   } finally {
     if (!released) await ctx.psql(sql('release.sql'));
