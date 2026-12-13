@@ -17,10 +17,16 @@ const SNAPSHOT_SQL = `select json_build_object(
     select 1 from pg_db_role_setting where setrole='authenticator'::regrole
     and 'pgrst.db_pre_request=public.classtime_write_freeze_guard'=any(setconfig)),
   'xmax', pg_snapshot_xmax(pg_current_snapshot())::text,
-  'tuples', (select json_object_agg(schemaname, n) from (
-     select schemaname, sum(n_tup_ins + n_tup_upd + n_tup_del)::text n from pg_stat_all_tables
-     where schemaname in ('public','private','api','auth','storage','vault','supabase_migrations')
-     group by schemaname) s),
+  'tuples', (select json_object_agg(schema_name, n) from (
+     select ns.nspname as schema_name,
+       case when count(st.relid) = 0 then '0'
+         when count(st.relid) = count(st.n_tup_ins + st.n_tup_upd + st.n_tup_del)
+         then sum(st.n_tup_ins + st.n_tup_upd + st.n_tup_del)::text
+         else null end as n
+     from pg_namespace ns
+     left join pg_stat_all_tables st on st.schemaname = ns.nspname
+     where ns.nspname in ('public','private','api','auth','storage','vault','supabase_migrations')
+     group by ns.nspname) s),
   'writers', (select count(*) from pg_stat_activity where datname = current_database()
      and pid <> pg_backend_pid() and backend_xid is not null),
   'readOnlyRoles', (select json_object_agg(r.rolname, coalesce(
@@ -91,7 +97,7 @@ function assessFreeze(r = {}) {
   if (r.criteriaVersion !== 2) throw Error('Unsupported freeze criteria version');
   const { worker:w, cron:c, before:b, after:a, drain:d, released:u, approval:p, db } = r;
   const start = time(w?.frozenAt), end = time(u?.at);
-  const windowOK = filled(r.backupId) && start < time(b?.at) && time(b?.at) < time(a?.at) && time(a?.at) < end;
+  const windowOK = typeof r.backupId === 'string' && /^CT-[0-9]{8}T[0-9]{9}Z$/.test(r.backupId) && start < time(b?.at) && time(b?.at) < time(a?.at) && time(a?.at) < end;
   const covers = o => windowOK && time(o?.from) <= start && time(o?.to) >= end && o.complete === true;
   const status = ok => ok ? 'PASS' : 'FAIL';
   const cronEvidence = covers(c) && c.versionId === w.versionId && c.executedRuns === 0 &&
@@ -115,7 +121,7 @@ function assessFreeze(r = {}) {
       return ['25006','42501','network-denied'].includes(x.reason);
     return x.reason === 'read-only' && x.sqlState === '25006';
   });
-  const counters = snapshots.every(s => schemas.every(k => /^\d+$/.test(String(s?.tuples?.[k]))));
+  const counters = snapshots.every(s => schemas.every(k => typeof s?.tuples?.[k] === 'string' && /^\d+$/.test(s.tuples[k])));
   const checks = {
     approval: status(windowOK && p?.scope === 'write-freeze' && filled(p.approvedBy) &&
       p.backupId === r.backupId && time(p.approvedAt) <= start),
