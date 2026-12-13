@@ -2,7 +2,37 @@
 
 [비공개 백업·복구 승인 게이트](PRIVATE_CLASSROOM_BACKUP_RECOVERY.md) 3장 1단계("승인된 유지보수 절차로 쓰기 중지")의 실행 절차다. **2026-12-14 dev에서 v19용 절차 실행, [최종 판정](BACKUP_VERIFICATION_STATUS.md)은 동결 기준 미충족.** 실제 동결 적용·서비스 중단·운영 백업은 각각 사용자 승인이 필요하다. 2026-12-13 백업은 동결 증거가 없으므로 `PRELIMINARY_ONLY`로 보존하며 이 절차로 소급 승격하지 않는다.
 
-## 후속 사전 점검 (2026-12-14, 신규 백업 실행 보류)
+## 신규 창의 기준 v2 (2026-12-14, 실행 보류)
+
+버전 없는 기존 기록은 v1으로만 재현한다. 기존 판정이나 과거 승인을 v2로 옮기지 않는다. 신규 창은 최상위와 writeFreeze 원본에 동일한 숫자 criteriaVersion=2와 고유한 backupId를 둔다. 승인 JSON에도 같은 backupId(CT- 뒤 UTC yyyyMMddTHHmmssfffZ), scope=write-freeze, 실제 approvedBy와 시간대 포함 approvedAt을 기록한다. 승인 파일은 승인 후에만 만든다. 승인 일시는 동결보다 늦을 수 없다.
+
+| 조건 | v1 | v2 |
+|---|---|---|
+| 예약 작업 | 생략 1회 이상 필수 | 등록 수가 양수이고 scheduled 핸들러가 있으면 창의 예정 횟수 전부 실제 생략, 실행 0, 생략 로그 및 해제 후 재개가 필요하다. 등록 0, 핸들러 없음, 예정·생략·실행 모두 0일 때만 N/A다. 두 경우 모두 해당 버전의 전 구간 설정 불변과 완전한 실행 로그가 필요하다. 설정 화면 한 장이나 로그 미수집은 FAIL이다. |
+| 자체 호스팅 | 네 역할 설정 | self-hosted는 네 역할의 양쪽 설정과 아래 경로별 실측을 모두 요구한다. |
+| Supabase | 역할 설정 동일 요구 | supabase-hosted는 관리 역할을 변경하지 않은 상태로 관리 서비스 검토 기록과 공통 실측을 요구한다. 역할 설정 강제 변경, 권한 상승, 시스템 카탈로그 수정 금지. |
+| 시간과 원본 | 불리언 집계 | 서버 시각, 승인 범위, 배포 버전 및 백업 ID를 대조한다. 시작→전 스냅샷→후 스냅샷→해제 순서다. Cron·R2·백그라운드 증거는 전체 구간을 포함한다. 누락·불일치 FAIL, N/A는 예약 작업만 가능하다. |
+
+### 공통 실측과 지원 범위
+
+1. Worker 100% 동결과 시작·종료 503, DB 읽기 전용 및 PostgREST 가드, 세션 교체를 확인한다. 차단 시각부터 최소 300초와 최대 요청 시간 이상 대기한다. 진행 중 예약 업로드와 양쪽 쓰기 세션은 0이어야 한다. 일곱 스키마별 튜플 수를 비교한다. 누락을 0으로 간주하지 않는다.
+2. 가입, 로그인, 토큰 갱신, 계정 수정, PostgREST 사용자·서비스 역할, 직접·풀러 일반 및 명시적 READ WRITE 각각에 대해 정상→차단→정상 대조와 변경 0, 근거 참조를 남긴다. 동결 중 시험은 전 스냅샷 전에 한다. 장애나 인증 실패는 증거가 아니다. Auth는 DB 읽기 전용 오류 25006 연계, PostgREST는 405와 25006, DB는 25006 또는 권한 거부 42501 또는 검증된 네트워크 거부를 확인한다. 별도 승인된 합성 계정과 격리 환경만 쓴다.
+3. 관리 작업, 내부 작업 큐, DB 예약 작업, 웹훅, Storage, 관리 콘솔, 기존 연결과 백업 계정을 검토한다. 관리형 서비스의 미확인 경로 또는 쓰기가 하나라도 있으면 FAIL이다. R2는 분석상 쓰기 0과 전후 목록 일치를 모두 요구한다. 원본 증거와 로그 참조의 진위는 검토자가 대조한다. 판정기는 외부 로그를 직접 조회하지 않는다.
+4. 해제 후 원래 배포와 응답, DB 설정·가드 제거, 로그인과 쓰기 복구를 확인한다. 동결 PASS만으로 복원·배포를 승인하지 않는다. 매니페스트, R2, 실제 격리 복원과 데이터·권한·인증·API·마이그레이션 검증은 그대로다.
+
+[Supabase 권한 안내](https://supabase.com/kb/troubleshooting/permission-errors-when-granting-custom-roles-access-to-the-auth-schema-9e32e7)에 따르면 postgres는 슈퍼유저가 아니며 예약된 Auth 관리 역할을 취득할 수 없다. [네트워크 제한](https://supabase.com/docs/guides/platform/network-restrictions)은 직접 연결과 풀러에 적용되며 HTTPS Auth·PostgREST·Storage는 별도로 검증한다. 제한된 출발지와 쓰기 권한이 없는 전용 백업 계정으로 필요한 덤프 범위가 확보되는지 격리 검증한다. 기존 연결과 관리형 쓰기까지 입증할 수 없다면 Supabase 지원을 통해 유지보수 범위와 증거 제공 가능성을 확인한다. 어느 방식도 검증 전에는 통과 근거가 아니다.
+
+현재 실행기의 postgres 연결은 격리 DB에서 기본값 on에도 명시적 READ WRITE 삽입이 가능했다. 롤백 후 잔여 행은 0이었다. 실행기는 원격 접속 전에 중단한다. v19에서 fetch만 확인한 과거 조회는 신규 창의 미실행 증거가 아니다. 아래는 원격 변경이 없는 점검·판정 명령이다. JSON은 암호화된 증거 볼륨에서만 읽는다. 새 백업 실행 명령은 아직 유효하지 않다.
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -File .\scripts\backup-write-freeze\run-final-backup.ps1 -PreflightOnly
+node scripts/backup-write-freeze.cjs assess B:\evidence\freeze-v2.json
+node scripts/backup-verification-status.cjs B:\evidence\review-v2.json
+```
+
+freeze-v2.json은 원본 집계이며 review-v2.json의 writeFreeze에 같은 객체를 넣는다. 판정 결과를 입력으로 재사용하지 않는다. [회귀 테스트](../../tests/backup-write-freeze.test.cjs)의 hosted 함수는 필드 형식 설명용 합성 예시다. 실측값으로 대체하지 않은 예시는 승인 증거로 쓸 수 없다.
+
+## v1 후속 사전 점검 이력 (아래는 개정 전 기록)
 
 저장소 루트에서 아래 명령만 실행한다. 네트워크, 인증 정보, 볼륨이 필요 없다. 현재 조합에서 종료 코드 1이 예상된다. 이는 로컬 차단 조건 검사이며 원격 검증 성공이나 실행 허가를 뜻하지 않는다.
 

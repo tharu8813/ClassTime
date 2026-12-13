@@ -1,5 +1,7 @@
 # 백업 검증 최종 판정과 기존 백업 조사
 
+이 문서의 2026-12-14 판정은 v1이다. [동결 기준 v2](BACKUP_WRITE_FREEZE.md)는 향후 승인된 신규 창에만 적용하고 아래 기록을 소급 변경하지 않는다.
+
 ## 2026-12-14 신규 백업 종료 판정
 
 `WriteFreezeVerified=false`, `RestoreVerified=false`, `CanRestore=false`, `BackupStatus=PRELIMINARY_ONLY`, `DeploymentAuthorized=false`.
