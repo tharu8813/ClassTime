@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { dockerArgs, dockerBin } from './docker.ts';
 import { z } from 'zod';
 import {
   Addon,
@@ -268,12 +269,12 @@ describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 3)', () => {
 // PostgREST without the Worker, so WRITE_FREEZE alone is not a freeze. Exercised as the non-superuser postgres
 // role (database owner, pg_signal_backend), the same rights the hosted project gives the operator.
 describe.skipIf(!enabled)('Database write freeze (disposable stack)', () => {
-  const containers = () => execFileSync('docker', ['ps', '--filter', 'name=supabase_db_', '--format', '{{.Names}}'], { encoding: 'utf8' })
+  const containers = () => execFileSync(dockerBin, dockerArgs(['ps', '--filter', 'name=supabase_db_', '--format', '{{.Names}}']), { encoding: 'utf8' })
     .trim().split('\n').filter(Boolean);
   const psql = (sql: string) => {
     const names = containers();
     expect(names).toHaveLength(1);
-    return execFileSync('docker', ['exec', '-i', names[0]!, 'psql', '-X', '-At', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
+    return execFileSync(dockerBin, dockerArgs(['exec', '-i', names[0]!, 'psql', '-X', '-At', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1']),
       { input: sql, encoding: 'utf8' }).trim();
   };
   // New sessions pick up the database default; pooled API connections must be replaced.
@@ -334,9 +335,11 @@ describe.skipIf(!enabled)('Database write freeze (disposable stack)', () => {
       ];
       for (const res of await Promise.all(authWrites)) expect(res.status).toBeGreaterThanOrEqual(400);
       expect(psql(`select count(*) from auth.users where email like 'ct-it-frozen-%';`)).toBe('0');
+      expect(psql('show default_transaction_read_only;')).toBe('on'); // a fresh operator session is read-only as well
       expect(psql(`select display_name from public.profiles where id = '${user.id}';`)).toBe('Before freeze');
     } finally {
-      psql('alter database postgres reset default_transaction_read_only;' + recycle);
+      // A new session is read-only too, so the operator must lift it for this session before the reset.
+      psql('set default_transaction_read_only = off; alter database postgres reset default_transaction_read_only;' + recycle);
     }
 
     expect(psql('select coalesce((select array_to_string(setconfig, \',\') from pg_db_role_setting where setdatabase = (select oid from pg_database where datname = \'postgres\') and setrole = 0), \'\');'))

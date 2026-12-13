@@ -63,10 +63,15 @@ def run(args, data=None):
     )
 
 
+SERVE = P("/serve.json").exists()
+
+
 def inspect():
     require(os.getpid() > 1 and P("/sys/class/net/lo").exists())
+    # Serve mode adds one NIC behind QEMU restrict=on (serve.py checks that nothing leaves the guest).
+    nics = {n.name for n in P("/sys/class/net").iterdir()}
     require(
-        len(list(P("/sys/class/net").iterdir())) == 1
+        nics == ({"lo", "eth0"} if SERVE else {"lo"})
         and len(P("/proc/swaps").read_text().splitlines()) == 1
     )
     require(
@@ -852,6 +857,14 @@ rollback;""",
             P("/db" + log).read_bytes().count(b"WARNING:"),
             P("/db" + log).read_bytes().count(b"ERROR:"),
         )
+        if SERVE:
+            # Only after every audit above passed: expose the restored database to the host tests.
+            import importlib.util
+
+            spec = importlib.util.spec_from_file_location("serve", "/serve.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            mod.serve(say, require, sql)
     finally:
         diag("stop", run(["pg_ctl", "-D", db, "-m", "fast", "-w", "stop"]))
     say("EVIDENCE_ONLY", len(absent))

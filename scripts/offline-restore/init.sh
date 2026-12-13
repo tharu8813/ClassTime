@@ -11,10 +11,23 @@ modprobe virtio_pci
 modprobe virtio_blk
 sleep 1
 echo VM-START
-test ! -e /sys/class/net/eth0
 test "$(wc -l </proc/swaps)" = 1
-test "$(ls /sys/class/net)" = lo
-echo VM-ISOLATED
+if [ -e /serve.json ]; then
+  # Serve mode: one NIC behind QEMU restrict=on (no outward connections). serve.py re-checks egress.
+  modprobe virtio_net
+  sleep 1
+  test "$(ls /sys/class/net | tr '\n' ' ')" = "eth0 lo "
+  ip link set lo up
+  ip addr add 10.0.2.15/24 dev eth0
+  ip link set eth0 up
+  # A real default route, so the egress check proves QEMU blocks traffic, not that no route exists.
+  ip route add default via 10.0.2.2
+  echo VM-RESTRICTED
+else
+  test ! -e /sys/class/net/eth0
+  test "$(ls /sys/class/net)" = lo
+  echo VM-ISOLATED
+fi
 tar xf /dev/vda -C /db 2>/dev/null
 echo VM-DB
 mount --bind /dev /db/dev

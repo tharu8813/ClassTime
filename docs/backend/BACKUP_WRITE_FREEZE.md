@@ -51,7 +51,7 @@ R2 분석은 2026-12-14에 읽기 전용으로 확인했다. 2026-12-11~14 `clas
 6. SHA-256 매니페스트 생성, 매니페스트 해시는 백업 볼륨 밖에 보관.
 7. 기록(집계만)을 암호화 볼륨에 보존. Git·CI 금지.
 8. 실패 시: 복사 중지, 부분 백업은 FAILED 표시 후 보존, 9단계로 해제, 실패 단계만 보고.
-9. 복구: `alter database postgres reset default_transaction_read_only` → 같은 두 역할 연결 교체 → 변수 제거 배포 → 쓰기·로그인 프로브 정상 → Cron 재개 확인. 실패해도 이 단계는 항상 실행한다.
+9. 복구: 새 운영자 세션도 읽기 전용이므로 먼저 `set default_transaction_read_only = off` 후 `alter database postgres reset default_transaction_read_only`(CI에서 확인: 이 순서가 아니면 해제가 거부됨) → 같은 두 역할 연결 교체 → 변수 제거 배포 → 쓰기·로그인 프로브 정상 → Cron 재개 확인. 실패해도 이 단계는 항상 실행한다.
 10. 독립 VM 복원 검증과 상태 산정 실행.
 
 ## 4. 예상 서비스 영향

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -83,14 +84,15 @@ def stage(src, dst):
                 require(digest(src / f.name) == hashlib.file_digest(b, "sha256").hexdigest())
 
 
-def entry(name, data, ino):
+def entry(name, data, ino, directory=False):
     name = name.encode() + b"\0"
-    fields = [ino, stat.S_IFREG | 0o755, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name), 0]
+    mode = (stat.S_IFDIR if directory else stat.S_IFREG) | 0o755
+    fields = [ino, mode, 0, 0, 2 if directory else 1, 0, len(data), 0, 0, 0, 0, len(name), 0]
     head = b"070701" + b"".join(("%08x" % x).encode() for x in fields) + name
     return head + b"\0" * (-len(head) % 4) + data + b"\0" * (-len(data) % 4)
 
 
-def boot(kit, work):
+def boot(kit, work, serve=None):
     manifest = json.loads(
         (HERE.parents[1] / "supabase/migration-manifest.json").read_text(encoding="utf8")
     )
@@ -99,9 +101,17 @@ def boot(kit, work):
         ("init", (HERE / "init.sh").read_bytes().replace(b"\r", b"")),
         ("check.py", (HERE / "guest.py").read_bytes()),
         ("expected", versions.encode()),
-        ("TRAILER!!!", b""),
     ]
-    data = b"".join(entry(n, b, i + 1) for i, (n, b) in enumerate(files))
+    dirs = set()
+    if serve is not None:
+        # Serve mode: pinned Auth/PostgREST from the sealed kit, the serve module and this run's config.
+        files += [("serve.json", serve), ("serve.py", (HERE / "serve.py").read_bytes()),
+                  ("srv/auth", (kit / "bin/auth").read_bytes()), ("srv/postgrest", (kit / "bin/postgrest").read_bytes())]
+        dirs = {"srv", "srv/auth-migrations"}
+        files += [("srv/auth-migrations/" + p.name, p.read_bytes()) for p in sorted((kit / "bin/auth-migrations").iterdir())]
+    entries = [entry(d, b"", i + 1, True) for i, d in enumerate(sorted(dirs))]
+    entries += [entry(n, b, len(dirs) + i + 1) for i, (n, b) in enumerate(files + [("TRAILER!!!", b"")])]
+    data = b"".join(entries)
     first = (kit / "init.gz").read_bytes()
     (work / "boot.gz").write_bytes(first + b"\0" * (-len(first) % 4) + gzip.compress(data))
 
@@ -113,7 +123,7 @@ def verify_kit(kit, seal):
     require(spec["image"] == IMAGE)
     hashes = spec["files"]
     files = {"init.gz", "kernel", "pg.tar"} | {
-        p.relative_to(kit).as_posix() for p in (kit / "qemu").rglob("*") if p.is_file()
+        p.relative_to(kit).as_posix() for d in ("qemu", "bin") for p in (kit / d).rglob("*") if p.is_file()
     }
     require("qemu/qemu-system-x86_64.exe" in files and files == hashes.keys())
     for name in files:
@@ -121,13 +131,22 @@ def verify_kit(kit, seal):
 
 
 def run():
-    require(os.name == "nt" and len(sys.argv) == 5 and sys.argv[1] == "--real")
+    serving = len(sys.argv) == 7 and sys.argv[1] == "--serve"
+    require(os.name == "nt" and (serving or (len(sys.argv) == 5 and sys.argv[1] == "--real")))
     kit = Path(sys.argv[2])
+    serve = None
+    if serving:
+        ports = [int(sys.argv[5]), int(sys.argv[6])]
+        require(all(1024 < p < 65536 for p in ports) and ports[0] != ports[1])
+        # This run's keys and bridge token arrive on stdin and are written only into the boot image on R:.
+        serve = sys.stdin.buffer.read(65536)
+        cfg = json.loads(serve)
+        require(cfg["external"] == "http://127.0.0.1:%d" % ports[0] and len(cfg["bridgeToken"]) >= 32)
     check()
     verify_kit(kit, sys.argv[3])
     with tempfile.TemporaryDirectory(prefix="ct-proof-", dir="R:/") as tmp:
         work = Path(tmp)
-        boot(kit, work)
+        boot(kit, work, serve)
         stage(Path(sys.argv[4]), work / "input.tar")
         cmd = [
             kit / "qemu/qemu-system-x86_64.exe",
@@ -143,7 +162,9 @@ def run():
             "-serial",
             "stdio",
             "-nic",
-            "none",
+            # restrict=on: the guest cannot open any connection; only the host's 127.0.0.1 ports forward in.
+            "user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:%d-:8000,hostfwd=tcp:127.0.0.1:%d-:8001" % tuple(ports)
+            if serving else "none",
             "-machine",
             "q35,accel=whpx",
             "-smp",
@@ -169,18 +190,32 @@ def run():
             "PATH": str(kit / "qemu") + ";" + os.environ["SystemRoot"] + "/System32",
         }
         check()
-        result = subprocess.run(
+        proc = subprocess.Popen(
             cmd,
             cwd=kit,
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            timeout=420,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
-        lines = result.stdout.decode(errors="replace").splitlines()
-        require(result.returncode == 0 and "VM-ISOLATED" in lines and "VM-DONE" in lines)
+        timer = threading.Timer(3600 if serving else 420, proc.kill)
+        timer.start()
+        lines = []
+        try:
+            for raw in proc.stdout:
+                line = raw.decode(errors="replace").rstrip("\r\n")
+                lines.append(line)
+                if serving and (line.startswith(("CT ", "VM-"))):
+                    # The host test runner waits for VM-SERVING; only marker and aggregate lines are relayed.
+                    print(line, flush=True)
+            code = proc.wait()
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+        marker = "VM-RESTRICTED" if serving else "VM-ISOLATED"
+        require(code == 0 and marker in lines and "VM-DONE" in lines)
         reports = [line[3:] for line in lines if line.startswith("CT ")]
         require(reports and re.fullmatch(r"EVIDENCE_ONLY \d+", reports[-1]))
         return reports
