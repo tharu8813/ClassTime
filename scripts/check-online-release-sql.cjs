@@ -42,13 +42,23 @@ function checkCandidate(candidate, read = readLocal) {
   verify(candidate.separateCollectorReview, 'supabase/review/shared_email_usage_collector.sql');
   if (names.includes('shared_email_usage_collector')) throw new Error('Collector mixed into disposable review inventory');
   verify(candidate.separatePromotionReview, 'supabase/review/promotion-candidates/20261212000000_classtime_multi_teacher_promotion_gate.sql');
-  // Full-stack overlay must run only on the rollback pass; baseline commit
-  // stays unchanged. Pin the gate SQL, and check exact order and uniqueness.
+  // Full-stack overlay remains rollback-only here; the connected lifecycle
+  // commits the same pinned versioned candidate on the disposable reset.
   const integrationLines = workflow.split(/\r?\n/).map(line => line.trim());
   const promotionBlock = ["if [[ \"$1\" = ROLLBACK ]]; then","cat supabase/review/shared_email_quota_retry_guard.sql","cat supabase/review/shared_email_usage_collector.sql","cat supabase/review/promotion-candidates/20261212000000_classtime_multi_teacher_promotion_gate.sql","cat supabase/review/promotion-candidates/online_stack_disabled_regression.sql","fi","printf '%s;\\n' \"$1\""];
   if (!integrationLines.join('\n').includes(promotionBlock.join('\n')) ||
       promotionBlock.slice(1,5).some(line => integrationLines.filter(item => item === line).length !== 1)) {
     throw new Error('Full-stack promotion rollback boundary changed');
+  }
+  const rollbackCheck = [
+    'apply_review ROLLBACK | review_db',
+    'test -n "$before" && test "$before" = "$(fingerprint)" || exit 1',
+    'node scripts/build-online-migration-review.cjs --versioned-review | review_db',
+  ];
+  if (!integrationLines.join('\n').includes(rollbackCheck.join('\n')) ||
+      rollbackCheck.some(line => integrationLines.filter(item => item === line).length !== 1) ||
+      integrationLines.includes('apply_review COMMIT | review_db')) {
+    throw new Error('Connected full-schema review boundary changed');
   }
   // Also verify the separately tested quota candidate stays inside its
   // rollback-only boundary. A matching file digest alone cannot prove this.

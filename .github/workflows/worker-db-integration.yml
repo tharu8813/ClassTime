@@ -243,8 +243,9 @@ jobs:
           test "${#db[@]}" -eq 1
           npm exec --yes --package=supabase@2.79.0 -- supabase db reset --local --no-seed
           docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc "select not exists(select 1 from auth.users) and not exists(select 1 from public.workspaces) and not exists(select 1 from private.classroom_owner);" | grep -qx t
-          # Exercise the exact ordered candidate twice on the disposable database.
-          # A rollback must restore the pre-review catalog before the real fixture.
+          # Rollback-only catalog check, followed by the exact pinned versioned
+          # candidate on the empty disposable database. No migration ledger or
+          # hosted schema is changed by the second rehearsal.
           apply_review() {
             printf 'BEGIN;\n'
             cat supabase/review/student_progress_history_conflict_fix.sql
@@ -274,7 +275,7 @@ jobs:
           before=$(fingerprint)
           apply_review ROLLBACK | review_db
           test -n "$before" && test "$before" = "$(fingerprint)" || exit 1
-          apply_review COMMIT | review_db
+          node scripts/build-online-migration-review.cjs --versioned-review | review_db
           review_db -c "notify pgrst, 'reload schema';"
       - name: Wait for reviewed PostgREST schema readiness
         shell: bash
@@ -302,7 +303,7 @@ jobs:
           }
           throw Error('Reviewed PostgREST schema not ready');
           JS
-      - name: Worker multi-teacher lifecycle against real disposable Auth and SQL
+      - name: Worker multi-teacher lifecycle against real disposable Auth and full 36-source SQL
         env:
           CLASSTIME_INTEGRATION: '1'
           CLASSTIME_MULTI_TEACHER_INTEGRATION: '1'

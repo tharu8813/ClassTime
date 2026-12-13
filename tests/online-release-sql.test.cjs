@@ -77,3 +77,19 @@ test('full-stack promotion overlay cannot be included in baseline commit pass', 
   plan.separatePromotionReview.sha256='0'.repeat(64);
   assert.throws(()=>checkCandidate(plan),/SHA-256/);
 });
+
+test('connected disposable lifecycle requires the full pinned versioned candidate after rollback', () => {
+  const workflow='.github/workflows/worker-db-integration.yml';
+  const root=path.resolve(__dirname,'..');
+  const original=fs.readFileSync(path.join(root,workflow),'utf8');
+  const full='node scripts/build-online-migration-review.cjs --versioned-review | review_db';
+  for(const change of [
+    text=>text.replace(full,'apply_review COMMIT | review_db'),
+    text=>text.replace(full,full+'\n          '+full),
+    text=>text.replace('apply_review ROLLBACK | review_db','# skipped rollback'),
+  ]){
+    const mutated=change(original);
+    assert.notEqual(mutated,original);
+    assert.throws(()=>checkCandidate(inventory,file=>file===workflow?Buffer.from(mutated):fs.readFileSync(path.join(root,file))),/Connected full-schema review boundary/);
+  }
+});

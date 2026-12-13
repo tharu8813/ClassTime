@@ -8,6 +8,7 @@ import { createLocalJWKSet,generateKeyPair,exportJWK,SignJWT } from 'jose';
 import { verifyWithKeySet } from '../../src/auth/jwt.ts';
 import { fileURLToPath } from 'node:url';
 import { createOnlineCandidate } from '../../src/online-candidate.ts';
+import { refreshReviewUsage } from '../../src/email/review-usage-collector.ts';
 import { defaultDeps } from '../../src/deps.ts';
 import { createReviewBackupArchive, verifyReviewBackupArchive } from '../../src/services/backup-archive.ts';
 import { storeReviewBackupArchive } from '../../src/services/backup-archive-storage.ts';
@@ -99,6 +100,43 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  try {
  const bucket=platform.env.CLASSTIME_STORAGE;
  let code='',mailCount=0,lastChallengeId='';
+ // The full versioned candidate, not the historical 33-source baseline,
+ // must back this lifecycle. Use synthetic provider aggregates only.
+ expect(sql("select to_regclass('private.review_email_usage_source') is not null and to_regclass('private.multi_teacher_promotion') is not null and not exists(select 1 from private.multi_teacher_promotion) and private.review_email_account_budget(clock_timestamp())='disabled';")).toBe('t');
+ const usageScope={account:'synthetic-lifecycle',environment:'review'};
+ const usageCredential='re_'+'x'.repeat(32);
+ const usageHash=createHash('sha256').update(usageCredential).digest('hex');
+ sql("insert into private.review_email_usage_source(account_label,environment_label,credential_sha256) values('synthetic-lifecycle','review','"+usageHash+"');");
+ const refreshUsage=()=>refreshReviewUsage({
+  scope:usageScope,credential:usageCredential,credentialSha256:usageHash,
+  writer:{
+   async begin(scope,hash){
+    expect(scope).toEqual(usageScope);expect(hash).toBe(usageHash);
+    const generation=sql("select private.review_begin_email_usage('synthetic-lifecycle','review','"+usageHash+"');");
+    expect(generation).toMatch(uuid);
+    return generation;
+   },
+   async finish(generation,sample){
+    expect(generation).toMatch(uuid);
+    expect(sample.daily_used).toBe(mailCount);
+    expect(sample.monthly_used).toBe(mailCount);
+    for(const reset of [sample.daily_reset_at,sample.monthly_reset_at])expect(reset).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    return sql("select private.review_finish_email_usage('"+generation+"',"+sample.daily_used+",100,"+sample.monthly_used+",3000,'"+sample.daily_reset_at+"','"+sample.monthly_reset_at+"');")==='t';
+   },
+  },
+  async fetchUsage(url,init){
+   expect(url).toBe('https://api.resend.com/usage');
+   expect(init.method).toBe('GET');
+   expect(init.redirect).toBe('error');
+   expect(sql("select private.review_email_account_budget(clock_timestamp());")).toBe('disabled');
+   const now=Date.now();
+   return Response.json({object:'usage',emails:{
+    daily:{used:mailCount,limit:100,resets_at:new Date(now+12*3600000).toISOString()},
+    monthly:{used:mailCount,limit:3000,resets_at:new Date(now+10*86400000).toISOString()},
+   }});
+  },
+ });
+
  const app=createOnlineCandidate({
   rateLimit:async()=>true,fetch:localFetch,
   async verifyAccessToken(token){
@@ -117,7 +155,14 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
   if(input.recipient!==admin.email||!uuid.test(input.challengeId))throw Error('Unexpected local mail fixture');
   const sessionId=sql(`select session_id from private.review_admin_email_challenges where id='${input.challengeId}' and user_id='${admin.id}';`);
   if(!uuid.test(sessionId))throw Error('Missing local challenge session');
-  expect(await rpc('review_email_send_permit',{p_kind:'admin',p_entity_id:input.challengeId,p_attempt:1,p_actor_id:admin.id,p_session_id:sessionId,p_recipient_hash:createHash('sha256').update(input.recipient).digest('hex'),p_cap:85})).toBe('allowed');
+  const permit={p_kind:'admin',p_entity_id:input.challengeId,p_attempt:1,p_actor_id:admin.id,p_session_id:sessionId,p_recipient_hash:createHash('sha256').update(input.recipient).digest('hex'),p_cap:85};
+  if(mailCount===0){
+   expect(await rpc('review_email_send_permit',permit)).toBe('disabled');
+   expect(sql("select count(*) from private.review_email_send_permits;")).toBe('0');
+  }
+  expect(await refreshUsage()).toBe(true);
+  expect(await rpc('review_email_send_permit',permit)).toBe('allowed');
+  expect(await rpc('review_email_send_permit',permit)).toBe('duplicate');
   expect(await rpc('review_bind_admin_provider',{p_actor_id:admin.id,p_session_id:sessionId,p_challenge_id:input.challengeId,p_provider_message_id:'fixture-'+crypto.randomUUID()})).toBe(true);
   code=input.code;lastChallengeId=input.challengeId;mailCount++;return true;
  }});
@@ -5221,6 +5266,11 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql("select not has_function_privilege('anon','api.review_restore_empty_archive(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('authenticated','api.review_restore_empty_archive(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE');")).toBe('t');
 
  expect(mailCount).toBe(browserApplicant?3:1);
+ expect(sql("select count(*) from private.review_email_send_permits where kind='admin';")).toBe(String(mailCount));
+ sql("delete from private.review_email_usage_source; update public.service_feature_flags set enabled=false where code='email_dispatch';");
+ expect(sql("select private.review_email_account_budget(clock_timestamp())='disabled' and not exists(select 1 from private.review_email_usage_refresh) and not exists(select 1 from private.multi_teacher_promotion);")).toBe('t');
+ console.log('PASS: complete 36-source lifecycle with synthetic usage collector, shared permit and disabled promotion');
+
  } finally {
   try{await adminBrowser?.dispose();}finally{
    try{await browser?.dispose();}finally{await platform.dispose();}

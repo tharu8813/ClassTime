@@ -117,3 +117,7 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 ### 운영 형태의 버전 SQL 후보 (미승인)
 
 #373은 4/4 CI를 통과했고 실제 disposable PostgREST 승격 승인/철회와 기존 연결 E2E도 통과했다. 후속 후보는 `build-online-migration-review.cjs --versioned-review`로 합성 fixture 전후 SQL을 제외하고 동일한 36개 검증 DDL 본문을 생성한다. 기본 전환 전제와 발송/정리 OFF를 확인하되 자동으로 역할·승인·플래그를 변경하지 않는다. 롤백 산출물과 버전 후보 본문 일치 테스트, CLI 생성 버전의 1회 ledger 등록, 원래 열 projection을 커밋 전후 동일하게 조회한 해시 대조, 기존 승인 철회 테스트를 수행한다. 산출물은 미승인 CI artifact이며 정식 migrations 트리에 커밋하지 않는다. 실제 쓰기 동결/백업/계정 승계/대상 프로젝트 확인/관리자 추가 인증 및 승인 전 적용 금지. 신규 CI 결과 미확인.
+
+### 전체 SQL 연결 lifecycle 후보
+
+#374의 정식 형태 후보는 3/3 CI 통과했다. 동일 36개 SQL의 CLI commit 전후 기존 105개 테이블 projection digest가 일치하고 승인 철회 및 이력 중복 방지 검증도 통과했다. 후속 CI는 reset 후 기존 rollback/catalog 검증을 유지하고, 33개 baseline 대신 검증한 36개 버전 후보를 일회용 DB에 적용하여 기존 다중 교사 Auth/브라우저/Electron/R2 lifecycle을 실행한다. 합성 usage source, 실제 owner-only begin/finish 트랜잭션, 합성 provider 응답과 service-role permit을 연결한다. 최초 표본 없이 발송 허가를 거부하고 refresh 중 이전 표본 무효화, 중복 허가 거부, 실제 허가 수와 합성 발송 수 일치 및 종료 후 source/flag 비활성화를 검사한다. 실제 provider 요청/키, hosted 승인, 운영 migration 등록 없음. 실제 연결 CI는 미확인이다. 온라인 entry 승인 테스트는 별도로 유지하며 실제 발송 Worker에는 수집기를 import하지 않는다.
