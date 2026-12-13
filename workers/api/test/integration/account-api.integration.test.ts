@@ -320,8 +320,8 @@ describe.skipIf(!enabled)('Database write freeze (disposable stack)', () => {
         headers: { apikey: PUBLISHABLE, Authorization: `Bearer ${user.token}` } })).status === 200 ? true : undefined), 'Auth read');
       expect((await request('/v1/me', { headers: auth(user) })).status).toBe(200); // Worker read path, live session RPC included
       // RPCs to STABLE functions run read-only in PostgREST and stay available (the guard itself is one).
-      const stableRpc = await fetch(`${SUPABASE_URL}/rest/v1/rpc/classtime_write_freeze_guard`, { method: 'POST',
-        headers: { ...serverHeaders(), 'Content-Type': 'application/json' }, body: '{}' });
+      const stableRpc = await until(async () => { const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/classtime_write_freeze_guard`, { method: 'POST',
+        headers: { ...serverHeaders(), 'Content-Type': 'application/json' }, body: '{}' }); return r.status === 404 ? undefined : r; }, 'schema reload');
       expect(stableRpc.status).toBe(200);
 
       const direct = await patchProfile(user, 'During freeze');

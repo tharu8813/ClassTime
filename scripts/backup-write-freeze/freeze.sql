@@ -19,6 +19,7 @@ grant execute on function public.classtime_write_freeze_guard() to anon, authent
 alter role authenticator set pgrst.db_pre_request = 'public.classtime_write_freeze_guard';
 alter database postgres set default_transaction_read_only = on;
 notify pgrst, 'reload config';
+notify pgrst, 'reload schema';
 -- New connections pick up both settings; the count is printed for the operator log.
 select count(pg_terminate_backend(pid)) from pg_stat_activity
  where usename in ('authenticator', 'supabase_auth_admin') and pid <> pg_backend_pid();
