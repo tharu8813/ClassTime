@@ -12,7 +12,11 @@ export interface UsageWriter {
   begin(scope:UsageScope, credentialSha256:string):Promise<string|null>;
   finish(generation:string, sample:UsageSample):Promise<boolean>;
 }
-type UsageFetch = (url:string, options:RequestInit)=>Promise<Response>;
+// The isolated collector uses a credential-omitting fetch contract. Workers'
+// generated RequestInit omits the browser credentials member, so model it
+// explicitly here without broadening the general Worker fetch type.
+export type UsageRequestInit = RequestInit & {credentials:'omit'};
+type UsageFetch = (url:string, options:UsageRequestInit)=>Promise<Response>;
 interface RefreshOptions {
   scope:UsageScope;
   credential:string;
