@@ -8,6 +8,12 @@ const FREEZE_STEPS = ['approval', 'workerFrozen', 'cronSkipped', 'databaseWrites
 
 // Read-only SQL run at freeze start and after the backup. Counters cover every schema a client,
 // the Worker, Auth or an operator can write. Statistics are cumulative, so any delta is a write.
+// Client sessions other than the managed service roles and this script's own (application_name
+// classtime-backup*). Any such session during the window is a possible writer and fails v3.
+const FOREIGN_SESSIONS = `(select count(*) from pg_stat_activity where datname = current_database()
+     and pid <> pg_backend_pid() and backend_type = 'client backend'
+     and usename not in ('authenticator','supabase_auth_admin','supabase_admin','supabase_storage_admin','pgbouncer','supabase_read_only_user')
+     and coalesce(application_name,'') not like 'classtime-backup%')`;
 const SNAPSHOT_SQL = `select json_build_object(
   'at', clock_timestamp(),
   'databaseReadOnly', current_setting('transaction_read_only') = 'on' and exists (
@@ -29,6 +35,10 @@ const SNAPSHOT_SQL = `select json_build_object(
      group by ns.nspname) s),
   'writers', (select count(*) from pg_stat_activity where datname = current_database()
      and pid <> pg_backend_pid() and backend_xid is not null),
+  'statsReset', (select coalesce(stats_reset::text, 'never') from pg_stat_database where datname = current_database()),
+  'sequences', (select md5(coalesce(string_agg(schemaname||'.'||sequencename||'='||coalesce(last_value::text,'null'), ',' order by schemaname, sequencename), ''))
+     from pg_sequences where schemaname in ('public','private','api','auth','storage','vault','supabase_migrations')),
+  'foreignAdminSessions', ${FOREIGN_SESSIONS},
   'readOnlyRoles', (select json_object_agg(r.rolname, coalesce(
      (select bool_or(c = 'default_transaction_read_only=on') from pg_db_role_setting s, unnest(s.setconfig) c
       where s.setrole = r.oid and s.setdatabase in (0,(select oid from pg_database where datname=current_database()))), false))
@@ -148,6 +158,93 @@ function assessFreeze(r = {}) {
     (k === 'cronSkipped' && checks[k] === 'N/A')) };
 }
 
+// V3: hosted Supabase cannot block an explicit READ WRITE transaction on the managed postgres
+// connection without changing managed roles. V3 never reports that as blocked. It verifies every
+// other control, observes every admin-capable session for the whole window, and names the remaining
+// risk so that only a separate, backup-specific human decision can accept it.
+const V3_STEPS = ['approval', 'workerFrozen', 'authBlocked', 'postgrestBlocked', 'cronSkipped', 'backupSessionReadOnly',
+  'adminAccessIsolated', 'inflightDrained', 'dbWriteCountersStable', 'statsNotReset', 'sequencesStable',
+  'r2WriteOpsZero', 'listingStable', 'r2ObjectIntegrity', 'dbR2References', 'released'];
+// The only risk V3 may name. Unverified paths, real changes, missing evidence or a failed restore never qualify.
+const ACCEPTABLE_RISKS = ['adminExplicitReadWrite'];
+
+function assessFreezeV3(r = {}) {
+  if (r.criteriaVersion !== 3) throw Error('Unsupported freeze criteria version');
+  const { worker:w, cron:c, before:b, after:a, drain:d, released:u, approval:p, db, dump, access } = r;
+  const status = ok => ok ? 'PASS' : 'FAIL';
+  const start = time(w?.frozenAt), end = time(u?.at);
+  const windowOK = r.environment === 'supabase-hosted' && typeof r.backupId === 'string' &&
+    /^CT-[0-9]{8}T[0-9]{9}Z$/.test(r.backupId) && start < time(b?.at) && time(b?.at) < time(a?.at) && time(a?.at) < end;
+  const covers = o => windowOK && time(o?.from) <= start && time(o?.to) >= end && o.complete === true;
+  const probe = (name, check) => {
+    const x = db?.probes?.[name];
+    return windowOK && filled(x?.evidenceRef) && x.before === 'allowed' && x.during === 'blocked' && x.after === 'allowed' &&
+      x.mutations === 0 && start <= time(x.at) && time(x.at) <= time(b?.at) && check(x);
+  };
+  const cronEvidence = covers(c) && c.versionId === w.versionId && c.executedRuns === 0 &&
+    c.configurationUnchanged === true && filled(c.executionLogRef);
+  let cron = 'FAIL';
+  if (cronEvidence && c.registered === 0 && c.scheduledHandler === false && c.skippedRuns === 0 && c.dueRuns === 0) cron = 'N/A';
+  if (cronEvidence && count(c.registered) && c.registered > 0 && c.scheduledHandler === true &&
+      count(c.dueRuns) && c.dueRuns > 0 && c.skippedRuns === c.dueRuns && filled(c.skipLogRef)) cron = 'PASS';
+  const snapshots = [b, a];
+  const counters = snapshots.every(s => schemas.every(k => typeof s?.tuples?.[k] === 'string' && /^\d+$/.test(s.tuples[k])));
+  // Sampling covers the whole window at most every 10 s; one gap or one foreign session fails the check.
+  const samples = access?.samples;
+  const sampled = covers(access) && count(access.intervalSeconds) && access.intervalSeconds > 0 && access.intervalSeconds <= 10 &&
+    Array.isArray(samples) && samples.length >= Math.ceil((end - start) / 1000 / access.intervalSeconds) &&
+    samples.every(s => count(s?.foreignAdminSessions) && s.foreignAdminSessions === 0 && start <= time(s.at) && time(s.at) <= end) &&
+    samples.every((s, i) => i === 0 || (time(s.at) > time(samples[i - 1].at) &&
+      time(s.at) - time(samples[i - 1].at) <= access.intervalSeconds * 1000 + 5000));
+  const checks = {
+    approval: status(windowOK && p?.scope === 'write-freeze' && p.criteriaVersion === 3 && filled(p.approvedBy) &&
+      p.backupId === r.backupId && p.environment === r.environment && time(p.approvedAt) <= start),
+    workerFrozen: status(windowOK && filled(w.versionId) && w.writeFreezeVar === 'true' &&
+      w.probeStatus === 503 && w.endProbeStatus === 503 && w.trafficPercent === 100),
+    authBlocked: status(['signup', 'login', 'refresh', 'accountUpdate'].every(n =>
+      probe(n, x => x.reason === 'read-only' && x.sqlState === '25006')) && db.sessionsRecycled === true),
+    postgrestBlocked: status(['postgrestUser', 'postgrestService'].every(n =>
+      probe(n, x => x.http === 405 && x.sqlState === '25006')) &&
+      snapshots.every(s => s?.databaseReadOnly === true && s.postgrestGuard === true)),
+    cronSkipped: cron,
+    // pg_dump already runs REPEATABLE READ, READ ONLY; the session default is forced read-only too and the
+    // statement log for the backup application name must show no write or DDL statement.
+    backupSessionReadOnly: status(windowOK && dump?.transactionReadOnly === true && dump.defaultReadOnly === true &&
+      dump.writeStatements === 0 && dump.ddlStatements === 0 && filled(dump.applicationName) &&
+      dump.applicationName.startsWith('classtime-backup') && filled(dump.statementLogRef)),
+    // Not an assumption about who holds the password: every admin-capable session is observed.
+    adminAccessIsolated: status(sampled && access.agentsStopped === true && access.otherCredentialHolders === 0 &&
+      access.unverifiedPaths === 0 && filled(access.reviewRef) && snapshots.every(s => s?.foreignAdminSessions === 0)),
+    inflightDrained: status(windowOK && count(d?.waitedSeconds) && count(d.maxRequestSeconds) &&
+      d.waitedSeconds >= Math.max(300, d.maxRequestSeconds) && time(d.blockedAt) >= start &&
+      time(b.at) - time(d.blockedAt) >= d.waitedSeconds * 1000 && b.writers === 0 && d.openUploads === 0),
+    dbWriteCountersStable: status(windowOK && counters && a.writers === 0 && sameTuples(b.tuples, a.tuples)),
+    statsNotReset: status(windowOK && filled(b.statsReset) && b.statsReset === a.statsReset),
+    sequencesStable: status(windowOK && typeof b.sequences === 'string' && /^[0-9a-f]{32}$/.test(b.sequences) &&
+      b.sequences === a.sequences),
+    r2WriteOpsZero: status(covers(r.r2Window) && Array.isArray(r.r2Operations) && r.r2Operations.length > 0 &&
+      r.r2Operations.every(o => filled(o?.actionType) && count(o.requests) && (R2_READS.has(o.actionType) || !o.requests)) &&
+      r.r2Operations.some(o => o.requests > 0)),
+    listingStable: status(windowOK && count(r.listing?.before) && r.listing.before === r.listing.after && r.listing.identical === true),
+    r2ObjectIntegrity: status(windowOK && count(r.r2Check?.checked) && r.r2Check.checked > 0 &&
+      r.r2Check.checked === r.listing?.after && r.r2Check.mismatches === 0 && r.r2Check.missing === 0),
+    dbR2References: status(windowOK && count(r.references?.checked) && r.references.checked > 0 &&
+      r.references.missingObjects === 0 && filled(r.references.evidenceRef)),
+    released: status(windowOK && u.roleSettingsCleared === true && u.guardRemoved === true &&
+      filled(w.originalVersionId) && w.originalVersionId !== w.versionId && u.workerVersionId === w.originalVersionId &&
+      u.probeStatus === w.openStatus && [200, 201, 401].includes(u.probeStatus) && u.loginAndWriteOK === true &&
+      (cron === 'N/A' || u.cronResumed === true)),
+  };
+  // A full freeze needs explicit READ WRITE actually refused on every admin path, exactly as in V2.
+  const adminRefused = ['direct', 'pooler', 'explicitReadWrite', 'poolerReadWrite'].every(n =>
+    probe(n, x => ['25006', '42501', 'network-denied'].includes(x.reason)));
+  const controlsPassed = V3_STEPS.every(k => checks[k] === 'PASS' || (k === 'cronSkipped' && checks[k] === 'N/A'));
+  return { criteriaVersion: 3, backupId: r.backupId, environment: r.environment, checks, controlsPassed,
+    fullWriteFreeze: controlsPassed && adminRefused,
+    // A risk is named only once every other control passed; a failed control is never a risk to accept.
+    residualRisks: controlsPassed && !adminRefused ? ['adminExplicitReadWrite'] : [] };
+}
+
 const PLAN = [
   ['1', 'Approval and safety checks', 'User approval for the window; confirm no release, migration or other agent run is in progress; record start time.'],
   ['2', 'Block every write path', 'V2: verify Worker, Auth, PostgREST, direct and pooled DB writes including explicit READ WRITE. Never modify hosted system roles.'],
@@ -168,12 +265,17 @@ if (require.main === module) {
       for (const [n, title, detail] of PLAN) console.log(`${n}. ${title}: ${detail}`);
     } else if (cmd === 'sql' && !file) {
       console.log(SNAPSHOT_SQL);
+    } else if (cmd === 'access-sql' && !file) {
+      console.log('select ' + FOREIGN_SESSIONS);
     } else if (cmd === 'assess' && file) {
-      const record = assessFreeze(JSON.parse(require('node:fs').readFileSync(file, 'utf8')));
+      const raw = JSON.parse(require('node:fs').readFileSync(file, 'utf8'));
+      const record = raw.criteriaVersion === 3 ? assessFreezeV3(raw) : assessFreeze(raw);
       console.log(JSON.stringify(record, null, 2));
-      process.exitCode = (record.criteriaVersion === 2 ? record.passed : Object.values(record).every(Boolean)) ? 0 : 2;
+      const ok = record.criteriaVersion === 3 ? record.controlsPassed
+        : record.criteriaVersion === 2 ? record.passed : Object.values(record).every(Boolean);
+      process.exitCode = ok ? 0 : 2;
     } else {
-      throw Error('Usage: node scripts/backup-write-freeze.cjs plan | sql | assess <records.json>');
+      throw Error('Usage: node scripts/backup-write-freeze.cjs plan | sql | access-sql | assess <records.json>');
     }
   } catch (error) {
     console.error(error.message);
@@ -181,4 +283,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { assessFreeze, FREEZE_STEPS, SNAPSHOT_SQL, R2_QUERY, PLAN };
+module.exports = { FOREIGN_SESSIONS, assessFreeze, assessFreezeV3, V3_STEPS, ACCEPTABLE_RISKS, FREEZE_STEPS, SNAPSHOT_SQL, R2_QUERY, PLAN };

@@ -2,6 +2,28 @@
 
 [비공개 백업·복구 승인 게이트](PRIVATE_CLASSROOM_BACKUP_RECOVERY.md) 3장 1단계("승인된 유지보수 절차로 쓰기 중지")의 실행 절차다. **2026-12-14 dev에서 v19용 절차 실행, [최종 판정](BACKUP_VERIFICATION_STATUS.md)은 동결 기준 미충족.** 실제 동결 적용·서비스 중단·운영 백업은 각각 사용자 승인이 필요하다. 2026-12-13 백업은 동결 증거가 없으므로 `PRELIMINARY_ONLY`로 보존하며 이 절차로 소급 승격하지 않는다.
 
+## 신규 창의 기준 v3 (2026-12-14, 사용자 승인으로 설계·구현, 실행은 별도 승인)
+
+호스팅 Supabase에서는 관리형 역할을 바꾸지 않고 `postgres` 연결의 명시적 READ WRITE를 막을 수 없다. v3는 이 사실을 숨기지 않는다. v2를 완화하지 않고 별도 기준으로 둔다. v1·v2 기록과 기존 판정은 그대로다.
+
+- **전체 쓰기 동결이 아니다.** 관리자 경로 네 개(direct, pooler, explicitReadWrite, poolerReadWrite)가 실제로 거부된 증거가 없으면 `fullWriteFreeze=false`이고 `WriteFreezeVerified`는 FALSE로 남는다.
+- **v3 통제 16개**(`V3_STEPS`): 승인(criteriaVersion 3, 백업 ID, 환경 일치), Worker 100% 503 동결, Auth 4경로와 PostgREST 2경로의 실제 차단, Cron(N/A 또는 실제 건너뜀), 백업 세션 읽기 전용(pg_dump REPEATABLE READ READ ONLY + `PGOPTIONS=default_transaction_read_only=on`, 쓰기·DDL 0), 관리자 접근 격리, 300초 이상 대기와 쓰기 트랜잭션·업로드 예약 0, 스키마별 카운터, 통계 초기화 없음, 시퀀스 다이제스트 동일, R2 쓰기 0, 목록 동일, R2 객체 무결성, DB↔R2 실제 참조, 안전한 해제.
+- **관리자 접근 격리는 가정이 아니다.** 비밀번호 보유자 수가 아니라 실제 세션을 본다. 관리형 서비스 역할과 이 스크립트(`application_name=classtime-backup*`)를 제외한 클라이언트 세션을 창 전체에서 10초 이내 간격으로 표본 조사하며 한 번이라도 1 이상이거나 간격이 비면 실패다. 사전 접근 검토 파일(다른 에이전트·CLI·대시보드 작업 중지, 다른 자격 증명 보유자 0, 미확인 경로 0)이 없으면 스크립트가 비밀번호 입력 전에 멈춘다.
+- **잔여 위험**: 모든 통제가 PASS일 때만 `adminExplicitReadWrite` 하나가 이름 붙는다. 통제 실패, 미확인 경로, 실제 데이터 변경, 증거 누락, 복원 실패는 위험이 아니라 FAIL이며 수용할 수 없다.
+- **위험 수용**은 별도 사용자 결정이다. `scope=residual-risk`, criteriaVersion 3, 같은 backupId와 environment, 정확히 같은 위험 목록, 승인자·시각·보완 조치 참조가 필요하다. 격리 복원과 최신 마이그레이션 호환이 PASS여야 한다. 다른 백업이나 환경에 자동 적용되지 않는다.
+
+| 상태 | 의미 |
+|---|---|
+| WriteFreezeVerified / RestoreVerified / CanRestore / DeploymentAuthorized | 기존 의미 그대로. v3 잔여 위험이 있으면 FALSE |
+| BackupIntegrityVerified | 파일·PostgreSQL 복원·권한·R2 일치 |
+| IsolatedRestoreVerified | 위 + 실제 인증·Worker API 흐름 |
+| ControlledFreezeVerified | v3 통제 16개 PASS (전체 동결 아님) |
+| ResidualRiskAccepted | 이 백업·환경에 한정한 사용자 수용 기록 일치 |
+| CanRestoreWithAcceptedRisk | 위 넷과 최신 마이그레이션 호환이 모두 참. BackupStatus=`VERIFIED_WITH_ACCEPTED_RISK` |
+| LimitedDeploymentAuthorized | 항상 FALSE. 제한적 배포는 별도 승인 |
+
+스크립트가 직접 수집하지 못하는 항목(Auth 테스트 계정 차단 확인, Cron 기록, R2 분석 조회, 실제 참조 검증, 해제 후 로그인·쓰기 확인)은 `freeze-records.v3.json`의 `operatorSupplied`에 나열되며, 채워지기 전에는 판정기가 FAIL을 낸다.
+
 ## 신규 창의 기준 v2 (2026-12-14, 실행 보류)
 
 버전 없는 기존 기록은 v1으로만 재현한다. 기존 판정이나 과거 승인을 v2로 옮기지 않는다. 신규 창은 최상위와 writeFreeze 원본에 동일한 숫자 criteriaVersion=2와 고유한 backupId를 둔다. 승인 JSON에도 같은 backupId(CT- 뒤 UTC yyyyMMddTHHmmssfffZ), scope=write-freeze, 실제 approvedBy와 시간대 포함 approvedAt을 기록한다. 승인 파일은 승인 후에만 만든다. 승인 일시는 동결보다 늦을 수 없다. 실행기는 승인된 backupId를 새 백업 폴더와 summary의 부분 증거에 그대로 사용한다. 이미 존재하는 폴더는 덮어쓰지 않는다. 부분 FreezeRecords는 전체 v2 원본을 대신하지 않는다.

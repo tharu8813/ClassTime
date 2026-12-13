@@ -31,6 +31,8 @@ serve-A-new.json과 serve-B-new.json의 최종 실행은 각각 18/20, 98/99 통
 3. 기본 설치본은 offline이다. 승인된 주소와 공개 키만 담은 저장소 밖 private-classroom JSON(apiBaseUrl, supabaseUrl, publishableKey, webAccountUrl은 endpoints 아래)에 대해 `npm.cmd run dist:windows -- --private-config "<외부 JSON 절대 경로>"`로 양쪽 설치본을 만든다. 배포 전 합성 계정으로 학생 가입·인증, 지정 교사와 학생 로그인, 게시·참여 코드·승인, 진도·제출·재로그인 후 동기화를 확인한다.
 4. [다중 교사 전환 기준](MULTI_TEACHER_PROMOTION_GATES.md)은 별도다. 현재 교사 신청 웹은 닫혀 있고 기본 API는 403이다. 관리자 승인·공동 교사 경로와 권한 전환은 네 마이그레이션만으로 활성화되지 않는다. 검토용 경로의 운영 연결, 권한·롤백 검증 및 별도 승인 전에는 다중 교사 출시를 보류한다.
 
+> 2026-12-14 v3 추가: 기존 네 플래그의 의미는 바뀌지 않는다. 제한적 위험 수용은 BackupIntegrityVerified, IsolatedRestoreVerified, ControlledFreezeVerified, ResidualRiskAccepted, CanRestoreWithAcceptedRisk, LimitedDeploymentAuthorized로 따로 표시한다([쓰기 동결 v3](BACKUP_WRITE_FREEZE.md)).
+
 ## 1. 상태 산정
 
 `node scripts/backup-verification-status.cjs <evidence.json>`이 10개 항목을 서로 독립적으로 PASS·FAIL·NOT_RUN·INSUFFICIENT_EVIDENCE로 판정하고, 실패 원인을 CODE·DATA·ENVIRONMENT·EVIDENCE·APPROVAL로 구분한다. 입력은 guest.py의 `CT` 집계 줄과 작은 JSON 기록뿐이다.

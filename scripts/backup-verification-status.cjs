@@ -128,7 +128,38 @@ function external(record, label) {
     : result('FAIL', record.cause && CAUSE.includes(record.cause) ? record.cause : 'CODE', `${label} failed`);
 }
 
-const { assessFreeze, FREEZE_STEPS } = require('./backup-write-freeze.cjs');
+const { assessFreeze, assessFreezeV3, ACCEPTABLE_RISKS, FREEZE_STEPS } = require('./backup-write-freeze.cjs');
+
+// V3 never yields PASS without a full freeze. Verified controls with a named residual risk are
+// RISK_PENDING, a non-PASS state that only a backup-specific acceptance can complement.
+function writeFreezeV3(record, backupId, environment) {
+  if (record?.criteriaVersion !== 3 || record.backupId !== backupId || record.environment !== environment)
+    return { ...result('FAIL', 'EVIDENCE', 'Missing or mismatched backup ID, environment or criteria version'), criteriaVersion: 3 };
+  const v = assessFreezeV3(record);
+  const base = { criteriaVersion: 3, checks: v.checks, residualRisks: v.residualRisks, controlsPassed: v.controlsPassed };
+  if (v.fullWriteFreeze) return { ...result('PASS', null, 'V3 controls passed and every admin path refused writes'), ...base };
+  if (!v.controlsPassed) return { ...result('FAIL', 'EVIDENCE', 'V3 control evidence incomplete or contradicted'), ...base };
+  return { ...result('INSUFFICIENT_EVIDENCE', 'APPROVAL', 'Controls verified; residual risk ' + v.residualRisks.join(', ') + ' is not a freeze'), ...base };
+}
+
+// Acceptance binds to one backup ID, one environment and the exact risk list. It never covers a
+// failed control, a change, missing evidence or a failed restore.
+function riskAcceptance(freeze, acceptance, backupId, environment, restoreOK) {
+  if (freeze.criteriaVersion !== 3 || freeze.controlsPassed !== true || freeze.status === 'PASS')
+    return result('NOT_RUN', 'APPROVAL', 'No residual risk to accept');
+  const risks = freeze.residualRisks || [];
+  if (!restoreOK) return result('NOT_RUN', 'EVIDENCE', 'Isolated restore must pass before a risk can be accepted');
+  if (!acceptance) return result('NOT_RUN', 'APPROVAL', 'Residual risk awaits an explicit, backup-specific decision');
+  const filled = v => typeof v === 'string' && v.trim().length > 0;
+  const accepted = Array.isArray(acceptance.risks) ? [...acceptance.risks].sort() : [];
+  const ok = acceptance.scope === 'residual-risk' && acceptance.criteriaVersion === 3 &&
+    acceptance.backupId === backupId && acceptance.environment === environment &&
+    filled(acceptance.approvedBy) && filled(acceptance.approvedAt) && filled(acceptance.mitigationRef) &&
+    risks.length > 0 && risks.every(x => ACCEPTABLE_RISKS.includes(x)) &&
+    JSON.stringify(accepted) === JSON.stringify([...risks].sort());
+  return ok ? result('PASS', null, 'Residual risk accepted for this backup and environment only')
+    : result('FAIL', 'APPROVAL', 'Acceptance does not match this backup, environment or risk list');
+}
 
 function writeFreeze(record, summaryFlag, criteriaVersion, backupId) {
   if (criteriaVersion !== undefined || record?.criteriaVersion !== undefined || backupId !== undefined) {
@@ -159,9 +190,17 @@ function evaluate(evidence = {}) {
     accountAuthentication: external(evidence.auth, 'Real login and token checks'),
     apiFunction: external(evidence.api, 'Worker HTTP flows'),
     latestMigrationCompatibility: external(evidence.latestMigrations, 'Latest main migrations'),
-    writeFreezeConsistency: writeFreeze(evidence.writeFreeze, evidence.summaryWriteFreeze, evidence.criteriaVersion, evidence.backupId),
+    writeFreezeConsistency: evidence.criteriaVersion === 3
+      ? writeFreezeV3(evidence.writeFreeze, evidence.backupId, evidence.environment)
+      : writeFreeze(evidence.writeFreeze, evidence.summaryWriteFreeze, evidence.criteriaVersion, evidence.backupId),
   };
-  const technical = Object.values(checks).every(c => c.status === 'PASS');
+  const integrityVerified = ['fileIntegrity', 'postgresRestore', 'schemaPrivilegeEquivalence', 'r2Consistency']
+    .every(k => checks[k].status === 'PASS');
+  const isolatedRestoreVerified = integrityVerified && ['accountAuthentication', 'apiFunction']
+    .every(k => checks[k].status === 'PASS');
+  checks.residualRiskAcceptance = riskAcceptance(checks.writeFreezeConsistency, evidence.riskAcceptance,
+    evidence.backupId, evidence.environment, isolatedRestoreVerified && checks.latestMigrationCompatibility.status === 'PASS');
+  const technical = Object.entries(checks).filter(([k]) => k !== 'residualRiskAcceptance').every(([, c]) => c.status === 'PASS');
   checks.serviceRecoverability = technical ? result('PASS', null, 'Every independent check passed')
     : result('NOT_RUN', 'EVIDENCE', 'Depends on every other check passing');
   // Deployment is a separate human decision. Restore evidence never authorizes it.
@@ -172,6 +211,11 @@ function evaluate(evidence = {}) {
     'r2Consistency', 'accountAuthentication', 'apiFunction'].every(k => checks[k].status === 'PASS');
   const canRestore = restoreVerified && checks.latestMigrationCompatibility.status === 'PASS' &&
     checks.serviceRecoverability.status === 'PASS';
+  const controlledFreeze = checks.writeFreezeConsistency.criteriaVersion === 3 &&
+    checks.writeFreezeConsistency.controlsPassed === true;
+  const riskAccepted = checks.residualRiskAcceptance.status === 'PASS';
+  const canRestoreWithRisk = !canRestore && controlledFreeze && riskAccepted && isolatedRestoreVerified &&
+    checks.latestMigrationCompatibility.status === 'PASS';
   return {
     checks,
     approval: {
@@ -179,7 +223,14 @@ function evaluate(evidence = {}) {
       RestoreVerified: restoreVerified,
       CanRestore: canRestore,
       DeploymentAuthorized: false,
-      BackupStatus: canRestore ? 'VERIFIED' : 'PRELIMINARY_ONLY',
+      // Separate states. None of them changes the meaning of the four flags above.
+      BackupIntegrityVerified: integrityVerified,
+      IsolatedRestoreVerified: isolatedRestoreVerified,
+      ControlledFreezeVerified: controlledFreeze,
+      ResidualRiskAccepted: riskAccepted,
+      CanRestoreWithAcceptedRisk: canRestoreWithRisk,
+      LimitedDeploymentAuthorized: false,
+      BackupStatus: canRestore ? 'VERIFIED' : canRestoreWithRisk ? 'VERIFIED_WITH_ACCEPTED_RISK' : 'PRELIMINARY_ONLY',
     },
   };
 }
@@ -190,7 +241,7 @@ if (require.main === module) {
     const evidence = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'));
     const report = evaluate(evidence);
     console.log(JSON.stringify(report, null, 2));
-    process.exitCode = report.approval.CanRestore ? 0 : 2;
+    process.exitCode = report.approval.CanRestore || report.approval.CanRestoreWithAcceptedRisk ? 0 : 2;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

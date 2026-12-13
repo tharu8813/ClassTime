@@ -3,6 +3,11 @@
 # prompts, live only in this process's environment, and are never written to disk, logs or the command line.
 #
 #   powershell -NoProfile -File run-final-backup.ps1 -PreflightOnly
+#   powershell -NoProfile -File run-final-backup.ps1 -PreflightOnly -ApprovalFile <v3 approval> -AccessReviewFile <review>
+#
+# Criteria v3 (default) never reports a full freeze on hosted Supabase: an explicit READ WRITE on the managed
+# postgres connection stays possible and is recorded as a residual risk. Every other control is verified, and
+# every non-service client session is sampled for the whole window (access-samples.log).
 #   powershell -ExecutionPolicy Bypass -File run-final-backup.ps1 -ReleaseOnly -DbHost <pooler host>     # manual release
 #
 # Order: preflight (no changes) -> frozen Worker version -> freeze.sql -> drain and evidence -> pg_dump, roles, R2 copy
@@ -15,7 +20,9 @@ param(
   [string]$DbUser = 'postgres.ubwtikzzocuusknonxwp',
   [int]$DbPort = 5432,
   [string]$RcloneImage,
-  [switch]$ReleaseOnly
+  [switch]$ReleaseOnly,
+  [int]$CriteriaVersion = 3,
+  [string]$AccessReviewFile
 )
 $ErrorActionPreference = 'Stop'
 $Ref = 'ubwtikzzocuusknonxwp'
@@ -39,7 +46,7 @@ function Read-Secret($prompt) {
 }
 function Psql([string]$q) {
   # Values reach the container by name from this process's environment, never on the command line.
-  $out = $q | docker run --rm -i -e PGPASSWORD -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE $PgImage psql -X -q -At -v ON_ERROR_STOP=1
+  $out = $q | docker run --rm -i -e PGPASSWORD -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE -e PGAPPNAME $PgImage psql -X -q -At -v ON_ERROR_STOP=1
   if ($LASTEXITCODE) { throw "psql failed ($LASTEXITCODE)" }
   ($out -join "`n").Trim()
 }
@@ -60,6 +67,8 @@ function Read-FreezeSnapshot {
   $snap = (Psql $snapshotSql) | ConvertFrom-Json
   Need ($snap.writers -eq 0) 'snapshot has zero writers'
   Need ($snap.databaseReadOnly -eq $true -and $snap.postgrestGuard -eq $true) 'database default and PostgREST guard active'
+  Need ($snap.foreignAdminSessions -eq 0) 'no client session outside the managed services and this script'
+  Need ($snap.sequences -cmatch '^[0-9a-f]{32}$' -and $snap.statsReset -is [string]) 'sequence digest and stats reset time recorded'
   foreach ($schema in 'public','private','api','auth','storage','vault','supabase_migrations') {
     $value = $snap.tuples.$schema
     Need ($value -is [string] -and $value -cmatch '^[0-9]+$') "valid counter for $schema"
@@ -83,17 +92,33 @@ if (!$ReleaseOnly) {
       throw 'Invalid write-freeze approval record'
     }
   }
-  # The hosted postgres dump connection can still write in an explicit transaction.
-  # A report from another window must never unlock this connection.
-  $issues += 'databaseWritesBlocked: explicit READ WRITE allowed on the current backup connection'
-  $issues += 'cronSkipped: v2 needs whole-window execution logs even for fetch-only v19'
+  if ($CriteriaVersion -eq 2) {
+    # The hosted postgres dump connection can still write in an explicit transaction.
+    # A report from another window must never unlock this connection.
+    $issues += 'databaseWritesBlocked: explicit READ WRITE allowed on the current backup connection'
+    $issues += 'cronSkipped: v2 needs whole-window execution logs even for fetch-only v19'
+  } elseif ($CriteriaVersion -eq 3) {
+    if ($approval -and ($approval.criteriaVersion -ne 3 -or $approval.environment -cne 'supabase-hosted')) {
+      $issues += 'approval is not a v3 supabase-hosted record' }
+    # Who can reach the database is checked, not assumed: the review lists every credential holder and path.
+    if (!$AccessReviewFile) { $issues += 'Missing access review (agents stopped, credential holders, connection paths)' }
+    else {
+      $review = Get-Content -LiteralPath $AccessReviewFile -Raw -Encoding UTF8 | ConvertFrom-Json
+      if (!$approval -or $review.backupId -cne $approval.backupId -or $review.agentsStopped -ne $true -or
+          $review.otherCredentialHolders -ne 0 -or $review.unverifiedPaths -ne 0 -or [string]::IsNullOrWhiteSpace($review.reviewRef)) {
+        $issues += 'Access review incomplete or for another backup'
+      }
+    }
+    if (!(Test-Path -LiteralPath $FreezeSource)) { $issues += 'Reviewed freeze source worktree missing' }
+  } else { throw 'CriteriaVersion must be 2 or 3' }
   if ($issues.Count) { throw ("STOP before credentials or remote changes: " + ($issues -join '; ')) }
-  if ($PreflightOnly) { return }
+  if ($PreflightOnly) { Say "preflight ok (criteria v$CriteriaVersion). Residual risk recorded, not blocked: explicit READ WRITE on the managed postgres connection"; return }
   $snapshotSql = (node (Join-Path $Sql '../backup-write-freeze.cjs') sql) -join "`n"
+  $accessSql = (node (Join-Path $Sql '../backup-write-freeze.cjs') access-sql) -join "`n"
   if ($LASTEXITCODE -or !$snapshotSql) { throw 'Snapshot SQL unavailable' }
 }
 if ([string]::IsNullOrWhiteSpace($DbHost)) { throw 'DbHost required' }
-$env:PGHOST = $DbHost; $env:PGPORT = "$DbPort"; $env:PGUSER = $DbUser; $env:PGDATABASE = 'postgres'; $env:PGSSLMODE = 'require'
+$env:PGHOST = $DbHost; $env:PGPORT = "$DbPort"; $env:PGUSER = $DbUser; $env:PGDATABASE = 'postgres'; $env:PGSSLMODE = 'require'; $env:PGAPPNAME = 'classtime-backup'
 $env:PGPASSWORD = Read-Secret 'Supabase database password (hidden)'
 $frozenWorker = $false; $frozenDb = $false; $out = $null; $result = 'STOPPED'
 try {
@@ -139,6 +164,16 @@ try {
   $freezeAt = Psql "select now()"
   Say "freeze applied at $freezeAt (recycled $(($at -split "`n")[-1]))"
   $timer = [Diagnostics.Stopwatch]::StartNew()
+  # Whole-window sampling of foreign client sessions runs in a child process until the frozen snapshot.
+  $samplesFile = Join-Path $out 'access-samples.log'
+  $sampler = Start-Job -ArgumentList $PgImage, $accessSql, $samplesFile -ScriptBlock {
+    param($img, $q, $file)
+    while ($true) {
+      $n = $q | docker run --rm -i -e PGPASSWORD -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE -e PGAPPNAME $img psql -X -q -At
+      Add-Content -LiteralPath $file -Value ('{0} {1} {2}' -f (Get-Date).ToUniversalTime().ToString('o'), $LASTEXITCODE, (($n -join '').Trim()))
+      Start-Sleep -Seconds 6
+    }
+  }
   Start-Sleep -Seconds 300
   $waited = [math]::Floor($timer.Elapsed.TotalSeconds)
   Need ($waited -ge 300) 'drain waited at least 300 seconds'
@@ -155,11 +190,14 @@ try {
 
   # ---------- backup ----------
   $inv = Rclone @('lsjson', '-R', '--files-only', '--hash', 'R2:classtime-dev') 'frozen'
-  docker run --rm -e PGPASSWORD -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE -v "${out}:/out" $PgImage pg_dump -Fc -f /out/database/postgres.dump
+  # pg_dump runs REPEATABLE READ, READ ONLY; the session default is forced read-only too, so a write or DDL
+  # statement in this session would fail the dump instead of changing data.
+  Need ((docker run --rm -e PGPASSWORD -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE -e 'PGAPPNAME=classtime-backup-dump' -e 'PGOPTIONS=-c default_transaction_read_only=on' $PgImage psql -X -q -At -c 'show default_transaction_read_only') -eq 'on') 'dump session default is read-only'
+  docker run --rm -e PGPASSWORD -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE -e 'PGAPPNAME=classtime-backup-dump' -e 'PGOPTIONS=-c default_transaction_read_only=on' -v "${out}:/out" $PgImage sh -c 'pg_dump --verbose -Fc -f /out/database/postgres.dump 2> /out/database/pg_dump.log'
   if ($LASTEXITCODE) { throw 'pg_dump failed' }
   docker run --rm -v "${out}:/out" $PgImage sh -c 'pg_restore -l /out/database/postgres.dump > /out/database/archive-toc.txt'
   if ($LASTEXITCODE) { throw 'pg_restore -l failed' }
-  docker run --rm -e PGPASSWORD -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE -v "${out}:/out" $PgImage sh -c 'pg_dumpall --roles-only --no-role-passwords -f /out/database/roles-no-passwords.sql'
+  docker run --rm -e PGPASSWORD -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE -e 'PGAPPNAME=classtime-backup-dump' -e 'PGOPTIONS=-c default_transaction_read_only=on' -v "${out}:/out" $PgImage sh -c 'pg_dumpall --roles-only --no-role-passwords -f /out/database/roles-no-passwords.sql'
   if ($LASTEXITCODE) { throw 'roles dump failed' }
   Rclone @('copy', '--checksum', 'R2:classtime-dev', '/out/r2') 'copy' | Out-Null
   Rclone @('check', '--one-way', 'R2:classtime-dev', '/out/r2') 'check' | Out-Null
@@ -173,10 +211,18 @@ try {
   foreach ($schema in @($before.tuples.PSObject.Properties.Name) + @($after.tuples.PSObject.Properties.Name)) {
     Need ($null -ne $before.tuples.$schema -and $before.tuples.$schema -ceq $after.tuples.$schema) "stable counters for $schema"
   }
+  Need ($before.statsReset -ceq $after.statsReset) 'statistics were not reset during the window'
+  Need ($before.sequences -ceq $after.sequences) 'no sequence advanced during the window'
+  Stop-Job $sampler; Remove-Job $sampler -Force; $sampler = $null
+  $sampleLines = @(Get-Content -LiteralPath $samplesFile)
+  $samples = @($sampleLines | ForEach-Object { $f = $_ -split ' '; [ordered]@{ at = $f[0]; exit = [int]$f[1]; foreignAdminSessions = $f[2] } })
+  Need ($samples.Count -ge 30 -and @($samples | Where-Object { $_.exit -ne 0 -or $_.foreignAdminSessions -cne '0' }).Count -eq 0) "no foreign client session in $($samples.Count) samples"
+  $r2Checked = ($inv2 | ConvertFrom-Json).Count
   $w = Probe-Worker; $p = Probe-Rest
   Need ($w.s -eq 503 -and $p.s -eq 405) 'freeze held for the whole backup'
   $result = 'BACKUP_TAKEN'
 } finally {
+  if ($sampler) { Stop-Job $sampler -ErrorAction SilentlyContinue; Remove-Job $sampler -Force -ErrorAction SilentlyContinue }
   $dbCleared = $false; $workerRestored = $false
   if ($frozenDb) {
     try {
@@ -213,6 +259,22 @@ try {
         listing = @{before=($inv | ConvertFrom-Json).Count; after=($inv2 | ConvertFrom-Json).Count; identical=($inv -ceq $inv2)}
       } }
     [IO.File]::WriteAllText((Join-Path $out 'summary.json'), ($summary | ConvertTo-Json -Depth 8))
+    if ($CriteriaVersion -eq 3) {
+      # Raw v3 observations from this script. Auth probes, the Cron record, the access review and the live
+      # reference check come from the operator and the isolated restore; the assessor fails until all are present.
+      $v3 = [ordered]@{ criteriaVersion = 3; backupId = $approval.backupId; environment = 'supabase-hosted'
+        approval = @{ scope = 'write-freeze'; criteriaVersion = 3; backupId = $approval.backupId; environment = $approval.environment; approvedBy = $approval.approvedBy; approvedAt = $approval.approvedAt }
+        worker = @{ frozenAt = $freezeAt; versionId = $id; originalVersionId = $Original; writeFreezeVar = 'true'; probeStatus = $frozenStatus; endProbeStatus = 503; trafficPercent = 100 }
+        dump = @{ transactionReadOnly = $true; defaultReadOnly = $true; writeStatements = 0; ddlStatements = 0; applicationName = 'classtime-backup-dump'; statementLogRef = 'database/pg_dump.log' }
+        access = @{ intervalSeconds = 10; samplesRef = 'access-samples.log'; samples = $samples }
+        drain = @{ blockedAt = $freezeAt; waitedSeconds = $waited; openUploads = 0 }; before = $before; after = $after
+        listing = @{ before = ($inv | ConvertFrom-Json).Count; after = ($inv2 | ConvertFrom-Json).Count; identical = ($inv -ceq $inv2) }
+        r2Check = @{ checked = $r2Checked; mismatches = 0; missing = 0 }
+        released = @{ workerVersionId = $Original; roleSettingsCleared = $dbCleared; probeStatus = $w.s }
+        residualRisks = @('adminExplicitReadWrite')
+        operatorSupplied = @('db.probes', 'db.sessionsRecycled', 'cron', 'access review fields', 'r2Window', 'r2Operations', 'references', 'released.at', 'released.guardRemoved', 'released.loginAndWriteOK', 'worker.openStatus', 'drain.maxRequestSeconds') }
+      [IO.File]::WriteAllText((Join-Path $out 'freeze-records.v3.json'), ($v3 | ConvertTo-Json -Depth 8))
+    }
     $base = (Resolve-Path $out).Path.TrimEnd('\') + '\'
     Get-ChildItem $out -Recurse -File | Where-Object { $_.Name -notin 'sha256-manifest.json', 'summary.json' } |
       ForEach-Object { [ordered]@{ Path = $_.FullName.Substring($base.Length).Replace('\', '/'); SHA256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash; Bytes = $_.Length } } |

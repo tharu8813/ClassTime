@@ -71,12 +71,19 @@ if (process.platform === 'win32') {
     const { spawnSync } = require('node:child_process');
     const script = require('node:path').join(__dirname, '../scripts/backup-write-freeze/run-final-backup.ps1');
     const run = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-      '-File', script, '-PreflightOnly'], { encoding: 'utf8', timeout: 15000 });
+      '-File', script, '-PreflightOnly', '-CriteriaVersion', '2'], { encoding: 'utf8', timeout: 15000 });
     assert.equal(run.status, 1);
     const message = run.stderr.replace(/\s/g, '');
     for (const field of ['Missingexplicitwrite-freezeapproval', 'cronSkipped', 'explicitREADWRITE']) {
       assert.ok(message.includes(field), field);
     }
+    // V3 is the default and still stops before credentials without an approval and an access review.
+    const v3 = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', script, '-PreflightOnly'], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(v3.status, 1);
+    const v3message = v3.stderr.replace(/\s/g, '');
+    for (const field of ['Missingexplicitwrite-freezeapproval', 'Missingaccessreview']) assert.ok(v3message.includes(field), field);
+    assert.ok(!v3message.includes('Supabasedatabasepassword'));
   });
 }
 
@@ -229,6 +236,7 @@ test('the operator script has one copy of each section and intact anchored patte
   // A remote edit once expanded `$'` as a replacement pattern, duplicating the script tail.
   const text = require('node:fs').readFileSync(require('node:path').join(__dirname, '../scripts/backup-write-freeze/run-final-backup.ps1'), 'utf8');
   assert.equal(text.split("throw 'Choose only one mode'").length, 2);
+  assert.equal(text.split('# ---------- freeze ----------').length, 2);
   assert.ok(text.includes("-cmatch '^[0-9]+$')"));
   assert.ok(text.includes("-cnotmatch '^CT-[0-9]{8}T[0-9]{9}Z$'"));
 });
