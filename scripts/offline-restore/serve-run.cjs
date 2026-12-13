@@ -133,17 +133,22 @@ async function preservation(ctx, t0) {
   return out;
 }
 
-async function applyFiles(ctx, label, files, single) {
-  const body = files.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
-  const rollback = await ctx.psql('begin;\n' + body + '\nrollback;');
-  ctx.check(label + ' rollback rehearsal', rollback.code === 0, { exit: rollback.code, stderrBytes: rollback.errBytes });
-  if (rollback.code !== 0) return false;
+// Each file runs the way the Supabase CLI applies a migration: in its own transaction, or as written when the
+// file controls its transaction itself (wrapping such a file would let its COMMIT end the rehearsal early).
+const ownTransaction = (sql) => /^\s*(begin|commit|rollback)\s*;/im.test(sql);
+async function applyFiles(ctx, label, files) {
   let ok = true;
-  for (const f of single ? files : [null]) {
-    const sql = f ? fs.readFileSync(f, 'utf8') : body;
-    const r = await ctx.psql('begin;\n' + sql + '\ncommit;');
-    ctx.check(label + ' ' + (f ? path.basename(f) : 'all'), r.code === 0, { exit: r.code, stderrBytes: r.errBytes });
-    ok = ok && r.code === 0;
+  for (const f of files) {
+    const sql = fs.readFileSync(f, 'utf8');
+    const name = label + ' ' + path.basename(f);
+    if (!ownTransaction(sql)) {
+      const rehearsal = await ctx.psql('begin;\n' + sql + '\nrollback;');
+      ctx.check(name + ' rollback rehearsal', rehearsal.code === 0, rehearsal.firstError || undefined);
+      if (rehearsal.code !== 0) { ok = false; break; }
+    }
+    const r = await ctx.psql(ownTransaction(sql) ? sql : 'begin;\n' + sql + '\ncommit;');
+    ctx.check(name, r.code === 0, r.firstError || undefined);
+    if (r.code !== 0) { ok = false; break; }
   }
   await ctx.psql("notify pgrst, 'reload schema';");
   await new Promise((r) => setTimeout(r, 3000));
@@ -181,8 +186,8 @@ async function workerd(ctx) {
   const grant = await ctx.psql(`insert into public.user_roles(user_id, role) values ('${teacher.id}', 'teacher') on conflict do nothing;`);
   ctx.check('grant synthetic teacher role', grant.code === 0, grant.firstError || undefined);
   // Schema B has the private classroom owner table: make the synthetic teacher the owner of this isolated replica.
-  const owner = await ctx.psql(`do $ begin if to_regclass('private.classroom_owner') is not null then
-    delete from private.classroom_owner; insert into private.classroom_owner(owner_id) values ('${teacher.id}'); end if; end $;`);
+  const owner = await ctx.psql(`do $o$ begin if to_regclass('private.classroom_owner') is not null then
+    delete from private.classroom_owner; insert into private.classroom_owner(owner_id) values ('${teacher.id}'); end if; end $o$;`);
   ctx.check('synthetic classroom owner (schema permitting)', owner.code === 0, owner.firstError || undefined);
   const teacherOwner = teacher.id;
   // wrangler resolves the config's relative alias (./node_modules/zod) from the working directory.
@@ -244,13 +249,14 @@ async function plan(ctx, mode, logDir) {
     const dir = path.join(ROOT, 'supabase', 'migrations');
     const pending = fs.readdirSync(dir).filter((f) => f.endsWith('.sql') && f.split('_')[0] > REMOTE_LAST).sort().map((f) => path.join(dir, f));
     ctx.check('latest main migrations pending', pending.length > 0, { count: pending.length, versions: pending.map((f) => path.basename(f).split('_')[0]) });
-    const migrated = await applyFiles(ctx, 'migration', pending, true);
+    const migrated = await applyFiles(ctx, 'migration', pending);
     const mid = await preservation(ctx, t0);
     ctx.check('rows preserved by migrations', JSON.stringify(mid) === JSON.stringify(before), { changed: Object.keys(before).filter((k) => mid[k] !== before[k]) });
     if (migrated) {
       vitest(ctx, 'workspace-storage.integration.test.ts', logDir);
+      vitest(ctx, 'account-api.integration.test.ts', logDir);
       await workerd(ctx);
-      const reviewed = await applyFiles(ctx, 'review SQL', REVIEW.map((n) => path.join(ROOT, 'supabase', 'review', n + '.sql')), false);
+      const reviewed = await applyFiles(ctx, 'review SQL', REVIEW.map((n) => path.join(ROOT, 'supabase', 'review', n + '.sql')));
       ctx.check('review SQL applies on restored data', reviewed);
     }
   }

@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { dockerArgs, dockerBin } from './docker.ts';
 import { z } from 'zod';
@@ -278,7 +280,9 @@ describe.skipIf(!enabled)('Database write freeze (disposable stack)', () => {
       { input: sql, encoding: 'utf8' }).trim();
   };
   // New sessions pick up the database default; pooled API connections must be replaced.
-  const recycle = 'select count(pg_terminate_backend(pid)) from pg_stat_activity where usename in (\'authenticator\',\'supabase_auth_admin\') and pid <> pg_backend_pid();';
+  const operatorSql = (name: string) => readFileSync(fileURLToPath(import.meta.url + '/../../../../../scripts/backup-write-freeze/' + name), 'utf8');
+  const freezeSql = operatorSql('freeze.sql');
+  const releaseSql = operatorSql('release.sql');
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   async function until<T>(probe: () => Promise<T | undefined>, label: string): Promise<T> {
     for (let i = 0; i < 40; i++) {
@@ -307,13 +311,18 @@ describe.skipIf(!enabled)('Database write freeze (disposable stack)', () => {
     expect((await patchProfile(user, 'Before freeze')).status).toBeLessThan(300);
 
     try {
-      expect(psql('alter database postgres set default_transaction_read_only = on;' + recycle)).toMatch(/^ALTER DATABASE\n\d+$/);
+      // The operator files themselves, so the test proves the documented procedure.
+      expect(psql(freezeSql)).toMatch(/\n\d+$/);
       // Reads recover first: proves the API is up, so the write failures below are the freeze, not an outage.
       await until(async () => ((await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${user.id}&select=id`, {
         headers: { apikey: PUBLISHABLE, Authorization: `Bearer ${user.token}` } })).status === 200 ? true : undefined), 'PostgREST read');
       await until(async () => ((await fetch(`${SUPABASE_URL}/auth/v1/user`, {
         headers: { apikey: PUBLISHABLE, Authorization: `Bearer ${user.token}` } })).status === 200 ? true : undefined), 'Auth read');
       expect((await request('/v1/me', { headers: auth(user) })).status).toBe(200); // Worker read path, live session RPC included
+      // RPCs to STABLE functions run read-only in PostgREST and stay available (the guard itself is one).
+      const stableRpc = await fetch(`${SUPABASE_URL}/rest/v1/rpc/classtime_write_freeze_guard`, { method: 'POST',
+        headers: { ...serverHeaders(), 'Content-Type': 'application/json' }, body: '{}' });
+      expect(stableRpc.status).toBe(200);
 
       const direct = await patchProfile(user, 'During freeze');
       expect([direct.status, await pgCode(direct)]).toEqual([405, '25006']); // read_only_sql_transaction
@@ -339,11 +348,13 @@ describe.skipIf(!enabled)('Database write freeze (disposable stack)', () => {
       expect(psql(`select display_name from public.profiles where id = '${user.id}';`)).toBe('Before freeze');
     } finally {
       // A new session is read-only too, so the operator must lift it for this session before the reset.
-      psql('set default_transaction_read_only = off; alter database postgres reset default_transaction_read_only;' + recycle);
+      psql(releaseSql);
     }
 
     expect(psql('select coalesce((select array_to_string(setconfig, \',\') from pg_db_role_setting where setdatabase = (select oid from pg_database where datname = \'postgres\') and setrole = 0), \'\');'))
       .not.toMatch(/default_transaction_read_only/);
+    expect(psql("select count(*) from pg_db_role_setting s join pg_roles r on r.oid = s.setrole where r.rolname = 'authenticator' and array_to_string(s.setconfig, ',') like '%db_pre_request%';")).toBe('0');
+    expect(psql("select to_regprocedure('public.classtime_write_freeze_guard()') is null;")).toBe('t');
     const recovered = await until(async () => { const r = await patchProfile(user, 'After freeze'); return r.status < 300 ? r : undefined; }, 'write after release');
     expect(recovered.status).toBeLessThan(300);
     const relogin = await until(async () => { const r = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, { method: 'POST',
