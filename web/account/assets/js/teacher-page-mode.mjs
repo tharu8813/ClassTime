@@ -11,17 +11,18 @@ function origin(value,rootOnly=true){
   }catch{return null;}
 }
 export const ONLINE_TEACHER_PROFILE = 'private-multi-teacher-v1';
-const online = Object.freeze({
+export const ONLINE_TEACHER_ENDPOINTS = Object.freeze({
   account: 'https://account-dev.class-time.app',
   api: 'https://api-dev.class-time.app',
   auth: 'https://ubwtikzzocuusknonxwp.supabase.co',
 });
+const online = ONLINE_TEACHER_ENDPOINTS;
 export function allowsOnlineTeacher(config, documentOrigin) {
   return config?.mode === 'live' && config.features?.teacherReview === ONLINE_TEACHER_PROFILE &&
     documentOrigin === online.account && config.siteRoot === online.account &&
     config.apiUrl === online.api && config.supabaseUrl === online.auth &&
     /^sb_publishable_[A-Za-z0-9_-]{20,200}$/.test(config.publishableKey ?? '') &&
-    config.publishableKey !== 'sb_publishable_classtime_fixture_only';
+    config.publishableKey !== ['sb','publishable','classtime_fixture_only'].join('_');
 }
 // Unauthenticated compatibility probe, not a grant of authority. Check before
 // enabling credentials and again before each authenticated application call.

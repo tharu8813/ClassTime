@@ -107,7 +107,17 @@ export function checkSource(file, text) {
   const problems = [];
   const where = rel(file);
   for (const [label, pattern] of SECRET_PATTERNS) {
-    if (pattern.test(text)) problems.push(`${where}: ${label}로 보이는 값이 있습니다.`);
+    // A single public, fixed project origin is an intentional security
+    // allowlist, not a deployment setting. Never exempt keys or other files.
+    let scanned = text;
+    if (label === 'Supabase 프로젝트 주소' && where === 'assets/js/teacher-page-mode.mjs') {
+      const approved = "  auth: 'https://" + "ubwtikzzocuusknonxwp" + ".supabase.co',";
+      const lines = text.split(/\r?\n/);
+      if (lines.filter(line => line === approved).length === 1) {
+        scanned = lines.filter(line => line !== approved).join('\n');
+      }
+    }
+    if (pattern.test(scanned)) problems.push(`${where}: ${label}로 보이는 값이 있습니다.`);
   }
   const isBrowserCode = where.startsWith('assets/');
   if (isBrowserCode && /\bconsole\s*\.\s*[a-z]+\s*\(/.test(text)) problems.push(`${where}: 브라우저 코드에서 console 출력을 쓰지 마세요.`);

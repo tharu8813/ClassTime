@@ -11,10 +11,12 @@ describe('online candidate boundary', () => {
   it('keeps legacy deployments unadvertised and refuses untrusted browser origins', async () => {
     const legacy = await createApp().request('/v1/health', {}, bindings);
     expect(legacy.headers.has('X-ClassTime-Classroom')).toBe(false);
+    expect(legacy.headers.has('X-ClassTime-Admin-Auth')).toBe(false);
     for (const origin of [account, admin, 'https://other.invalid']) {
       const r = await app.request('/v1/health',{headers:{origin}},bindings);
       expect(r.status).toBe(200);
       expect(r.headers.get('X-ClassTime-Classroom')).toBe('private-multi-teacher-v1');
+      expect(r.headers.get('X-ClassTime-Admin-Auth')).toBe('disabled');
       expect(r.headers.get('Access-Control-Allow-Origin')).toBe(origin.endsWith('.invalid') ? null : origin);
       expect(r.headers.get('Cache-Control')).toContain('no-store');
     }

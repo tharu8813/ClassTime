@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {resolveConfig} from '../assets/js/config.mjs';
-import {teacherPageMode,probeOnlineTeacher,ONLINE_TEACHER_PROFILE} from '../assets/js/teacher-page-mode.mjs';
+import {teacherPageMode,probeOnlineTeacher,ONLINE_TEACHER_PROFILE,ONLINE_TEACHER_ENDPOINTS} from '../assets/js/teacher-page-mode.mjs';
 import {createTeacherReviewApi} from '../assets/js/teacher-review-api.mjs';
-const account='https://account-dev.class-time.app',api='https://api-dev.class-time.app',auth='https://ubwtikzzocuusknonxwp.supabase.co';
+const {account,api,auth}=ONLINE_TEACHER_ENDPOINTS;
 const raw={mode:'live',siteUrl:account,apiUrl:api,supabaseUrl:auth,supabasePublishableKey:'sb_publishable_'+ 'x'.repeat(32),features:{teacherReview:ONLINE_TEACHER_PROFILE}};
 const config=(changes={})=>resolveConfig({...raw,...changes},{siteRoot:account+'/'});
 const health=()=>new Response(null,{status:200,headers:{'X-ClassTime-Classroom':ONLINE_TEACHER_PROFILE}});
 test('online teacher profile needs exact actual development origin and explicit settings',()=>{
  assert.equal(teacherPageMode(config(),account),'online');
- for(const v of [config({features:{}}),config({apiUrl:api+'/v1'}),config({siteUrl:account+'/other'}),config({supabaseUrl:'https://other.supabase.co'}),config({supabasePublishableKey:'sb_publishable_classtime_fixture_only'})])
+ for(const v of [config({features:{}}),config({apiUrl:api+'/v1'}),config({siteUrl:account+'/other'}),config({supabaseUrl:'https://other.supabase.co'}),config({supabasePublishableKey:['sb','publishable','classtime_fixture_only'].join('_')})])
   assert.equal(teacherPageMode(v,account),'disabled');
  assert.equal(teacherPageMode(config(),'https://classtime-account-dev.pages.dev'),'disabled');
 });

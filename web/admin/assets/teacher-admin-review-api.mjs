@@ -1,5 +1,6 @@
 // Isolated review adapter. Auth keeps credentials in memory and injects its authorized transport.
-// Only a disposable loopback Worker may be targeted by this candidate.
+// Local review or separately opted-in fixed online candidate.
+import {allowsOnlineAdmin} from './teacher-admin-online-profile.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const id=v=>typeof v==='string'&&UUID.test(v)&&v!=='00000000-0000-0000-0000-000000000000';
 const fail=code=>({ok:false,code});
@@ -40,8 +41,9 @@ function origin(base){
       !u.username&&!u.password&&!u.search&&!u.hash&&u.pathname==='/'?u.origin:null;
   } catch{return null;}
 }
-export function createAdminTeacherReviewApi({auth,base,review=false,now=Date.now}){
-  const host=review===true&&auth?.kind==='live'&&typeof auth.authorizedFetch==='function'?origin(base):null;
+export function createAdminTeacherReviewApi({auth,base,review=false,now=Date.now,onlineConfig,documentOrigin}){
+  const online=allowsOnlineAdmin(onlineConfig,documentOrigin)&&base===onlineConfig.apiBaseUrl;
+  const host=auth?.kind==='live'&&typeof auth.authorizedFetch==='function'?(online?base:review===true?origin(base):null):null;
   async function request(path,method,body,parse){
     if(!host)return fail('unavailable');
     try{

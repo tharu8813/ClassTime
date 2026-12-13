@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api-dev.class-time.app https://ubwtikzzocuusknonxwp.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>교사 승인 온라인 후보 | ClassTime</title>
+  <link rel="stylesheet" href="../assets/admin.css">
+  <script src="../assets/config.js"></script>
+  <script type="module" src="../assets/teacher-admin-local-page.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="ops-header"><div class="ops-header-inner"><strong>ClassTime 운영자 콘솔</strong><span class="ops-badge">비공개 온라인 후보</span></div></header>
+  <main id="main" class="ops-main">
+    <section class="ops-card">
+      <h1>교사 계정 관리</h1>
+      <p>승인된 개발 주소 및 서버의 관리자 추가 인증 준비 상태를 확인합니다. 준비 전에는 로그인을 사용할 수 없습니다.</p>
+      <p id="disabled-status" role="status">온라인 관리자 인증은 아직 준비되지 않았습니다.</p>
+      <form id="login-form" method="post" hidden>
+        <div class="ops-field"><label for="login-email">관리자 이메일</label><input id="login-email" type="email" autocomplete="off" required disabled></div>
+        <div class="ops-field"><label for="login-password">비밀번호</label><input id="login-password" type="password" autocomplete="off" required disabled></div>
+        <button id="login-button" type="submit" class="ops-btn primary" disabled>로그인</button>
+      </form>
+      <button id="logout-button" type="button" class="ops-btn" hidden disabled>로그아웃</button>
+      <p id="auth-status" role="status"></p>
+    </section>
+    <section id="proof-panel" class="ops-card" hidden>
+      <h2>관리자 추가 이메일 인증</h2>
+      <p>승인된 관리자 이메일로 수신한 코드가 필요합니다. 실제 발송이 준비되지 않으면 사용할 수 없습니다.</p>
+      <button id="issue-code" type="button" class="ops-btn" disabled>인증 코드 요청</button>
+      <p id="challenge-info" role="status"></p>
+      <form id="verify-form" method="post" hidden>
+        <div class="ops-field"><label for="verify-code">인증 코드</label><input id="verify-code" type="text" inputmode="numeric" autocomplete="off" maxlength="6" required disabled></div>
+        <button id="verify-button" type="submit" class="ops-btn primary" disabled>확인</button>
+      </form>
+    </section>
+    <section id="applications-panel" class="ops-card" hidden>
+      <h2>교사 명단</h2>
+      <form id="directory-search" method="post">
+        <div class="ops-field"><label for="teacher-query">이름</label><input id="teacher-query" type="search" maxlength="80"></div>
+        <div class="ops-field"><label for="teacher-status">상태</label>
+          <select id="teacher-status">
+            <option value="">전체</option><option value="pending">승인 대기</option>
+            <option value="active">승인 완료</option><option value="rejected">거절</option>
+            <option value="suspended">정지</option><option value="revoked">철회</option>
+            <option value="awaiting_review">검토 필요</option><option value="withdrawn">신청 취소</option>
+          </select>
+        </div>
+        <button id="search-button" type="submit" class="ops-btn primary">검색</button>
+        <button id="refresh-button" type="button" class="ops-btn" disabled>새로 고침</button>
+      </form>
+      <div id="applications-list" class="ops-stack"></div>
+      <div class="ops-row" aria-label="명단 페이지">
+        <button id="previous-page" type="button" class="ops-btn">이전</button>
+        <button id="next-page" type="button" class="ops-btn">다음</button>
+      </div>
+      <section id="teacher-detail" hidden aria-labelledby="teacher-detail-title">
+        <h3 id="teacher-detail-title" tabindex="-1">교사 상세</h3>
+        <div id="teacher-details"></div>
+        <div id="teacher-actions" class="ops-row"></div>
+        <h4>최근 관리자 감사 기록</h4>
+        <ul id="teacher-audit"></ul>
+      </section>
+    </section>
+    <section id="restore-panel" class="ops-card" hidden aria-labelledby="restore-title">
+      <h2 id="restore-title">복구 작업</h2>
+      <p>조회 전용입니다. 정리나 예약 해제는 실행할 수 없습니다.</p>
+      <div class="ops-row">
+        <label for="restore-phase">작업 상태</label>
+        <select id="restore-phase"><option value="">전체</option></select>
+        <button type="button" class="ops-btn" id="restore-refresh">조회 및 새로 고침</button>
+        <button type="button" class="ops-btn" id="restore-next" disabled>다음</button>
+      </div>
+      <div id="restore-rows" class="ops-stack" aria-live="polite"></div>
+      <div id="restore-detail" aria-live="polite"></div>
+    </section>
+    <dialog id="confirm-action" aria-labelledby="confirm-title">
+      <form method="dialog">
+        <h2 id="confirm-title">교사 계정 변경</h2>
+        <p id="confirm-message"></p>
+        <button type="submit" value="cancel" class="ops-btn" autofocus>취소</button>
+        <button type="submit" value="apply" class="ops-btn primary">변경</button>
+      </form>
+    </dialog>
+    <p id="action-status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

@@ -26,13 +26,15 @@ const candidateCors = cors({
   },
   allowMethods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
   allowHeaders: ['Authorization', 'Content-Type', 'Accept'],
-  exposeHeaders: ['X-ClassTime-Classroom'],
+  exposeHeaders: ['X-ClassTime-Classroom', 'X-ClassTime-Admin-Auth'],
   credentials: false,
 });
 const browserCors: typeof accountCors = async (c, next) => {
   if (c.req.path === health && c.req.method === 'GET') {
     c.header('Cache-Control', 'no-store');
     c.header('X-ClassTime-Classroom', 'private-multi-teacher-v1');
+    // No runtime toggle: real admin mail is not promoted in this candidate.
+    c.header('X-ClassTime-Admin-Auth', 'disabled');
   }
   if (c.req.path === health || c.req.path.startsWith('/v1/multi-teacher/')) return candidateCors(c, next);
   return accountCors(c, next);

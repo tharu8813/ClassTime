@@ -54,6 +54,15 @@ export function runChecks() {
     const tag = local.match(new RegExp('<(?:input|button)\\b[^>]*id="'+id+'"[^>]*>'))?.[0];
     if (!tag || !/\bdisabled\b/.test(tag)) problems.push('teacher-local: initial disabled state required for '+id);
   }
+  const online = readFileSync(path.join(ROOT, 'teacher-online/index.html'), 'utf8');
+  const onlineCsp = online.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
+  const expectedOnlineCsp = expectedPreviewCsp.replace("connect-src 'none'", "connect-src https://api-dev.class-time.app https://ubwtikzzocuusknonxwp.supabase.co");
+  if (!onlineCsp || onlineCsp[1] !== expectedOnlineCsp || !online.includes('<meta name="referrer" content="no-referrer">') || !online.includes('<meta name="robots" content="noindex, nofollow">')) problems.push('teacher-online: fixed CSP/referrer/noindex required.');
+  if (/\son[a-z]+="/i.test(online) || /\sstyle="/i.test(online) || /<script\b(?![^>]*\ssrc="[^"]+")[^>]*>/i.test(online)) problems.push('teacher-online: inline code forbidden.');
+  for (const id of ['login-email','login-password','login-button','verify-code','verify-button']) {
+    const tag = online.match(new RegExp('<(?:input|button)\\b[^>]*id="'+id+'"[^>]*>'))?.[0];
+    if (!tag || !/\bdisabled\b/.test(tag)) problems.push('teacher-online: initial disabled state required for '+id);
+  }
   const cfg = readFileSync(path.join(ROOT, 'assets/config.js'), 'utf8');
   if (!/apiBaseUrl:\s*''/.test(cfg)) problems.push('assets/config.js: apiBaseUrl은 빈 문자열이어야 합니다.');
   if (!/teacherReview:\s*'disabled'/.test(cfg)||!/authBaseUrl:\s*''/.test(cfg)||!/publishableKey:\s*''/.test(cfg)) problems.push('assets/config.js: local teacher review must be disabled with empty auth settings.');
