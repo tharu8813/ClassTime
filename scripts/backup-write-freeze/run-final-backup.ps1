@@ -59,9 +59,7 @@ function Probe-Rest { Status PATCH "$Rest/profiles?id=eq.00000000-0000-0000-0000
 function Read-FreezeSnapshot {
   $snap = (Psql $snapshotSql) | ConvertFrom-Json
   Need ($snap.writers -eq 0) 'snapshot has zero writers'
-  foreach ($role in 'authenticator','service_role','supabase_auth_admin','postgres') {
-    Need ($snap.readOnlyRoles.$role -is [bool] -and $snap.readOnlyRoles.$role) "$role read-only"
-  }
+  Need ($snap.databaseReadOnly -eq $true -and $snap.postgrestGuard -eq $true) 'database default and PostgREST guard active'
   Need (@($snap.tuples.PSObject.Properties.Name).Count -gt 0) 'per-schema counters present'
   return $snap
 }
@@ -75,23 +73,17 @@ if (!$ReleaseOnly) {
     $jsonArgs = @{}
     if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $jsonArgs.DateKind = 'String' }
     $approval = Get-Content -LiteralPath $ApprovalFile -Raw -Encoding UTF8 | ConvertFrom-Json @jsonArgs
-    if ($approval.scope -isnot [string] -or $approval.scope -cne 'write-freeze' -or $approval.approvedBy -isnot [string] -or
+    if ($approval.backupId -isnot [string] -or $approval.backupId -notmatch '^CT-[0-9]{8}T[0-9]{9}Z$' -or $approval.scope -isnot [string] -or $approval.scope -cne 'write-freeze' -or $approval.approvedBy -isnot [string] -or
         [string]::IsNullOrWhiteSpace($approval.approvedBy) -or $approval.approvedBy.Length -gt 80 -or
         $approval.approvedAt -isnot [string] -or $approval.approvedAt -notmatch '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$' -or
         [DateTimeOffset]::Parse($approval.approvedAt) -gt [DateTimeOffset]::UtcNow) {
       throw 'Invalid write-freeze approval record'
     }
   }
-  # v19 exports only fetch. No elapsed time can produce a skipped scheduled run.
-  if ($FreezeCommit -eq '8fa8b6fa') {
-    $issues += 'cronSkipped: v19 has no scheduled handler or trigger; skippedRuns >= 1 is impossible'
-  }
-  $freezeText = Get-Content -LiteralPath (Join-Path $Sql 'freeze.sql') -Raw
-  foreach ($role in 'authenticator','service_role','supabase_auth_admin','postgres') {
-    if ($freezeText -notmatch "(?im)^\s*alter role $role (in database postgres )?set default_transaction_read_only\s*=\s*on\s*;") {
-      $issues += "databaseWritesBlocked: no explicit read-only setting for $role"
-    }
-  }
+  # The hosted postgres dump connection can still write in an explicit transaction.
+  # A report from another window must never unlock this connection.
+  $issues += 'databaseWritesBlocked: explicit READ WRITE allowed on the current backup connection'
+  $issues += 'cronSkipped: v2 needs whole-window execution logs even for fetch-only v19'
   if ($issues.Count) { throw ("STOP before credentials or remote changes: " + ($issues -join '; ')) }
   if ($PreflightOnly) { return }
   $snapshotSql = (node (Join-Path $Sql '../backup-write-freeze.cjs') sql) -join "`n"

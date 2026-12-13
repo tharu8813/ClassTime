@@ -3,12 +3,19 @@
 // Pure assessment of records the operator collects. It never connects anywhere and never
 // enables a freeze; enabling one is a separately approved deployment and database change.
 
-const { FREEZE_STEPS } = require('./backup-verification-status.cjs');
+const FREEZE_STEPS = ['approval', 'workerFrozen', 'cronSkipped', 'databaseWritesBlocked', 'inflightDrained',
+  'dbWriteCountersStable', 'r2WriteOpsZero', 'listingStable', 'released'];
 
 // Read-only SQL run at freeze start and after the backup. Counters cover every schema a client,
 // the Worker, Auth or an operator can write. Statistics are cumulative, so any delta is a write.
 const SNAPSHOT_SQL = `select json_build_object(
   'at', clock_timestamp(),
+  'databaseReadOnly', current_setting('transaction_read_only') = 'on' and exists (
+    select 1 from pg_db_role_setting where setrole=0 and setdatabase=(select oid from pg_database where datname=current_database())
+    and 'default_transaction_read_only=on'=any(setconfig)),
+  'postgrestGuard', to_regprocedure('public.classtime_write_freeze_guard()') is not null and exists (
+    select 1 from pg_db_role_setting where setrole='authenticator'::regrole
+    and 'pgrst.db_pre_request=public.classtime_write_freeze_guard'=any(setconfig)),
   'xmax', pg_snapshot_xmax(pg_current_snapshot())::text,
   'tuples', (select json_object_agg(schemaname, n) from (
      select schemaname, sum(n_tup_ins + n_tup_upd + n_tup_del)::text n from pg_stat_all_tables
@@ -18,7 +25,7 @@ const SNAPSHOT_SQL = `select json_build_object(
      and pid <> pg_backend_pid() and backend_xid is not null),
   'readOnlyRoles', (select json_object_agg(r.rolname, coalesce(
      (select bool_or(c = 'default_transaction_read_only=on') from pg_db_role_setting s, unnest(s.setconfig) c
-      where s.setrole = r.oid), false))
+      where s.setrole = r.oid and s.setdatabase in (0,(select oid from pg_database where datname=current_database()))), false))
      from pg_roles r where r.rolname in ('authenticator','service_role','supabase_auth_admin','postgres'))
 )`;
 
@@ -49,7 +56,7 @@ function sameTuples(a, b) {
  *   released: { workerVersionId, roleSettingsCleared: true, probeStatus: 2xx|4xx not 503 },
  * }
  */
-function assessFreeze(records = {}) {
+function assessLegacy(records = {}) {
   const { approval, worker, cron, before, after, r2Operations, listing, drain, released } = records;
   const out = {
     approval: Boolean(approval && approval.scope === 'write-freeze' && approval.approvedBy && approval.approvedAt),
@@ -71,10 +78,74 @@ function assessFreeze(records = {}) {
   return out;
 }
 
+// Only unversioned historical records use v1. V2 consumes raw observations, never status labels.
+const count = n => Number.isSafeInteger(n) && n >= 0;
+const filled = v => typeof v === 'string' && v.trim().length > 0;
+const time = v => filled(v) && /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(v) ? Date.parse(v) : NaN;
+const schemas = ['public', 'private', 'api', 'auth', 'storage', 'vault', 'supabase_migrations'];
+const paths = ['signup','login','refresh','accountUpdate','postgrestUser','postgrestService',
+  'direct','pooler','explicitReadWrite','poolerReadWrite'];
+
+function assessFreeze(r = {}) {
+  if (r.criteriaVersion === undefined) return assessLegacy(r);
+  if (r.criteriaVersion !== 2) throw Error('Unsupported freeze criteria version');
+  const { worker:w, cron:c, before:b, after:a, drain:d, released:u, approval:p, db } = r;
+  const start = time(w?.frozenAt), end = time(u?.at);
+  const windowOK = filled(r.backupId) && start < time(b?.at) && time(b?.at) < time(a?.at) && time(a?.at) < end;
+  const covers = o => windowOK && time(o?.from) <= start && time(o?.to) >= end && o.complete === true;
+  const status = ok => ok ? 'PASS' : 'FAIL';
+  const cronEvidence = covers(c) && c.versionId === w.versionId && c.executedRuns === 0 &&
+    c.configurationUnchanged === true && filled(c.executionLogRef);
+  let cron = 'FAIL';
+  if (cronEvidence && c.registered === 0 && c.scheduledHandler === false && c.skippedRuns === 0 &&
+      c.dueRuns === 0) cron = 'N/A';
+  if (cronEvidence && count(c.registered) && c.registered > 0 && c.scheduledHandler === true &&
+      count(c.dueRuns) && c.dueRuns > 0 && c.skippedRuns === c.dueRuns && filled(c.skipLogRef)) cron = 'PASS';
+
+  const snapshots = [b,a];
+  const managed = r.environment === 'supabase-hosted';
+  const modeOK = managed ? db?.managedRolesUnchanged === true && filled(db?.managedServicesReviewRef)
+    : r.environment === 'self-hosted' && snapshots.every(s => ROLES.every(role => s?.readOnlyRoles?.[role] === true));
+  const probes = paths.every(name => {
+    const x = db?.probes?.[name];
+    if (!filled(x?.evidenceRef) || x.before !== 'allowed' || x.during !== 'blocked' ||
+        x.after !== 'allowed' || x.mutations !== 0 || !(start <= time(x.at) && time(x.at) <= time(b?.at))) return false;
+    if (name.startsWith('postgrest')) return x.http === 405 && x.sqlState === '25006';
+    if (['direct','pooler','explicitReadWrite','poolerReadWrite'].includes(name))
+      return ['25006','42501','network-denied'].includes(x.reason);
+    return x.reason === 'read-only' && x.sqlState === '25006';
+  });
+  const counters = snapshots.every(s => schemas.every(k => /^\d+$/.test(String(s?.tuples?.[k]))));
+  const checks = {
+    approval: status(windowOK && p?.scope === 'write-freeze' && filled(p.approvedBy) &&
+      p.backupId === r.backupId && time(p.approvedAt) <= start),
+    workerFrozen: status(windowOK && filled(w.versionId) && w.writeFreezeVar === 'true' &&
+      w.probeStatus === 503 && w.endProbeStatus === 503 && w.trafficPercent === 100),
+    cronSkipped: cron,
+    databaseWritesBlocked: status(windowOK && modeOK && probes && snapshots.every(s => s.databaseReadOnly === true &&
+      s.postgrestGuard === true) && covers(db?.background) && db.background.writes === 0 &&
+      db.background.unverifiedPaths === 0 && filled(db.background.reviewRef) && db.sessionsRecycled === true),
+    inflightDrained: status(windowOK && count(d?.waitedSeconds) && count(d.maxRequestSeconds) &&
+      d.waitedSeconds >= Math.max(300,d.maxRequestSeconds) && time(d.blockedAt) >= start &&
+      time(b.at) - time(d.blockedAt) >= d.waitedSeconds * 1000 && b.writers === 0 && d.openUploads === 0),
+    dbWriteCountersStable: status(windowOK && counters && a.writers === 0 && sameTuples(b.tuples,a.tuples)),
+    r2WriteOpsZero: status(covers(r.r2Window) && Array.isArray(r.r2Operations) && r.r2Operations.length > 0 &&
+      r.r2Operations.every(o => filled(o?.actionType) && count(o.requests) && (R2_READS.has(o.actionType) || !o.requests)) &&
+      r.r2Operations.some(o => o.requests > 0)),
+    listingStable: status(windowOK && count(r.listing?.before) && r.listing.before === r.listing.after && r.listing.identical === true),
+    released: status(windowOK && u.roleSettingsCleared === true && u.guardRemoved === true &&
+      filled(w.originalVersionId) && w.originalVersionId !== w.versionId && u.workerVersionId === w.originalVersionId &&
+      u.probeStatus === w.openStatus && [200,201,401].includes(u.probeStatus) && u.loginAndWriteOK === true &&
+      (cron === 'N/A' || u.cronResumed === true)),
+  };
+  return { criteriaVersion: 2, checks, passed: FREEZE_STEPS.every(k => checks[k] === 'PASS' ||
+    (k === 'cronSkipped' && checks[k] === 'N/A')) };
+}
+
 const PLAN = [
   ['1', 'Approval and safety checks', 'User approval for the window; confirm no release, migration or other agent run is in progress; record start time.'],
-  ['2', 'Block every write path', 'Deploy the same Worker version with WRITE_FREEZE=true (API writes, webhooks and Cron refuse); set default_transaction_read_only=on for authenticator, service_role, supabase_auth_admin and postgres; terminate their idle sessions so new settings apply.'],
-  ['3', 'Drain in-flight work', 'Wait at least 5 minutes and one Cron interval; confirm no backend holds a transaction id and a POST probe returns 503 write_freeze.'],
+  ['2', 'Block every write path', 'V2: verify Worker, Auth, PostgREST, direct and pooled DB writes including explicit READ WRITE. Never modify hosted system roles.'],
+  ['3', 'Drain in-flight work', 'Wait at least 300 seconds and the maximum request time. Prove scheduled skips or full-window absence. Check writers, reservations and 503 probes.'],
   ['4', 'Back up DB and R2', 'pg_dump custom format plus roles without passwords; rclone copy with before/after listings; never delete, sync or overwrite the source.'],
   ['5', 'Verify before/after', 'Re-run SNAPSHOT_SQL; tuple counters and writer count unchanged; R2 analytics shows only read actions in the window; listings identical.'],
   ['6', 'SHA-256 manifest', 'Hash every file; seal the manifest hash outside the backup volume.'],
@@ -94,7 +165,7 @@ if (require.main === module) {
     } else if (cmd === 'assess' && file) {
       const record = assessFreeze(JSON.parse(require('node:fs').readFileSync(file, 'utf8')));
       console.log(JSON.stringify(record, null, 2));
-      process.exitCode = Object.values(record).every(Boolean) ? 0 : 2;
+      process.exitCode = (record.criteriaVersion === 2 ? record.passed : Object.values(record).every(Boolean)) ? 0 : 2;
     } else {
       throw Error('Usage: node scripts/backup-write-freeze.cjs plan | sql | assess <records.json>');
     }
@@ -104,4 +175,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { assessFreeze, SNAPSHOT_SQL, R2_QUERY, PLAN };
+module.exports = { assessFreeze, FREEZE_STEPS, SNAPSHOT_SQL, R2_QUERY, PLAN };

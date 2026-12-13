@@ -128,10 +128,16 @@ function external(record, label) {
     : result('FAIL', record.cause && CAUSE.includes(record.cause) ? record.cause : 'CODE', `${label} failed`);
 }
 
-const FREEZE_STEPS = ['approval', 'workerFrozen', 'cronSkipped', 'databaseWritesBlocked', 'inflightDrained',
-  'dbWriteCountersStable', 'r2WriteOpsZero', 'listingStable', 'released'];
+const { assessFreeze, FREEZE_STEPS } = require('./backup-write-freeze.cjs');
 
-function writeFreeze(record, summaryFlag) {
+function writeFreeze(record, summaryFlag, criteriaVersion, backupId) {
+  if (criteriaVersion !== undefined || record?.criteriaVersion !== undefined || backupId !== undefined) {
+    if (criteriaVersion !== 2 || record?.criteriaVersion !== 2 || record.backupId !== backupId)
+      return result('FAIL', 'EVIDENCE', 'Missing or mismatched backup ID or freeze criteria version');
+    const { checks, passed } = assessFreeze(record);
+    return { ...(passed ? result('PASS', null, 'V2 freeze verified')
+      : result('FAIL', 'EVIDENCE', 'V2 freeze evidence incomplete or contradicted')), criteriaVersion, checks };
+  }
   if (!record) {
     return summaryFlag === true
       ? result('INSUFFICIENT_EVIDENCE', 'EVIDENCE', 'Backup claims a freeze without independent records')
@@ -153,7 +159,7 @@ function evaluate(evidence = {}) {
     accountAuthentication: external(evidence.auth, 'Real login and token checks'),
     apiFunction: external(evidence.api, 'Worker HTTP flows'),
     latestMigrationCompatibility: external(evidence.latestMigrations, 'Latest main migrations'),
-    writeFreezeConsistency: writeFreeze(evidence.writeFreeze, evidence.summaryWriteFreeze),
+    writeFreezeConsistency: writeFreeze(evidence.writeFreeze, evidence.summaryWriteFreeze, evidence.criteriaVersion, evidence.backupId),
   };
   const technical = Object.values(checks).every(c => c.status === 'PASS');
   checks.serviceRecoverability = technical ? result('PASS', null, 'Every independent check passed')
