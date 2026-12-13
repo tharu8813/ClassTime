@@ -24,8 +24,14 @@ it.skipIf(!enabled)('actual promotion RPC controls the online entry and revocati
   expect(containers).toHaveLength(1);
   const sql=(input:string)=>execFileSync('docker',['exec','-i',containers[0]!,'psql','-X','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1','-At'],{input,encoding:'utf8'}).trim();
   expect(sql("select not exists(select 1 from private.multi_teacher_promotion) and not exists(select 1 from private.review_email_usage_source) and not exists(select 1 from auth.users where email is null or email not like '%@example.test');")).toBe('t');
-  const operator=sql("select u.id from auth.users u where u.email like 'ct-it-operator-%@example.test' and private.is_service_admin(u.id);");
+  // Singleton policy requires both the configured owner and admin role.
+  // The earlier account fixture's operator is NOT the singleton owner.
+  const otherAdmin=sql("select u.id from auth.users u join public.user_roles r on r.user_id=u.id and r.role='admin' where u.email like 'ct-it-operator-%@example.test';");
+  const operator=sql("select o.owner_id from private.classroom_owner o join auth.users u on u.id=o.owner_id where u.email like 'ct-ws-it-teacher-a-%@example.test';");
+  expect(otherAdmin).toMatch(uuid);
   expect(operator).toMatch(uuid);
+  expect(otherAdmin).not.toBe(operator);
+  expect(sql("select not private.is_service_admin('"+otherAdmin+"') and not private.is_service_admin('"+operator+"');")).toBe('t');
   // Wait for the committed schema to become visible in PostgREST.
   sql("notify pgrst, 'reload schema';");
   const headers:Record<string,string>={apikey:secret,'Content-Type':'application/json','Content-Profile':'api','Accept-Profile':'api',...(secret.startsWith('eyJ')?{Authorization:'Bearer '+secret}:{})};
@@ -62,7 +68,14 @@ it.skipIf(!enabled)('actual promotion RPC controls the online entry and revocati
   try{
     await blocked(await request());
     await blocked(await request('/v1/multi-teacher/application','POST'));
-    // Owner-only synthetic approval row; no actual operator or hosted state.
+    // A non-owner administrator's synthetic row must not activate anything.
+    sql("insert into private.multi_teacher_promotion(deployment_commit,approval_id,approved_by,approved_at) values('"+commit+"','"+approval+"','"+otherAdmin+"',now());");
+    await blocked(await request());
+    sql("delete from private.multi_teacher_promotion where approval_id='"+approval+"';");
+    // Temporarily give the existing synthetic singleton owner the admin role.
+    // This fixture has explicitly proven the role was absent before the test.
+    sql("insert into public.user_roles(user_id,role) values('"+operator+"','admin');");
+    expect(sql("select private.is_service_admin('"+operator+"');")).toBe('t');
     sql("insert into private.multi_teacher_promotion(deployment_commit,approval_id,approved_by,approved_at) values('"+commit+"','"+approval+"','"+operator+"',now());");
     const health=await request();
     expect(health.status).toBe(200);
@@ -74,10 +87,10 @@ it.skipIf(!enabled)('actual promotion RPC controls the online entry and revocati
     sql("update private.multi_teacher_promotion set revoked_at=clock_timestamp() where approval_id='"+approval+"';");
     await blocked(await request());
     await blocked(await request('/v1/multi-teacher/application','POST'));
-    expect(probes).toBe(8);
+    expect(probes).toBe(9);
     expect(sql("select private.review_email_account_budget(clock_timestamp())='disabled' and not exists(select 1 from public.service_feature_flags where code in ('email_dispatch','automatic_storage_cleanup') and enabled);")).toBe('t');
   }finally{
-    sql("delete from private.multi_teacher_promotion where approval_id='"+approval+"';");
+    sql("delete from private.multi_teacher_promotion where approval_id='"+approval+"'; delete from public.user_roles where user_id='"+operator+"' and role='admin';");
   }
-  expect(sql("select not exists(select 1 from private.multi_teacher_promotion);")).toBe('t');
+  expect(sql("select not exists(select 1 from private.multi_teacher_promotion) and not private.is_service_admin('"+operator+"');")).toBe('t');
 },60000);
