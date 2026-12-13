@@ -43,7 +43,7 @@ function Psql([string]$q) {
 }
 function Wrangler([string[]]$a) {
   Push-Location $FreezeSource
-  try { $env:WRANGLER_SEND_METRICS = 'false'; $o = & npx wrangler @a 2>&1; if ($LASTEXITCODE) { throw "wrangler $($a[0]) $($a[1]) failed" }; ($o -join "`n") }
+  try { $env:WRANGLER_SEND_METRICS = 'false'; $ErrorActionPreference = 'Continue'; $o = & npx wrangler @a 2>&1 | ForEach-Object { "$_" }; if ($LASTEXITCODE) { throw "wrangler $($a[0]) $($a[1]) failed" }; ($o -join "`n") }
   finally { Pop-Location }
 }
 function Status($method, $url, $headers, $body) {
