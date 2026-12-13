@@ -84,7 +84,9 @@ function makeContext(ports, keys, token) {
       port: ports.bridge, token, stdin: Readable.from([Buffer.from(sql)]),
       stdout: { write: (b) => out.push(b) }, stderr: { write: (b) => err.push(b) },
     });
-    return { code, out: Buffer.concat(out).toString().trim(), errBytes: Buffer.concat(err).length };
+    // First error line only, for the runner's own synthetic statements (never row data).
+    const firstError = (Buffer.concat(err).toString().match(/^(?:ERROR|FATAL):[^\n]{0,160}/m) || [''])[0];
+    return { code, out: Buffer.concat(out).toString().trim(), errBytes: Buffer.concat(err).length, firstError };
   };
   ctx.check = (name, ok, detail) => { ctx.results.push({ name, ok: Boolean(ok), ...(detail === undefined ? {} : { detail }) }); return ok; };
   return ctx;
@@ -177,12 +179,14 @@ async function workerd(ctx) {
   const student = await syntheticUser(ctx, 'student');
   const other = await syntheticUser(ctx, 'other');
   const grant = await ctx.psql(`insert into public.user_roles(user_id, role) values ('${teacher.id}', 'teacher') on conflict do nothing;`);
-  ctx.check('grant synthetic teacher role', grant.code === 0);
+  ctx.check('grant synthetic teacher role', grant.code === 0, grant.firstError || undefined);
   // Schema B has the private classroom owner table: make the synthetic teacher the owner of this isolated replica.
   const owner = await ctx.psql(`do $ begin if to_regclass('private.classroom_owner') is not null then
     delete from private.classroom_owner; insert into private.classroom_owner(owner_id) values ('${teacher.id}'); end if; end $;`);
-  ctx.check('synthetic classroom owner (schema permitting)', owner.code === 0);
+  ctx.check('synthetic classroom owner (schema permitting)', owner.code === 0, owner.firstError || undefined);
   const teacherOwner = teacher.id;
+  // wrangler resolves the config's relative alias (./node_modules/zod) from the working directory.
+  process.chdir(API);
   const start = (extra) => unstable_dev(path.join(API, 'src', 'index.ts'), {
     config: path.join(API, 'wrangler.jsonc'), local: true, ip: '127.0.0.1', port: 0, persist: false, inspect: false, logLevel: 'error',
     vars: { SUPABASE_URL: ctx.base, SUPABASE_PUBLISHABLE_KEY: ctx.anon, SUPABASE_SECRET_KEY: ctx.service, BUILD_COMMIT: 'restored-vm',
