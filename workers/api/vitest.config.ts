@@ -25,7 +25,15 @@ export default defineConfig({
         plugins: [
           cloudflareTest({
             wrangler: { configPath: './wrangler.jsonc' },
-            miniflare: { bindings: TEST_BINDINGS },
+            miniflare: {
+              bindings: TEST_BINDINGS,
+              // Local emulator only. Never add these buckets to deployment config.
+              r2Buckets: {
+                CLASSTIME_STORAGE: 'classtime-dev',
+                BACKUP_REHEARSAL_SOURCE: 'classtime-backup-fixture-source',
+                BACKUP_REHEARSAL_TARGET: 'classtime-backup-fixture-target',
+              },
+            },
           }),
         ],
         test: {
