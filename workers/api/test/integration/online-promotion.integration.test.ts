@@ -82,7 +82,15 @@ it.skipIf(!enabled)('actual promotion RPC controls the online entry and revocati
     expect(health.status).toBe(200);
     expect(health.headers.get('X-ClassTime-Classroom')).toBe('private-multi-teacher-v1');
     expect(health.headers.get('X-ClassTime-Admin-Auth')).toBe('disabled');
+    const beforeMismatch=probes;
     await blocked(await request('/v1/health','GET',{...env,BUILD_COMMIT:'b'.repeat(40)}));
+    expect(probes).toBe(beforeMismatch);
+    // A different internally consistent bundle must still be rejected by
+    // the actual DB approval, not just the compiled identity check.
+    const otherCommit='b'.repeat(40);
+    await blocked(await createOnlineEntry({fetch:localTransport},otherCommit).fetch(
+      new Request('https://api.example.invalid/v1/health') as unknown as Incoming,{...env,BUILD_COMMIT:otherCommit},ctx));
+    expect(probes).toBe(beforeMismatch+1);
     await blocked(await request('/v1/health','GET',{...env,ONLINE_PROMOTION_APPROVAL_ID:crypto.randomUUID()}));
     expect((await request('/v1/multi-teacher/application')).status).toBe(401);
     sql("update private.multi_teacher_promotion set revoked_at=clock_timestamp() where approval_id='"+approval+"';");
