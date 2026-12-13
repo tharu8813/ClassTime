@@ -89,3 +89,5 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 - STEP 16 quota/retry candidate: trusted account-usage sample and provider reset timestamps, conservative pending permit count, fail-closed sample freshness, first-permit 23h55m retry deadline. Isolated rollback CI only; no collector, credential or deployment activation. See [email operations](../../../docs/backend/EMAIL_OPERATIONS_GUIDE.md). DEVFLOW_STOP.
 
 - 2026-12-13 검토본은 명시적 알림 발신 주소와 검증된 도메인을 사용한다. 격리된 수집기 계약, 별도 REVIEW_EMAIL_HMAC 지문, 최초 허가 기준 재시도 마감과 미확정 발송 격리 절차는 [이메일 운영 지침](../../../docs/backend/EMAIL_OPERATIONS_GUIDE.md)을 따른다. 실제 수집기 연결, 비밀값 설정, 원격 SQL과 발송은 승인 전 금지한다.
+
+- 격리 사용량 수집기 후보는 고정 GET /usage, 독립적으로 검증한 계정/환경/credential SHA-256, owner-only begin/finish generation을 사용한다. 전체 접근 키는 발송 Worker에 두지 않는다. 일회용 SQL과 합성 transport만 검증하며 실제 DB driver·수집기 역할·스케줄러는 별도 승인 대상이다. 검토용 예약 작업은 공유 permit만 사용하지만 미등록 상태를 유지한다.

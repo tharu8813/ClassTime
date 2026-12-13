@@ -125,3 +125,11 @@ The separate `supabase/review/shared_email_quota_retry_guard.sql` candidate is e
 - 검토용 outbox는 별도 REVIEW_EMAIL_HMAC 비밀값(최소 32자, 발송 키 재사용 금지)으로 요청 ID와 직렬화한 발송 본문 전체의 HMAC-SHA256을 계산한다. DB는 최초 지문과 일치하는 재시도만 허용한다. 키 교체 전 미결 작업을 대조한다. 23시간 55분에 도달하는 예약을 차단한다. 기존 임대·새 임대를 섞거나 예전 발송기를 동시에 실행하지 않는다.
 - 429는 명시적 rate_limit_exceeded만 자동 재시도한다. 할당량 초과는 해당 초기화와 새 사용량을 확인하기 전 재개하지 않는다. 검토 경로의 네트워크 오류, 시간 초과, 해석 불가능한 성공 응답, 409는 review_delivery_unknown으로 격리한다. 관리자는 발송을 정지하고 요청 ID, 최초 허가 시각, 공급자 메시지 ID와 검증된 웹훅 상태를 대조한다. 접수 확인 시 재발송하지 않는다. 미확정이면 격리 상태를 유지한다. 미접수가 확인되어도 새 요청 생성은 별도 승인한다. 주소, 본문, 인증 코드와 비밀값은 대조 기록에서 제외한다.
 - 검토 SQL은 일회용 DB의 savepoint에만 적용한다. 운영 승격 전 복구 임대·웹훅 SQL과 함께 재검증해야 한다. 롤백 시 발송을 중단하고 미결 허가를 보존한다. 검토 기능 해제를 이유로 이전 자동 발송을 켜지 않는다. DEVFLOW_STOP, canRestore=false, deploymentAuthorized=false.
+
+### 격리 사용량 수집기 및 발송 작업 후보
+
+Resend 공식 Account Usage API(`GET https://api.resend.com/usage`)는 전체 접근 권한 키가 필요하다(https://resend.com/changelog/account-usage-api). 발송 Worker에 이 키를 추가하지 않는다. `review-usage-collector.ts`는 별도 신뢰 프로세스에서 사전 대조한 계정·환경·키 SHA-256을 사용해 고정 GET 요청만 수행하는 후보이며, 공급자 응답 자체는 계정 ID를 증명하지 않는다. 실제 자격 증명 확인과 배치 프로비저닝은 미승인 상태다.
+
+`shared_email_usage_collector.sql`은 owner-only source binding과 일회용 generation을 둔다. 별도 커밋된 begin 트랜잭션이 이전 표본을 지우고, finish는 최신 generation·30초 이내·무료 플랜·리셋 시각을 검증한다. 늦은 응답, 재사용, 잘못된 스코프, 키 교체는 차단한다. 서비스 역할과 브라우저에 쓰기 권한을 주지 않는다. 실패 시 이전 표본을 되살리지 않으며, DB 통신 실패로 커밋 여부가 불명확하면 재실행 대신 대조가 필요하다. 실제 DB driver, 최소 권한 수집기 역할, 스케줄러, 안전한 자격 증명 저장 위치는 별도 승인 및 검증이 필요하다. 수집기 SQL은 기존 quota savepoint 안에서만 실행 후 롤백한다.
+
+`createReviewEmailDispatchJob`은 동일한 automation job code와 검토용 permit 경로만 사용하며 기존 발송기로 되돌아가지 않는다. 기본 및 온라인 Worker 엔트리에 등록하지 않는다. 실제 관리자 메일, 예약 발송 및 readiness는 계속 비활성이다. SMTP 및 외부 송신 경쟁과 공급자 집계 지연은 별도 운영 조건이다.

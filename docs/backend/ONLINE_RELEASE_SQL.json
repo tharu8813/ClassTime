@@ -161,5 +161,9 @@
   "separateQuotaReview": {
     "path": "supabase/review/shared_email_quota_retry_guard.sql",
     "sha256": "defac75bbd6aeef449fe4f65101b157b9617687e21cfe7a19b690bed62adca31"
+  },
+  "separateCollectorReview": {
+    "path": "supabase/review/shared_email_usage_collector.sql",
+    "sha256": "70b9e9eaa36b3e85d8c0ef9cb1d5ec21c4c0f21a264edf68671d1fc93ede4ae9"
   }
 }

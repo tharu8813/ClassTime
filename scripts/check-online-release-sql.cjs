@@ -39,6 +39,8 @@ function checkCandidate(candidate, read = readLocal) {
   }
   names.forEach((name, i) => verify(candidate.disposableReview[i], 'supabase/review/' + name + '.sql'));
   verify(candidate.separateQuotaReview, 'supabase/review/shared_email_quota_retry_guard.sql');
+  verify(candidate.separateCollectorReview, 'supabase/review/shared_email_usage_collector.sql');
+  if (names.includes('shared_email_usage_collector')) throw new Error('Collector mixed into disposable review inventory');
   // Also verify the separately tested quota candidate stays inside its
   // rollback-only boundary. A matching file digest alone cannot prove this.
   const quotaName = 'shared_email_quota_retry_guard';
@@ -51,17 +53,21 @@ function checkCandidate(candidate, read = readLocal) {
     "printf 'SAVEPOINT quota_retry_guard;\\n'",
     "cat supabase/review/shared_email_quota_retry_guard.sql",
     "cat supabase/review/shared_email_quota_retry_guard_regression.sql",
+    "cat supabase/review/shared_email_usage_collector.sql",
+    "cat supabase/review/shared_email_usage_collector_regression.sql",
     "printf 'ROLLBACK TO SAVEPOINT quota_retry_guard;\\n'",
     "cat supabase/review/shared_email_outbox_recovery.sql",
   ].join('\n');
   const lines = replay.split('\n').map(line => line.trim());
   if (!lines.join('\n').includes(expectedQuotaBlock)
       || lines.filter(line => line === expectedQuotaBlock.split('\n')[4]).length !== 1
-      || lines.filter(line => line === expectedQuotaBlock.split('\n')[5]).length !== 1) {
+      || lines.filter(line => line === expectedQuotaBlock.split('\n')[5]).length !== 1
+      || lines.filter(line => line === expectedQuotaBlock.split('\n')[6]).length !== 1
+      || lines.filter(line => line === expectedQuotaBlock.split('\n')[7]).length !== 1) {
     throw new Error('Quota candidate rollback-only workflow order changed');
   }
 
-  return { pending: 4, disposableReview: names.length, separateQuotaReview: 1, deploymentAuthorized: false, canRestore: false };
+  return { pending: 4, disposableReview: names.length, separateQuotaReview: 1, separateCollectorReview: 1, deploymentAuthorized: false, canRestore: false };
 }
 
 module.exports = { checkCandidate };

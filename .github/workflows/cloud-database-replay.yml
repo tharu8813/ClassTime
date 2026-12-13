@@ -350,6 +350,8 @@ jobs:
             printf 'SAVEPOINT quota_retry_guard;\n'
             cat supabase/review/shared_email_quota_retry_guard.sql
             cat supabase/review/shared_email_quota_retry_guard_regression.sql
+            cat supabase/review/shared_email_usage_collector.sql
+            cat supabase/review/shared_email_usage_collector_regression.sql
             printf 'ROLLBACK TO SAVEPOINT quota_retry_guard;\n'
             cat supabase/review/shared_email_outbox_recovery.sql
             cat supabase/review/shared_email_outbox_recovery_regression.sql

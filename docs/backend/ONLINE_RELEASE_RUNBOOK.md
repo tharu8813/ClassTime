@@ -79,3 +79,7 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 ### 관리자 웹 온라인 후보
 
 `teacher-online/`은 기존 로컬 및 미리보기와 별개이며, 고정 개발 관리자/API/Auth origin과 CSP, 메모리 전용 인증, 경로·메서드 제한을 적용한다. 현재 Worker의 health는 `X-ClassTime-Admin-Auth: disabled`를 반환한다. 명시적 프로필 설정과 실제 페이지 출처가 맞더라도 별도로 검토된 메일 승격에서 준비 상태를 제공하기 전에는 로그인 및 관리자 API 요청이 차단된다. 준비 헤더는 인증이나 권한 증명이 아니며 서버에서 세션과 추가 인증을 매 요청 검증한다. 실제 메일 승격, 관리자 주소/호스팅의 응답 헤더·프레이밍 정책과 사용자 승인이 남아 있다. 현재 커밋 설정은 비활성이다.
+
+### 이메일 수집기 분리 검토
+
+`separateCollectorReview`는 quota 후보의 동일 savepoint에 추가되며 기존 33개 SQL 목록에는 포함하지 않는다. 계정/환경/키 지문을 별도 승인으로 대조하고 owner-only generation begin/finish를 독립 트랜잭션으로 연결하는 수집기가 필요하다. 전체 접근 키가 필요한 공급자 GET /usage는 발송 Worker에서 호출하지 않는다. 신규 quota-aware job은 등록하지 않는다. 외부 SMTP 집계 지연, 실제 계정 binding 및 운영 전환 검증을 완료하기 전 관리자 readiness와 발송은 비활성이다.

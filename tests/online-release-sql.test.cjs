@@ -8,7 +8,7 @@ const inventory = require('../docs/backend/ONLINE_RELEASE_SQL.json');
 
 test('SQL candidate is pinned, review-only and ordered like disposable CI', () => {
   assert.deepEqual(checkCandidate(inventory), {
-    pending: 4, disposableReview: 33, separateQuotaReview: 1, deploymentAuthorized: false, canRestore: false,
+    pending: 4, disposableReview: 33, separateQuotaReview: 1, separateCollectorReview: 1, deploymentAuthorized: false, canRestore: false,
   });
 });
 
@@ -44,6 +44,7 @@ test('SQL inventory rejects quota replay without the exact rollback boundary', (
     text => text.replace(rollback, "printf 'RELEASE SAVEPOINT quota_retry_guard;\\n'"),
     text => text.replace(savepoint, '# missing savepoint'),
     text => text.replace(candidate, '# missing candidate'),
+    text => text.replace('cat supabase/review/shared_email_usage_collector.sql', '# missing collector'),
     text => text.replace(candidate, candidate + '\n            ' + candidate),
     text => text.replace(rollback, '# rollback removed'),
   ]) {
