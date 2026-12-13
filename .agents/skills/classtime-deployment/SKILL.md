@@ -127,3 +127,5 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 - 전체 스택 전환 검토는 기존 33개 SQL과 quota/collector/promotion gate를 일회용 DB의 ROLLBACK 패스에만 조합한다. 기존 COMMIT/E2E 경로는 바꾸지 않는다. 비활성 상태와 ACL, 카탈로그 복귀를 검사한다. 새 정식 migration 파일과 Worker의 승격 gate 연결 및 실제 적용은 별도 검토·승인 대상이다.
 
 - 온라인 후보의 승격 RPC는 매 요청 fail-closed, 기본 BUILD_COMMIT=dev 및 빈 승인 ID는 차단한다. 실제 산출물과 빌드 커밋의 대조, 승인 행, 전용 제한기 등록·부하 검증과 배포는 별도 승인 대상이다. DEVFLOW_STOP 유지.
+
+- populated fixture 전환 리허설은 생성된 review SQL artifact를 사용한다. BEGIN/ROLLBACK 고정, pending 재실행 없음, 기존 원래 열 보존과 미승인 소유자 차단 및 롤백 후 접근 복귀를 검증한다. 실제 마이그레이션 등록 또는 배포 승인으로 간주하지 않는다.

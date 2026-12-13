@@ -9,6 +9,9 @@ on:
       - 'scripts/review-browser-teacher.cjs'
       - 'scripts/review-browser-admin.cjs'
       - 'scripts/review-desktop-editor.cjs'
+      - 'scripts/build-online-migration-review.cjs'
+      - 'scripts/check-online-release-sql.cjs'
+      - 'docs/backend/ONLINE_RELEASE_SQL.json'
       - 'web/admin/**'
       - 'package.json'
       - 'package-lock.json'
@@ -132,6 +135,25 @@ jobs:
         env:
           CLASSTIME_INTEGRATION: '1'
         run: npm run test:integration --prefix workers/api -- workspace-storage.integration.test.ts
+      - name: Rehearse complete migration against populated legacy fixture (rollback only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          [[ "$SUPABASE_URL" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]
+          mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
+          test "${#db[@]}" -eq 1
+          node --test tests/online-migration-review.test.cjs
+          node scripts/build-online-migration-review.cjs > "$RUNNER_TEMP/online-migration-review.sql"
+          sha256sum "$RUNNER_TEMP/online-migration-review.sql"
+          docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < "$RUNNER_TEMP/online-migration-review.sql"
+          docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc "select to_regclass('private.multi_teacher_promotion') is null and to_regclass('private.review_email_usage_source') is null and exists(select 1 from public.workspaces w join private.classroom_owner o on o.owner_id=w.created_by where w.local_workspace_id='it_ws_1' and private.can_read_workspace(w.id,o.owner_id));" | grep -qx t
+          echo 'PASS: populated migration rehearsal rolled back; original singleton access restored'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: online-migration-rollback-review
+          path: ${{ runner.temp }}/online-migration-review.sql
+          if-no-files-found: error
       - name: Reset disposable stack and apply multi-teacher review SQL (CI only)
         shell: bash
         run: |
