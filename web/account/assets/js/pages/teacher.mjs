@@ -1,26 +1,35 @@
 import { readConfig, startPage } from './common.mjs';
 import { signInAccount } from '../flows.mjs';
 import { createTeacherPreview } from '../teacher-preview.mjs';
-import { teacherPageMode } from '../teacher-page-mode.mjs';
+import { teacherPageMode, probeOnlineTeacher } from '../teacher-page-mode.mjs';
 import { createTeacherReviewApi, createTeacherApplicationSession } from '../teacher-review-api.mjs';
 import { $, showView, clearFormErrors, bindPasswordToggles, resetFieldErrorOnInput,
   showFieldErrors, showFormAlert, setBusy, announce } from '../ui.mjs';
 
 async function main() {
-  const mode = teacherPageMode(readConfig(), globalThis.location?.origin);
+  const initial = readConfig();
+  const origin = globalThis.location?.origin;
+  const mode = teacherPageMode(initial, origin);
   if (mode === 'disabled') return;
+  if (mode === 'online' && !await probeOnlineTeacher(initial, origin)) return;
   const page = await startPage();
-  if (!page || teacherPageMode(page.config, globalThis.location?.origin) !== mode) return;
+  if (!page || teacherPageMode(page.config, origin) !== mode) return;
   const { auth, config } = page;
   if (auth.kind !== (mode === 'mock' ? 'mock' : 'live')) return;
   const preview = mode === 'mock' ? createTeacherPreview({ mode: config.mode, auth }) : null;
-  const transport = preview || createTeacherReviewApi({ auth, base: config.apiUrl, review: true });
+  const transport = preview || createTeacherReviewApi({ auth, base: config.apiUrl, review: mode === 'local',
+    ...(mode === 'online' ? { onlineConfig: config, documentOrigin: origin } : {}) });
   $('[data-teacher-preview-controls]').hidden = mode !== 'mock';
   $('[data-teacher-mock-example]').hidden = mode !== 'mock';
   if (mode === 'local') {
     $('[data-teacher-signin-description]').textContent = '로컬 검증 전용입니다. 테스트 계정으로만 로그인하세요.';
     $('[data-teacher-mode]').textContent = 'ClassTime Editor · 로컬 검증';
     $('[data-teacher-notice]').textContent = '격리된 로컬 서버의 신청 상태입니다. 운영 서비스에는 반영되지 않습니다.';
+  }
+  if (mode === 'online') {
+    $('[data-teacher-signin-description]').textContent = '비공개 개발 서비스의 교사 권한 신청입니다. 기존 계정으로 로그인하세요.';
+    $('[data-teacher-mode]').textContent = 'ClassTime Editor · 비공개 개발 서비스';
+    $('[data-teacher-notice]').textContent = '서버에서 확인한 신청 상태입니다. 관리자 승인 후 교사 기능을 사용할 수 있습니다.';
   }
   const form = $('#signin-form');
   const apply = $('#apply-btn');
@@ -53,6 +62,10 @@ async function main() {
     clearFormErrors(form);
     setBusy(btn, true, mode === 'mock' ? '미리보기 로그인 중…' : '로그인 중…');
     try {
+      if (mode === 'online' && !await probeOnlineTeacher(config, origin)) {
+        showFormAlert(form, '온라인 교사 신청 서비스를 확인할 수 없습니다.');
+        return;
+      }
       const result = await signInAccount({ auth, input: {
         email: form.elements.namedItem('email').value,
         password: form.elements.namedItem('password').value,

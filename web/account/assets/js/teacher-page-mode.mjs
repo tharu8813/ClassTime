@@ -1,4 +1,5 @@
-// Local-only browser review gate. Both services must be behind the SAME
+// Local browser review and separately opted-in private development profile.
+// Local review: both services must be behind the SAME
 // disposable loopback origin as the document. Never trust a configured site URL
 // as evidence of the actual document origin. No URL query enables this mode.
 function origin(value,rootOnly=true){
@@ -9,8 +10,37 @@ function origin(value,rootOnly=true){
     return u.origin;
   }catch{return null;}
 }
+export const ONLINE_TEACHER_PROFILE = 'private-multi-teacher-v1';
+const online = Object.freeze({
+  account: 'https://account-dev.class-time.app',
+  api: 'https://api-dev.class-time.app',
+  auth: 'https://ubwtikzzocuusknonxwp.supabase.co',
+});
+export function allowsOnlineTeacher(config, documentOrigin) {
+  return config?.mode === 'live' && config.features?.teacherReview === ONLINE_TEACHER_PROFILE &&
+    documentOrigin === online.account && config.siteRoot === online.account &&
+    config.apiUrl === online.api && config.supabaseUrl === online.auth &&
+    /^sb_publishable_[A-Za-z0-9_-]{20,200}$/.test(config.publishableKey ?? '') &&
+    config.publishableKey !== 'sb_publishable_classtime_fixture_only';
+}
+// Unauthenticated compatibility probe, not a grant of authority. Check before
+// enabling credentials and again before each authenticated application call.
+export async function probeOnlineTeacher(config, documentOrigin, fetchImpl = globalThis.fetch) {
+  if (!allowsOnlineTeacher(config, documentOrigin) || typeof fetchImpl !== 'function') return false;
+  try {
+    const r = await fetchImpl(online.api + '/v1/health', {
+      method: 'GET', credentials: 'omit', cache: 'no-store', redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+    });
+    const allowed = r.status === 200 && !r.redirected &&
+      r.headers.get('X-ClassTime-Classroom') === ONLINE_TEACHER_PROFILE;
+    await r.body?.cancel();
+    return allowed;
+  } catch { return false; }
+}
 export function teacherPageMode(config,documentOrigin){
   if(config?.mode==='mock')return 'mock';
+  if(allowsOnlineTeacher(config,documentOrigin))return 'online';
   if(config?.mode!=='live'||config.features?.teacherReview!=='local')return 'disabled';
   const actual=origin(documentOrigin);
   if(!actual||origin(config.apiUrl)!==actual||origin(config.supabaseUrl)!==actual||origin(config.siteRoot,false)!==actual)return 'disabled';

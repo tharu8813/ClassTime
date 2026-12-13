@@ -1,5 +1,6 @@
-// Unmounted HTTP candidate for a disposable local Worker only.
+// Explicit local review or private-development teacher application adapter.
 import { applicationView } from './teacher-preview.mjs';
+import { allowsOnlineTeacher, probeOnlineTeacher } from './teacher-page-mode.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const validId = id => typeof id === 'string' && UUID.test(id) && id !== '00000000-0000-0000-0000-000000000000';
@@ -14,10 +15,13 @@ function localEndpoint(base) {
   } catch { return null; }
 }
 const STATUS_ERRORS = Object.freeze({401:'unauthorized',403:'forbidden',404:'unavailable',409:'state_conflict',429:'rate_limited'});
-export function createTeacherReviewApi({ auth, base, review = false }) {
-  const endpoint = review === true && auth?.kind === 'live' && typeof auth.authorizedFetch === 'function' ? localEndpoint(base) : null;
+export function createTeacherReviewApi({ auth, base, review = false, onlineConfig, documentOrigin, fetchImpl = globalThis.fetch }) {
+  const online = allowsOnlineTeacher(onlineConfig, documentOrigin) && base === onlineConfig.apiUrl;
+  const endpoint = auth?.kind === 'live' && typeof auth.authorizedFetch === 'function'
+    ? (online ? base + '/v1/multi-teacher/application' : review === true ? localEndpoint(base) : null) : null;
   async function call(method) {
     if (!endpoint) return fail('unavailable');
+    if (online && !await probeOnlineTeacher(onlineConfig, documentOrigin, fetchImpl)) return fail('unavailable');
     try {
       const response = await auth.authorizedFetch(endpoint, {
         method, cache: 'no-store', redirect: 'error', credentials: 'omit',

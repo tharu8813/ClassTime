@@ -71,3 +71,7 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 7. 메일은 별도 quota SQL 통합·신뢰할 수 있는 사용량 수집기·지문 검증·기존 발송 경로 차단 검증과 별도 코드/배포 승인이 필요하다. 기존 `email_dispatch` 플래그만 켜서는 이 후보에서 실제 메일을 발송할 수 없다. 관리자 추가 인증이 필요한 실제 역할 E2E 및 전환은 이 조건 충족 전 보류한다.
 
 세부 조건은 [백업과 복구](PRIVATE_CLASSROOM_BACKUP_RECOVERY.md), [STEP 16 운영 조건](STEP16_OPERATIONS.md), [메일 운영](EMAIL_OPERATIONS_GUIDE.md)을 따른다.
+
+### 계정 웹 교사 신청 후보
+
+계정 웹의 커밋된 `teacherReview`는 `disabled`를 유지한다. 별도 승인된 개발 배포에서만 `private-multi-teacher-v1`을 지정할 수 있다. 실제 페이지 origin, 고정 개발 API와 Auth 프로젝트, 공개 키 형식이 일치하고 비인증 health 헤더를 확인한 뒤 로그인 필드를 연다. 로그인 직전 및 교사 신청 조회/요청 직전에도 같은 확인을 반복한다. 기존 로컬/Mock 모드는 유지한다. 브라우저에서의 직접 승인은 제공하지 않으며 서버 권한 검사와 관리자 추가 인증이 필수다. 관리자 페이지는 여전히 동일 loopback 전용이며 실제 관리자 메일 및 별도 관리자 origin/CSP 승격이 남았다. Pages/환경 설정 변경 및 실제 메일 발송 없음.

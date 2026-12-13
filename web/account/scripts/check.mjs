@@ -122,6 +122,7 @@ export function checkCommittedConfig(text) {
   if (!/supabaseUrl:\s*'',/.test(text)) problems.push('assets/config.js: 저장소의 supabaseUrl은 비워 두고 배포 때 넣습니다.');
   if (!/supabasePublishableKey:\s*'',/.test(text)) problems.push('assets/config.js: 저장소의 공개 키 값은 비워 두고 배포 때 넣습니다.');
   if (!/apiUrl:\s*'',/.test(text)) problems.push('assets/config.js: 저장소의 apiUrl은 비워 두고 배포 때 넣습니다.');
+  if (!/teacherReview:\s*'disabled'/.test(text)) problems.push('assets/config.js: teacher application must remain disabled in committed config.');
   if (!/accountDeletion:\s*'disabled'/.test(text)) problems.push('assets/config.js: 계정 삭제 요청은 배포 설정 전까지 disabled여야 합니다.');
   return problems;
 }
