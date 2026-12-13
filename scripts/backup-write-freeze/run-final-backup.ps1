@@ -37,7 +37,7 @@ function Read-Secret($prompt) {
 }
 function Psql([string]$q) {
   # Values reach the container by name from this process's environment, never on the command line.
-  $out = $q | docker run --rm -i -e PGPASSWORD -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE $PgImage psql -X -At -v ON_ERROR_STOP=1
+  $out = $q | docker run --rm -i -e PGPASSWORD -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE $PgImage psql -X -q -At -v ON_ERROR_STOP=1
   if ($LASTEXITCODE) { throw "psql failed ($LASTEXITCODE)" }
   ($out -join "`n").Trim()
 }
