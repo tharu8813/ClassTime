@@ -1,0 +1,43 @@
+# 비공개 온라인 전환 검토 절차
+
+기준 커밋 `c7cf92c1`. **DEVFLOW_STOP · canRestore=false · deploymentAuthorized=false**. 아래는 승인 전 검토 순서다. 원격 DB 이력, 리소스, 설정, 키 등록 상태와 현재 사용량은 모두 미확인이다. 권한이 없는 단계는 실행하지 않는다.
+
+## 로컬 검증과 SQL 의존성
+
+```powershell
+node supabase/verify-migration-archive.cjs
+node scripts/check-online-release-sql.cjs
+node --test tests/online-release-sql.test.cjs
+```
+
+[SQL 후보 목록](ONLINE_RELEASE_SQL.json)은 경로와 SHA-256을 고정한다. 마이그레이션 원본은 바이트 그대로, JSON과 검토 SQL은 Git 체크아웃의 CRLF만 LF로 바꾸어 비교한다. 검증기는 파일을 읽고 일회용 Worker CI의 순서와 대조한다. SQL 조립·실행 및 승인 기능은 없다. 파일이나 순서가 달라지면 차이를 검토하고 새로운 근거와 함께 목록을 갱신한다.
+
+| 순서 | 입력과 의존성 | 중단 조건 |
+|---|---|---|
+| 0 | 저장소 기록상 원격 원본 50개, 마지막 버전 20261209140000. 승인된 조회로 대상 프로젝트 이력과 대조한다. | 재구성한 20261207144638은 빈 로컬 재생 전용이다. 기존 프로젝트에 넣지 않는다. 이력·바이트가 다르면 중단한다. |
+| 1 | pending 순서대로 20261209150000 메일 RPC → 20261209150100 개인정보 RPC → 20261209150200 무료 정책 → 20261210042218 단일 소유자 리허설. 마지막 단계 전 기존 계정 API, 이후 단일 교사 저장소 회귀를 확인한다. | 원격 미적용 확정 목록으로 간주하지 않는다. 이미 적용된 버전 재실행, 단일 소유자 임의 지정 금지. |
+| 2 | disposableReview 33개는 [일회용 통합 작업](../../.github/workflows/worker-db-integration.yml)의 순서다. 학습 기록 충돌 수정 → 교사 기반·승인·협업 → 관리자 추가 인증과 브리지 → 권한 전환 → 공용 발송·복구·웹훅 → 기존 소유자·성적 → 백업과 복구 검토 순으로 의존한다. | 빈 DB에서 트랜잭션 롤백 전후 지문 일치, 재적용, PostgREST 갱신과 세 역할 E2E를 확인한다. 이 경로는 실제 계정 승계나 운영 마이그레이션을 검증하지 않는다. |
+| 3 | separateQuotaReview는 shared_email_budget, shared_email_outbox_lifecycle 이후 [DB 재생 작업](../../.github/workflows/cloud-database-replay.yml)에서 별도 SAVEPOINT로 검증 후 되돌린다. | 2단계에 포함되지 않는다. 전체 스택과 결합한 회귀, 기존 발송 작업 승계, 지문 없는 구 RPC 차단, 예산 수집기와 관리자 대조 검증 전 발송 금지. |
+
+regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 제외한다. 운영 전환에는 검토 SQL 중 필요한 범위만 선별한 **새 정식 마이그레이션**, 복구 비활성 증거, 승인 대상 커밋 및 환경별 검토가 따로 필요하다. 최종 승인은 기존 파일을 일괄 실행할 권한을 뜻하지 않는다.
+
+## 설정 대조표
+
+| 대상 | 저장소에서 확인할 이름과 경계 |
+|---|---|
+| Worker 개발 대상 | `workers/api/wrangler.jsonc`의 classtime-api-dev, api-dev.class-time.app, workers.dev 별칭, CLASSTIME_STORAGE → classtime-dev. API_VERSION, BUILD_COMMIT, MIN_CLIENT_VERSION, RECOMMENDED_CLIENT_VERSION, MAINTENANCE_MODE, RATE_LIMIT_PUBLIC/USER/JOIN, 5분 예약 작업 및 외부 트리거를 함께 확인한다. 런타임 검토 전용 설정은 배포하지 않는다. |
+| Supabase와 인증 | SUPABASE_URL과 SUPABASE_PUBLISHABLE_KEY는 같은 프로젝트여야 한다. SUPABASE_SECRET_KEY, JOIN_CODE_HMAC_SECRET, PRIVATE_CLASSROOM_OWNER_ID는 서버에만 둔다. Auth의 사이트·복귀 URL, 세션 만료, 이메일 확인, 관리자 증명, RLS·RPC 권한을 대조한다. 세션 UUID 정책은 미승인 상태다. |
+| 계정·관리자 웹 | ACCOUNT_WEB_URL, account-dev.class-time.app, classtime-account-dev.pages.dev의 CORS·CSP·복귀 경로와 Pages 빌드를 대조한다. 관리자 검토 UI의 loopback 제한을 보존한다. 승인된 원격 관리자 주소는 미확인이다. |
+| 설치본 | 개발용 CLASSTIME_API_URL, CLASSTIME_SUPABASE_URL, CLASSTIME_SUPABASE_PUBLISHABLE_KEY, CLASSTIME_ACCOUNT_WEB_URL과 설치본 설정을 구분한다. 기본 빌드는 오프라인이다. 비공개 빌드는 저장소 밖 private-classroom 프로필의 apiBaseUrl, supabaseUrl, publishableKey, webAccountUrl만 쓴다. 서버 키와 검토용 값은 제외한다. |
+| 메일 | RESEND_API_KEY, RESEND_WEBHOOK_SECRET, 검토 전용 REVIEW_EMAIL_HMAC을 분리한다. EMAIL_FROM_NOTICE의 승인 도메인, EMAIL_REPLY_TO, EMAIL_DAILY_BUDGET_LIMIT과 SMTP·외부 발송 포함 계정 사용량 및 두 초기화 시각을 확인한다. 발송 키 권한을 확대하지 않는다. |
+
+## 승인 순서와 실패 시 복귀
+
+1. **대상 확정.** 담당자, 개발·운영 구분, 정확한 SHA, 변경 창, 승인 유효기간, 예상 중단 시간과 복구 목표를 기록한다. DB·R2 저장 용량, 복사·읽기 요청, 보존 기간, 메일 한도와 플랜을 확인하기 전 비용은 미확정이다. 유료 변경은 별도 승인한다.
+2. **접근 주체와 쓰기 동결.** 사용자 승인 후 [보안 검토](../roadmaps/RELEASE_SECURITY_REVIEW.md)의 R2 주체, Auth·DB 관리자, Worker·예약 작업과 외부 도구를 대조한다. 쓰기를 막지 못하거나 미완료 업로드·메일·복구 요청이 불명확하면 중단한다.
+3. **보존과 복구 리허설.** 실제 자료 조회·추출·보관·격리 복원은 각각 승인받는다. 같은 기준 시점에 Auth 사용자·연결 ID, 프로필, 강의 소유권, 수강, 학습 이력·제출·성적·피드백, DB 객체 원장과 R2 키·크기·해시·메타데이터를 대조한다. Auth와 외부 인증 연결은 일반 업무 DB 덤프에 포함된다고 가정하지 않는다. 별도 암호화 사본과 키 복구 가능성, 버전·확장·권한 호환성, 격리 복원 후 참조 무결성과 로그인 연속성을 확인한다. 원본·키를 GitHub에 올리지 않는다.
+4. **계정 승계.** 기존 사용자 UUID와 소유자 연결을 보존하고 이메일 문자열로 병합하지 않는다. 중복·누락·탈퇴·정지 계정과 미지정 소유자는 보류한다. 기존 권한을 자동 확장하지 않는다. 관리자 지정, 교사 승인·승계, 공동 교사 초대 수락은 분리한다. 전후 건수·고아 참조·교차 강의 거부와 이전 세션 재검사를 대조한다.
+5. **전환.** DB 변경, Worker 비활성 배포, Auth·Pages·DNS, 비공개 설치본 배포, 발송 활성화는 각각 별도 승인한다. 우선 합성 계정으로 기존·새 클라이언트와 세 역할을 검증한다. 사고 대응 담당자가 근거를 확인하기 전 쓰기와 예약 발송을 열지 않는다.
+6. **중단과 롤백.** 권한 누출, 누락, 해시 불일치, 오류 증가 시 쓰기와 발송을 멈추고 증거를 보존한다. 커밋 전은 트랜잭션을 중단한다. 커밋 후에는 스키마 호환이 확인된 이전 Worker·웹 버전만 승인받아 복귀한다. 호환되지 않으면 유지보수 상태에서 수정 마이그레이션을 검토한다. 새 쓰기와 불확실한 R2 작업은 격리해 차분 재적용과 대조를 먼저 검증한다. 덮어쓰기·삭제·재전송·실제 복구를 자동 실행하지 않는다.
+
+세부 조건은 [백업과 복구](PRIVATE_CLASSROOM_BACKUP_RECOVERY.md), [STEP 16 운영 조건](STEP16_OPERATIONS.md), [메일 운영](EMAIL_OPERATIONS_GUIDE.md)을 따른다.
