@@ -23,7 +23,9 @@ param(
   [switch]$ReleaseOnly,
   [int]$CriteriaVersion = 3,
   [string]$AccessReviewFile,
-  [string]$ProbeEmail
+  [string]$ProbeEmail,
+  [string]$SignupProbeEmail,   # optional: user+tag@domain base; creates up to 2 unconfirmed accounts (before/after)
+  [switch]$ServiceProbe        # optional: prompts for the Supabase secret key (hidden) to probe service_role writes
 )
 $ErrorActionPreference = 'Stop'
 $Ref = 'ubwtikzzocuusknonxwp'
@@ -81,6 +83,14 @@ function Probe-Account([string]$phase) {
   $bearer.Prefer = 'return=minimal'
   $name = (Status GET "$Rest/profiles?select=display_name&id=eq.$($probeState.uid)" @{ apikey = $Publishable; Authorization = "Bearer $($probeState.access)" } $null).b | ConvertFrom-Json
   $res.postgrestUser = Status PATCH "$Rest/profiles?id=eq.$($probeState.uid)" $bearer (Json @{ display_name = $name[0].display_name })
+  if ($ServiceProbe) {
+    $svc = @{ apikey = $env:CT_PROBE_SECRET; Authorization = "Bearer $($env:CT_PROBE_SECRET)"; Prefer = 'return=minimal' }
+    $res.postgrestService = Status PATCH "$Rest/profiles?id=eq.$($probeState.uid)" $svc (Json @{ display_name = $name[0].display_name })
+  }
+  if ($SignupProbeEmail) {
+    $parts = $SignupProbeEmail -split '@'
+    $res.signup = Status POST "$Auth/signup" $h (Json @{ email = "$($parts[0])+ctb-$phase@$($parts[1])"; password = [guid]::NewGuid().ToString() + 'Aa1!' })
+  }
   $out = [ordered]@{ at = (Get-Date).ToUniversalTime().ToString('o') }
   foreach ($k in $res.Keys) { $out[$k] = @{ s = $res[$k].s; readOnly = (Read-Only $res[$k]) } }
   Say "probe ${phase}: $(($out.Keys | Where-Object { $_ -ne 'at' } | ForEach-Object { "$_=$($out[$_].s)" }) -join ' ')"
@@ -147,6 +157,7 @@ if ([string]::IsNullOrWhiteSpace($DbHost)) { throw 'DbHost required' }
 $env:PGHOST = $DbHost; $env:PGPORT = "$DbPort"; $env:PGUSER = $DbUser; $env:PGDATABASE = 'postgres'; $env:PGSSLMODE = 'require'; $env:PGAPPNAME = 'classtime-backup'
 $env:PGPASSWORD = Read-Secret 'Supabase database password (hidden)'
 if ($ProbeEmail) { $env:CT_PROBE_PASSWORD = Read-Secret "Password of the test account $ProbeEmail (hidden)" }
+if ($ServiceProbe) { $env:CT_PROBE_SECRET = Read-Secret 'Supabase secret key sb_secret_... for the service probe (hidden)' }
 $frozenWorker = $false; $frozenDb = $false; $out = $null; $result = 'STOPPED'
 try {
   Need ((Psql 'select current_user') -eq 'postgres') 'connected as postgres'
@@ -220,7 +231,7 @@ try {
   Need ((Psql "select current_setting('default_transaction_read_only')") -eq 'on') 'new direct DB sessions are read-only'
   if ($ProbeEmail) {
     $probeDuring = Probe-Account 'during'
-    Need ((@('login', 'refresh', 'accountUpdate', 'postgrestUser') | Where-Object { $probeDuring[$_].s -in 200, 201, 204 }).Count -eq 0) 'Auth and PostgREST writes refused during the freeze'
+    Need ((@($probeDuring.Keys | Where-Object { $_ -ne 'at' }) | Where-Object { $probeDuring[$_].s -in 200, 201, 204 }).Count -eq 0) 'every Auth and PostgREST probe refused during the freeze'
   }
   $before = Read-FreezeSnapshot
 
@@ -275,7 +286,7 @@ try {
     }
     catch { Say "RELEASE FAILED: Worker. Run: npx wrangler versions deploy $Original@100 -y (in $FreezeSource) or roll back to version 19 in the dashboard." }
   }
-  foreach ($n in 'CT_PROBE_PASSWORD', 'PGPASSWORD', 'RCLONE_CONFIG_R2_ACCESS_KEY_ID', 'RCLONE_CONFIG_R2_SECRET_ACCESS_KEY') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
+  foreach ($n in 'CT_PROBE_SECRET', 'CT_PROBE_PASSWORD', 'PGPASSWORD', 'RCLONE_CONFIG_R2_ACCESS_KEY_ID', 'RCLONE_CONFIG_R2_SECRET_ACCESS_KEY') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
   if ($frozenDb -or $frozenWorker) {
     Start-Sleep -Seconds 10
     $w = Probe-Worker; $p = Probe-Rest
