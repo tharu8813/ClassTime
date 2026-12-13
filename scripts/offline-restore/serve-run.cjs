@@ -345,6 +345,14 @@ async function plan(ctx, mode, logDir) {
   const t0 = (await ctx.psql("select to_char(now() at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"');")).out;
   const before = await preservation(ctx, t0);
   ctx.check('preservation baseline tables', Object.keys(before).length > 10, { tables: Object.keys(before).length });
+  // A backup taken under the write freeze carries it (guard function, authenticator setting): the documented
+  // post-restore step is the operator release.sql, applied exactly as written.
+  const frozen = (await ctx.psql("select to_regprocedure('public.classtime_write_freeze_guard()') is not null;")).out === 't';
+  if (frozen && mode !== 'F') {
+    const rel = await ctx.psql(fs.readFileSync(path.join(ROOT, 'scripts', 'backup-write-freeze', 'release.sql'), 'utf8'));
+    ctx.check('post-restore release.sql lifts the captured freeze', rel.code === 0, rel.firstError || undefined);
+    await new Promise((r) => setTimeout(r, 3000));
+  }
   if (mode === 'F') {
     await freezeRehearsal(ctx, path.resolve(ctx.api), logDir);
   } else if (mode === 'A') {
