@@ -69,6 +69,13 @@ Promise<{ challengeId: string; expiresAtMs: number }> {
   }
   const code = generateAdminEmailCode();
   const digest = await digestAdminEmailCode(ports.secretHex, r, code);
+  // Reservation and HMAC generation can outlast the signed credentials.
+  try {
+    checkFreshPassword(auth, (ports.now ?? Date.now)());
+  } catch (error) {
+    await ports.store.finish(identity, r.challengeId, null, false);
+    throw error;
+  }
   let delivered = false;
   try {
     // Send only to a recipient derived by the trusted store. No client address.
@@ -91,6 +98,8 @@ export async function verifyAdminChallenge(auth: AuthContext, ports: AdminChalle
   // Invalid codes, including malformed ones, count as failed attempts in the
   // durable store. A DB transaction rechecks state, digest, revision, expiry.
   const match = await matchesAdminEmailCode(ports.secretHex, r, code, r.digest, (ports.now ?? Date.now)());
+  // Recheck after the asynchronous read and comparison, before granting proof.
+  checkFreshPassword(auth, (ports.now ?? Date.now)());
   const outcome = await ports.store.consume(identity, challengeId, r.digest, match);
   return outcome === 'verified' && match;
 }

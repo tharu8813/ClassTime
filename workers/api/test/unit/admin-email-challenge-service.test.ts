@@ -49,6 +49,31 @@ describe('admin email challenge application service (fake ports only)', () => {
     expect(f.store.authorize).not.toHaveBeenCalled();
     expect(f.send).not.toHaveBeenCalled();
   });
+  it('closes the reservation without sending if the JWT expires during reserve', async () => {
+    const f = fixture();
+    let now = NOW;
+    f.store.reserve.mockImplementationOnce(async () => {
+      now += 1000;
+      return f.reservation;
+    });
+    await expect(issueAdminChallenge({ ...auth, expiresAt: NOW / 1000 + 1 },
+      { ...f.ports, now: () => now })).rejects.toMatchObject({ code: 'forbidden' });
+    expect(f.send).not.toHaveBeenCalled();
+    expect(f.store.finish).toHaveBeenCalledWith({ actorId, sessionId }, challengeId, null, false);
+  });
+  it('does not consume a correct code when password freshness lapses during read', async () => {
+    const f = fixture();
+    await issueAdminChallenge(auth, f.ports);
+    let now = NOW;
+    const read = f.store.read.getMockImplementation()!;
+    f.store.read.mockImplementationOnce(async () => {
+      now += 1000;
+      return read();
+    });
+    await expect(verifyAdminChallenge({ ...auth, passwordAuthenticatedAt: NOW / 1000 - 900 },
+      { ...f.ports, now: () => now }, challengeId, f.code())).rejects.toMatchObject({ code: 'forbidden' });
+    expect(f.store.consume).not.toHaveBeenCalled();
+  });
   it('fails closed when disabled, missing secret, or current admin denied', async () => {
     const f=fixture();
     await expect(issueAdminChallenge(auth,{...f.ports,enabled:false})).rejects.toMatchObject({code:'upstream_unavailable'});
