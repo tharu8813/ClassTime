@@ -156,6 +156,11 @@ export function createCloudGradingClient({
     createAnnouncement: payload => call('cloud:grading-create-announcement', payload),
     updateAnnouncement: payload => call('cloud:grading-update-announcement', payload),
     withdrawAnnouncement: payload => call('cloud:grading-withdraw-announcement', payload),
+    getLiveOverview: cloudWorkspaceId => call('cloud:grading-live-overview', { cloudWorkspaceId }),
+    getLiveStudent: payload => call('cloud:grading-live-student', payload),
+    loadLiveDraftCode: payload => call('cloud:grading-live-draft-code', payload),
+    listLiveGrades: payload => call('cloud:grading-live-grades', payload),
+    recordLiveGrade: payload => call('cloud:grading-live-record-grade', payload),
     subscribe(callback) { return onCloudGradingEvent(payload => callback?.(payload)); }
   };
 }

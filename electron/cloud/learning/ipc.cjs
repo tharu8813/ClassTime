@@ -17,7 +17,11 @@ const LEARNING_CLOUD_CHANNELS = Object.freeze([
   'cloud:learning-retry-queue',
   'cloud:learning-list-submissions',
   'cloud:learning-get-submission-detail',
-  'cloud:learning-list-announcements'
+  'cloud:learning-list-announcements',
+  // 실시간 학습 현황(docs/backend/LIVE_LEARNING_MONITOR.md): 접속 상태와 본인 채점 결과만 다룬다.
+  'cloud:learning-presence',
+  'cloud:learning-live-grades',
+  'cloud:learning-ack-live-grade'
 ]);
 
 const ISSUE_RE = /^[a-z0-9_]{1,64}$/;
@@ -301,6 +305,40 @@ function registerCloudLearningHandlers(ipc, options = {}) {
       const cloudWorkspaceId = assertUuid(payload?.cloudWorkspaceId, '워크스페이스 ID 형식이 올바르지 않습니다.');
       const result = await service.listAnnouncements({ cloudWorkspaceId });
       return { ok: true, ...result };
+    } catch (error) {
+      return failure(error);
+    }
+  });
+
+  ipc.handle('cloud:learning-presence', async (_event, payload) => {
+    try {
+      assertKeys(payload, ['enrollmentId', 'problemId', 'active']);
+      if (payload?.active === false) return { ok: true, ...(await service.stopPresence()) };
+      const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
+      const problemId = payload?.problemId === undefined || payload?.problemId === null ? null : assertProblemId(payload.problemId);
+      const result = await service.updatePresence({ enrollmentId, problemId, active: true });
+      return { ok: true, ...result };
+    } catch (error) {
+      return failure(error);
+    }
+  });
+
+  ipc.handle('cloud:learning-live-grades', async (_event, payload) => {
+    try {
+      assertKeys(payload, ['enrollmentId']);
+      const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
+      return { ok: true, ...(await service.listLiveGrades({ enrollmentId })) };
+    } catch (error) {
+      return failure(error);
+    }
+  });
+
+  ipc.handle('cloud:learning-ack-live-grade', async (_event, payload) => {
+    try {
+      assertKeys(payload, ['enrollmentId', 'problemId', 'gradeId']);
+      const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
+      const problemId = assertProblemId(payload?.problemId);
+      return { ok: true, ...(await service.acknowledgeLiveGrade({ enrollmentId, problemId, gradeId: payload?.gradeId })) };
     } catch (error) {
       return failure(error);
     }

@@ -18,7 +18,8 @@ const {
   sha256Buffer
 } = require('./manifest.cjs');
 const { createLearningStore } = require('./queue.cjs');
-const { createAutosaveScheduler, DEFAULT_IDLE_DEBOUNCE_MS, DEFAULT_MIN_INTERVAL_MS } = require('./autosave.cjs');
+const { createAutosaveScheduler, DEFAULT_IDLE_DEBOUNCE_MS, DEFAULT_MIN_INTERVAL_MS, DEFAULT_MAX_WAIT_MS } = require('./autosave.cjs');
+const { createPresenceTracker } = require('./presence.cjs');
 
 const OFFLINE_ERRORS = new Set([
   'network_unavailable',
@@ -74,6 +75,8 @@ function createLearningService({
   openDocument = null,
   idleDebounceMs = DEFAULT_IDLE_DEBOUNCE_MS,
   minIntervalMs = DEFAULT_MIN_INTERVAL_MS,
+  maxWaitMs = DEFAULT_MAX_WAIT_MS,
+  presenceHeartbeatMs = undefined,
   reconnectJitterMs = 0,
   log = () => {},
   onEvent = () => {},
@@ -238,6 +241,7 @@ function createLearningService({
   const autosave = createAutosaveScheduler({
     idleDebounceMs,
     minIntervalMs,
+    maxWaitMs,
     now,
     onSave: async ({ enrollmentId, problemId, reason }) => saveDraft({ enrollmentId, problemId, reason })
   });
@@ -433,6 +437,7 @@ function createLearningService({
         problemId,
         status: 'saved',
         draftRevision: updated.draftRevision,
+        savedAt: updated.updatedAt || new Date(now()).toISOString(),
         uploadedFileCount: uploaded.uploadedFileCount,
         reusedFileCount: uploaded.reusedFileCount
       });
@@ -1241,6 +1246,7 @@ function createLearningService({
       }
       dirtyDrafts.clear();
       autosave.dispose();
+      presence.handleAccountChange();
       client.clearKnownObjects();
       void refreshPendingCount(nextAccountId).catch(() => {});
     }
@@ -1248,6 +1254,7 @@ function createLearningService({
 
   function handleConnectivityChange(connectivity) {
     if (connectivity !== 'online' || !auth.getAccountId?.()) return;
+    presence.handleConnectivityChange({ online: true });
     const runReconnect = () => {
       reconnectTimer = null;
       void retryQueue()
@@ -1265,6 +1272,7 @@ function createLearningService({
   }
 
   async function close() {
+    await presence.stop().catch(() => {});
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -1272,6 +1280,12 @@ function createLearningService({
     await autosave.flushAll({ reason: 'flush' }).catch(() => {});
     autosave.dispose();
   }
+
+  // 실시간 학습 현황: 접속 heartbeat와 교사 채점 결과 수신(docs/backend/LIVE_LEARNING_MONITOR.md).
+  const presence = createPresenceTracker({
+    client, store, getAccountId: () => auth.getAccountId?.() || null, emit, now, uuid, log,
+    ...(presenceHeartbeatMs ? { heartbeatMs: presenceHeartbeatMs } : {})
+  });
 
   void refreshPendingCount().catch(() => {});
 
@@ -1288,6 +1302,10 @@ function createLearningService({
     listSubmissions,
     getSubmissionDetail,
     listAnnouncements,
+    updatePresence: args => presence.update(args),
+    stopPresence: () => presence.stop(),
+    listLiveGrades: ({ enrollmentId } = {}) => presence.refreshGrades(enrollmentId),
+    acknowledgeLiveGrade: args => presence.acknowledge(args),
     autosave,
     store,
     client,
@@ -1355,6 +1373,14 @@ function withCloudProblemIds(client, { problemIdMap }) {
       const problemId = args.problemId === undefined || args.problemId === null ? args.problemId : await toCloud(args.enrollmentId, args.problemId);
       const res = await client.listSubmissions({ ...args, problemId });
       return res && Array.isArray(res.items) ? { ...res, items: res.items.map(i => mapItem(i, toLocal)) } : res;
+    },
+    async putPresence(args = {}) {
+      const problemId = args.problemId ? await toCloud(args.enrollmentId, args.problemId).catch(() => null) : null;
+      return client.putPresence({ ...args, problemId });
+    },
+    async listLiveGrades(args = {}) {
+      const toLocal = await toLocalFn(args.enrollmentId);
+      return (await client.listLiveGrades(args)).map(i => mapItem(i, toLocal));
     },
     async getSubmissionDetail(args = {}) {
       const toLocal = await toLocalFn(args.enrollmentId);
