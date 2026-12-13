@@ -135,3 +135,5 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 ### 승격 RPC의 실제 ACL 검증
 
 #377은 4/4 CI 통과, exact checkout stamp 산출물 생성 완료(검토 artifact, PR merge commit). #376/#377은 통합 후보에 포함했다. 후속 변경은 승인 행/커밋 일치뿐 아니라 필수 RPC의 실제 service-role 실행 권한, anon/authenticated 차단, 폐기된 permit/owner-only collector·bootstrap 실행 거부, 민감 원장의 RLS 및 세 역할의 직접 테이블 ACL을 확인한다. 존재만으로 승격하지 않는다. 실제 일회용 PostgREST 테스트에서 정상 승인 유지 상태로 5종 ACL/RLS 장애를 만들고 다음 요청 차단 및 복구 후 허용을 검증한다. gate SQL SHA-256을 갱신한다. 이는 제한된 catalog 검증이며 함수 본문·모든 정책·외부 작성자·실제 운영 승인이나 성능 검증을 대신하지 않는다. 신규 CI 미확인, 실제 권한/배포/메일 변경 없음.
+
+- #378 첫 CI에서 Worker DB integration은 통과했지만 restored backup replay의 기존 gate 회귀가 quota/collector 없는 baseline에서 정상 승격을 기대하여 실패했다. 기존 legacy proof 회귀는 baseline에서 유지하고 그 뒤 quota 및 collector를 적용한 다음 strengthened gate를 검증한다. 전체는 기존 ROLLBACK에 포함한다. 복원 경로에서도 필수 grant 제거/복구를 검증하고 SQL inventory checker와 순서 변조 회귀를 추가했다. 보안 조건·gate SQL 및 pin은 변경하지 않았다. 수정 후 CI 미확인.

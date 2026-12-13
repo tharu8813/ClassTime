@@ -86,6 +86,23 @@ function checkCandidate(candidate, read = readLocal) {
     throw new Error('Quota candidate rollback-only workflow order changed');
   }
 
+  // The restored populated backup rehearsal must test the same gate
+  // dependencies, not the obsolete pre-quota subset.
+  const recovery = read('scripts/classtime-db-recovery-rehearsal.sh').toString('utf8')
+    .split(/\r?\n/).map(line=>line.trim()).filter(line=>!line.startsWith('#'));
+  const recoveryBlock = [
+    'cat supabase/review/multi_teacher_legacy_owner_bootstrap_regression.sql',
+    'cat supabase/review/shared_email_quota_retry_guard.sql',
+    'cat supabase/review/shared_email_usage_collector.sql',
+    'cat supabase/review/promotion-candidates/20261212000000_classtime_multi_teacher_promotion_gate.sql',
+    'cat supabase/review/promotion-candidates/promotion_gate_regression.sql',
+    "printf 'ROLLBACK;\\n'",
+  ];
+  if (!recovery.join('\n').includes(recoveryBlock.join('\n')) ||
+      recoveryBlock.slice(0,-1).some(line=>recovery.filter(item=>item===line).length!==1)) {
+    throw new Error('Restored backup promotion dependency order changed');
+  }
+
   return { pending: 4, disposableReview: names.length, separateQuotaReview: 1, separateCollectorReview: 1, separatePromotionReview: 1, deploymentAuthorized: false, canRestore: false };
 }
 
