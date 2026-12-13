@@ -24,8 +24,12 @@ export const meRoutes = new Hono<AppEnv>();
 
 const IF_MATCH = /^"(\d{1,10})"$/;
 
-/** GET /v1/me — profile and global roles (grade U; the RLS policies already require a live session). */
-meRoutes.get('/v1/me', requireAuth(), userRateLimit, async (c) => {
+/**
+ * GET /v1/me — profile and global roles (grade U). The RLS policies already hide the row from a dead session, but
+ * that answered 404 to a banned or deleted account, which clients do not treat as sign-out. Checking the live session
+ * first answers 401 `session_revoked` instead.
+ */
+meRoutes.get('/v1/me', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
   const me = await loadMe(dbContext(c));
   // The trigger `private.handle_new_user()` always creates the row; a missing row means RLS hid it.
   if (!me) throw new ApiError('not_found');

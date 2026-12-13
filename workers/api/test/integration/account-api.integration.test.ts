@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
@@ -232,8 +233,8 @@ describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 3)', () => {
       body: JSON.stringify({ ban_duration: '876000h' }),
     });
     expect(res.status, 'ban synthetic user').toBe(200);
-    // GET /v1/me is token-only by design (own profile until token exp). Live-session routes must refuse.
-    for (const path of ['/v1/me/sessions', '/v1/me/entitlements']) {
+    // Every authenticated route, the profile read included, must refuse the dead session with 401.
+    for (const path of ['/v1/me', '/v1/me/sessions', '/v1/me/entitlements']) {
       const denied = await request(path, { headers: auth(banned) });
       expect(denied.status, path).toBe(401);
       expect(ErrorResponse.parse(await denied.json()).error.code).toBe('session_revoked');
@@ -259,5 +260,91 @@ describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 3)', () => {
   it('keeps the teacher role request disabled', async () => {
     const res = await request('/v1/me/roles:request-teacher', { method: 'POST', headers: auth(alice) });
     expect(res.status).toBe(403);
+  });
+});
+
+
+// Backup write freeze at the database (docs/backend/BACKUP_WRITE_FREEZE.md). Clients reach Supabase Auth and
+// PostgREST without the Worker, so WRITE_FREEZE alone is not a freeze. Exercised as the non-superuser postgres
+// role (database owner, pg_signal_backend), the same rights the hosted project gives the operator.
+describe.skipIf(!enabled)('Database write freeze (disposable stack)', () => {
+  const containers = () => execFileSync('docker', ['ps', '--filter', 'name=supabase_db_', '--format', '{{.Names}}'], { encoding: 'utf8' })
+    .trim().split('\n').filter(Boolean);
+  const psql = (sql: string) => {
+    const names = containers();
+    expect(names).toHaveLength(1);
+    return execFileSync('docker', ['exec', '-i', names[0]!, 'psql', '-X', '-At', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
+      { input: sql, encoding: 'utf8' }).trim();
+  };
+  // New sessions pick up the database default; pooled API connections must be replaced.
+  const recycle = 'select count(pg_terminate_backend(pid)) from pg_stat_activity where usename in (\'authenticator\',\'supabase_auth_admin\') and pid <> pg_backend_pid();';
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  async function until<T>(probe: () => Promise<T | undefined>, label: string): Promise<T> {
+    for (let i = 0; i < 40; i++) {
+      try { const v = await probe(); if (v !== undefined) return v; } catch { /* reconnecting */ }
+      await sleep(250);
+    }
+    throw Error(label);
+  }
+  const patchProfile = (user: { id: string; token: string }, name: string) => fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${user.id}`, {
+    method: 'PATCH', headers: { apikey: PUBLISHABLE, Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    body: JSON.stringify({ display_name: name }),
+  });
+  const pgCode = async (res: Response) => ((await res.json().catch(() => ({}))) as { code?: string }).code;
+
+  it('blocks user, service and Auth writes while reads stay up; release restores writes', async () => {
+    expect(SUPABASE_URL).toMatch(/^http:\/\/(127\.0\.0\.1|localhost):\d+$/);
+    const email = `ct-it-freeze-${crypto.randomUUID()}@example.test`;
+    const password = `It-${crypto.randomUUID()}`;
+    const created = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, { method: 'POST', headers: { ...serverHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, email_confirm: true }) });
+    expect(created.status).toBeLessThan(300);
+    const login = await (await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, { method: 'POST',
+      headers: { apikey: PUBLISHABLE, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) })).json() as
+      { access_token: string; refresh_token: string; user: { id: string } };
+    const user = { id: login.user.id, token: login.access_token };
+    expect((await patchProfile(user, 'Before freeze')).status).toBeLessThan(300);
+
+    try {
+      expect(psql('alter database postgres set default_transaction_read_only = on;' + recycle)).toMatch(/^\d+$/);
+      // Reads recover first: proves the API is up, so the write failures below are the freeze, not an outage.
+      await until(async () => ((await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${user.id}&select=id`, {
+        headers: { apikey: PUBLISHABLE, Authorization: `Bearer ${user.token}` } })).status === 200 ? true : undefined), 'PostgREST read');
+      await until(async () => ((await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+        headers: { apikey: PUBLISHABLE, Authorization: `Bearer ${user.token}` } })).status === 200 ? true : undefined), 'Auth read');
+      expect((await request('/v1/me', { headers: auth(user) })).status).toBe(200); // Worker read path, live session RPC included
+
+      const direct = await patchProfile(user, 'During freeze');
+      expect([direct.status, await pgCode(direct)]).toEqual([405, '25006']); // read_only_sql_transaction
+      const service = await fetch(`${SUPABASE_URL}/rest/v1/service_feature_flags?code=eq.free_launch_mode`, { method: 'PATCH',
+        headers: { ...serverHeaders(), 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ enabled: false }) });
+      expect([service.status, await pgCode(service)]).toEqual([405, '25006']);
+      // The API surface cannot reach set_config / SET to lift the default.
+      const lift = await fetch(`${SUPABASE_URL}/rest/v1/rpc/set_config`, { method: 'POST', headers: { ...serverHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ setting_name: 'default_transaction_read_only', new_value: 'off', is_local: false }) });
+      expect(lift.status).toBeGreaterThanOrEqual(400);
+      // Supabase Auth writes sessions and refresh tokens: sign-in, refresh, sign-up and admin create all fail.
+      const authWrites = [
+        fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { apikey: PUBLISHABLE, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }) }),
+        fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, { method: 'POST', headers: { apikey: PUBLISHABLE, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: login.refresh_token }) }),
+        fetch(`${SUPABASE_URL}/auth/v1/admin/users`, { method: 'POST', headers: { ...serverHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: `ct-it-frozen-${crypto.randomUUID()}@example.test`, password, email_confirm: true }) }),
+      ];
+      for (const res of await Promise.all(authWrites)) expect(res.status).toBeGreaterThanOrEqual(400);
+      expect(psql(`select count(*) from auth.users where email like 'ct-it-frozen-%';`)).toBe('0');
+      expect(psql(`select display_name from public.profiles where id = '${user.id}';`)).toBe('Before freeze');
+    } finally {
+      psql('alter database postgres reset default_transaction_read_only;' + recycle);
+    }
+
+    expect(psql('select coalesce((select array_to_string(setconfig, \',\') from pg_db_role_setting where setdatabase = (select oid from pg_database where datname = \'postgres\') and setrole = 0), \'\');'))
+      .not.toMatch(/default_transaction_read_only/);
+    const recovered = await until(async () => { const r = await patchProfile(user, 'After freeze'); return r.status < 300 ? r : undefined; }, 'write after release');
+    expect(recovered.status).toBeLessThan(300);
+    const relogin = await until(async () => { const r = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, { method: 'POST',
+      headers: { apikey: PUBLISHABLE, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) }); return r.status === 200 ? r : undefined; }, 'sign-in after release');
+    expect(relogin.status).toBe(200);
   });
 });

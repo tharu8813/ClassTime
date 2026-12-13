@@ -74,24 +74,49 @@ function schemaPrivileges(g) {
   return result('PASS', null, 'Re-dumped grant SQL is identical');
 }
 
+// R2 is reported as four parts so that a registry difference is never folded into a plain PASS:
+// object bytes, live references, whole-registry equality, and the service impact of any exception.
 function r2Consistency(g, record) {
   const orphan = g.get('audit orphans');
   const missing = g.get('audit missingBytes');
-  if (!orphan || !missing) return result('NOT_RUN', 'ENVIRONMENT', 'No registry comparison evidence');
+  const files = g.get('missing');
+  const hashed = g.get('inventory hashed');
+  if (!orphan || !missing) return { ...result('NOT_RUN', 'ENVIRONMENT', 'No registry comparison evidence'), parts: null };
   const [orphans, mismatches] = orphan[0].map(Number);
   // "audit missingBytes B workspaces W liveAbsent L liveTotal T unregistered U liveNotReady N"
-  const [, , liveAbsent, , unregistered, liveNotReady] = missing[0].map(Number);
-  if (orphans || mismatches || liveAbsent || unregistered || liveNotReady) {
-    return result('FAIL', 'DATA', 'Live reference missing from backup, or backup object not in registry');
-  }
+  const [, , liveAbsent, liveTotal, unregistered, liveNotReady] = missing[0].map(Number);
   const absent = num((g.get('EVIDENCE_ONLY') || [[0]])[0][0]);
-  if (absent === 0) return result('PASS', null, 'Backup objects equal ready registry');
-  // Registry-only rows are faithful to the source only if the source bucket lacks them too.
-  if (!record || record.registryOnlyRows !== absent || record.sourceBucketHasThem !== false ||
-      record.liveReferences !== 0) {
-    return result('INSUFFICIENT_EVIDENCE', 'EVIDENCE', `${absent} ready rows have no backup object; source bucket check required`);
+  const bytesOk = files && !num(files[0][0]) && !num(files[0][1]) && hashed && num(hashed[0][0]) > 0 && !mismatches;
+  const parts = {
+    objectIntegrity: bytesOk ? result('PASS', null, `${num(hashed[0][0])} backup objects match their SHA-256`)
+      : result(files && hashed ? 'FAIL' : 'NOT_RUN', files && hashed ? 'DATA' : 'ENVIRONMENT', 'Backup object bytes not verified'),
+    liveReferenceConsistency: liveAbsent || liveNotReady
+      ? result('FAIL', 'DATA', `${liveAbsent} live references have no backup object; ${liveNotReady} are not ready`)
+      : result('PASS', null, `All ${liveTotal} current and retained references resolve to backup objects`),
+    registryEquivalence: absent || unregistered || orphans
+      ? result('FAIL', 'DATA', `Registry differs: ${absent} ready rows without object, ${unregistered + orphans} objects without row`)
+      : result('PASS', null, 'Ready registry equals the backup object set'),
+  };
+  let impact;
+  if (!absent && !unregistered && !orphans) impact = result('PASS', null, 'No exception');
+  else if (unregistered || orphans || !record || record.registryOnlyRows !== absent ||
+      record.sourceBucketHasThem !== false || record.liveReferences !== 0) {
+    impact = result('INSUFFICIENT_EVIDENCE', 'EVIDENCE', `${absent} registry-only rows lack a source bucket and reference record`);
+  } else {
+    impact = result('PASS', null, `${absent} registry-only rows are absent at the source too and have no live reference`);
   }
-  return result('PASS', null, `All live objects present; ${absent} registry-only rows are also absent at the source`);
+  parts.exceptionImpact = impact;
+  const failed = Object.values(parts).find(x => x.status === 'FAIL');
+  if (failed && failed !== parts.registryEquivalence) return { ...result('FAIL', 'DATA', failed.note), parts };
+  if (Object.values(parts).some(x => x.status === 'NOT_RUN')) return { ...result('NOT_RUN', 'ENVIRONMENT', 'R2 evidence incomplete'), parts };
+  if (parts.registryEquivalence.status === 'PASS') return { ...result('PASS', null, 'Backup objects equal ready registry'), parts };
+  if (impact.status !== 'PASS') return { ...result('INSUFFICIENT_EVIDENCE', 'EVIDENCE', impact.note), parts };
+  // A documented exception still needs an explicit decision before it counts toward restore approval.
+  if (record.exceptionAccepted !== true) {
+    return { ...result('INSUFFICIENT_EVIDENCE', 'APPROVAL', `Registry differs by ${absent} rows; documented exception not yet accepted`), parts };
+  }
+  return { ...result('PASS', null, `Accepted exception: ${absent} registry-only rows, no live reference, absent at source`), parts,
+    exception: { registryOnlyRows: absent } };
 }
 
 function external(record, label) {

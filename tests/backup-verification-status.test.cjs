@@ -41,9 +41,18 @@ test('previous-run shape stays preliminary with each cause reported separately',
     DeploymentAuthorized: false, BackupStatus: 'PRELIMINARY_ONLY' });
 });
 
-test('registry-only rows pass only with a matching source bucket record', () => {
-  const r2 = record => evaluate({ guest: drift, r2Source: record }).checks.r2Consistency.status;
-  assert.equal(r2({ registryOnlyRows: 4, sourceBucketHasThem: false, liveReferences: 0 }), 'PASS');
+test('registry-only rows need a source record and an explicit exception decision', () => {
+  const full = record => evaluate({ guest: drift, r2Source: record }).checks.r2Consistency;
+  const r2 = record => full(record).status;
+  const documented = { registryOnlyRows: 4, sourceBucketHasThem: false, liveReferences: 0 };
+  const pending = full(documented);
+  assert.deepEqual([pending.status, pending.cause], ['INSUFFICIENT_EVIDENCE', 'APPROVAL']);
+  assert.deepEqual(Object.fromEntries(Object.entries(pending.parts).map(([k, v]) => [k, v.status])), {
+    objectIntegrity: 'PASS', liveReferenceConsistency: 'PASS', registryEquivalence: 'FAIL', exceptionImpact: 'PASS' });
+  const accepted = full({ ...documented, exceptionAccepted: true });
+  assert.equal(accepted.status, 'PASS');
+  assert.equal(accepted.parts.registryEquivalence.status, 'FAIL');
+  assert.deepEqual(accepted.exception, { registryOnlyRows: 4 });
   assert.equal(r2({ registryOnlyRows: 3, sourceBucketHasThem: false, liveReferences: 0 }), 'INSUFFICIENT_EVIDENCE');
   assert.equal(r2({ registryOnlyRows: 4, sourceBucketHasThem: true, liveReferences: 0 }), 'INSUFFICIENT_EVIDENCE');
   const lost = drift.map(l => l.replace('liveAbsent 0', 'liveAbsent 1'));

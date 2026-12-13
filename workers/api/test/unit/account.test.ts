@@ -147,6 +147,15 @@ describe('POST /v1/me/sessions:revoke-all', () => {
   });
 });
 
+describe('GET /v1/me', () => {
+  it('answers 401 session_revoked to a banned or deleted account instead of an RLS 404', async () => {
+    const { res, db } = await call('/v1/me', {}, fakeDb({ live: false }));
+    expect(res.status).toBe(401);
+    expect(ErrorResponse.parse(await res.json()).error.code).toBe('session_revoked');
+    expect(db.callsTo('GET', '/rest/v1/profiles')).toHaveLength(0);
+  });
+});
+
 describe('POST /v1/me/roles:request-teacher', () => {
   it('is disabled: 403 with a stable issue and no DB write', async () => {
     const { res, db } = await call('/v1/me/roles:request-teacher', { method: 'POST' });
