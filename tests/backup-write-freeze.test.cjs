@@ -224,3 +224,11 @@ test('operator binds folder and partial evidence to the approved ID and remains 
   assert.ok(script.includes("explicit READ WRITE allowed on the current backup connection"));
   assert.ok(script.includes("cronSkipped: v2 needs whole-window execution logs"));
 });
+
+test('the operator script has one copy of each section and intact anchored patterns', () => {
+  // A remote edit once expanded `$'` as a replacement pattern, duplicating the script tail.
+  const text = require('node:fs').readFileSync(require('node:path').join(__dirname, '../scripts/backup-write-freeze/run-final-backup.ps1'), 'utf8');
+  assert.equal(text.split("throw 'Choose only one mode'").length, 2);
+  assert.ok(text.includes("-cmatch '^[0-9]+$')"));
+  assert.ok(text.includes("-cnotmatch '^CT-[0-9]{8}T[0-9]{9}Z$'"));
+});
