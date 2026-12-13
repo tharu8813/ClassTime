@@ -22,7 +22,8 @@ param(
   [string]$RcloneImage,
   [switch]$ReleaseOnly,
   [int]$CriteriaVersion = 3,
-  [string]$AccessReviewFile
+  [string]$AccessReviewFile,
+  [string]$ProbeEmail
 )
 $ErrorActionPreference = 'Stop'
 $Ref = 'ubwtikzzocuusknonxwp'
@@ -61,6 +62,30 @@ function Status($method, $url, $headers, $body) {
 }
 # Account-free probes: the Worker gate runs before authentication; the PostgREST guard runs before RLS.
 function Probe-Worker { Status POST "$Api/v1/workspaces" @{ 'ClassTime-Client' = 'editor/2.0.1 (win32-x64)' } '{}' }
+# Auth and PostgREST probes with a dedicated test account (never a real student). Only HTTP status and
+# whether the error names a read-only transaction are kept; tokens stay in memory and are never written.
+$Auth = "https://$Ref.supabase.co/auth/v1"
+$probeState = @{}
+function Json($o) { $o | ConvertTo-Json -Compress }
+function Read-Only($r) { [bool]($r.b -match '25006|read-only transaction|read_only') }
+function Probe-Account([string]$phase) {
+  $h = @{ apikey = $Publishable }
+  $res = [ordered]@{}
+  $login = Status POST "$Auth/token?grant_type=password" $h (Json @{ email = $ProbeEmail; password = $env:CT_PROBE_PASSWORD })
+  $res.login = $login
+  if ($login.s -eq 200) { $tok = $login.b | ConvertFrom-Json; $probeState.access = $tok.access_token; $probeState.refresh = $tok.refresh_token; $probeState.uid = $tok.user.id }
+  $res.refresh = Status POST "$Auth/token?grant_type=refresh_token" $h (Json @{ refresh_token = $probeState.refresh })
+  if ($res.refresh.s -eq 200) { $tok = $res.refresh.b | ConvertFrom-Json; $probeState.access = $tok.access_token; $probeState.refresh = $tok.refresh_token }
+  $bearer = @{ apikey = $Publishable; Authorization = "Bearer $($probeState.access)" }
+  $res.accountUpdate = Status PUT "$Auth/user" $bearer (Json @{ data = @{ ct_backup_probe = '1' } })
+  $bearer.Prefer = 'return=minimal'
+  $name = (Status GET "$Rest/profiles?select=display_name&id=eq.$($probeState.uid)" @{ apikey = $Publishable; Authorization = "Bearer $($probeState.access)" } $null).b | ConvertFrom-Json
+  $res.postgrestUser = Status PATCH "$Rest/profiles?id=eq.$($probeState.uid)" $bearer (Json @{ display_name = $name[0].display_name })
+  $out = [ordered]@{ at = (Get-Date).ToUniversalTime().ToString('o') }
+  foreach ($k in $res.Keys) { $out[$k] = @{ s = $res[$k].s; readOnly = (Read-Only $res[$k]) } }
+  Say "probe ${phase}: $(($out.Keys | Where-Object { $_ -ne 'at' } | ForEach-Object { "$_=$($out[$_].s)" }) -join ' ')"
+  $out
+}
 function Probe-Rest { Status PATCH "$Rest/profiles?id=eq.00000000-0000-0000-0000-000000000000" @{ apikey = $Publishable; Prefer = 'return=minimal' } '{"display_name":null}' }
 
 function Read-FreezeSnapshot {
@@ -112,6 +137,7 @@ if (!$ReleaseOnly) {
     if (!(Test-Path -LiteralPath $FreezeSource)) { $issues += 'Reviewed freeze source worktree missing' }
   } else { throw 'CriteriaVersion must be 2 or 3' }
   if ($issues.Count) { throw ("STOP before credentials or remote changes: " + ($issues -join '; ')) }
+  if ($CriteriaVersion -eq 3 -and [string]::IsNullOrWhiteSpace($ProbeEmail)) { throw 'STOP before credentials or remote changes: -ProbeEmail (dedicated test account) required for Auth and PostgREST probes' }
   if ($PreflightOnly) { Say "preflight ok (criteria v$CriteriaVersion). Residual risk recorded, not blocked: explicit READ WRITE on the managed postgres connection"; return }
   $snapshotSql = (node (Join-Path $Sql '../backup-write-freeze.cjs') sql) -join "`n"
   $accessSql = (node (Join-Path $Sql '../backup-write-freeze.cjs') access-sql) -join "`n"
@@ -120,6 +146,7 @@ if (!$ReleaseOnly) {
 if ([string]::IsNullOrWhiteSpace($DbHost)) { throw 'DbHost required' }
 $env:PGHOST = $DbHost; $env:PGPORT = "$DbPort"; $env:PGUSER = $DbUser; $env:PGDATABASE = 'postgres'; $env:PGSSLMODE = 'require'; $env:PGAPPNAME = 'classtime-backup'
 $env:PGPASSWORD = Read-Secret 'Supabase database password (hidden)'
+if ($ProbeEmail) { $env:CT_PROBE_PASSWORD = Read-Secret "Password of the test account $ProbeEmail (hidden)" }
 $frozenWorker = $false; $frozenDb = $false; $out = $null; $result = 'STOPPED'
 try {
   Need ((Psql 'select current_user') -eq 'postgres') 'connected as postgres'
@@ -139,6 +166,11 @@ try {
   Need ((Psql "begin; alter role authenticator set pgrst.db_pre_request = 'public.classtime_write_freeze_guard'; alter database postgres set default_transaction_read_only = on; rollback; select 'permitted'") -eq 'permitted') 'postgres may set both freeze settings (rolled back)'
   $w = Probe-Worker; $p = Probe-Rest
   Need ($w.s -ne 503 -and $p.s -ne 405) "service open before freeze (worker $($w.s), rest $($p.s))"
+  $openStatus = $w.s
+  if ($ProbeEmail) {
+    $probeBefore = Probe-Account 'before'
+    Need ((@('login', 'refresh', 'accountUpdate') | Where-Object { $probeBefore[$_].s -ne 200 }).Count -eq 0 -and $probeBefore.postgrestUser.s -eq 204) 'test account can log in, refresh and write before the freeze'
+  }
   $env:RCLONE_CONFIG_R2_TYPE = 's3'; $env:RCLONE_CONFIG_R2_PROVIDER = 'Cloudflare'
   $env:RCLONE_CONFIG_R2_ENDPOINT = "https://$Account.r2.cloudflarestorage.com"
   $env:RCLONE_CONFIG_R2_ACCESS_KEY_ID = Read-Secret 'R2 read-only access key ID (hidden)'
@@ -186,6 +218,10 @@ try {
   $frozenStatus = $w.s
   Need ($p.s -eq 405 -and $p.b -match '25006') "PostgREST refuses writes ($($p.s))"
   Need ((Psql "select current_setting('default_transaction_read_only')") -eq 'on') 'new direct DB sessions are read-only'
+  if ($ProbeEmail) {
+    $probeDuring = Probe-Account 'during'
+    Need ((@('login', 'refresh', 'accountUpdate', 'postgrestUser') | Where-Object { $probeDuring[$_].s -in 200, 201, 204 }).Count -eq 0) 'Auth and PostgREST writes refused during the freeze'
+  }
   $before = Read-FreezeSnapshot
 
   # ---------- backup ----------
@@ -239,12 +275,18 @@ try {
     }
     catch { Say "RELEASE FAILED: Worker. Run: npx wrangler versions deploy $Original@100 -y (in $FreezeSource) or roll back to version 19 in the dashboard." }
   }
-  foreach ($n in 'PGPASSWORD', 'RCLONE_CONFIG_R2_ACCESS_KEY_ID', 'RCLONE_CONFIG_R2_SECRET_ACCESS_KEY') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
+  foreach ($n in 'CT_PROBE_PASSWORD', 'PGPASSWORD', 'RCLONE_CONFIG_R2_ACCESS_KEY_ID', 'RCLONE_CONFIG_R2_SECRET_ACCESS_KEY') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
   if ($frozenDb -or $frozenWorker) {
     Start-Sleep -Seconds 10
     $w = Probe-Worker; $p = Probe-Rest
     Say "after release: worker $($w.s) (expect 401), rest $($p.s) (expect not 405)"
     Need ($dbCleared -and $workerRestored -and $w.s -eq 401 -and $p.s -eq 401) 'release verified'
+    $releasedAt = (Get-Date).ToUniversalTime().ToString('o')
+    if ($ProbeEmail -and $probeDuring) {
+      $probeAfter = Probe-Account 'after'
+      $loginAndWriteOK = (@('login', 'refresh', 'accountUpdate') | Where-Object { $probeAfter[$_].s -ne 200 }).Count -eq 0 -and $probeAfter.postgrestUser.s -eq 204
+      Say "after release: login and writes work again = $loginAndWriteOK"
+    }
   }
   if ($out -and (Test-Path $out) -and $result -eq 'BACKUP_TAKEN') {
     $summary = [ordered]@{ criteriaVersion = 2; backupId = $approval.backupId; CreatedUtc = (Get-Date).ToUniversalTime().ToString('o'); Project = $Ref; FreezeAt = $freezeAt; WorkerFrozenVersion = $id
@@ -264,15 +306,16 @@ try {
       # reference check come from the operator and the isolated restore; the assessor fails until all are present.
       $v3 = [ordered]@{ criteriaVersion = 3; backupId = $approval.backupId; environment = 'supabase-hosted'
         approval = @{ scope = 'write-freeze'; criteriaVersion = 3; backupId = $approval.backupId; environment = $approval.environment; approvedBy = $approval.approvedBy; approvedAt = $approval.approvedAt }
-        worker = @{ frozenAt = $freezeAt; versionId = $id; originalVersionId = $Original; writeFreezeVar = 'true'; probeStatus = $frozenStatus; endProbeStatus = 503; trafficPercent = 100 }
+        worker = @{ frozenAt = $freezeAt; versionId = $id; originalVersionId = $Original; writeFreezeVar = 'true'; probeStatus = $frozenStatus; endProbeStatus = 503; trafficPercent = 100; openStatus = $openStatus }
+        probes = @{ before = $probeBefore; during = $probeDuring; after = $probeAfter; ref = 'auth-probes (statuses only; SQLSTATE comes from Postgres logs)' }
         dump = @{ transactionReadOnly = $true; defaultReadOnly = $true; writeStatements = 0; ddlStatements = 0; applicationName = 'classtime-backup-dump'; statementLogRef = 'database/pg_dump.log' }
         access = @{ intervalSeconds = 10; samplesRef = 'access-samples.log'; samples = $samples }
-        drain = @{ blockedAt = $freezeAt; waitedSeconds = $waited; openUploads = 0 }; before = $before; after = $after
+        drain = @{ blockedAt = $freezeAt; waitedSeconds = $waited; maxRequestSeconds = 60; openUploads = 0 }; before = $before; after = $after
         listing = @{ before = ($inv | ConvertFrom-Json).Count; after = ($inv2 | ConvertFrom-Json).Count; identical = ($inv -ceq $inv2) }
         r2Check = @{ checked = $r2Checked; mismatches = 0; missing = 0 }
-        released = @{ workerVersionId = $Original; roleSettingsCleared = $dbCleared; probeStatus = $w.s }
+        released = @{ at = $releasedAt; workerVersionId = $Original; roleSettingsCleared = $dbCleared; guardRemoved = $dbCleared; probeStatus = $w.s; loginAndWriteOK = [bool]$loginAndWriteOK }
         residualRisks = @('adminExplicitReadWrite')
-        operatorSupplied = @('db.probes', 'db.sessionsRecycled', 'cron', 'access review fields', 'r2Window', 'r2Operations', 'references', 'released.at', 'released.guardRemoved', 'released.loginAndWriteOK', 'worker.openStatus', 'drain.maxRequestSeconds') }
+        operatorSupplied = @('db.probes from probes + Postgres log SQLSTATE', 'signup probe', 'postgrestService probe', 'db.sessionsRecycled', 'cron', 'access review fields', 'r2Window', 'r2Operations', 'references') }
       [IO.File]::WriteAllText((Join-Path $out 'freeze-records.v3.json'), ($v3 | ConvertTo-Json -Depth 8))
     }
     $base = (Resolve-Path $out).Path.TrimEnd('\') + '\'
