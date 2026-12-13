@@ -32,6 +32,11 @@ begin
   insert into auth.users(id) values(gen_random_uuid()) returning id into x;   -- student B
   insert into auth.users(id) values(gen_random_uuid()) returning id into y;   -- unrelated teacher
   insert into auth.sessions(id,user_id,not_after) values(gen_random_uuid(),v,now()+interval '1 day') returning id into sid;
+  -- 비공개 운영 정책(20261210) 이후에는 강의를 편집·채점하는 교사가 지정 교사여야 한다. 표가 없는 이전 단계 재생에서는 건너뛴다.
+  -- 무관한 교사 y는 지정 교사가 아니므로 아래의 권한 거부 검증은 그대로 유지된다.
+  if to_regclass('private.classroom_owner') is not null then
+   execute 'insert into private.classroom_owner(owner_id) values($1) on conflict (singleton) do update set owner_id=excluded.owner_id' using u;
+  end if;
   execute 'set local role service_role';
   insert into public.user_roles(user_id,role) values(u,'teacher'),(y,'teacher');
   insert into public.billing_accounts(scope,owner_user_id) values('individual',u) returning id into a;
@@ -52,8 +57,10 @@ begin
   insert into public.publication_snapshot_problems(workspace_id,snapshot_id,problem_id,grading_version) select w,s,pr,grading_version from public.problems where id=pr;
   update public.publication_snapshots set sealed_at=now() where id=s;
   insert into public.publications(workspace_id,snapshot_id,status,published_at) values(w,s,'published',now()) returning id into pub;
-  insert into public.enrollments(publication_id,workspace_id,student_id,status,approved_at) values(pub,w,v,'active',now()) returning id into en;
-  insert into public.enrollments(publication_id,workspace_id,student_id,status,approved_at) values(pub,w,x,'active',now()) returning id into en2;
+  -- 교사 승인 정책: 수강은 대기로 만든 뒤 승인한다(직접 active 삽입은 guard_enrollment가 거부).
+  insert into public.enrollments(publication_id,workspace_id,student_id,status) values(pub,w,v,'pending') returning id into en;
+  insert into public.enrollments(publication_id,workspace_id,student_id,status) values(pub,w,x,'pending') returning id into en2;
+  update public.enrollments set status='active',approved_at=now() where id in (en,en2);
 
   -- Storage objects: drafts, submission manifests, and teacher-only objects.
   d := 'student-progress/'||w||'/'||en||'/'||pr||'/'||rq_d;

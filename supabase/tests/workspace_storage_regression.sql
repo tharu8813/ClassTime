@@ -28,9 +28,21 @@ begin
 
     insert into auth.users(id) values(gen_random_uuid()) returning id into operator_id;
     insert into public.user_roles(user_id, role) values(operator_id, 'admin');
+    -- Private classroom policy (20261210): a service admin must also be the designated teacher, and only the
+    -- designated teacher may own and edit workspaces. Skipped when replaying stages before that table exists.
+    -- The operator is designated only for the flag change below, then teacher A becomes the designated teacher;
+    -- teacher B stays undesignated, so every cross-teacher denial below is still exercised unchanged.
+    if to_regclass('private.classroom_owner') is not null then
+      execute 'insert into private.classroom_owner(owner_id) values($1) on conflict (singleton) do update set owner_id=excluded.owner_id' using operator_id;
+    end if;
     execute 'set local role service_role';
     -- Exercise legacy plan behavior independently of the new free-launch defaults. Rolled back with fixtures.
     update public.service_feature_flags set enabled=false, updated_by=operator_id where code='free_launch_mode';
+    if to_regclass('private.classroom_owner') is not null then
+      execute 'reset role';
+      execute 'update private.classroom_owner set owner_id=$1' using u_teacher_a;
+      execute 'set local role service_role';
+    end if;
 
     -- 1. Student blocked from teacher workspace APIs
     begin
@@ -56,8 +68,13 @@ begin
     if n <> 4 then raise exception 'Expected 4 workspaces for Teacher A, got %', n; end if;
 
     -- 3. Cross-teacher isolation: Teacher B sees 0 workspaces and cannot read/update/trash Teacher A's workspace
-    select count(*) into n from api.list_workspaces(u_teacher_b, null, null, null, null, 50);
-    if n <> 0 then raise exception 'Teacher B saw % workspaces of Teacher A', n; end if;
+    -- After the private classroom policy an undesignated teacher is refused outright (stricter than an empty list).
+    begin
+      select count(*) into n from api.list_workspaces(u_teacher_b, null, null, null, null, 50);
+      if n <> 0 then raise exception 'Teacher B saw % workspaces of Teacher A', n; end if;
+    exception when raise_exception then
+      if sqlerrm <> 'Teacher role required' or to_regclass('private.classroom_owner') is null then raise; end if;
+    end;
     select count(*) into n from api.get_workspace(u_teacher_b, ws_id);
     if n <> 0 then raise exception 'Teacher B read Teacher A workspace'; end if;
 
