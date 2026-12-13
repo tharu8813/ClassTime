@@ -13,7 +13,7 @@ import {
 import { reserveReviewEmailPermit, deferReviewOutbox, completeReviewOutbox, leaseReviewOutbox } from '../db/review-email-budget.ts';
 import { readServiceFlag } from '../db/service-flags.ts';
 import { evaluateDailyBudget } from './budget.ts';
-import { sendEmailViaResend } from './resend-client.ts';
+import { approvedNoticeSender, RESEND_TIMEOUT_MS, reviewFingerprint, sendEmailViaResend } from './resend-client.ts';
 import { computeNextAttemptAt, MAX_EMAIL_ATTEMPTS } from './retry.ts';
 import {
   isAuthManagedTemplateCode,
@@ -155,9 +155,21 @@ export async function processEmailOutbox(
       ...(ctx.env.ACCOUNT_WEB_URL ? { accountWebUrl: ctx.env.ACCOUNT_WEB_URL } : {}),
     });
 
+    const message = {
+      to: recipient.email,
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+      requestId: item.request_id,
+      templateCode: item.template_code,
+    };
+
+    let deadline = Infinity;
     if(reviewSharedBudget===true){
-      const permit=await reserveReviewEmailPermit(ctx,{kind:'outbox',entityId:item.id,attempt:item.attempt_count,leaseUntil:item.lease_until,recipient:recipient.email});
-      if(permit!=='allowed'){
+      if(!approvedNoticeSender(ctx.env.EMAIL_FROM_NOTICE))throw new ApiError('upstream_unavailable',{status:502});
+      const fingerprint = await reviewFingerprint(ctx, message);
+      const permit=await reserveReviewEmailPermit(ctx,{kind:'outbox',entityId:item.id,attempt:item.attempt_count,leaseUntil:item.lease_until,recipient:recipient.email,fingerprint});
+      if(typeof permit==='string'){
         if(permit==='suppressed'||permit==='denied'){
           if(await complete({deliveryId:item.id,outcome:'cancelled',errorCode:'recipient_'+permit}))cancelled+=1;
         }else if(permit==='budget_exhausted'||permit==='disabled'){
@@ -166,16 +178,13 @@ export async function processEmailOutbox(
         // Stale/duplicate lease: do not finish, defer or send.
         continue;
       }
+      deadline = permit.firstAt + (23*60+55)*60_000;
+      if(Date.now() >= deadline || Date.now() + RESEND_TIMEOUT_MS >= Date.parse(item.lease_until)){
+        if(await complete({deliveryId:item.id,outcome:'failed',errorCode:'review_delivery_unknown'})) failed++;
+        continue;
+      }
     }
-    const outcome = await sendEmailViaResend(ctx, {
-      to: recipient.email,
-      subject: rendered.subject,
-      html: rendered.html,
-      text: rendered.text,
-      requestId: item.request_id,
-      templateCode: item.template_code,
-    });
-
+    const outcome = await sendEmailViaResend(ctx, message);
     if (outcome.ok) {
       if (await complete({
         deliveryId: item.id,
@@ -185,9 +194,10 @@ export async function processEmailOutbox(
       continue;
     }
 
-    if (outcome.retryable && item.attempt_count < maxAttempts) {
-      const nextAttemptAt = computeNextAttemptAt(item.attempt_count, now, outcome.retryAfterSeconds);
-      if (nextAttemptAt) {
+    const unknownDelivery = reviewSharedBudget && ['resend_timeout','resend_network_error','resend_invalid_response','resend_http_409'].includes(outcome.errorCode);
+    if (!unknownDelivery && outcome.retryable && item.attempt_count < maxAttempts) {
+      const nextAttemptAt = computeNextAttemptAt(item.attempt_count, options.now ?? new Date(), outcome.retryAfterSeconds);
+      if (nextAttemptAt && Date.parse(nextAttemptAt) < deadline) {
         if (await complete({
           deliveryId: item.id,
           outcome: 'retry',
@@ -201,7 +211,7 @@ export async function processEmailOutbox(
     if (await complete({
       deliveryId: item.id,
       outcome: 'failed',
-      errorCode: outcome.errorCode,
+      errorCode: unknownDelivery || (reviewSharedBudget && outcome.retryable) ? 'review_delivery_unknown' : outcome.errorCode,
     })) failed += 1;
   }
 
