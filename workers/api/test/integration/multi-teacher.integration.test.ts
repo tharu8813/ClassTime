@@ -67,6 +67,9 @@ async function createUser(label:string):Promise<User>{
  const password='It-'+crypto.randomUUID();
  const result=await localFetch(base+'/auth/v1/admin/users',{method:'POST',headers:{...serverHeaders(),'Content-Type':'application/json'},body:JSON.stringify({email,password,email_confirm:true})});
  expect(result.status).toBeLessThan(300);await result.body?.cancel();
+ return signInFixture(email,password);
+}
+async function signInFixture(email:string,password:string):Promise<User>{
  const login=await localFetch(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:publishable,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
  expect(login.status).toBe(200);
  const b=await login.json() as {access_token:string;user:{id:string}};
@@ -248,11 +251,34 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const root='/v1/workspaces/'+ws.id;
  await request(teacher,root,404);
  expect(await (await request(owner,prefix+'/courses/'+ws.id+'/teachers/search',200,'POST',{query:'Synthetic'})).json()).toEqual({data:{status:'ok',items:[{id:teacher.id,displayName:'Synthetic collaborator'}]}});
- const invited=await request(owner,prefix+'/courses/'+ws.id+'/invitations',200,'POST',{teacherId:teacher.id});
+ const rosterPath=prefix+'/courses/'+ws.id+'/teachers/list';
+ const invitePath=prefix+'/courses/'+ws.id+'/invitations';
+ const invited=await request(owner,invitePath,200,'POST',{teacherId:teacher.id});
  const invitation=((await invited.json()) as {data:{id:string}}).data.id;
  await request(teacher,root,404);
  await request(student,prefix+'/invitations',403);
- await request(teacher,prefix+'/invitations/'+invitation+'/response',200,'POST',{decision:'accepted'});
+ // A repeated owner request must return the same invitation. Only its
+ // intended recipient can accept and only the owner can inspect the roster.
+ const respondPath=prefix+'/invitations/'+invitation+'/response';
+ expect(await (await request(owner,invitePath,200,'POST',{teacherId:teacher.id})).json())
+   .toMatchObject({data:{id:invitation}});
+ for(const actor of [owner,student])await request(actor,respondPath,404,'POST',{decision:'accepted'});
+ expect(await (await request(teacher,prefix+'/invitations',200)).json())
+   .toMatchObject({data:{items:[{id:invitation,workspaceId:ws.id,inviterId:owner.id}]}});
+ expect(await (await request(owner,rosterPath,200,'POST',{})).json())
+   .toMatchObject({data:{items:[{id:invitation,teacherId:teacher.id,status:'pending'}]}});
+ for(let attempt=0;attempt<2;attempt++){
+   expect(await (await request(teacher,respondPath,200,'POST',{decision:'accepted'})).json())
+     .toEqual({data:{status:'accepted'}});
+ }
+ expect(sql(`select count(*) from public.audit_logs where target_type='teacher_invitation'
+   and target_id='${invitation}' and action='classroom.teacher.accepted';`)).toBe('1');
+ expect(await (await request(teacher,prefix+'/invitations',200)).json()).toMatchObject({data:{items:[]}});
+ for(const actor of [teacher,student])await request(actor,rosterPath,403,'POST',{});
+ await request(teacher,invitePath,404,'POST',{teacherId:owner.id});
+ await request(teacher,prefix+'/invitations/'+invitation,404,'DELETE');
+ expect(await (await request(owner,rosterPath,200,'POST',{})).json())
+   .toMatchObject({data:{items:[{id:invitation,teacherId:teacher.id,status:'accepted',eligible:true}]}});
  expect(await (await request(teacher,root,200)).json()).toMatchObject({data:{id:ws.id,permissions:['edit','grade']}});
  const headers={'If-Match':'"'+ws.draftRevision+'"','Idempotency-Key':crypto.randomUUID()};
  const draft={changes:[{op:'upsert',entity:'lesson',legacyId:'l1',fields:{title:'Lesson',position:0}}]};
@@ -454,8 +480,28 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql("select not has_function_privilege('anon','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text,bigint)','EXECUTE') and not has_function_privilege('authenticated','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text,bigint)','EXECUTE') and has_function_privilege('service_role','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text,bigint)','EXECUTE') and not has_table_privilege('service_role','private.review_manual_grade_receipts','INSERT') and not has_table_privilege('service_role','private.review_manual_grade_receipts','SELECT');")).toBe('t');
  expect(await (await request(owner,root+'/gradebook',200)).json())
   .toMatchObject({data:{students:[{officialScoreTotal:8}]}});
- const studentDetail=await request(student,'/v1/enrollments/'+enrollmentId+'/submissions/'+submissionId,200);
- expect(await studentDetail.text()).not.toContain('hidden-fixture');
+ // A second independent Auth session sees the same official grade and
+ // progress without receiving teacher-only details or gaining staff access.
+ const secondDevice=await signInFixture(student.email,student.password);
+ expect(secondDevice.id).toBe(student.id);
+ expect(secondDevice.sessionId).not.toBe(student.sessionId);
+ const enrollmentRoot='/v1/enrollments/'+enrollmentId;
+ const studentSubmission=enrollmentRoot+'/submissions/'+submissionId;
+ const progressPath=enrollmentRoot+'/progress/'+problemId;
+ const studentDetail=await request(student,studentSubmission,200);
+ const studentText=await studentDetail.text();
+ expect(studentText).not.toContain('hidden-fixture');
+ expect(studentText).not.toContain('detailsObjectId');
+ expect(studentText).not.toContain('gradingRuns');
+ const studentResult=JSON.parse(studentText);
+ expect(studentResult).toMatchObject({data:{id:submissionId,enrollmentId,officialGrade:{score:8,source:'manual'}}});
+ expect(await (await request(secondDevice,studentSubmission,200)).json()).toEqual(studentResult);
+ const progress=await (await request(student,progressPath,200)).json();
+ expect(progress).toMatchObject({data:{enrollmentId,problemId,snapshotId,workspaceId:ws.id}});
+ expect(await (await request(secondDevice,progressPath,200)).json()).toEqual(progress);
+ await request(secondDevice,submissionPath,404);
+ await request(secondDevice,root+'/gradebook',404);
+ await request(teacher,studentSubmission,404);
  expect(sql(`select count(*) from public.audit_logs where actor_user_id='${teacher.id}'
   and target_id='${submissionId}' and action='grade.manual_override' and result='success';`)).toBe('1');
  // F3f-1b: the strict revision RPC is still a review-only DB contract.
@@ -4983,6 +5029,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
  await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');
+ await request(teacher,respondPath,404,'POST',{decision:'accepted'});
+ expect(await (await request(owner,rosterPath,200,'POST',{})).json()).toMatchObject({data:{items:[]}});
+ expect(await (await request(teacher,prefix+'/invitations',200)).json()).toMatchObject({data:{items:[]}});
  expect(await readRevision(teacher)).toEqual({status:'denied'});
  expect(await rpc('review_record_manual_grade',writes[1]!)).toEqual({status:'denied'});
  expect(await rpc('review_record_grading_run',acceptedArgs)).toEqual({status:'denied'});
