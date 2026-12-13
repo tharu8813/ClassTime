@@ -12,7 +12,7 @@ const identity={actorId,sessionId};
 function fixture(replies: unknown[]) {
  const calls: {url:string;body:unknown;headers:Headers}[]=[];
  const ctx:DbContext={...identity,requestId:challengeId,accessToken:'test-only',
-   env:{...env,PRIVATE_CLASSROOM_OWNER_ID:actorId,EMAIL_FROM_NOTICE:'ClassTime <notice@example.invalid>'},
+   env:{...env,PRIVATE_CLASSROOM_OWNER_ID:actorId,EMAIL_FROM_NOTICE:'ClassTime <notice@notify.class-time.app>'},
    deps:{...defaultDeps,fetch:async(input,init)=>{
      calls.push({url:String(input),body:init?.body?JSON.parse(String(init.body)):null,headers:new Headers(init?.headers)});
      if (!replies.length) throw new Error('Unexpected test network call');

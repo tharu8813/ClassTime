@@ -32,7 +32,7 @@ begin
  if private.review_email_account_budget(t) is distinct from 'allowed'
  then raise exception 'Independent billing/day usage rejected'; end if;
  update private.review_email_account_usage set monthly_used=10,daily_used=1;
- if api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h,85) is distinct from 'allowed'
+ if api.review_bound_outbox_permit(rid,rec.attempt_count,rec.lease_until,h,85,repeat('a',64))->>'status' is distinct from 'allowed'
  then raise exception 'Fresh provider snapshot denied'; end if;
  if api.review_outbox_permit(rid,rec.attempt_count,rec.lease_until,h,85) is distinct from 'duplicate'
  then raise exception 'Duplicate permit allowed'; end if;
@@ -45,6 +45,12 @@ begin
  or private.review_email_retry_safe(missing_id,3,t) is distinct from false
  or private.review_email_retry_safe(gen_random_uuid(),2,t) is distinct from false
  then raise exception 'Retry provenance/deadline failure'; end if;
+ if api.review_bound_outbox_permit(rid,2,rec.lease_until,h,85,repeat('b',64)) is distinct from to_jsonb('denied'::text)
+ or api.review_bound_outbox_permit(first_id,2,rec.lease_until,h,85,repeat('a',64)) is distinct from to_jsonb('denied'::text)
+ or api.review_bound_outbox_permit(rid,2,rec.lease_until,h,85,repeat('a',64)) is distinct from to_jsonb('stale'::text)
+ or has_function_privilege('service_role','api.review_outbox_permit(uuid,integer,timestamptz,text,integer)','execute')
+ or has_function_privilege('authenticated','api.review_bound_outbox_permit(uuid,integer,timestamptz,text,integer,text)','execute')
+ then raise exception 'Payload proof or permit boundary failure'; end if;
  if has_table_privilege('service_role','private.review_email_account_usage','SELECT,INSERT,UPDATE,DELETE')
  or has_table_privilege('authenticated','private.review_email_account_usage','SELECT,INSERT,UPDATE,DELETE')
  or has_function_privilege('service_role','private.review_email_account_budget(timestamptz)','execute')

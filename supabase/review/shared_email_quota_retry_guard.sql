@@ -109,3 +109,47 @@ begin
 end $permit$;
 revoke all on function private.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer) from public,anon,authenticated,service_role;
 grant execute on function private.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer) to service_role;
+
+-- Only the bound RPC can reserve outbox sends under this candidate.
+alter table private.review_email_send_permits add column payload_mac text
+  check(payload_mac ~ '^[0-9a-f]{64}$');
+revoke execute on function api.review_outbox_permit(uuid,integer,timestamptz,text,integer),
+ private.review_outbox_permit(uuid,integer,timestamptz,text,integer),
+ private.review_email_send_permit(text,uuid,integer,uuid,uuid,text,integer) from service_role;
+
+create function private.review_admin_permit(e uuid,a uuid,s uuid,h text,cap integer)
+returns text language sql volatile security definer set search_path='' as $admin$
+ select private.review_email_send_permit('admin',e,1,a,s,h,cap)
+$admin$;
+revoke all on function private.review_admin_permit(uuid,uuid,uuid,text,integer) from public,anon,authenticated;
+grant execute on function private.review_admin_permit(uuid,uuid,uuid,text,integer) to service_role;
+create or replace function api.review_email_send_permit(p_kind text,p_entity_id uuid,p_attempt integer,p_actor_id uuid,p_session_id uuid,p_recipient_hash text,p_cap integer)
+returns text language sql volatile security invoker set search_path='' as $admin$
+ select case when p_kind='admin' and p_attempt=1 then private.review_admin_permit(p_entity_id,p_actor_id,p_session_id,p_recipient_hash,p_cap) else 'denied' end
+$admin$;
+
+create function private.review_bound_outbox_permit(e uuid,n integer,l timestamptz,h text,cap integer,mac text)
+returns jsonb language plpgsql security definer set search_path='' as $bound$
+declare verdict text; first_at timestamptz;
+begin
+ if mac is null or mac !~ '^[0-9a-f]{64}$' then return to_jsonb('denied'::text); end if;
+ perform pg_advisory_xact_lock(27495,11902);
+ if n>1 and not exists(select 1 from private.review_email_send_permits
+    where kind='outbox' and entity_id=e and attempt=1 and payload_mac=mac)
+ then return to_jsonb('denied'::text); end if;
+ verdict:=private.review_outbox_permit(e,n,l,h,cap);
+ if verdict is distinct from 'allowed' then return to_jsonb(verdict); end if;
+ update private.review_email_send_permits set payload_mac=mac
+ where kind='outbox' and entity_id=e and attempt=n;
+ select reserved_at into strict first_at from private.review_email_send_permits
+ where kind='outbox' and entity_id=e and attempt=1;
+ return jsonb_build_object('status','allowed','firstAt',first_at);
+end $bound$;
+create function api.review_bound_outbox_permit(p_delivery_id uuid,p_attempt integer,p_lease_until timestamptz,p_recipient_hash text,p_cap integer,p_fingerprint text)
+returns jsonb language sql volatile security invoker set search_path='' as $bound$
+ select private.review_bound_outbox_permit(p_delivery_id,p_attempt,p_lease_until,p_recipient_hash,p_cap,p_fingerprint)
+$bound$;
+revoke all on function api.review_bound_outbox_permit(uuid,integer,timestamptz,text,integer,text),
+ private.review_bound_outbox_permit(uuid,integer,timestamptz,text,integer,text) from public,anon,authenticated;
+grant execute on function api.review_bound_outbox_permit(uuid,integer,timestamptz,text,integer,text),
+ private.review_bound_outbox_permit(uuid,integer,timestamptz,text,integer,text) to service_role;
