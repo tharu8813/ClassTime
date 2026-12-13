@@ -1,3 +1,5 @@
+import { collectReviewUsage } from '../../src/email/review-usage.ts';
+import { reviewFingerprint } from '../../src/email/resend-client.ts';
 import { env } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { defaultDeps } from '../../src/deps.ts';
@@ -28,6 +30,7 @@ interface MockState {
   suppressedUserIds: Set<string>;
   authEmails: Map<string, { email: string; confirmed: boolean }>;
   usageSamples: number[];
+  firstAt?: string;
   permitReplies?: string[];
   reviewLeaseFailure?: boolean;
   reviewLeaseMalformed?: boolean;
@@ -190,13 +193,13 @@ function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.ra
       return Response.json(eligible);
     }
 
-    if(url.pathname==='/rest/v1/rpc/review_outbox_permit'){
+    if(url.pathname==='/rest/v1/rpc/review_bound_outbox_permit'){
       const args=JSON.parse(String(init?.body)) as {p_delivery_id:string;p_attempt:number;p_lease_until:string};
       const r=state.rows.find(x=>x.id===args.p_delivery_id);
       if(!r||r.status!=='sending'||r.attempt_count!==args.p_attempt||r.lease_until!==args.p_lease_until)return Response.json('stale');
       const reply=state.permitReplies?.shift()??'allowed';
       if(reply==='allowed')reviewPermits.add(r.id+':'+r.attempt_count);
-      return Response.json(reply);
+      return Response.json(reply==='allowed'?{status:reply,firstAt:state.firstAt??new Date().toISOString()}:reply);
     }
     if(url.pathname==='/rest/v1/rpc/review_defer_outbox'){
       const args=JSON.parse(String(init?.body)) as {p_delivery_id:string;p_attempt:number;p_lease_until:string;p_reason:string};
@@ -255,7 +258,7 @@ function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.ra
 
   const ctx: SystemDbContext = {
     requestId: 'req-test-1',
-    env: { ...env, RESEND_API_KEY: 're_test_mock_key', SUPABASE_SECRET_KEY: 'sb_secret_test' },
+    env: { ...env, ...{ REVIEW_EMAIL_HMAC: 'synthetic'.repeat(5) }, EMAIL_FROM_NOTICE:'ClassTime <notice@notify.class-time.app>', RESEND_API_KEY: 're_test_mock_key', SUPABASE_SECRET_KEY: 'sb_secret_test' },
     deps: { ...defaultDeps, fetch: fetchImpl, rateLimit: rateLimitFn },
   };
 
@@ -517,6 +520,37 @@ describe('review outbox lease-bound permit and deferral',()=>{
       expect(f.state.rows[0]).toMatchObject({status:'sending',attempt_count:1});
     }
   });
+  it('binds the original recipient and serialized content to the request', async()=>{
+    const {ctx}=await fixture([]);
+    const msg={to:'a@example.invalid',subject:'subject',html:'html',text:'text',requestId:'id',templateCode:'security_alert'};
+    const first=await reviewFingerprint(ctx,msg);
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    expect(await reviewFingerprint(ctx,msg)).toBe(first);
+    for(const key of Object.keys(msg)){
+      expect(await reviewFingerprint(ctx,{...msg,[key]:'different'})).not.toBe(first);
+    }
+    ctx.env.EMAIL_REPLY_TO='support@example.invalid';
+    expect(await reviewFingerprint(ctx,msg)).not.toBe(first);
+    ctx.env.EMAIL_FROM_NOTICE='notice@notify.class-time.app.example.invalid';
+    await expect(processEmailOutbox(ctx,{},true)).rejects.toBeInstanceOf(ApiError);
+  });
+  it('quarantines unknown results and never schedules at the deadline',async()=>{
+    for(const timeout of [true,false]){
+      const f=await fixture([]);
+      const now=new Date();
+      f.state.firstAt=new Date(now.getTime()-(23*60+54)*60_000).toISOString();
+      f.state.resendResponses=[timeout?{ok:false,status:0,throwError:new Error()}:{ok:false,status:503}];
+      expect(await processEmailOutbox(f.ctx,{now},true)).toMatchObject({failed:1,retried:0});
+      expect(f.state.rows[0]).toMatchObject({next_attempt_at:null,last_error_code:'review_delivery_unknown'});
+    }
+  });
+  it('retries only identified rate limits among 429 responses',async()=>{
+    for(const name of ['daily_quota_exceeded','monthly_quota_exceeded','unknown','rate_limit_exceeded']){
+      const f=await fixture([]);
+      f.state.resendResponses=[{ok:false,status:429,name}];
+      expect((await processEmailOutbox(f.ctx,{},true)).retried).toBe(name==='rate_limit_exceeded'?1:0);
+    }
+  });
   it('actual provider error still consumes attempt and schedules retry',async()=>{
     const f=await fixture(['allowed']);f.state.resendResponses=[{ok:false,status:503}];
     expect(await processEmailOutbox(f.ctx,{},true)).toMatchObject({retried:1,deferred:0});
@@ -575,4 +609,20 @@ describe('review recovery Worker wiring',()=>{
     expect(await processEmailOutbox(f.ctx,{},true)).toMatchObject({leased:0,sent:0});
     expect(f.resendCalls).toHaveLength(1);
   });
+});
+
+it('validates provider evidence against trusted account and environment, independent of UTC month',async()=>{
+  const scope={account:'synthetic',environment:'fixture'};
+  const now=Date.parse('2026-12-13T10:00:00Z');
+  const valid={...scope,source:'resend',observedFrom:now-1,observedAt:now,
+    daily:{used:8,limit:100,resetAt:'2026-12-13T23:59:59.999Z'},
+    monthly:{used:6,limit:3000,resetAt:'2027-01-07T14:36:53.606Z'}};
+  const read=(change:object)=>collectReviewUsage(async()=>({...valid,...change}),scope,()=>now);
+  expect(await read({})).toMatchObject({daily_used:8,monthly_used:6,monthly_reset_at:valid.monthly.resetAt});
+  for(const invalid of [{source:'other'},{account:'other'},{environment:'other'},{observedAt:now+1},
+    {observedFrom:now-300000,observedAt:now-300000},{daily:{...valid.daily,used:-1}},
+    {monthly:{...valid.monthly,limit:4000}},{daily:{...valid.daily,resetAt:new Date(now).toISOString()}}]){
+    expect(await read(invalid)).toBeNull();
+  }
+  expect(await collectReviewUsage(async()=>{throw new Error()},scope)).toBeNull();
 });

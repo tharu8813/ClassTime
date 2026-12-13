@@ -41,7 +41,7 @@ test('검사기가 실제로 위반을 잡는다', () => {
   assert.match(secrets, /secret 키/);
   assert.match(secrets, /console/);
   assert.match(secrets, /브라우저 저장소/);
-  assert.equal(checkCommittedConfig("supabaseUrl: 'https://x',").length, 4);
+  assert.equal(checkCommittedConfig("supabaseUrl: 'https://x',").length, 5);
 });
 
 test('모든 페이지: 한 개의 h1, 본문 바로가기, 모드 안내 영역, 상태 알림 영역', () => {
@@ -99,4 +99,16 @@ test('문의 페이지: 계정 CSP와 정식 API 설정 사용, 연결 실패는
   assert.equal(apiBaseUrl({ ...live, apiUrl: '', apiBaseUrl: 'https://unused.example' }), '');
   assert.equal(apiBaseUrl({ ...live, apiUrl: 'http://unsafe.example' }), '');
   assert.deepEqual(unavailableServiceStatus(), { overallStatus: 'unknown', components: [], incidents: [], announcements: [] });
+});
+
+test('fixed public project exception cannot hide additional origins or keys',()=>{
+  const file=path.join(ROOT,'assets/js/teacher-page-mode.mjs');
+  const origin='https://'+'ubwtikzzocuusknonxwp'+'.supabase.co';
+  const approved="  auth: '"+origin+"',";
+  assert.deepEqual(checkSource(file,approved),[]);
+  assert.ok(checkSource(file,approved+'\n'+approved).length);
+  assert.ok(checkSource(file,approved+'\nconst extra="'+origin+'";').length);
+  assert.ok(checkSource(path.join(ROOT,'assets/config.js'),approved).length);
+  assert.ok(checkSource(file,approved+'\nconst key="'+['sb','publishable','SYNTHETIC000'].join('_')+'";').length);
+  assert.ok(checkSource(file,approved+'\nconst key="'+['sb','secret','SYNTHETIC000'].join('_')+'";').length);
 });

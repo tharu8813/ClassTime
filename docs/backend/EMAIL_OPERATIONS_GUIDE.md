@@ -113,3 +113,23 @@
 ## Dev external integration checkpoint (2026-12-10 KST)
 
 User-reported custom domains, SMTP, eight Auth templates and Resend webhook configuration are recorded in [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](DEV_EXTERNAL_INTEGRATION_RUNBOOK.md). This checkpoint supersedes older domain-not-configured statements; deployment identity, remote DB migration status, signed webhook/outbox and desktop login E2E remain unverified. No remote deployment, mail dispatch or secret changes authorized by this checkpoint.
+
+## STEP 16 follow-up: provider account quota and retry safety (review only)
+
+The separate `supabase/review/shared_email_quota_retry_guard.sql` candidate is exercised in a savepoint within the disposable cloud replay workflow, then rolled back. It adds an owner-only aggregate account usage sample (no provider credential or address), rejects missing, stale (>5 minutes), future and near/after-reset samples, and uses actual provider daily/monthly reset timestamps rather than guessing the billing month. Counts account-wide usage plus recent/in-flight permits conservatively, retaining 15/day and 500/month reserve under free-plan caps. Existing UTC Worker limits still apply as independent ceilings. SMTP and other account traffic between samples, provider metering lag and cross-project writes are not atomically fenced. Before promotion, approve a trusted read-only collector, sample account/environment binding, external writer/rate inventory and a shutdown policy; no full-access credential in the sending Worker. A stale sample blocks both review send channels (ordinary outbox defers); existing deployed/legacy sender remains unchanged. Retry attempts require contiguous prior durable permits and a deadline of 23h55m after the first permit; unknown historical attempts and expired keys are denied, not assigned fresh keys. Provider response ambiguity and payload/address changes still need separate reconciliation review. No actual mail, remote SQL, credentials, or settings authorized. DEVFLOW_STOP.
+
+## 2026-12-13 이메일 출시 검토
+
+- Resend MCP 읽기 전용 관측값은 일일 0/100(초기화 2026-12-13T23:59:59.999Z), 월간 6/3000(초기화 2027-01-07T14:36:53.606Z)이다. 이 기록은 발송 근거로 재사용할 수 없다. mail.class-time.app과 notify.class-time.app 모두 verified, sending enabled였다. Worker 알림과 관리자 코드는 notice@notify.class-time.app만 허용한다. 기존 발신 설정이 없거나 다르면 발송하지 않는다.
+- collectReviewUsage는 격리된 수집기 계약이다. 발송 키와 다른 읽기 전용 주체가 인증한 계정과 환경을 고정하고 공급자 전체 사용량을 전달한다. 실패하거나 null을 반환하면 기존 표본도 무효화하고 발송을 중지해야 한다. DB 쓰기와 운영 연결은 미구현이며 승인 대상이다. SMTP·외부 API 발송은 DB 잠금 밖에 있다.
+- 검토용 outbox는 별도 REVIEW_EMAIL_HMAC 비밀값(최소 32자, 발송 키 재사용 금지)으로 요청 ID와 직렬화한 발송 본문 전체의 HMAC-SHA256을 계산한다. DB는 최초 지문과 일치하는 재시도만 허용한다. 키 교체 전 미결 작업을 대조한다. 23시간 55분에 도달하는 예약을 차단한다. 기존 임대·새 임대를 섞거나 예전 발송기를 동시에 실행하지 않는다.
+- 429는 명시적 rate_limit_exceeded만 자동 재시도한다. 할당량 초과는 해당 초기화와 새 사용량을 확인하기 전 재개하지 않는다. 검토 경로의 네트워크 오류, 시간 초과, 해석 불가능한 성공 응답, 409는 review_delivery_unknown으로 격리한다. 관리자는 발송을 정지하고 요청 ID, 최초 허가 시각, 공급자 메시지 ID와 검증된 웹훅 상태를 대조한다. 접수 확인 시 재발송하지 않는다. 미확정이면 격리 상태를 유지한다. 미접수가 확인되어도 새 요청 생성은 별도 승인한다. 주소, 본문, 인증 코드와 비밀값은 대조 기록에서 제외한다.
+- 검토 SQL은 일회용 DB의 savepoint에만 적용한다. 운영 승격 전 복구 임대·웹훅 SQL과 함께 재검증해야 한다. 롤백 시 발송을 중단하고 미결 허가를 보존한다. 검토 기능 해제를 이유로 이전 자동 발송을 켜지 않는다. DEVFLOW_STOP, canRestore=false, deploymentAuthorized=false.
+
+### 격리 사용량 수집기 및 발송 작업 후보
+
+Resend 공식 Account Usage API(`GET https://api.resend.com/usage`)는 전체 접근 권한 키가 필요하다(https://resend.com/changelog/account-usage-api). 발송 Worker에 이 키를 추가하지 않는다. `review-usage-collector.ts`는 별도 신뢰 프로세스에서 사전 대조한 계정·환경·키 SHA-256을 사용해 고정 GET 요청만 수행하는 후보이며, 공급자 응답 자체는 계정 ID를 증명하지 않는다. 실제 자격 증명 확인과 배치 프로비저닝은 미승인 상태다.
+
+`shared_email_usage_collector.sql`은 owner-only source binding과 일회용 generation을 둔다. 별도 커밋된 begin 트랜잭션이 이전 표본을 지우고, finish는 최신 generation·30초 이내·무료 플랜·리셋 시각을 검증한다. 늦은 응답, 재사용, 잘못된 스코프, 키 교체는 차단한다. 서비스 역할과 브라우저에 쓰기 권한을 주지 않는다. 실패 시 이전 표본을 되살리지 않으며, DB 통신 실패로 커밋 여부가 불명확하면 재실행 대신 대조가 필요하다. 실제 DB driver, 최소 권한 수집기 역할, 스케줄러, 안전한 자격 증명 저장 위치는 별도 승인 및 검증이 필요하다. 수집기 SQL은 기존 quota savepoint 안에서만 실행 후 롤백한다.
+
+`createReviewEmailDispatchJob`은 동일한 automation job code와 검토용 permit 경로만 사용하며 기존 발송기로 되돌아가지 않는다. 기본 및 온라인 Worker 엔트리에 등록하지 않는다. 실제 관리자 메일, 예약 발송 및 readiness는 계속 비활성이다. SMTP 및 외부 송신 경쟁과 공급자 집계 지연은 별도 운영 조건이다.

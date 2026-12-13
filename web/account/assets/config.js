@@ -22,5 +22,7 @@ window.CLASSTIME_ACCOUNT_CONFIG = {
   features: {
     // 'disabled' | 'mock'. 계정 삭제 요청 API(Phase 9) 전에는 실제 모드에서 항상 disabled.
     accountDeletion: 'disabled',
+    // Private online teacher application requires a separately approved build configuration.
+    teacherReview: 'disabled',
   },
 };

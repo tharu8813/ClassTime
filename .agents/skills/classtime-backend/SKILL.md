@@ -269,3 +269,16 @@ Never turn an uncertain PUT or DELETE into success from elapsed time or object p
 - 복구 운영 조회 DTO는 최초 예약량과 현재 보류량을 십진수 문자열로 분리한다. DB와 브라우저 계약 동시 갱신; 해제 상태와 보류량의 불일치를 거부한다. 신규 CI 미확인.
 
 - 저장소 전체 DB 용량 진단은 환경별 복구 목록 DTO와 구분한다. registry에 환경 ID가 없으므로 신규 전역 관리자 API를 만들지 않는다. 복구 조회 권한과 기존 API 계약 유지.
+
+## Online multi-teacher entry (2026-12-13, 미배포)
+
+- `src/online-entry.ts` + `wrangler.online-candidate.jsonc`: `createOnlineCandidate` 조합만 노출. 기본 `src/index.ts`/`wrangler.jsonc`는 그대로이다. `REVIEW_ADMIN_CHALLENGE_SECRET`이 없으면 503을 반환하고 프로필 헤더를 보내지 않는다(fail closed). 배포·비밀값 등록은 사용자 승인 필요. 절차: `docs/backend/ONLINE_RELEASE_RUNBOOK.md`.
+
+
+- 온라인 진입점은 고정 개발 프로젝트와 정확한 BUILD_COMMIT/ONLINE_PROMOTION_APPROVAL_ID를 매 요청 `api.multi_teacher_promotion_allowed`로 대조한다. 프로필 헤더는 승인 성공 후에만 반환한다. 새 RATE_LIMIT_PROMOTION 바인딩은 별도 운영 승인 및 NAT 부하 검증 대상이다. 기본 진입점과 메일 비활성 경계는 유지한다. 커밋 변수 자체를 배포 무결성 증거로 간주하지 않는다.
+
+- 온라인 승격 연동 검증은 CLI ledger 합성 DB에서 실제 PostgREST 승인 RPC를 사용한다. 고정 개발 origin을 테스트 transport에서 오직 승인 RPC 한 경로만 loopback으로 전달하고 다른 네트워크는 거부한다. 임시 합성 승인 생성·정확한 identity·미인증 차단·철회 후 차단·메일 OFF 및 승인 삭제를 검사하며 이후 reset을 유지한다. 운영 접근 및 승인 없음.
+
+- 연결 lifecycle 검증은 rollback 지문 이후 36개 pinned versioned candidate를 일회용 reset DB에 적용한다. 합성 provider 응답과 owner-only usage begin/finish를 연결하고 실제 admin shared permit의 missing sample/duplicate/성공, 합성 발송 수, 종료 시 비활성화를 검사한다. 실제 운영 진입점의 송신/스케줄 비활성 유지. 신규 CI 미확인.
+
+- 온라인 승격은 runtime BUILD_COMMIT과 번들에 포함된 onlineBuildCommit 일치가 필요하다. unbound 기본 빌드 및 불일치는 DB 호출 전 거부한다. 테스트 factory에만 명시적 합성 커밋 주입, 실제 default entry는 코드 상수만 사용한다. CI의 exact checkout stamp 및 SHA-256 산출물은 미승인 검토용이며 배포/서명 증명 아님. 새 CI 미확인.

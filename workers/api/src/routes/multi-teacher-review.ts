@@ -15,7 +15,8 @@ import { issueAdminChallenge, verifyAdminChallenge, type AdminChallengePorts } f
 export interface ReviewRouteOptions {
   enabled: boolean;
   secretHex: string;
-  send: AdminChallengePorts['send'];
+  // The request DbContext is passed so a deployed adapter can reuse the gated mailer.
+  send: (input: Parameters<AdminChallengePorts['send']>[0], ctx: ReturnType<typeof dbContext>) => Promise<boolean>;
 }
 
 /**
@@ -47,7 +48,7 @@ export function createMultiTeacherReviewRoutes(options: ReviewRouteOptions): Hon
     await readJsonBody(c,empty,1024);
     const data=await issueAdminChallenge(c.get('auth'),{
       enabled:options.enabled,secretHex:options.secretHex,
-      store:adminChallengeStore(dbContext(c)),send:options.send,
+      store:adminChallengeStore(dbContext(c)),send:input=>options.send(input,dbContext(c)),
     });
     return c.json({data},200);
   });
@@ -55,7 +56,7 @@ export function createMultiTeacherReviewRoutes(options: ReviewRouteOptions): Hon
     const body=await readJsonBody(c,verify,1024);
     const verified=await verifyAdminChallenge(c.get('auth'),{
       enabled:options.enabled,secretHex:options.secretHex,
-      store:adminChallengeStore(dbContext(c)),send:options.send,
+      store:adminChallengeStore(dbContext(c)),send:input=>options.send(input,dbContext(c)),
     },body.challengeId,body.code);
     return c.json({data:{verified}},200);
   });

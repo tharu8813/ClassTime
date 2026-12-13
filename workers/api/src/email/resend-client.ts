@@ -2,7 +2,9 @@ import type { SystemDbContext } from '../db/context.ts';
 
 export const RESEND_API_URL = 'https://api.resend.com/emails';
 export const RESEND_TIMEOUT_MS = 8000;
-const DEFAULT_FROM_ADDRESS = 'ClassTime <notice@notify.classtime.kr>';
+export function approvedNoticeSender(value?: string): boolean {
+  return value === 'ClassTime <notice@notify.class-time.app>' || value === 'notice@notify.class-time.app';
+}
 
 export interface SendResendEmailInput {
   to: string;
@@ -30,19 +32,13 @@ function parseRetryAfter(header: string | null): number | undefined {
 }
 
 function classifyHttpError(status: number, bodyName?: string): { retryable: boolean; errorCode: string } {
-  const safeName = typeof bodyName === 'string' && /^[a-z0-9_]{1,40}$/i.test(bodyName)
-    ? bodyName.toLowerCase()
-    : '';
   if (status === 429) {
-    return { retryable: true, errorCode: safeName ? `resend_429_${safeName}` : 'resend_rate_limited' };
+    if (bodyName === 'rate_limit_exceeded') return { retryable: true, errorCode: 'resend_rate_limited' };
+    if (bodyName === 'daily_quota_exceeded' || bodyName === 'monthly_quota_exceeded')
+      return { retryable: false, errorCode: 'resend_' + bodyName };
+    return { retryable: false, errorCode: 'resend_unknown_limit' };
   }
-  if (status >= 500) {
-    return { retryable: true, errorCode: `resend_http_${status}` };
-  }
-  if (status === 401 || status === 403) {
-    return { retryable: false, errorCode: safeName ? `resend_${status}_${safeName}` : `resend_http_${status}` };
-  }
-  return { retryable: false, errorCode: safeName ? `resend_${status}_${safeName}` : `resend_http_${status}` };
+  return { retryable: status >= 500, errorCode: 'resend_http_' + status };
 }
 
 /**
@@ -58,18 +54,8 @@ export async function sendEmailViaResend(
     return { ok: false, retryable: true, errorCode: 'resend_key_missing' };
   }
 
-  const from = (ctx.env.EMAIL_FROM_NOTICE && ctx.env.EMAIL_FROM_NOTICE.trim()) || DEFAULT_FROM_ADDRESS;
-  const replyTo = ctx.env.EMAIL_REPLY_TO && ctx.env.EMAIL_REPLY_TO.trim();
-
-  const payload: Record<string, unknown> = {
-    from,
-    to: [input.to],
-    subject: input.subject,
-    html: input.html,
-    text: input.text,
-    tags: [{ name: 'template_code', value: input.templateCode }],
-  };
-  if (replyTo) payload['reply_to'] = replyTo;
+  if (!approvedNoticeSender(ctx.env.EMAIL_FROM_NOTICE))
+    return { ok: false, retryable: false, errorCode: 'resend_sender_denied' };
 
   let response: Response;
   try {
@@ -81,7 +67,8 @@ export async function sendEmailViaResend(
         Accept: 'application/json',
         'Idempotency-Key': input.requestId,
       },
-      body: JSON.stringify(payload),
+      body: resendBody(ctx, input),
+      redirect: 'error',
       signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
     });
   } catch (error) {
@@ -96,7 +83,7 @@ export async function sendEmailViaResend(
   if (response.ok) {
     try {
       const data = (await response.json()) as { id?: unknown };
-      if (typeof data?.id === 'string' && data.id.length > 0 && data.id.length <= 255) {
+      if (typeof data?.id === 'string' && /^[A-Za-z0-9_-]{1,255}$/.test(data.id)) {
         return { ok: true, providerMessageId: data.id };
       }
       return { ok: false, retryable: false, errorCode: 'resend_invalid_response' };
@@ -121,4 +108,32 @@ export async function sendEmailViaResend(
     errorCode: classified.errorCode,
     ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
   };
+}
+
+function resendBody(ctx: SystemDbContext, input: SendResendEmailInput): string {
+  const from = ctx.env.EMAIL_FROM_NOTICE;
+  const replyTo = ctx.env.EMAIL_REPLY_TO && ctx.env.EMAIL_REPLY_TO.trim();
+
+  const payload: Record<string, unknown> = {
+    from,
+    to: [input.to],
+    subject: input.subject,
+    html: input.html,
+    text: input.text,
+    tags: [{ name: 'template_code', value: input.templateCode }],
+  };
+  if (replyTo) payload['reply_to'] = replyTo;
+
+  return JSON.stringify(payload);
+}
+
+// Isolated contract. Provision separately before promotion, never reuse a sending credential.
+export async function reviewFingerprint(ctx: SystemDbContext, input: SendResendEmailInput): Promise<string> {
+  const secret = (ctx.env as Env & { REVIEW_EMAIL_HMAC?: string }).REVIEW_EMAIL_HMAC;
+  if (!secret || secret.length < 32) throw new Error('review_email_fingerprint_unavailable');
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const bytes = JSON.stringify(['outbox-v1', input.requestId, resendBody(ctx, input)]);
+  const mac = await crypto.subtle.sign('HMAC', key, encoder.encode(bytes));
+  return Array.from(new Uint8Array(mac), b => b.toString(16).padStart(2,'0')).join('');
 }

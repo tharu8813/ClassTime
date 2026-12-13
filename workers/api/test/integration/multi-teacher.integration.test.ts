@@ -7,9 +7,8 @@ import { getPlatformProxy,unstable_dev } from 'wrangler';
 import { createLocalJWKSet,generateKeyPair,exportJWK,SignJWT } from 'jose';
 import { verifyWithKeySet } from '../../src/auth/jwt.ts';
 import { fileURLToPath } from 'node:url';
-import { createStorageRoutes } from '../../src/routes/storage.ts';
-import { createEnrollmentRoutes } from '../../src/routes/enrollments.ts';
-import { createApp } from '../../src/app.ts';
+import { createOnlineCandidate } from '../../src/online-candidate.ts';
+import { refreshReviewUsage } from '../../src/email/review-usage-collector.ts';
 import { defaultDeps } from '../../src/deps.ts';
 import { createReviewBackupArchive, verifyReviewBackupArchive } from '../../src/services/backup-archive.ts';
 import { storeReviewBackupArchive } from '../../src/services/backup-archive-storage.ts';
@@ -27,10 +26,6 @@ import { finalizePreparedReviewArchiveRestore, prepareReviewRestoreRegistryTrans
 import { prepareCatalogReviewArchiveRestorePreflight } from '../../src/services/backup-catalog-restore-preflight.ts';
 import { readReviewRestoreTargetEvidence } from '../../src/db/workspaces.ts';
 import { ApiError } from '../../src/errors.ts';
-import { createWorkspaceRoutes } from '../../src/routes/workspaces.ts';
-import { createPublicationRoutes } from '../../src/routes/publications.ts';
-import { createSubmissionRoutes } from '../../src/routes/submissions.ts';
-import { createGradingRoutes } from '../../src/routes/grading.ts';
 import { verifyReviewBackupDraftSource } from '../../src/services/backup-draft-source.ts';
 import { verifyReviewBackupClosureSource } from '../../src/services/backup-closure-source.ts';
 import { verifyReviewBackupStudentManifests } from '../../src/services/backup-student-manifest.ts';
@@ -42,7 +37,6 @@ import { verifyReviewBackupLearningRelations } from '../../src/services/backup-l
 import { buildReviewRestoreIdPlan } from '../../src/services/backup-restore-id-plan.ts';
 import { prepareReviewStudentManifestRewrites } from '../../src/services/backup-student-rewrite.ts';
 import { uuidToOpaqueId } from '../../src/storage/opaque-id.ts';
-import { createMultiTeacherReviewRoutes } from '../../src/routes/multi-teacher-review.ts';
 
 // The existing pinned CLI uses a disposable Auth stack that may issue HS256
 // tokens. Verify via the actual Auth user endpoint, then read signed claims.
@@ -67,6 +61,9 @@ async function createUser(label:string):Promise<User>{
  const password='It-'+crypto.randomUUID();
  const result=await localFetch(base+'/auth/v1/admin/users',{method:'POST',headers:{...serverHeaders(),'Content-Type':'application/json'},body:JSON.stringify({email,password,email_confirm:true})});
  expect(result.status).toBeLessThan(300);await result.body?.cancel();
+ return signInFixture(email,password);
+}
+async function signInFixture(email:string,password:string):Promise<User>{
  const login=await localFetch(base+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:publishable,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
  expect(login.status).toBe(200);
  const b=await login.json() as {access_token:string;user:{id:string}};
@@ -103,7 +100,44 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  try {
  const bucket=platform.env.CLASSTIME_STORAGE;
  let code='',mailCount=0,lastChallengeId='';
- const app=createApp({
+ // The full versioned candidate, not the historical 33-source baseline,
+ // must back this lifecycle. Use synthetic provider aggregates only.
+ expect(sql("select to_regclass('private.review_email_usage_source') is not null and to_regclass('private.multi_teacher_promotion') is not null and not exists(select 1 from private.multi_teacher_promotion) and private.review_email_account_budget(clock_timestamp())='disabled';")).toBe('t');
+ const usageScope={account:'synthetic-lifecycle',environment:'review'};
+ const usageCredential='re_'+'x'.repeat(32);
+ const usageHash=createHash('sha256').update(usageCredential).digest('hex');
+ sql("insert into private.review_email_usage_source(account_label,environment_label,credential_sha256) values('synthetic-lifecycle','review','"+usageHash+"');");
+ const refreshUsage=()=>refreshReviewUsage({
+  scope:usageScope,credential:usageCredential,credentialSha256:usageHash,
+  writer:{
+   async begin(scope,hash){
+    expect(scope).toEqual(usageScope);expect(hash).toBe(usageHash);
+    const generation=sql("select private.review_begin_email_usage('synthetic-lifecycle','review','"+usageHash+"');");
+    expect(generation).toMatch(uuid);
+    return generation;
+   },
+   async finish(generation,sample){
+    expect(generation).toMatch(uuid);
+    expect(sample.daily_used).toBe(mailCount);
+    expect(sample.monthly_used).toBe(mailCount);
+    for(const reset of [sample.daily_reset_at,sample.monthly_reset_at])expect(reset).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    return sql("select private.review_finish_email_usage('"+generation+"',"+sample.daily_used+",100,"+sample.monthly_used+",3000,'"+sample.daily_reset_at+"','"+sample.monthly_reset_at+"');")==='t';
+   },
+  },
+  async fetchUsage(url,init){
+   expect(url).toBe('https://api.resend.com/usage');
+   expect(init.method).toBe('GET');
+   expect(init.redirect).toBe('error');
+   expect(sql("select private.review_email_account_budget(clock_timestamp());")).toBe('disabled');
+   const now=Date.now();
+   return Response.json({object:'usage',emails:{
+    daily:{used:mailCount,limit:100,resets_at:new Date(now+12*3600000).toISOString()},
+    monthly:{used:mailCount,limit:3000,resets_at:new Date(now+10*86400000).toISOString()},
+   }});
+  },
+ });
+
+ const app=createOnlineCandidate({
   rateLimit:async()=>true,fetch:localFetch,
   async verifyAccessToken(token){
    const r=await localFetch(base+'/auth/v1/user',{headers:{apikey:publishable,Authorization:'Bearer '+token}});
@@ -117,15 +151,21 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
    }
    return {sub,sessionId,exp,...(passwordAuthenticatedAt===undefined?{}:{passwordAuthenticatedAt})};
   },
- },createWorkspaceRoutes(true),{grading:createGradingRoutes(true),submission:createSubmissionRoutes(true),storage:createStorageRoutes(true),enrollment:createEnrollmentRoutes(true),publication:createPublicationRoutes(true)});
- app.route('/',createMultiTeacherReviewRoutes({enabled:true,secretHex:'01'.repeat(32),send:async input=>{
+ },{secretHex:'01'.repeat(32),send:async input=>{
   if(input.recipient!==admin.email||!uuid.test(input.challengeId))throw Error('Unexpected local mail fixture');
   const sessionId=sql(`select session_id from private.review_admin_email_challenges where id='${input.challengeId}' and user_id='${admin.id}';`);
   if(!uuid.test(sessionId))throw Error('Missing local challenge session');
-  expect(await rpc('review_email_send_permit',{p_kind:'admin',p_entity_id:input.challengeId,p_attempt:1,p_actor_id:admin.id,p_session_id:sessionId,p_recipient_hash:createHash('sha256').update(input.recipient).digest('hex'),p_cap:85})).toBe('allowed');
+  const permit={p_kind:'admin',p_entity_id:input.challengeId,p_attempt:1,p_actor_id:admin.id,p_session_id:sessionId,p_recipient_hash:createHash('sha256').update(input.recipient).digest('hex'),p_cap:85};
+  if(mailCount===0){
+   expect(await rpc('review_email_send_permit',permit)).toBe('disabled');
+   expect(sql("select count(*) from private.review_email_send_permits;")).toBe('0');
+  }
+  expect(await refreshUsage()).toBe(true);
+  expect(await rpc('review_email_send_permit',permit)).toBe('allowed');
+  expect(await rpc('review_email_send_permit',permit)).toBe('duplicate');
   expect(await rpc('review_bind_admin_provider',{p_actor_id:admin.id,p_session_id:sessionId,p_challenge_id:input.challengeId,p_provider_message_id:'fixture-'+crypto.randomUUID()})).toBe(true);
   code=input.code;lastChallengeId=input.challengeId;mailCount++;return true;
- }}));
+ }});
  const bindings={CLASSTIME_STORAGE:bucket,SUPABASE_URL:base,SUPABASE_PUBLISHABLE_KEY:publishable,SUPABASE_SECRET_KEY:secret,PRIVATE_CLASSROOM_OWNER_ID:admin.id,API_VERSION:'1.0',BUILD_COMMIT:'integration',MIN_CLIENT_VERSION:'2.0.0',RECOMMENDED_CLIENT_VERSION:'2.0.1',MAINTENANCE_MODE:'false'} as unknown as Env;
  async function request(user:User,path:string,status:number,method='GET',body?:unknown,extra:Record<string,string>={}){
   const json=body===undefined?undefined:JSON.stringify(body);
@@ -248,11 +288,34 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  const root='/v1/workspaces/'+ws.id;
  await request(teacher,root,404);
  expect(await (await request(owner,prefix+'/courses/'+ws.id+'/teachers/search',200,'POST',{query:'Synthetic'})).json()).toEqual({data:{status:'ok',items:[{id:teacher.id,displayName:'Synthetic collaborator'}]}});
- const invited=await request(owner,prefix+'/courses/'+ws.id+'/invitations',200,'POST',{teacherId:teacher.id});
+ const rosterPath=prefix+'/courses/'+ws.id+'/teachers/list';
+ const invitePath=prefix+'/courses/'+ws.id+'/invitations';
+ const invited=await request(owner,invitePath,200,'POST',{teacherId:teacher.id});
  const invitation=((await invited.json()) as {data:{id:string}}).data.id;
  await request(teacher,root,404);
  await request(student,prefix+'/invitations',403);
- await request(teacher,prefix+'/invitations/'+invitation+'/response',200,'POST',{decision:'accepted'});
+ // A repeated owner request must return the same invitation. Only its
+ // intended recipient can accept and only the owner can inspect the roster.
+ const respondPath=prefix+'/invitations/'+invitation+'/response';
+ expect(await (await request(owner,invitePath,200,'POST',{teacherId:teacher.id})).json())
+   .toMatchObject({data:{id:invitation}});
+ for(const actor of [owner,student])await request(actor,respondPath,404,'POST',{decision:'accepted'});
+ expect(await (await request(teacher,prefix+'/invitations',200)).json())
+   .toMatchObject({data:{items:[{id:invitation,workspaceId:ws.id,inviterId:owner.id}]}});
+ expect(await (await request(owner,rosterPath,200,'POST',{})).json())
+   .toMatchObject({data:{items:[{id:invitation,teacherId:teacher.id,status:'pending'}]}});
+ for(let attempt=0;attempt<2;attempt++){
+   expect(await (await request(teacher,respondPath,200,'POST',{decision:'accepted'})).json())
+     .toEqual({data:{status:'accepted'}});
+ }
+ expect(sql(`select count(*) from public.audit_logs where target_type='teacher_invitation'
+   and target_id='${invitation}' and action='classroom.teacher.accepted';`)).toBe('1');
+ expect(await (await request(teacher,prefix+'/invitations',200)).json()).toMatchObject({data:{items:[]}});
+ for(const actor of [teacher,student])await request(actor,rosterPath,403,'POST',{});
+ await request(teacher,invitePath,404,'POST',{teacherId:owner.id});
+ await request(teacher,prefix+'/invitations/'+invitation,404,'DELETE');
+ expect(await (await request(owner,rosterPath,200,'POST',{})).json())
+   .toMatchObject({data:{items:[{id:invitation,teacherId:teacher.id,status:'accepted',eligible:true}]}});
  expect(await (await request(teacher,root,200)).json()).toMatchObject({data:{id:ws.id,permissions:['edit','grade']}});
  const headers={'If-Match':'"'+ws.draftRevision+'"','Idempotency-Key':crypto.randomUUID()};
  const draft={changes:[{op:'upsert',entity:'lesson',legacyId:'l1',fields:{title:'Lesson',position:0}}]};
@@ -454,8 +517,28 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql("select not has_function_privilege('anon','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text,bigint)','EXECUTE') and not has_function_privilege('authenticated','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text,bigint)','EXECUTE') and has_function_privilege('service_role','api.review_record_manual_grade(uuid,uuid,uuid,uuid,uuid,numeric,boolean,text,bigint)','EXECUTE') and not has_table_privilege('service_role','private.review_manual_grade_receipts','INSERT') and not has_table_privilege('service_role','private.review_manual_grade_receipts','SELECT');")).toBe('t');
  expect(await (await request(owner,root+'/gradebook',200)).json())
   .toMatchObject({data:{students:[{officialScoreTotal:8}]}});
- const studentDetail=await request(student,'/v1/enrollments/'+enrollmentId+'/submissions/'+submissionId,200);
- expect(await studentDetail.text()).not.toContain('hidden-fixture');
+ // A second independent Auth session sees the same official grade and
+ // progress without receiving teacher-only details or gaining staff access.
+ const secondDevice=await signInFixture(student.email,student.password);
+ expect(secondDevice.id).toBe(student.id);
+ expect(secondDevice.sessionId).not.toBe(student.sessionId);
+ const enrollmentRoot='/v1/enrollments/'+enrollmentId;
+ const studentSubmission=enrollmentRoot+'/submissions/'+submissionId;
+ const progressPath=enrollmentRoot+'/progress/'+problemId;
+ const studentDetail=await request(student,studentSubmission,200);
+ const studentText=await studentDetail.text();
+ expect(studentText).not.toContain('hidden-fixture');
+ expect(studentText).not.toContain('detailsObjectId');
+ expect(studentText).not.toContain('gradingRuns');
+ const studentResult=JSON.parse(studentText);
+ expect(studentResult).toMatchObject({data:{id:submissionId,enrollmentId,officialGrade:{score:8,source:'manual'}}});
+ expect(await (await request(secondDevice,studentSubmission,200)).json()).toEqual(studentResult);
+ const progress=await (await request(student,progressPath,200)).json();
+ expect(progress).toMatchObject({data:{enrollmentId,problemId,snapshotId,workspaceId:ws.id}});
+ expect(await (await request(secondDevice,progressPath,200)).json()).toEqual(progress);
+ await request(secondDevice,submissionPath,404);
+ await request(secondDevice,root+'/gradebook',404);
+ await request(teacher,studentSubmission,404);
  expect(sql(`select count(*) from public.audit_logs where actor_user_id='${teacher.id}'
   and target_id='${submissionId}' and action='grade.manual_override' and result='success';`)).toBe('1');
  // F3f-1b: the strict revision RPC is still a review-only DB contract.
@@ -4983,6 +5066,9 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  await request(owner,'/v1/workspaces/'+otherId+'/backups?cursor='+encodeURIComponent(firstBackupPage.page.nextCursor),400);
  await request(teacher,'/v1/workspaces/'+otherId+'/submissions/'+submissionId+'/grades',404,'POST',manualBody,manualKey);
  await request(owner,prefix+'/invitations/'+invitation,200,'DELETE');
+ await request(teacher,respondPath,404,'POST',{decision:'accepted'});
+ expect(await (await request(owner,rosterPath,200,'POST',{})).json()).toMatchObject({data:{items:[]}});
+ expect(await (await request(teacher,prefix+'/invitations',200)).json()).toMatchObject({data:{items:[]}});
  expect(await readRevision(teacher)).toEqual({status:'denied'});
  expect(await rpc('review_record_manual_grade',writes[1]!)).toEqual({status:'denied'});
  expect(await rpc('review_record_grading_run',acceptedArgs)).toEqual({status:'denied'});
@@ -5180,6 +5266,11 @@ it.skipIf(!enabled)('real disposable Auth/PostgREST multi-teacher lifecycle, no 
  expect(sql("select not has_function_privilege('anon','api.review_restore_empty_archive(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE') and not has_function_privilege('authenticated','api.review_restore_empty_archive(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)','EXECUTE');")).toBe('t');
 
  expect(mailCount).toBe(browserApplicant?3:1);
+ expect(sql("select count(*) from private.review_email_send_permits where kind='admin';")).toBe(String(mailCount));
+ sql("delete from private.review_email_usage_source; update public.service_feature_flags set enabled=false where code='email_dispatch';");
+ expect(sql("select private.review_email_account_budget(clock_timestamp())='disabled' and not exists(select 1 from private.review_email_usage_refresh) and not exists(select 1 from private.multi_teacher_promotion);")).toBe('t');
+ console.log('PASS: complete 36-source lifecycle with synthetic usage collector, shared permit and disabled promotion');
+
  } finally {
   try{await adminBrowser?.dispose();}finally{
    try{await browser?.dispose();}finally{await platform.dispose();}

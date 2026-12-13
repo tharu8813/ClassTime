@@ -7,7 +7,7 @@ const { createApiClient } = require('./api-client.cjs');
 const { createCloudAuth } = require('./auth.cjs');
 const { createSessionStore } = require('./session-store.cjs');
 const { createCloudStatus } = require('./status.cjs');
-const { safeResolveCloudConfig } = require('./config.cjs');
+const { allowsPackagedCollaboration, safeResolveCloudConfig } = require('./config.cjs');
 const { CloudError, toPublicError } = require('./errors.cjs');
 
 // Pages of the ClassTime web account site (Phase 2B) the apps may open. Nothing else.
@@ -18,6 +18,9 @@ const STATUS_CHECK_INTERVAL_MS = 10_000;
 
 function createCloudServices({ role, version, packaged, userData, safeStorage, fetch, isOnline, env = process.env, log = () => {}, notify = () => {}, now = Date.now }) {
   const config = safeResolveCloudConfig({ packaged, env }, log);
+  const onlineFetch = allowsPackagedCollaboration(config)
+    ? require('./online-contract.cjs').createOnlineFetch(config, fetch) : null;
+  if (onlineFetch) fetch = onlineFetch;
   const store = createSessionStore({ userData, safeStorage, log });
   let auth = null;
   const emit = () => { if (auth) { try { notify({ account: auth.publicState(), status: status.snapshot() }); } catch { /* ignore */ } } };
@@ -29,7 +32,7 @@ function createCloudServices({ role, version, packaged, userData, safeStorage, f
   auth.setApi(api);
   let lastCheck = 0;
   return {
-    config, auth, status, api, store,
+    config, auth, status, api, store, onlineFetch,
     // Disk only; the network check runs in the background after the window has loaded.
     async start() { await auth.restore(); setTimeout(() => { void auth.verifyInBackground(); }, 0); return auth.publicState(); },
     // Snapshot only unless the account panel asks for a check (at most once per 10 s): no start-up traffic.

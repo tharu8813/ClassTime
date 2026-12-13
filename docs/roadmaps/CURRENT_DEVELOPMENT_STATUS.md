@@ -1,5 +1,7 @@
 # ClassTime 2.0 현재 개발 현황 (GitHub 기준)
 
+> 2026-12-13 [다중 교사 출시 후보 검토](RELEASE_CANDIDATE_20261213.md)가 아래 과거 기록보다 우선한다. 운영 전환은 보류한다.
+
 기준일: 2026-12-10. 조회한 main 기준 커밋: `97403685` (이 문서 수정 전). [전환 전 기록](https://github.com/tharu8813/ClassTime/blob/b4196a55f879b8788a5571f6ef0011113274cb1a/docs/roadmaps/CURRENT_DEVELOPMENT_STATUS.md).
 
 현재 목표는 [단일 교사·비공개 운영 정책](../backend/PRIVATE_CLASSROOM_POLICY.md)이며 [#95](https://github.com/tharu8813/ClassTime/issues/95)가 진행 관리 기준이다. 공개 출시 및 상용 기능은 보류한다.

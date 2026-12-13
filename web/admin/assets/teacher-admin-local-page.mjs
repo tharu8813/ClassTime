@@ -1,9 +1,14 @@
-import {createAdminLocalAuth} from './teacher-admin-local-auth.mjs';
+import {createAdminLocalAuth,createAdminOnlineAuth} from './teacher-admin-local-auth.mjs';
+import {probeOnlineAdmin} from './teacher-admin-online-profile.mjs';
 import {restorePhases,createAdminTeacherReviewApi,createAdminTeacherReviewSession} from './teacher-admin-review-api.mjs';
 
 const $=id=>document.getElementById(id);
 const config=globalThis.CLASSTIME_ADMIN_CONFIG;
-const auth=createAdminLocalAuth({config,documentOrigin:globalThis.location?.origin});
+const documentOrigin=globalThis.location?.origin;
+const onlinePage=['/teacher-online/','/teacher-online/index.html'].includes(globalThis.location?.pathname);
+const auth=onlinePage
+  ? (await probeOnlineAdmin(config,documentOrigin)?createAdminOnlineAuth({config,documentOrigin}):null)
+  : createAdminLocalAuth({config,documentOrigin});
 const names={pending:'승인 대기',active:'승인 완료',rejected:'거절',suspended:'정지',revoked:'철회',
   awaiting_review:'검토 필요',withdrawn:'신청 취소'};
 const labels={approved:'승인',rejected:'거절',active:'권한 복구',suspended:'권한 정지',revoked:'권한 철회'};
@@ -32,7 +37,8 @@ function line(parent,label,value){
 }
 
 if(auth){
-  const api=createAdminTeacherReviewApi({auth,base:config.apiBaseUrl,review:true});
+  const api=createAdminTeacherReviewApi({auth,base:config.apiBaseUrl,review:!onlinePage,
+    ...(onlinePage?{onlineConfig:config,documentOrigin}:{})});
   const session=createAdminTeacherReviewSession({auth,api,onChange:render});
   const dialog=$('confirm-action');
   let shownItems,shownDetail,confirmedAction;

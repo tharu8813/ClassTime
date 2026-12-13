@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   install:
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.base_ref != 'main' || (github.head_ref == 'codex/step16-integration' || github.head_ref == 'chore/step16-final-integration')))
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.base_ref != 'main' || (github.head_ref == 'codex/step16-integration' || github.head_ref == 'chore/step16-final-integration' || github.head_ref == 'integration/classtime-2-release-candidate')))
     runs-on: windows-2025
     timeout-minutes: 50
     steps:
@@ -66,3 +66,36 @@ jobs:
           name: windows-installation-evidence
           path: ${{ runner.temp }}/classtime-install-review/*.log
           if-no-files-found: ignore
+      # Online multi-teacher candidate. Non-routable fixture endpoints only: the
+      # installer cannot reach any real service, and its first request fails closed
+      # unless the server advertises the online profile (electron/cloud/online-contract.cjs).
+      - name: Build and verify online multi-teacher candidate (fixture profile)
+        run: |
+          node scripts/online-candidate-profile.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $config = Join-Path $env:RUNNER_TEMP 'online-fixture.json'
+          node scripts/package-windows.cjs all --private-config $config
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/verify-package-security.cjs all --private-config $config
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $installers = @(Get-ChildItem release/private-windows -Filter "*-Private-$version-x64-Setup.exe")
+          if ($installers.Count -ne 2) { throw 'Expected both online candidate installers' }
+          @{ commit=(git rev-parse HEAD); version=$version; profile='private-multi-teacher-v1 (fixture)';
+             packageSecurity='passed (both online roles)';
+             installers=@($installers | ForEach-Object { @{ name=$_.Name; bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash } }) } |
+            ConvertTo-Json -Depth 5 | Tee-Object -FilePath release/private-windows/candidate.json
+      - name: Exercise online fixture installation, startup and uninstall
+        run: ./scripts/review-windows-installer.ps1 -OnlineFixture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-online-installation-evidence
+          path: ${{ runner.temp }}/classtime-install-review/online-*.log
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-online-candidates-${{ github.event.pull_request.head.sha || github.sha }}
+          path: release/private-windows/
+          retention-days: 7
+          compression-level: 0

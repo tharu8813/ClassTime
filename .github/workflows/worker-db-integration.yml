@@ -9,6 +9,10 @@ on:
       - 'scripts/review-browser-teacher.cjs'
       - 'scripts/review-browser-admin.cjs'
       - 'scripts/review-desktop-editor.cjs'
+      - 'scripts/build-online-migration-review.cjs'
+      - 'scripts/check-online-release-sql.cjs'
+      - 'scripts/verify-online-review-artifact.cjs'
+      - 'docs/backend/ONLINE_RELEASE_SQL.json'
       - 'web/admin/**'
       - 'package.json'
       - 'package-lock.json'
@@ -132,6 +136,122 @@ jobs:
         env:
           CLASSTIME_INTEGRATION: '1'
         run: npm run test:integration --prefix workers/api -- workspace-storage.integration.test.ts
+      - name: Rehearse complete migration against populated legacy fixture (rollback only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          [[ "$SUPABASE_URL" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]
+          mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
+          test "${#db[@]}" -eq 1
+          node --test tests/online-migration-review.test.cjs
+          node scripts/build-online-migration-review.cjs > "$RUNNER_TEMP/online-migration-review.sql"
+          sha256sum "$RUNNER_TEMP/online-migration-review.sql"
+          docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < "$RUNNER_TEMP/online-migration-review.sql"
+          docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc "select to_regclass('private.multi_teacher_promotion') is null and to_regclass('private.review_email_usage_source') is null and exists(select 1 from public.workspaces w join private.classroom_owner o on o.owner_id=w.created_by where w.legacy_id='it_ws_1' and private.can_read_workspace(w.id,o.owner_id));" | grep -qx t
+          echo 'PASS: populated migration rehearsal rolled back; original singleton access restored'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: online-migration-rollback-review
+          path: ${{ runner.temp }}/online-migration-review.sql
+          if-no-files-found: error
+      - name: Verify CLI-generated versioned online migration on disposable populated DB
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          [[ "$SUPABASE_URL" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]
+          test ! -f supabase/.temp/project-ref
+          mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
+          test "${#db[@]}" -eq 1
+          test -z "$(git status --porcelain -- supabase/migrations)"
+          # The preceding rollback rehearsal must have succeeded on this fixture.
+          # CLI creates the timestamp; never invent a version or promote this
+          # unapproved candidate into the repository's real migration inventory.
+          cli=(npm exec --yes --package=supabase@2.79.0 -- supabase)
+          "${cli[@]}" migration new --help
+          "${cli[@]}" migration up --help
+          "${cli[@]}" migration list --help
+          "${cli[@]}" migration new classtime_online_schema_candidate_rehearsal
+          shopt -s nullglob
+          files=(supabase/migrations/*_classtime_online_schema_candidate_rehearsal.sql)
+          test "${#files[@]}" -eq 1
+          migration="${files[0]}"
+          [[ "$migration" =~ ^supabase/migrations/([0-9]{14})_classtime_online_schema_candidate_rehearsal\.sql$ ]]
+          version="${BASH_REMATCH[1]}"
+          [[ "$version" > 20261210042218 ]]
+          test ! -s "$migration"
+          # Same pinned DDL body as the rollback rehearsal; omit all test-only
+          # pre/post SQL from the versioned candidate.
+          node scripts/build-online-migration-review.cjs --versioned-review > "$migration"
+          review_db() {
+            docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"
+          }
+          # Generate projections from the original columns, once, and reuse
+          # them after commit. Compare only digests in memory, never upload
+          # data or the original projection list. CI synthetic fixture only.
+          projections="$RUNNER_TEMP/online-original-projections.sql"
+          review_db -At <<'SQL' > "$projections"
+          select format(
+            'select %L,count(*),coalesce(md5(string_agg(h,'','' order by h)),md5('''')) from (select md5(to_jsonb(r)::text) h from (select %s from only %I.%I) r) hashes;',
+            n.nspname||'.'||c.relname,
+            string_agg(format('%I',a.attname),', ' order by a.attnum),
+            n.nspname,c.relname)
+          from pg_class c join pg_namespace n on n.oid=c.relnamespace
+          join pg_attribute a on a.attrelid=c.oid and a.attnum>0 and not a.attisdropped
+          where n.nspname in ('auth','public','private') and c.relkind='r'
+          group by n.nspname,c.relname order by n.nspname,c.relname;
+          SQL
+          test "$(wc -l < "$projections")" -ge 105
+          original_digest="$(review_db -At < "$projections" | sha256sum | cut -d' ' -f1)"
+          before="$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations;")"
+          [[ "$before" =~ ^[0-9]+$ ]]
+          test "$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations where version='$version';")" = 0
+          sha256sum "$migration"
+          "${cli[@]}" migration up --local
+          "${cli[@]}" migration list --local
+          test "$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations where version='$version';")" = 1
+          test "$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations;")" = "$((before+1))"
+          test "$original_digest" = "$(review_db -At < "$projections" | sha256sum | cut -d' ' -f1)"
+          rm -f "$projections"
+          echo 'PASS: original synthetic table projections identical across CLI commit'
+          # New schema committed, but no operational permission is created.
+          review_db -Atc "select not exists(select 1 from private.multi_teacher_promotion) and not exists(select 1 from private.review_legacy_owner_approval) and not exists(select 1 from private.review_email_usage_source) and private.review_email_account_budget(clock_timestamp())='disabled' and exists(select 1 from public.workspaces w join private.classroom_owner o on o.owner_id=w.created_by where w.legacy_id='it_ws_1' and not private.can_read_workspace(w.id,o.owner_id));" | grep -qx t
+          # A second migration up must recognize the exact ledger version
+          # instead of executing the non-idempotent DDL again.
+          "${cli[@]}" migration up --local
+          test "$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations;")" = "$((before+1))"
+          mkdir -p "$RUNNER_TEMP/online-ledger-rehearsal"
+          digest="$(sha256sum "$migration" | cut -d' ' -f1)"
+          commit="$(git rev-parse HEAD)"
+          mv "$migration" "$RUNNER_TEMP/online-ledger-rehearsal/"
+          printf '%s\n' "$commit" > "$RUNNER_TEMP/online-ledger-rehearsal/checkout-commit.txt"
+          printf '%s\n' 'UNAPPROVED REVIEW ONLY; deploymentAuthorized=false; canRestore=false' > "$RUNNER_TEMP/online-ledger-rehearsal/STATUS.txt"
+          (cd "$RUNNER_TEMP/online-ledger-rehearsal" && sha256sum -- *.sql checkout-commit.txt STATUS.txt > SHA256SUMS)
+          node scripts/verify-online-review-artifact.cjs sql "$RUNNER_TEMP/online-ledger-rehearsal" "$commit" "$digest"
+          test -z "$(git status --porcelain -- supabase/migrations)"
+          echo 'PASS: generated version recorded once; full fixture preserved and promotion disabled; real migration tree unchanged'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: online-unapproved-versioned-schema-candidate
+          path: ${{ runner.temp }}/online-ledger-rehearsal/
+          if-no-files-found: error
+      - name: Online entry approval and revocation against committed disposable migration
+        env:
+          CLASSTIME_ONLINE_PROMOTION_INTEGRATION: '1'
+        run: npm run test:integration --prefix workers/api -- online-promotion.integration.test.ts
+      - name: Rehearse independent legacy owner succession on committed populated schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          [[ "$SUPABASE_URL" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]
+          test ! -f supabase/.temp/project-ref
+          mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
+          test "${#db[@]}" -eq 1
+          docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/review/promotion-candidates/online_populated_owner_succession_regression.sql
+          docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc "select not exists(select 1 from private.review_legacy_owner_approval) and not exists(select 1 from private.review_admin_email_proofs) and not exists(select 1 from private.review_email_usage_source) and not exists(select 1 from private.multi_teacher_promotion) and not exists(select 1 from public.service_feature_flags where code in ('email_dispatch','automatic_storage_cleanup') and enabled);" | grep -qx t
+          echo 'PASS: synthetic succession rolled back; no approval, proof, usage or dispatch remains'
       - name: Reset disposable stack and apply multi-teacher review SQL (CI only)
         shell: bash
         run: |
@@ -142,14 +262,21 @@ jobs:
           test "${#db[@]}" -eq 1
           npm exec --yes --package=supabase@2.79.0 -- supabase db reset --local --no-seed
           docker exec -i "${db[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc "select not exists(select 1 from auth.users) and not exists(select 1 from public.workspaces) and not exists(select 1 from private.classroom_owner);" | grep -qx t
-          # Exercise the exact ordered candidate twice on the disposable database.
-          # A rollback must restore the pre-review catalog before the real fixture.
+          # Rollback-only catalog check, followed by the exact pinned versioned
+          # candidate on the empty disposable database. No migration ledger or
+          # hosted schema is changed by the second rehearsal.
           apply_review() {
             printf 'BEGIN;\n'
             cat supabase/review/student_progress_history_conflict_fix.sql
             for name in multi_teacher_foundation multi_teacher_approval_lifecycle multi_teacher_course_collaboration admin_email_challenge_lifecycle admin_email_challenge_bridge multi_teacher_bridge multi_teacher_workspace_cutover multi_teacher_storage_cutover multi_teacher_worker_gate multi_teacher_mixed_access shared_email_budget shared_email_outbox_lifecycle shared_email_outbox_recovery shared_email_outbox_webhook admin_email_bounce shared_email_provider_integrity multi_teacher_legacy_owner_bootstrap multi_teacher_legacy_status multi_teacher_manual_grade_replay multi_teacher_backup_catalog multi_teacher_backup_draft_source multi_teacher_backup_learning_source multi_teacher_backup_closure_source multi_teacher_publication_private_pins multi_teacher_workspace_version_source multi_teacher_restore_target_evidence multi_teacher_backup_archive_catalog multi_teacher_backup_archive_storage multi_teacher_backup_archive_cleanup multi_teacher_restore_empty_archive multi_teacher_restore_reservations multi_teacher_restore_operations; do
               cat "supabase/review/$name.sql"
             done
+            if [[ "$1" = ROLLBACK ]]; then
+              cat supabase/review/shared_email_quota_retry_guard.sql
+              cat supabase/review/shared_email_usage_collector.sql
+              cat supabase/review/promotion-candidates/20261212000000_classtime_multi_teacher_promotion_gate.sql
+              cat supabase/review/promotion-candidates/online_stack_disabled_regression.sql
+            fi
             printf '%s;\n' "$1"
           }
           review_db() {
@@ -167,7 +294,7 @@ jobs:
           before=$(fingerprint)
           apply_review ROLLBACK | review_db
           test -n "$before" && test "$before" = "$(fingerprint)" || exit 1
-          apply_review COMMIT | review_db
+          node scripts/build-online-migration-review.cjs --versioned-review | review_db
           review_db -c "notify pgrst, 'reload schema';"
       - name: Wait for reviewed PostgREST schema readiness
         shell: bash
@@ -195,7 +322,7 @@ jobs:
           }
           throw Error('Reviewed PostgREST schema not ready');
           JS
-      - name: Worker multi-teacher lifecycle against real disposable Auth and SQL
+      - name: Worker multi-teacher lifecycle against real disposable Auth and full 36-source SQL
         env:
           CLASSTIME_INTEGRATION: '1'
           CLASSTIME_MULTI_TEACHER_INTEGRATION: '1'

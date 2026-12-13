@@ -1,10 +1,12 @@
+param([switch]$OnlineFixture)
+
 # Runs only on the temporary GitHub-hosted Windows profile.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$IsWindows -or !$env:RUNNER_TEMP) {
     throw 'This test requires a disposable GitHub-hosted Windows runner'
 }
 $testRoot = Join-Path $env:RUNNER_TEMP 'classtime-install-review'
-$null = New-Item -ItemType Directory -Path $testRoot
+$null = New-Item -ItemType Directory -Path $testRoot -Force
 $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
 $roles = @(
     @{ id='student'; dist='Student'; folder='Student'; app='ClassTime Student'; data='ClassTime Student'; associations=@{'.classtime'='ClassTime.Lesson'} },
@@ -17,7 +19,8 @@ $oldHashes = @{
 $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $classes = 'HKCU:\Software\Classes'
 function InstallerPath($role, $releaseVersion, $root) {
-    Join-Path $root "ClassTime-$($role.dist)-$releaseVersion-x64-Setup.exe"
+    $suffix = if ($OnlineFixture) { '-Private' } else { '' }
+    Join-Path $root "ClassTime-$($role.dist)$suffix-$releaseVersion-x64-Setup.exe"
 }
 function RunSetup($exe, $label, $options = @()) {
     $log = Join-Path $testRoot "$label.log"
@@ -91,9 +94,59 @@ foreach ($role in $roles) {
     $role.exe = Join-Path $role.install "$($role.app).exe"
     $role.uninstall = "$registry\edu.classtime.$($role.id)_is1"
     $role.profile = Join-Path $env:APPDATA $role.data
-    if ((Test-Path -LiteralPath $role.uninstall) -or (Test-Path -LiteralPath $role.profile)) {
+    if ((Test-Path -LiteralPath $role.uninstall) -or (!$OnlineFixture -and (Test-Path -LiteralPath $role.profile))) {
         throw 'ClassTime already exists in the runner profile'
     }
+}
+
+if ($OnlineFixture) {
+    # Only the exact synthetic, non-routable profile is accepted. No remote
+    # configuration is read and no real credentials or data are used.
+    $config = Join-Path $env:RUNNER_TEMP 'online-fixture.json'
+    $fixture = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
+    if ($fixture.profile -cne 'private-multi-teacher-v1' -or
+        $fixture.endpoints.apiBaseUrl -cne 'https://api.classtime.invalid' -or
+        $fixture.endpoints.supabaseUrl -cne 'https://auth.classtime.invalid' -or
+        $fixture.endpoints.webAccountUrl -cne 'https://account.classtime.invalid' -or
+        $fixture.endpoints.publishableKey -cne 'sb_publishable_classtime_fixture_only') {
+        throw 'Only the exact non-routable online fixture may be installed'
+    }
+    node scripts/verify-package-security.cjs all --private-config $config
+    if ($LASTEXITCODE) { throw 'Online fixture package security failed' }
+    $privateCandidates = (Resolve-Path release/private-windows).Path
+    foreach ($role in $roles) {
+        # The offline phase already left a synthetic profile canary after
+        # uninstall. Verify the online installer preserves this profile.
+        $role.canary = Join-Path $role.profile 'install-review-canary.txt'
+        if (!(Test-Path -LiteralPath $role.canary) -or
+            (Get-Content -LiteralPath $role.canary -Raw).Trim() -cne "synthetic-$($role.id)") {
+            throw 'Expected the preceding offline fixture profile'
+        }
+        $role.canaryHash = (Get-FileHash -LiteralPath $role.canary).Hash
+        $expectedAsar = (Resolve-Path "release/private/$($role.id)/win-unpacked/resources/app.asar").Path
+        InstallApp $role $version $privateCandidates 'online-install'
+        $actualAsar = Join-Path $role.install 'resources/app.asar'
+        if ((Get-FileHash -LiteralPath $actualAsar).Hash -ne (Get-FileHash -LiteralPath $expectedAsar).Hash) {
+            throw 'Installed online ASAR differs from the verified fixture package'
+        }
+        LaunchApp $role
+        LaunchApp $role
+        if ((Get-FileHash -LiteralPath $role.canary).Hash -ne $role.canaryHash) {
+            throw 'Online installation changed offline profile canary'
+        }
+    }
+    RemoveApp $roles[0] 'online-remove'
+    AssertInstalled $roles[1] $version
+    LaunchApp $roles[1]
+    RemoveApp $roles[1] 'online-remove'
+    foreach ($role in $roles) {
+        if ((Get-FileHash -LiteralPath $role.canary).Hash -ne $role.canaryHash) {
+            throw 'Online uninstall changed profile canary'
+        }
+    }
+    Write-Host 'Online fixture install, exact installed ASAR, restart, profile preservation and uninstall assertions passed.'
+    Write-Host 'Non-routable fixture only; no live login or renderer interaction was verified.'
+    return
 }
 
 $candidates = (Resolve-Path release/windows).Path

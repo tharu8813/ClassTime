@@ -97,3 +97,7 @@ metadata:
 
 - 개발 계정 웹 주소는 `account-dev.class-time.app` 및 `classtime-account-dev.pages.dev`를 유지한다. 실제 Site URL/Redirect URL/SMTP 상태는 [개발 통합 기록](../../../docs/backend/DEV_EXTERNAL_INTEGRATION_RUNBOOK.md)을 우선한다.
 - 최신 웹은 Worker API도 호출한다. 정확한 두 Origin만 허용하며 인증·인가 및 no-store/no-referrer CSP 정책을 유지한다. Pages `_headers`는 저장소에 복구되었으며 실제 배포 여부는 별도 검증한다. 자세한 기준은 [인증 설계](../../../docs/backend/AUTH_ARCHITECTURE.md) 3.8과 [계정 웹 README](../../../web/account/README.md) 3장.
+
+- 계정 웹 온라인 교사 신청 후보는 명시적 `private-multi-teacher-v1` 설정과 정확한 개발 origin/API/Auth 공개 설정을 요구한다. 비인증 health 확인 전 로그인 입력을 열지 않으며 로그인과 신청 API 요청 직전 재확인한다. 커밋된 설정은 disabled, 관리자 웹은 loopback 제한 유지. 실제 서비스 적용 별도 승인.
+
+- 관리자 온라인 후보는 정확한 개발 origin과 비인증 health의 관리자 준비 상태를 요구한다. 현재 Worker는 disabled를 반환하여 실제 관리자 비밀번호 입력 및 API 호출을 막는다. 합성 준비 상태로만 테스트하며, 기존 loopback 페이지와 기본 설정을 유지한다. 메일 승격과 호스팅 보안 헤더 검증 전 실제 사용 금지.

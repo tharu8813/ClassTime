@@ -16,4 +16,7 @@ interface Env {
   EMAIL_REPLY_TO?: string;
   EMAIL_DAILY_BUDGET_LIMIT?: string;
   ACCOUNT_WEB_URL?: string;
+  /** Online candidate only; server-side approval UUID and separate probe limiter. */
+  ONLINE_PROMOTION_APPROVAL_ID?: string;
+  RATE_LIMIT_PROMOTION?: { limit(options: {key:string}): Promise<{success:boolean}> };
 }

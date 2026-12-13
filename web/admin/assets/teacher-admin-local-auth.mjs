@@ -1,18 +1,24 @@
-// Isolated loopback review only. No SDK persistence, refresh, pasted bearer
-// tokens, real endpoints or caller-selected authorizedFetch destinations.
+// Memory-only admin authentication. Separate local and fixed online review gates.
+import {allowsOnlineAdmin,probeOnlineAdmin,ONLINE_ADMIN_ENDPOINTS} from './teacher-admin-online-profile.mjs';
 function root(value){
  try{const u=new URL(value);return ['http:','https:'].includes(u.protocol)&&['localhost','127.0.0.1','[::1]'].includes(u.hostname)&&u.pathname==='/'&&!u.username&&!u.password&&!u.search&&!u.hash?u.origin:null;}catch{return null;}
 }
 const unauth=()=>new Response(null,{status:401});
-export function createAdminLocalAuth({config,documentOrigin,fetchImpl=globalThis.fetch,now=Date.now}={}){
- const base=root(documentOrigin);
+export function createAdminLocalAuth(options={}){return createAdminAuth(options,false);}
+export function createAdminOnlineAuth(options={}){return createAdminAuth(options,true);}
+function createAdminAuth({config,documentOrigin,fetchImpl=globalThis.fetch,now=Date.now}={},online){
+ const base=online?ONLINE_ADMIN_ENDPOINTS.api:root(documentOrigin);
+ const authBase=online?ONLINE_ADMIN_ENDPOINTS.auth:base;
  const key=config?.publishableKey;
- if(config?.teacherReview!=='local'||!base||root(config.apiBaseUrl)!==base||root(config.authBaseUrl)!==base||
- typeof key!=='string'||!/^sb_publishable_[A-Za-z0-9_-]{8,200}$/.test(key)||typeof fetchImpl!=='function')return null;
+ if(typeof fetchImpl!=='function'||(online?!allowsOnlineAdmin(config,documentOrigin):
+   config?.teacherReview!=='local'||!base||root(config.apiBaseUrl)!==base||root(config.authBaseUrl)!==base||
+   typeof key!=='string'||!/^sb_publishable_[A-Za-z0-9_-]{8,200}$/.test(key)))return null;
+ const pinned=online?Object.freeze({...config}):null;
+ const ready=()=>!online||probeOnlineAdmin(pinned,documentOrigin,fetchImpl);
  let token=null,expires=0,epoch=0,signing=false;
  const clear=()=>{epoch++;token=null;expires=0;};
  const failed=code=>({ok:false,error:{code}});
- const authPost=(path,body,bearer)=>fetchImpl(base+'/auth/v1/'+path,{
+ const authPost=(path,body,bearer)=>fetchImpl(authBase+'/auth/v1/'+path,{
   method:'POST',headers:{apikey:key,'Content-Type':'application/json',...(bearer?{Authorization:'Bearer '+bearer}:{})},
   body:JSON.stringify(body),cache:'no-store',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(10000),
  });
@@ -25,6 +31,7 @@ export function createAdminLocalAuth({config,documentOrigin,fetchImpl=globalThis
    if(typeof email!=='string'||email.length>254||!email.includes('@')||typeof password!=='string'||!password||password.length>1024)return failed('invalid_request');
    clear();const generation=epoch;const started=now();signing=true;
    try{
+    if(!await ready()||generation!==epoch)return failed('unavailable');
     const r=await authPost('token?grant_type=password',{email:email.trim(),password});
     if(!r.ok)return failed(r.status===429?'rate_limited':'unauthorized');
     const v=await r.json();
@@ -50,7 +57,18 @@ export function createAdminLocalAuth({config,documentOrigin,fetchImpl=globalThis
    if(u.origin!==base||u.username||u.password||u.search||u.hash||
       !restoreRead&&!/^\/v1\/multi-teacher\/admin\/(?:email\/(?:issue|verify|status)|applications(?:\/[0-9a-f-]{36}\/decision)?|teachers\/(?:list|[0-9a-f-]{36}(?:\/status)?))$/.test(u.pathname))throw Error('invalid review endpoint');
    if(!token||expires<=now()){clear();return unauth();}
-   const generation=epoch;const headers=new Headers(options.headers);
+   const generation=epoch;
+   if(online){
+     const method=options.method??'GET';
+     const route=u.pathname.slice('/v1/multi-teacher/admin/'.length);
+     const allowed=method==='GET'&&(/^(?:email\/status|applications|teachers\/[0-9a-f-]{36}|restores\/[0-9a-f-]{36})$/.test(route))||
+       method==='POST'&&(/^(?:email\/(?:issue|verify)|teachers\/list|applications\/[0-9a-f-]{36}\/decision|restores\/list)$/.test(route))||
+       method==='PATCH'&&/^teachers\/[0-9a-f-]{36}\/status$/.test(route);
+     if(!allowed)throw Error('invalid review method');
+     if(!await ready())return new Response(null,{status:503});
+     if(generation!==epoch||!token||expires<=now())return unauth();
+   }
+   const headers=new Headers(options.headers);
    headers.set('Authorization','Bearer '+token);
    const r=await fetchImpl(u.href,{...options,headers,redirect:'error',credentials:'omit',cache:'no-store'});
    if(generation!==epoch)return unauth();

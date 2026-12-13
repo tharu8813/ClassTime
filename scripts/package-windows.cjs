@@ -34,7 +34,7 @@ async function main(role, args) {
   if (!['teacher', 'student', 'all'].includes(role)) throw new Error('Usage: node scripts/package-windows.cjs student|teacher|all [--private-config <absolute JSON>]');
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Windows x64 환경에서 빌드하세요.');
   const cloudProfile = parsePackageProfile(args, root);
-  const privateBuild = cloudProfile.profile === 'private-classroom';
+  const privateBuild = cloudProfile.profile !== 'offline';
   const unlock=lockPackaging(root);
   let wroteCloudMarker = false;
   const roleMarker = path.join(root, 'electron', 'build-role.json');

@@ -130,6 +130,11 @@ docker exec -i "$container_id" psql -X -U postgres -d "$target" -v ON_ERROR_STOP
   cat supabase/review/multi_teacher_legacy_status.sql
   cat supabase/review/multi_teacher_migration_learning_verify.sql
   cat supabase/review/multi_teacher_legacy_owner_bootstrap_regression.sql
+  # The historical legacy-owner proof regression intentionally uses the
+  # baseline permit. Apply quota and collector AFTER that proof, BEFORE
+  # testing the strengthened online promotion gate, all within rollback.
+  cat supabase/review/shared_email_quota_retry_guard.sql
+  cat supabase/review/shared_email_usage_collector.sql
   cat supabase/review/promotion-candidates/20261212000000_classtime_multi_teacher_promotion_gate.sql
   cat supabase/review/promotion-candidates/promotion_gate_regression.sql
   printf 'ROLLBACK;\n'

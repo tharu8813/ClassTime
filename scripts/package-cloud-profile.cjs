@@ -25,7 +25,7 @@ function parsePackageProfile(args, root) {
     raw = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch { throw Error('비공개 설치본 설정 파일 형식이 올바르지 않습니다.'); }
   const profile = validateBuildCloudProfile(raw);
-  if (profile.profile !== 'private-classroom') throw Error('비공개 설치본 프로필이 필요합니다.');
+  if (profile.profile === 'offline') throw Error('비공개 설치본 프로필이 필요합니다.');
   return profile;
 }
 

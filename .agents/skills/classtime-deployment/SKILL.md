@@ -116,3 +116,22 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 
 
 - STEP 16 최종 통합 검토는 #365 이후 기존 이력을 보존하며 정확한 chore/step16-final-integration 브랜치에서 설치 검토를 실행한다. 운영 승인은 분리, DEVFLOW_STOP 유지. 새 통합 CI 미확인.
+
+### 온라인 다중 교사 설치 후보 (2026-12-13)
+
+- 설치본 프로필 `private-multi-teacher-v1`(개발 엔드포인트 또는 CI `.invalid` 고정값만 허용)은 `release/private-windows`에 생성된다. CI `windows-installer-review.yml`이 고정값으로 두 역할을 빌드하고 검사한다. Worker 온라인 진입점 배포 전에는 설치본이 인증 요청을 보내지 않는다. 활성화 순서: `docs/backend/ONLINE_RELEASE_RUNBOOK.md`.
+
+
+- 온라인 합성 설치 후보는 일회용 Windows에서 실제 설치·ASAR 해시 대조·재시작·기존 합성 프로필 보존·제거를 각각 확인한다. `-OnlineFixture`는 고정 `.invalid` 프로필만 허용한다. 온라인 Worker 설정의 번들 검증은 `--dry-run`만 사용한다. 실제 운영 주소, 계정, 키 및 배포는 별도 승인 대상이다.
+
+- 전체 스택 전환 검토는 기존 33개 SQL과 quota/collector/promotion gate를 일회용 DB의 ROLLBACK 패스에만 조합한다. 기존 COMMIT/E2E 경로는 바꾸지 않는다. 비활성 상태와 ACL, 카탈로그 복귀를 검사한다. 새 정식 migration 파일과 Worker의 승격 gate 연결 및 실제 적용은 별도 검토·승인 대상이다.
+
+- 온라인 후보의 승격 RPC는 매 요청 fail-closed, 기본 BUILD_COMMIT=dev 및 빈 승인 ID는 차단한다. 실제 산출물과 빌드 커밋의 대조, 승인 행, 전용 제한기 등록·부하 검증과 배포는 별도 승인 대상이다. DEVFLOW_STOP 유지.
+
+- populated fixture 전환 리허설은 생성된 review SQL artifact를 사용한다. BEGIN/ROLLBACK 고정, pending 재실행 없음, 기존 원래 열 보존과 미승인 소유자 차단 및 롤백 후 접근 복귀를 검증한다. 실제 마이그레이션 등록 또는 배포 승인으로 간주하지 않는다.
+
+- #371 populated fixture 보존 및 rollback 통과 후, disposable CLI-generated migration ledger 검증을 별도로 수행한다. 합성 파일은 운영 migration이 아니며 repo migrations에 남기지 않는다. 로컬 버전 기록, 기본 비활성, 재실행 방지와 reset 후 기존 연결 검증을 요구한다. 원격 변경·승인 없음.
+
+- online candidate의 일반 source dry-run은 unbound로 유지한다. Worker API CI는 exact checkout HEAD를 일시 삽입한 dry-run 검토 번들과 SHA256SUMS를 남기고 원본을 복원한다. PR merge ref SHA와 head SHA를 혼동하지 않는다. 환경 변수 변경만으로 다른 번들을 활성화할 수 없다. 실제 승인된 배포 절차, 해시 검증 및 권한 통제는 별도 승인 대상. 신규 CI 미확인.
+
+- 오프라인 검토 artifact 검증은 정확한 checkout commit과 독립적으로 확인한 payload SHA-256을 요구한다. SQL은 pinned source의 전체 bytes와 비교한다. bundle stamp와 자체 checksum만으로 승인하지 않는다. 동일 CI 출처/checkout 대조 및 실제 배포 승인 별도. verifier는 파일 실행·네트워크·배포를 수행하지 않는다. 신규 CI 미확인.

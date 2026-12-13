@@ -1,5 +1,7 @@
 # ClassTime 2.0 GitHub 기반 개발 인수인계 가이드
 
+> 2026-12-13 [다중 교사 출시 후보 검토](RELEASE_CANDIDATE_20261213.md)가 아래 과거 기록보다 우선한다. 운영 전환은 보류한다.
+
 기준일: 2026-12-10. [전환 전 인수인계 기록](https://github.com/tharu8813/ClassTime/blob/b4196a55f879b8788a5571f6ef0011113274cb1a/docs/roadmaps/DEVELOPMENT_HANDOFF.md).
 
 ## 1. 작업 시작 전

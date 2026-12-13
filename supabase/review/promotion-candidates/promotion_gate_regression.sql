@@ -20,6 +20,12 @@ begin
   if api.multi_teacher_promotion_allowed(build,ref) then raise exception 'Default promotion enabled'; end if;
   insert into private.multi_teacher_promotion(deployment_commit,approval_id,approved_by,approved_at)
     values(build,ref,operator_id,now());
+  -- The exact approved identity cannot override missing effective grants.
+  revoke execute on function api.review_worker_staff_access(uuid,uuid,uuid,text) from service_role;
+  if api.multi_teacher_promotion_allowed(build,ref) is distinct from false then
+    raise exception 'Promotion accepted missing required grant';
+  end if;
+  grant execute on function api.review_worker_staff_access(uuid,uuid,uuid,text) to service_role;
   if not api.multi_teacher_promotion_allowed(build,ref)
     or api.multi_teacher_promotion_allowed(repeat('b',40),ref)
     or api.multi_teacher_promotion_allowed(build,gen_random_uuid())

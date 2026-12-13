@@ -30,12 +30,12 @@ import type { AppEnv } from './context.ts';
  * Auth and rate limiting are per route.
  */
 export function createApp(overrides: Partial<AppDeps> = {}, workspaceRouter: Hono<AppEnv> = workspaceRoutes,
-  reviewRouters: Partial<{publication:Hono<AppEnv>;enrollment:Hono<AppEnv>;grading:Hono<AppEnv>;submission:Hono<AppEnv>;announcement:Hono<AppEnv>;storage:Hono<AppEnv>;admin:Hono<AppEnv>;resendWebhook:Hono<AppEnv>}> = {}): Hono<AppEnv> {
+  reviewRouters: Partial<{browserCors:typeof accountCors;publication:Hono<AppEnv>;enrollment:Hono<AppEnv>;grading:Hono<AppEnv>;submission:Hono<AppEnv>;announcement:Hono<AppEnv>;storage:Hono<AppEnv>;admin:Hono<AppEnv>;resendWebhook:Hono<AppEnv>}> = {}): Hono<AppEnv> {
   const deps: AppDeps = { ...defaultDeps, ...overrides };
   const app = new Hono<AppEnv>({ strict: true });
 
   app.use('*', requestContext(deps));
-  app.use('/v1/*', accountCors);
+  app.use('/v1/*', reviewRouters.browserCors ?? accountCors);
   app.use('*', bodyLimit());
   app.use('*', clientVersion);
 
