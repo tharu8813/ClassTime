@@ -146,7 +146,7 @@ try {
   foreach ($n in 'PGPASSWORD', 'RCLONE_CONFIG_R2_ACCESS_KEY_ID', 'RCLONE_CONFIG_R2_SECRET_ACCESS_KEY') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
   if ($out -and (Test-Path $out) -and $result -eq 'BACKUP_TAKEN') {
     $summary = [ordered]@{ CreatedUtc = (Get-Date).ToUniversalTime().ToString('o'); Project = $Ref; FreezeAt = $freezeAt; WorkerFrozenVersion = $id
-      WorkerRestoredVersion = $Original; FreezeSourceCommit = $FreezeCommit; R2Objects = ($inv | ConvertFrom-Json).Count; R2ListingStable = $true
+      WorkerRestoredVersion = $Original; FreezeSourceCommit = $FreezeCommit; R2Objects = ($inv | ConvertFrom-Json).Count; R2Bytes = (($inv | ConvertFrom-Json) | Measure-Object Size -Sum).Sum; R2ListingStable = $true
       R2DownloadCheck = 'PASS'; WriteFreezeVerified = $true; Evidence = $Log }
     [IO.File]::WriteAllText((Join-Path $out 'summary.json'), ($summary | ConvertTo-Json -Depth 4))
     $base = (Resolve-Path $out).Path.TrimEnd('\') + '\'
