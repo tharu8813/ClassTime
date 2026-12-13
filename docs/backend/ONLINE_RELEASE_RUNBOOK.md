@@ -139,3 +139,9 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 - #378 첫 CI에서 Worker DB integration은 통과했지만 restored backup replay의 기존 gate 회귀가 quota/collector 없는 baseline에서 정상 승격을 기대하여 실패했다. 기존 legacy proof 회귀는 baseline에서 유지하고 그 뒤 quota 및 collector를 적용한 다음 strengthened gate를 검증한다. 전체는 기존 ROLLBACK에 포함한다. 복원 경로에서도 필수 grant 제거/복구를 검증하고 SQL inventory checker와 순서 변조 회귀를 추가했다. 보안 조건·gate SQL 및 pin은 변경하지 않았다. 수정 후 CI 미확인.
 
 - #378의 6d88f296에서는 restored backup replay와 Worker DB integration이 통과했으나 Windows ClassTime CI의 순서 변조 회귀가 CRLF 줄바꿈에서 LF 문자열 치환을 하지 못해 실패했다. 입력을 LF로 정규화한 뒤 실제 LF 및 CRLF로 각각 정상/변조 경계를 검사하고 quota/collector의 순서 교환을 직접 검증한다. DB SQL과 승인 정책은 변경하지 않는다. 신규 CI 미확인.
+
+### 검토 산출물 무결성 및 운영 승인 경계
+
+#378 수정 커밋 c16aa212는 5/5 CI 통과, #369에 fast-forward 통합되었다. 기존 복원 경로의 quota/collector 의존성과 LF/CRLF 회귀를 검증했다. 후속 검토에서는 stamped Worker bundle 및 버전 SQL artifact 각각 정확한 checkout-commit.txt, STATUS.txt, SHA256SUMS와 단일 payload를 보존한다. CI는 복사/이동 전 계산한 payload digest와 비교하고, SQL은 동일한 checkout의 pinned source에서 재생성한 전체 바이트와 비교한다. 파일을 실행하거나 연결하지 않는다.
+
+다운로드·추출한 artifact의 오프라인 검증: `node scripts/verify-online-review-artifact.cjs <bundle|sql> <extracted-directory> <independently-verified-checkout-commit> <independently-verified-payload-sha256>`. SQL 검증은 동일 검토 소스 checkout에서 수행한다. 두 artifact의 checkout commit이 동일한지, PR merge checkout인지, 해당 CI 성공 및 정확한 artifact ID/출처인지 별도로 대조한다. digest는 검증 대상과 독립된 신뢰 가능한 CI 실행 기록에서 확인해야 한다. 같은 ZIP 안의 SHA256SUMS만 신뢰하거나 파일에 stamp가 있다는 이유로 서명/배포 가능성을 인정하지 않는다. 검증 중에는 로컬 artifact 디렉터리에 다른 작성자가 없어야 한다. 결과는 review_artifact_verified, deploymentAuthorized=false, canRestore=false에 한한다. 실제 운영 백업, 외부 쓰기 통제, Auth 정책 결정, 독립 운영자 승인, 메일 및 배포는 여전히 별도 조건이다. 신규 CI 미확인.

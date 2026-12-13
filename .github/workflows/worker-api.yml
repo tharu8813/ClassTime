@@ -9,12 +9,14 @@ on:
       - 'workers/**'
       - 'packages/**'
       - 'docs/backend/openapi.yaml'
+      - 'scripts/verify-online-review-artifact.cjs'
       - '.github/workflows/worker-api.yml'
   pull_request:
     paths:
       - 'workers/**'
       - 'packages/**'
       - 'docs/backend/openapi.yaml'
+      - 'scripts/verify-online-review-artifact.cjs'
       - '.github/workflows/worker-api.yml'
 permissions:
   contents: read
@@ -76,6 +78,8 @@ jobs:
           printf '%s\n' "$commit" > "$RUNNER_TEMP/online-stamped-review/checkout-commit.txt"
           printf '%s\n' 'UNAPPROVED REVIEW ONLY; deploymentAuthorized=false; canRestore=false' > "$RUNNER_TEMP/online-stamped-review/STATUS.txt"
           (cd "$RUNNER_TEMP/online-stamped-review" && sha256sum -- *.js checkout-commit.txt STATUS.txt > SHA256SUMS)
+          digest="$(sha256sum "${bundles[0]}" | cut -d' ' -f1)"
+          node ../../scripts/verify-online-review-artifact.cjs bundle "$RUNNER_TEMP/online-stamped-review" "$commit" "$digest"
           echo "PASS: exact checkout commit embedded in review bundle: $commit"
       - uses: actions/upload-artifact@v4
         with:

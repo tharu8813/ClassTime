@@ -11,6 +11,7 @@ on:
       - 'scripts/review-desktop-editor.cjs'
       - 'scripts/build-online-migration-review.cjs'
       - 'scripts/check-online-release-sql.cjs'
+      - 'scripts/verify-online-review-artifact.cjs'
       - 'docs/backend/ONLINE_RELEASE_SQL.json'
       - 'web/admin/**'
       - 'package.json'
@@ -221,13 +222,19 @@ jobs:
           "${cli[@]}" migration up --local
           test "$(review_db -Atc "select count(*) from supabase_migrations.schema_migrations;")" = "$((before+1))"
           mkdir -p "$RUNNER_TEMP/online-ledger-rehearsal"
+          digest="$(sha256sum "$migration" | cut -d' ' -f1)"
+          commit="$(git rev-parse HEAD)"
           mv "$migration" "$RUNNER_TEMP/online-ledger-rehearsal/"
+          printf '%s\n' "$commit" > "$RUNNER_TEMP/online-ledger-rehearsal/checkout-commit.txt"
+          printf '%s\n' 'UNAPPROVED REVIEW ONLY; deploymentAuthorized=false; canRestore=false' > "$RUNNER_TEMP/online-ledger-rehearsal/STATUS.txt"
+          (cd "$RUNNER_TEMP/online-ledger-rehearsal" && sha256sum -- *.sql checkout-commit.txt STATUS.txt > SHA256SUMS)
+          node scripts/verify-online-review-artifact.cjs sql "$RUNNER_TEMP/online-ledger-rehearsal" "$commit" "$digest"
           test -z "$(git status --porcelain -- supabase/migrations)"
           echo 'PASS: generated version recorded once; full fixture preserved and promotion disabled; real migration tree unchanged'
       - uses: actions/upload-artifact@v4
         with:
           name: online-unapproved-versioned-schema-candidate
-          path: ${{ runner.temp }}/online-ledger-rehearsal/*.sql
+          path: ${{ runner.temp }}/online-ledger-rehearsal/
           if-no-files-found: error
       - name: Online entry approval and revocation against committed disposable migration
         env:
