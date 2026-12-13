@@ -117,3 +117,5 @@ Keep request_id in both target evidence and the shared identity trigger for atte
 - 버전 SQL 후보는 합성 fixture 전후 SQL 없이 동일한 pinned schema body를 사용한다. CLI commit 전후 원래 열 projection digest를 대조하고 승격/메일 비활성 및 재실행 방지를 검증한다. 신규 CI 미확인, 실제 migration inventory/remote 변경 없음.
 
 - full versioned populated DB의 singleton 승계 회귀는 기존 합성 Auth 세션, quota-aware 합성 추가 인증, 1회 결정 참조와 은퇴/재활성화 차단을 검증한다. 강의/수업/문제/객체 원장 해시 유지와 전체 롤백, 발송 OFF를 확인한다. 실제 운영자나 원격 DB 변경 없음; 신규 CI 미확인.
+
+- online promotion RPC는 필수 service-role API 실행 및 anon/authenticated 거부, 폐기/owner-only 함수 실행 거부, 민감 원장 RLS/직접 ACL을 확인한다. 실제 disposable approval에서 ACL/RLS fault를 주입·복구하여 fail closed를 검사한다. 신규 CI 미확인; 원격 권한 변경 없음.

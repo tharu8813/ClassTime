@@ -168,6 +168,6 @@
   },
   "separatePromotionReview": {
     "path": "supabase/review/promotion-candidates/20261212000000_classtime_multi_teacher_promotion_gate.sql",
-    "sha256": "5f87d9d0307548f8733329b888122ba9159b1064e7514569de02058537c88852"
+    "sha256": "e1505c16ef91254d225a2db13c6dc6ae46a11d11093560031e159b5458415957"
   }
 }

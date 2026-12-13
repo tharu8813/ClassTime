@@ -82,6 +82,26 @@ it.skipIf(!enabled)('actual promotion RPC controls the online entry and revocati
     expect(health.status).toBe(200);
     expect(health.headers.get('X-ClassTime-Classroom')).toBe('private-multi-teacher-v1');
     expect(health.headers.get('X-ClassTime-Admin-Auth')).toBe('disabled');
+    // Keep the approved row and bundle fixed while introducing only a
+    // disposable catalog/ACL fault. Each fault must close the next request.
+    const faults=[
+      ['revoke execute on function api.review_worker_staff_access(uuid,uuid,uuid,text) from service_role;',
+       'grant execute on function api.review_worker_staff_access(uuid,uuid,uuid,text) to service_role;'],
+      ['grant execute on function api.review_teacher_bridge(uuid,uuid,text,uuid,uuid,text) to authenticated;',
+       'revoke execute on function api.review_teacher_bridge(uuid,uuid,text,uuid,uuid,text) from authenticated;'],
+      ['grant execute on function private.review_begin_email_usage(text,text,text) to service_role;',
+       'revoke execute on function private.review_begin_email_usage(text,text,text) from service_role;'],
+      ['grant select on private.review_legacy_owner_approval to service_role;',
+       'revoke select on private.review_legacy_owner_approval from service_role;'],
+      ['alter table private.review_email_account_usage disable row level security;',
+       'alter table private.review_email_account_usage enable row level security;'],
+    ] as const;
+    for(const [breakAcl,repairAcl] of faults){
+      sql(breakAcl);
+      try{await blocked(await request());}
+      finally{sql(repairAcl);}
+      expect((await request()).status).toBe(200);
+    }
     const beforeMismatch=probes;
     await blocked(await request('/v1/health','GET',{...env,BUILD_COMMIT:'b'.repeat(40)}));
     expect(probes).toBe(beforeMismatch);
@@ -96,7 +116,7 @@ it.skipIf(!enabled)('actual promotion RPC controls the online entry and revocati
     sql("update private.multi_teacher_promotion set revoked_at=clock_timestamp() where approval_id='"+approval+"';");
     await blocked(await request());
     await blocked(await request('/v1/multi-teacher/application','POST'));
-    expect(probes).toBe(9);
+    expect(probes).toBe(19);
     expect(sql("select private.review_email_account_budget(clock_timestamp())='disabled' and not exists(select 1 from public.service_feature_flags where code in ('email_dispatch','automatic_storage_cleanup') and enabled);")).toBe('t');
   }finally{
     sql("delete from private.multi_teacher_promotion where approval_id='"+approval+"'; delete from public.user_roles where user_id='"+operator+"' and role='admin';");

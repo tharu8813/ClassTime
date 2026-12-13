@@ -131,3 +131,7 @@ regression SQL, 합성 fixture와 promotion-candidates는 투입 목록에서 �
 ### 번들 커밋 식별 및 운영자 승계 검증 결과
 
 #376의 수정 커밋 0c3d0101은 4/4 CI 통과했다. 기존 합성 데이터와 추가 인증·1회 승계·영구 은퇴·롤백을 실제 일회용 DB에서 검증했다. 후속 Worker는 runtime BUILD_COMMIT이 코드에 포함된 onlineBuildCommit과 동일하지 않으면 DB 호출 전 거부한다. 소스 기본값은 unbound이므로 일반 빌드나 환경 변수만 등록한 번들은 항상 닫혀 있다. Worker API CI는 tracked checkout의 정확한 HEAD(일반 PR checkout의 경우 merge ref commit일 수 있음)를 일시적으로 코드에 기록해 dry-run 번들을 생성하고 SHA-256과 정확한 checkout SHA를 산출물로 보존한다. CI는 소스를 복원한다. 기존 단순 deploy 명령으로는 활성화할 수 없으며, 실제 배포는 승인된 정확한 번들과 source identity/해시를 독립 검증할 별도 절차가 필요하다. 빌드 커밋 내장은 서명 또는 공급망 인증이 아니며, 임의 번들 제작자나 클라우드 배포 권한을 가진 관리자의 조작을 방지하지 못한다. 승인 ID·실제 호스팅 대상·쓰기 통제·메일 및 운영 자료 검증은 별도. 새 CI 미확인. 원격 작업 없음.
+
+### 승격 RPC의 실제 ACL 검증
+
+#377은 4/4 CI 통과, exact checkout stamp 산출물 생성 완료(검토 artifact, PR merge commit). #376/#377은 통합 후보에 포함했다. 후속 변경은 승인 행/커밋 일치뿐 아니라 필수 RPC의 실제 service-role 실행 권한, anon/authenticated 차단, 폐기된 permit/owner-only collector·bootstrap 실행 거부, 민감 원장의 RLS 및 세 역할의 직접 테이블 ACL을 확인한다. 존재만으로 승격하지 않는다. 실제 일회용 PostgREST 테스트에서 정상 승인 유지 상태로 5종 ACL/RLS 장애를 만들고 다음 요청 차단 및 복구 후 허용을 검증한다. gate SQL SHA-256을 갱신한다. 이는 제한된 catalog 검증이며 함수 본문·모든 정책·외부 작성자·실제 운영 승인이나 성능 검증을 대신하지 않는다. 신규 CI 미확인, 실제 권한/배포/메일 변경 없음.
