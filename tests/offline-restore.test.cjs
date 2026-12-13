@@ -75,3 +75,83 @@ test('R2 changes fail even with recomputed manifest hashes', t => {
     assert.equal(check(), 1);
   }
 });
+
+// pg_stat_statements ACL provenance. The real VM run reported 3 original-only and 7 restored-only
+// grant statements. Reproduce that exact drift and prove the guest.py alignment removes it.
+const IMAGE = 'supabase/postgres@sha256:1fe65f6411963e7aee04b9bbf4dbec784879cf179e447ca54b040454bb01e6a7';
+function alignSql() {
+  const source = fs.readFileSync(path.join(folder, 'guest.py'), 'utf8').replace(/\r/g, '');
+  const block = /# BEGIN ALIGN_INIT_PRIVS\nALIGN_INIT_PRIVS = """\n([\s\S]+?)"""\n# END ALIGN_INIT_PRIVS/.exec(source);
+  assert.ok(block, 'alignment block');
+  return block[1].replace(/\\\\/g, '\\');
+}
+
+test('guest audit requires exact grant equality and keeps statistics reset closed', () => {
+  const source = fs.readFileSync(path.join(folder, 'guest.py'), 'utf8');
+  assert.match(source, /require\(a == b\)/);
+  assert.doesNotMatch(source, /for delta in \(a - b, b - a\)/);
+  assert.match(source, /ALIGN_INIT_PRIVS \+ "COMMIT;"/);
+  assert.match(alignSql(), /o\.rolname <> b\.rolname/);
+});
+
+function pinnedImage() {
+  if (process.platform !== 'win32') return false;
+  const cli = path.join(process.env.LOCALAPPDATA || '', 'Programs/DockerDesktop/resources/bin/docker.exe');
+  if (!fs.existsSync(cli)) return false;
+  const r = spawnSync(cli, ['--host', 'npipe:////./pipe/dockerDesktopLinuxEngine', 'image', 'inspect', IMAGE],
+    { windowsHide: true, timeout: 20000 });
+  return r.status === 0;
+}
+
+test('init privilege alignment reproduces source pg_stat_statements grants exactly',
+  { skip: !pinnedImage() && 'pinned Supabase image unavailable', timeout: 300000 }, () => {
+    const { disposableSupabase } = require('../scripts/synthetic-supabase-container.cjs');
+    const members = ['view extensions.pg_stat_statements', 'view extensions.pg_stat_statements_info',
+      'function extensions.pg_stat_statements(boolean)', 'function extensions.pg_stat_statements_info()',
+      'function extensions.pg_stat_statements_reset(oid,oid,bigint,boolean)']
+      .map(m => `alter ${m} owner to postgres;`).join('\n');
+    const effective = `select string_agg(x, ',' order by x) from (select format('%s|%s|%s|%s', o.n, coalesce(nullif(a.grantee,0)::regrole::text,'PUBLIC'),
+      a.privilege_type, a.is_grantable) x from (
+      select c.relname n, c.relacl acl from pg_class c where c.relnamespace='extensions'::regnamespace and c.relname like 'pg_stat_statements%' and c.relkind='v'
+      union all select p.proname, coalesce(p.proacl, acldefault('f', p.proowner)) from pg_proc p
+      where p.pronamespace='extensions'::regnamespace and p.proname like 'pg_stat_statements%') o cross join lateral aclexplode(o.acl) a) e`;
+    const report = {};
+    const out = {};
+    disposableSupabase(report, 'acl', (sql, exec) => {
+      const as = (user, db, input) => exec('psql', ['-U', user, '-w', '-d', db, '-X', '-qAt', '-v', 'ON_ERROR_STOP=1'], input).toString().trim();
+      const grants = db => exec('pg_dump', ['-U', 'supabase_admin', '-w', '-d', db, '-s']).toString()
+        .split('\n').filter(l => /^(GRANT|REVOKE) /.test(l) && /pg_stat_statements/.test(l));
+      sql('create database src owner postgres; create database drift owner postgres; create database fixed owner postgres;');
+      for (const db of ['src', 'drift', 'fixed']) {
+        // Same bootstrap shape as the image and as pg_restore under the bootstrap superuser.
+        as('supabase_admin', db, `create schema extensions authorization postgres; grant usage on schema extensions to public;
+create extension pg_stat_statements with schema extensions;
+grant all on extensions.pg_stat_statements, extensions.pg_stat_statements_info to postgres with grant option;
+grant execute on all functions in schema extensions to postgres with grant option;`);
+      }
+      // Managed source: owned by postgres, init privileges recorded for postgres, dashboard grants by postgres.
+      as('supabase_admin', 'src', 'begin;' + members + alignSql() + 'commit;');
+      as('postgres', 'src', `grant all on extensions.pg_stat_statements, extensions.pg_stat_statements_info to dashboard_user;
+grant execute on function extensions.pg_stat_statements(boolean), extensions.pg_stat_statements_info(),
+ extensions.pg_stat_statements_reset(oid,oid,bigint,boolean) to dashboard_user;`);
+      const source = grants('src');
+      // Previous guest.py: ownership replay only. Fixed guest.py: ownership replay plus alignment.
+      as('supabase_admin', 'drift', 'begin;' + members + 'commit;');
+      as('supabase_admin', 'fixed', 'begin;' + members + alignSql() + 'commit;');
+      for (const db of ['drift', 'fixed']) as('postgres', db, source.join('\n'));
+      const diff = (x, y) => x.filter(l => !y.includes(l)).length;
+      for (const db of ['drift', 'fixed']) {
+        const g = grants(db);
+        out[db] = { sourceOnly: diff(source, g), restoredOnly: diff(g, source),
+          effective: as('supabase_admin', db, effective) === as('supabase_admin', 'src', effective) };
+      }
+      out.sourceGrants = source.length;
+      out.appReset = as('supabase_admin', 'fixed', `select count(*) from pg_roles r where r.rolname in ('anon','authenticated','service_role')
+        and has_function_privilege(r.oid,'extensions.pg_stat_statements_reset(oid,oid,bigint,boolean)','EXECUTE')`);
+    });
+    assert.equal(report.containerCleaned, true);
+    assert.ok(out.sourceGrants > 0);
+    assert.deepEqual(out.drift, { sourceOnly: 3, restoredOnly: 7, effective: true });
+    assert.deepEqual(out.fixed, { sourceOnly: 0, restoredOnly: 0, effective: true });
+    assert.equal(out.appReset, '0');
+  });

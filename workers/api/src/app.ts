@@ -5,6 +5,7 @@ import { clientVersion } from './middleware/client-version.ts';
 import { accountCors } from './middleware/account-cors.ts';
 import { onError, onNotFound } from './middleware/errors.ts';
 import { requestContext } from './middleware/request-id.ts';
+import { writeFreeze } from './middleware/write-freeze.ts';
 import { billingTrialRoutes } from './routes/billing-trial.ts';
 import { catalogRoutes } from './routes/catalog.ts';
 import { enrollmentRoutes } from './routes/enrollments.ts';
@@ -36,6 +37,7 @@ export function createApp(overrides: Partial<AppDeps> = {}, workspaceRouter: Hon
 
   app.use('*', requestContext(deps));
   app.use('/v1/*', accountCors);
+  app.use('*', writeFreeze); // before body/version checks: every write is refused the same way
   app.use('*', bodyLimit());
   app.use('*', clientVersion);
 

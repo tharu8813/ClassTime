@@ -222,6 +222,25 @@ describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 3)', () => {
     expect((await request('/v1/me/sessions', { headers: auth(alice) })).status).toBe(200);
   });
 
+  it('rejects a banned account with a still-valid token (restored ban_duration state)', async () => {
+    // Synthetic user on the disposable stack. Never a real or restored account.
+    const banned = await createUser('banned');
+    expect((await request('/v1/me', { headers: auth(banned) })).status).toBe(200);
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${banned.id}`, {
+      method: 'PUT',
+      headers: { ...serverHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ban_duration: '876000h' }),
+    });
+    expect(res.status, 'ban synthetic user').toBe(200);
+    // GET /v1/me is token-only by design (own profile until token exp). Live-session routes must refuse.
+    for (const path of ['/v1/me/sessions', '/v1/me/entitlements']) {
+      const denied = await request(path, { headers: auth(banned) });
+      expect(denied.status, path).toBe(401);
+      expect(ErrorResponse.parse(await denied.json()).error.code).toBe('session_revoked');
+    }
+    expect((await request('/v1/me', { headers: auth(alice) })).status).toBe(200);
+  });
+
   it('serves the catalog with the publishable key', async () => {
     const plans = z.object({ data: z.array(Plan) }).parse(await (await request('/v1/catalog/plans')).json()).data;
     expect(plans.map((p) => p.code).sort()).toEqual(['education', 'free', 'pro']);

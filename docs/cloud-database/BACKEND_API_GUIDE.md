@@ -25,6 +25,8 @@
 
 환경 변수 이름은 확정되었다: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`(공개), `SUPABASE_SECRET_KEY`(서버 secret, 아직 등록 안 됨), `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`(계획), `JOIN_CODE_HMAC_SECRET`(계획), R2 바인딩 `CLASSTIME_STORAGE`. 실제 값은 문서와 Git에 포함하지 않는다.
 
+선택 공개 변수 `WRITE_FREEZE='true'`는 백업 쓰기 동결 창에서만 승인 후 배포한다. 이 동안 모든 비안전 메서드가 DB·R2 호출 전에 503 `maintenance`로 거부되고 Cron도 실행되지 않는다. `MAINTENANCE_MODE`는 점검 표시용이며 쓰기를 막지 않는다([백업 쓰기 동결](../backend/BACKUP_WRITE_FREEZE.md)).
+
 
 검토 전용 복구 운영 조회는 관리자 환경 매핑을 트랜잭션 내 공유 행 잠금으로 고정한다. 범위 변경 중에는 조회를 거부한다. 운영 API 공개 및 물리 삭제 권한은 부여하지 않는다. [STEP 16 운영 검토](../backend/STEP16_OPERATIONS.md) 참조.
 

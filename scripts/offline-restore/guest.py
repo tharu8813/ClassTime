@@ -10,6 +10,30 @@ import subprocess
 
 P = pathlib.Path
 
+# pg_restore creates extensions as the bootstrap superuser, so pg_init_privs names it as grantor.
+# The managed source records the member owner instead. pg_dump writes ACLs as a difference from
+# pg_init_privs, so align only the members whose ownership was replayed. Effective ACLs do not change.
+# tests/offline-restore.test.cjs runs this exact block against the pinned Supabase image.
+# BEGIN ALIGN_INIT_PRIVS
+ALIGN_INIT_PRIVS = """
+update pg_catalog.pg_init_privs i
+set initprivs = regexp_replace(i.initprivs::text, '(^|[{,=/])' || b.rolname || '(?=[=/,}])', '\\1' || o.rolname, 'g')::aclitem[]
+from pg_catalog.pg_depend d
+join pg_catalog.pg_extension e on e.oid = d.refobjid
+cross join (select rolname from pg_catalog.pg_roles where oid = 10) b
+cross join lateral (
+  select r.rolname from pg_catalog.pg_roles r
+  where r.oid = coalesce(
+    (select c.relowner from pg_catalog.pg_class c where d.classid = 'pg_catalog.pg_class'::regclass and c.oid = d.objid),
+    (select p.proowner from pg_catalog.pg_proc p where d.classid = 'pg_catalog.pg_proc'::regclass and p.oid = d.objid))
+) o
+where d.refclassid = 'pg_catalog.pg_extension'::regclass and d.deptype = 'e'
+  and e.extname in ('pgcrypto', 'pg_stat_statements', 'uuid-ossp')
+  and i.classoid = d.classid and i.objoid = d.objid and i.objsubid = 0 and i.privtype = 'e'
+  and b.rolname ~ '^[a-z_][a-z0-9_]*$' and o.rolname ~ '^[a-z_][a-z0-9_]*$' and o.rolname <> b.rolname;
+"""
+# END ALIGN_INIT_PRIVS
+
 
 def say(*a):
     print("CT", *a, flush=True)
@@ -373,7 +397,16 @@ def restore_archive(before, wanted, keys):
                         )
                     )
                     commands.append("ALTER " + member + " OWNER TO postgres;")
-                sql("BEGIN;" + "".join(commands) + "COMMIT;", "test extension owners")
+                sql("BEGIN;" + "".join(commands) + ALIGN_INIT_PRIVS + "COMMIT;", "test extension owners")
+                say(
+                    "audit init privs bootstrap grantor",
+                    sql(
+                        "select count(*) from pg_init_privs i join pg_depend d on d.classid=i.classoid and d.objid=i.objoid"
+                        " and d.refclassid='pg_extension'::regclass and d.deptype='e'"
+                        " join pg_extension e on e.oid=d.refobjid and e.extname in ('pgcrypto','pg_stat_statements','uuid-ossp')"
+                        " where i.initprivs::text ~ ('(^|[{,=/])' || (select rolname from pg_roles where oid=10) || '[=/,}]')"
+                    ),
+                )
             P("restore.list").write_text("\n".join(group) + "\n")
             P("restore.list").chmod(0o444)
             diag(
@@ -727,23 +760,23 @@ rollback;""",
             sum((b - a).values()),
         )
         require(original == restored)
-        for delta in (a - b, b - a):
-            require(
-                all(
-                    re.match(
-                        rb"(REVOKE|GRANT) [A-Z]+ ON (FUNCTION|TABLE) extensions[.]pg_stat_statements(?:_reset|_info)?[ (]",
-                        line,
-                    )
-                    for line in delta
-                )
-            )
+        stats = rb"(REVOKE|GRANT) [A-Z]+ ON (FUNCTION|TABLE) extensions[.]pg_stat_statements(?:_reset|_info)?[ (]"
         say(
-            "audit reset privileges",
-            number("""select count(*) from pg_proc p cross join pg_roles r
-            where p.pronamespace='extensions'::regnamespace and p.proname='pg_stat_statements_reset'
-            and r.rolname in ('anon','authenticated','service_role')
-            and has_function_privilege(r.oid,p.oid,'EXECUTE')"""),
+            "audit catalog grants stats-only",
+            sum(v for k, v in (a - b).items() if re.match(stats, k)),
+            sum(v for k, v in (b - a).items() if re.match(stats, k)),
         )
+        # Semantic equality is now exact: no tolerated statistics grant differences remain.
+        require(a == b)
+        reset = number("""select count(*) from pg_proc p cross join pg_roles r
+            where p.pronamespace='extensions'::regnamespace and p.proname='pg_stat_statements_reset'
+            and r.rolname in ('anon','authenticated','service_role','authenticator')
+            and has_function_privilege(r.oid,p.oid,'EXECUTE')""")
+        say("audit reset privileges", reset)
+        readers = number("""select count(*) from pg_roles r where r.rolname in ('anon','authenticated','service_role','authenticator')
+            and (pg_has_role(r.oid,'pg_read_all_stats','USAGE') or pg_has_role(r.oid,'pg_monitor','USAGE'))""")
+        say("audit stats readers", readers)
+        require(reset == 0 and readers == 0)
         say(
             "audit stats views",
             number("""select count(*) from pg_class c where c.relnamespace='extensions'::regnamespace
