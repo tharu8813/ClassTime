@@ -66,7 +66,7 @@ function args(argv) {
     if (!argv[i].startsWith('--')) throw Error('Bad arguments');
     out[argv[i].slice(2)] = argv[i + 1];
   }
-  if (!['A', 'B'].includes(out.mode) || !out.kit || !/^[0-9a-f]{64}$/.test(out.seal || '') || !out.backup || !out.out) {
+  if (!['A', 'B', 'F'].includes(out.mode) || (out.mode === 'F' && !out.api) || !out.kit || !/^[0-9a-f]{64}$/.test(out.seal || '') || !out.backup || !out.out) {
     throw Error('Usage: --mode A|B --kit <dir> --seal <sha256> --backup X:\\CT-... --out <file>');
   }
   return out;
@@ -238,11 +238,116 @@ async function workerd(ctx) {
   }
 }
 
+/**
+ * Mode F: the deployed Worker source with the minimal freeze port (--api <workers/api of that source>) against the
+ * backup schema, with the operator freeze.sql/release.sql applied over the bridge exactly as written.
+ */
+async function freezeRehearsal(ctx, apiDir, logDir) {
+  const { unstable_dev } = await import(pathToFileURL(createRequire(path.join(apiDir, 'package.json')).resolve('wrangler')).href);
+  const persistTo = fs.mkdtempSync(path.join(logDir, 'r2-'));
+  process.chdir(apiDir);
+  const start = (extra) => unstable_dev(path.join(apiDir, 'src', 'index.ts'), {
+    config: path.join(apiDir, 'wrangler.jsonc'), local: true, ip: '127.0.0.1', port: 0, persist: true, persistTo, inspect: false, logLevel: 'error',
+    vars: { SUPABASE_URL: ctx.base, SUPABASE_PUBLISHABLE_KEY: ctx.anon, SUPABASE_SECRET_KEY: ctx.service, MAINTENANCE_MODE: 'false', ...extra },
+    experimental: { disableExperimentalWarning: true, forceLocal: true, disableDevRegistry: true },
+  });
+  const sql = (name) => fs.readFileSync(path.join(ROOT, 'scripts', 'backup-write-freeze', name), 'utf8');
+  const raw = async (origin, method, p, token, body) => {
+    const res = await fetch(origin + p, { method, redirect: 'error', signal: AbortSignal.timeout(30000), headers: { Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/octet-stream', 'ClassTime-Client': 'editor/2.0.1 (win32-x64)' }, body });
+    let json = null; try { json = await res.json(); } catch { /* empty */ }
+    return { status: res.status, json };
+  };
+  const open = await start({});
+  let frozen = null;
+  let released = false;
+  try {
+    const o = `http://127.0.0.1:${open.port}`;
+    const call = (m, p, opt) => api(ctx, m, o + p, opt);
+    const teacher = await syntheticUser(ctx, 'teacher');
+    const student = await syntheticUser(ctx, 'student');
+    ctx.check('grant synthetic teacher role', (await ctx.psql(`insert into public.user_roles(user_id, role) values ('${teacher.id}', 'teacher') on conflict do nothing;`)).code === 0);
+    // Unfrozen: the port must behave like the deployed version.
+    ctx.check('open health', (await call('GET', '/v1/health')).status === 200);
+    ctx.check('open /v1/me', (await call('GET', '/v1/me', { token: teacher.token })).status === 200);
+    const ws = await call('POST', '/v1/workspaces', { token: teacher.token, body: { title: 'Freeze rehearsal' } });
+    ctx.check('open teacher creates workspace', ws.status === 201, { status: ws.status, code: ws.json?.error?.code });
+    const wsId = ws.json?.data?.id;
+    const bytes = Buffer.from('freeze rehearsal object');
+    const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+    const reserve = (b) => call('POST', '/v1/storage/uploads', { token: teacher.token, body: { purpose: 'workspace_file', sizeBytes: b.length, sha256: crypto.createHash('sha256').update(b).digest('hex'), scope: { workspaceId: wsId } } });
+    const r1 = await reserve(bytes);
+    const put1 = r1.status === 201 ? await raw(o, 'PUT', '/v1/storage/uploads/' + r1.json.data.uploadId, teacher.token, bytes) : { status: 0 };
+    ctx.check('open upload reserve+put', r1.status === 201 && put1.status < 300, { reserve: r1.status, put: put1.status, sha: sha.slice(0, 8) });
+    const objectId = put1.json?.data?.objectId;
+    const pendingBytes = Buffer.from('reserved before freeze, never completed');
+    const r2 = await reserve(pendingBytes); // in-flight upload at freeze time
+    ctx.check('open second reservation (in flight)', r2.status === 201, { status: r2.status });
+    const counts = async () => (await ctx.psql("select (select count(*) from public.workspaces) || ':' || (select count(*) from public.storage_objects) || ':' || (select count(*) from auth.users) || ':' || (select count(*) from auth.refresh_tokens);")).out;
+    const before = await counts();
+    // Freeze: operator SQL first, then the frozen Worker version.
+    const f = await ctx.psql(sql('freeze.sql'));
+    ctx.check('freeze.sql applied', f.code === 0, f.firstError || undefined);
+    frozen = await start({ WRITE_FREEZE: 'true' });
+    const z = `http://127.0.0.1:${frozen.port}`;
+    const fcall = (m, p, opt) => api(ctx, m, z + p, opt);
+    await new Promise((r) => setTimeout(r, 3000));
+    const is503 = (r) => r.status === 503 && r.json?.error?.details?.[0]?.issue === 'write_freeze';
+    ctx.check('frozen Worker POST workspace 503', is503(await fcall('POST', '/v1/workspaces', { token: teacher.token, body: { title: 'x' } })));
+    ctx.check('frozen Worker PATCH workspace 503', is503(await fcall('PATCH', '/v1/workspaces/' + wsId, { token: teacher.token, body: { title: 'x' } })));
+    ctx.check('frozen Worker in-flight upload PUT 503', r2.status === 201 && is503(await raw(z, 'PUT', '/v1/storage/uploads/' + r2.json.data.uploadId, teacher.token, pendingBytes)));
+    ctx.check('frozen Worker storage DELETE 503', objectId ? is503(await fcall('DELETE', '/v1/storage/objects/' + objectId, { token: teacher.token })) : false);
+    ctx.check('frozen Worker new upload reserve 503', is503(await fcall('POST', '/v1/storage/uploads', { token: teacher.token, body: { purpose: 'workspace_file', sizeBytes: 1, sha256: sha, scope: { workspaceId: wsId } } })));
+    // Reads that must stay up, and the read impact list (not pass/fail: reported).
+    ctx.check('frozen /v1/me 200', (await fcall('GET', '/v1/me', { token: teacher.token })).status === 200);
+    const reads = {};
+    for (const p of ['/v1/me/entitlements', '/v1/me/sessions', '/v1/workspaces', '/v1/workspaces/' + wsId, '/v1/workspaces/' + wsId + '/draft', '/v1/storage/usage', '/v1/storage/objects/' + objectId, '/v1/enrollments', '/v1/catalog/plans', '/v1/client-compat']) {
+      const r = await fcall('GET', p, { token: p.startsWith('/v1/enrollments') ? student.token : teacher.token });
+      reads[p.replace(wsId, ':ws').replace(objectId, ':obj')] = r.status;
+    }
+    ctx.check('frozen reads (status per path)', reads['/v1/workspaces'] === 200 && reads['/v1/storage/objects/:obj'] === 200, reads);
+    // Old version (no gate) during the DB freeze: its writes must fail in the database.
+    const old = await call('POST', '/v1/workspaces', { token: teacher.token, body: { title: 'old version bypass' } });
+    ctx.check('unfrozen old Worker write refused by DB freeze', old.status >= 400, { status: old.status, code: old.json?.error?.code });
+    const oldPut = await raw(o, 'PUT', '/v1/storage/uploads/' + r2.json?.data?.uploadId, teacher.token, pendingBytes);
+    ctx.check('unfrozen old Worker in-flight upload not completed', oldPut.status >= 400, { status: oldPut.status });
+    // Direct Supabase API and DB.
+    const direct = await fetch(`${ctx.base}/rest/v1/profiles?id=eq.${teacher.id}`, { method: 'PATCH', headers: { apikey: ctx.anon, Authorization: 'Bearer ' + teacher.token, 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ display_name: 'frozen' }) });
+    ctx.check('direct PostgREST user write 405', direct.status === 405, { status: direct.status });
+    const svc = await fetch(`${ctx.base}/rest/v1/workspaces?id=eq.${wsId}`, { method: 'PATCH', headers: { apikey: ctx.service, Authorization: 'Bearer ' + ctx.service, 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ title: 'frozen' }) });
+    ctx.check('direct PostgREST service_role write 405', svc.status === 405, { status: svc.status });
+    const login = await api(ctx, 'POST', ctx.base + '/auth/v1/token?grant_type=password', { body: { email: 'nobody@example.test', password: 'x' } });
+    const refresh = await api(ctx, 'POST', ctx.base + '/auth/v1/token?grant_type=refresh_token', { body: { refresh_token: teacher.refresh } });
+    const adminCreate = await api(ctx, 'POST', ctx.base + '/auth/v1/admin/users', { token: ctx.service, apikey: ctx.service, body: { email: `ct-vm-frozen-${crypto.randomUUID()}@example.test`, password: 'Vm-' + crypto.randomUUID(), email_confirm: true } });
+    ctx.check('direct Auth refresh and admin create refused', refresh.status >= 400 && adminCreate.status >= 400, { refresh: refresh.status, adminCreate: adminCreate.status, unknownLogin: login.status });
+    const db = await ctx.psql("update public.workspaces set title = title where false;");
+    ctx.check('direct DB session (postgres) write refused by default', db.code !== 0 && /read-only/.test(db.firstError), db.firstError);
+    ctx.check('no rows changed during freeze', (await counts()) === before, { before });
+    // Release.
+    const rel = await ctx.psql(sql('release.sql'));
+    released = rel.code === 0;
+    ctx.check('release.sql applied', released, rel.firstError || undefined);
+    await new Promise((r) => setTimeout(r, 3000));
+    const again = await call('POST', '/v1/workspaces', { token: teacher.token, body: { title: 'after release' } });
+    ctx.check('after release Worker write 201', again.status === 201, { status: again.status });
+    const relog = await syntheticUser(ctx, 'after-release');
+    ctx.check('after release login works', Boolean(relog.token));
+    const settings = await ctx.psql("select count(*) from pg_db_role_setting where array_to_string(setconfig, ',') ~ 'default_transaction_read_only|db_pre_request';");
+    ctx.check('after release no freeze settings remain', settings.out === '0', { remaining: settings.out });
+  } finally {
+    if (!released) await ctx.psql(sql('release.sql'));
+    await open.stop();
+    if (frozen) await frozen.stop();
+  }
+}
+
 async function plan(ctx, mode, logDir) {
   const t0 = (await ctx.psql("select to_char(now() at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"');")).out;
   const before = await preservation(ctx, t0);
   ctx.check('preservation baseline tables', Object.keys(before).length > 10, { tables: Object.keys(before).length });
-  if (mode === 'A') {
+  if (mode === 'F') {
+    await freezeRehearsal(ctx, path.resolve(ctx.api), logDir);
+  } else if (mode === 'A') {
     vitest(ctx, 'account-api.integration.test.ts', logDir);
     await workerd(ctx);
   } else {
@@ -271,6 +376,7 @@ async function main() {
   const keys = runKeys();
   const token = crypto.randomBytes(32).toString('hex');
   const ctx = makeContext(ports, keys, token);
+  ctx.api = a.api;
   const config = JSON.stringify({ external: ctx.base, privateJwk: keys.privateJwk, publicJwk: keys.publicJwk,
     legacySecret: crypto.randomBytes(32).toString('hex'), bridgeToken: token, maxSeconds: 3000 });
   const logDir = fs.mkdtempSync(path.join('R:\\', `ct-serve-${a.mode}-`));
