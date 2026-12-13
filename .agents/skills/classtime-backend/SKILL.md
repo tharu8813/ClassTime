@@ -276,3 +276,5 @@ Never turn an uncertain PUT or DELETE into success from elapsed time or object p
 
 
 - 온라인 진입점은 고정 개발 프로젝트와 정확한 BUILD_COMMIT/ONLINE_PROMOTION_APPROVAL_ID를 매 요청 `api.multi_teacher_promotion_allowed`로 대조한다. 프로필 헤더는 승인 성공 후에만 반환한다. 새 RATE_LIMIT_PROMOTION 바인딩은 별도 운영 승인 및 NAT 부하 검증 대상이다. 기본 진입점과 메일 비활성 경계는 유지한다. 커밋 변수 자체를 배포 무결성 증거로 간주하지 않는다.
+
+- 온라인 승격 연동 검증은 CLI ledger 합성 DB에서 실제 PostgREST 승인 RPC를 사용한다. 고정 개발 origin을 테스트 transport에서 오직 승인 RPC 한 경로만 loopback으로 전달하고 다른 네트워크는 거부한다. 임시 합성 승인 생성·정확한 identity·미인증 차단·철회 후 차단·메일 OFF 및 승인 삭제를 검사하며 이후 reset을 유지한다. 운영 접근 및 승인 없음.

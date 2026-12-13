@@ -221,6 +221,10 @@ jobs:
           name: online-disposable-versioned-ledger-rehearsal
           path: ${{ runner.temp }}/online-ledger-rehearsal/*.sql
           if-no-files-found: error
+      - name: Online entry approval and revocation against committed disposable migration
+        env:
+          CLASSTIME_ONLINE_PROMOTION_INTEGRATION: '1'
+        run: npm run test:integration --prefix workers/api -- online-promotion.integration.test.ts
       - name: Reset disposable stack and apply multi-teacher review SQL (CI only)
         shell: bash
         run: |
