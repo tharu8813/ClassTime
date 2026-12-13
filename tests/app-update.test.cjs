@@ -307,3 +307,77 @@ test('title bar retains request locks across status events and reports actionabl
   listener({ supported: true, status: 'available', latest: '1.0.1' });
   assert.equal(download.disabled, false);
 });
+
+test('in-app updates run Setup with its visible progress window and keep install location and relaunch choice', () => {
+  const { installerArguments, INSTALLER_SPAWN_OPTIONS, INSTALL_STAGES } = require('../electron/app-update.cjs');
+  const directory = path.join('C:', 'Programs', 'ClassTime', 'Editor');
+  const args = installerArguments({ directory, relaunch: true, logFile: path.join('data', 'app-update-install.log') });
+  assert.ok(args.includes('/SILENT'), 'Setup shows its own progress window');
+  assert.ok(!args.includes('/VERYSILENT'), 'a hidden install leaves the person without any progress');
+  assert.ok(!args.includes('/SUPPRESSMSGBOXES'), 'install errors are shown, not answered silently');
+  assert.ok(args.includes('/CLASSTIMEUPDATE') && args.includes('/CLOSEAPPLICATIONS') && args.includes('/NORESTART'));
+  assert.ok(args.includes(`/DIR=${directory}`), 'the existing install location is reused');
+  assert.ok(args.includes(`/LOG=${path.join('data', 'app-update-install.log')}`));
+  assert.ok(args.includes('/MERGETASKS=relaunch'));
+  assert.ok(installerArguments({ directory, relaunch: false }).includes('/MERGETASKS=!relaunch'));
+  assert.ok(!installerArguments({ directory }).some(arg => arg.startsWith('/LOG')));
+  assert.throws(() => installerArguments({}), /설치 위치/);
+  assert.deepEqual({ ...INSTALLER_SPAWN_OPTIONS }, { detached: true, stdio: 'ignore', windowsHide: false });
+  assert.deepEqual([...INSTALL_STAGES], ['preparing', 'saving', 'verifying', 'closing']);
+});
+
+test('the update install path in main uses the shared Setup command, refuses duplicates and reports launch failures', async () => {
+  const main = await fs.readFile(path.join(__dirname, '..', 'electron', 'main.cjs'), 'utf8');
+  assert.doesNotMatch(main, /VERYSILENT|windowsHide: true/);
+  assert.match(main, /spawn\(installer\.file, args, INSTALLER_SPAWN_OPTIONS\)/);
+  assert.match(main, /installerArguments\(\{ directory: path\.dirname\(process\.execPath\), relaunch, logFile: log \}\)/);
+  assert.match(main, /if \(updatePreparing \|\| updatePending \|\| updateLaunching\) return false;/);
+  // Stage order: save before verifying, verify before closing; a failed save never reaches the installer.
+  const flow = main.slice(main.indexOf('async function prepareAppUpdate'), main.indexOf('function sendInstallStage'));
+  const order = ["'saving'", '__classtimeFlush', "'verifying'", 'prepareInstaller', "'closing'", 'app.quit()'].map(token => flow.indexOf(token));
+  assert.ok(order.every(index => index >= 0), 'every step is present');
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  assert.match(main, /writeAtomic\(updateRecoveryFile\(\), JSON\.stringify\(\{ \.\.\.marker, failed: error\.message \}\)\)/);
+  assert.match(main, /업데이트 설치를 시작하지 못했습니다\./);
+  const iss = await fs.readFile(path.join(__dirname, '..', 'config', 'installer.iss'), 'utf8');
+  assert.match(iss, /CompareText\(ParamStr\(I\), '\/CLASSTIMEUPDATE'\)/);
+  assert.match(iss, /IsClassTimeUpdate and WizardSilent and not WizardIsTaskSelected\('relaunch'\)/);
+});
+
+test('the title bar names each install step with an indeterminate bar and no made-up percentage', async t => {
+  const { mountAppUpdateButton, installStageText } = await import('../src/shared/app-update.mjs');
+  const original = { window: global.window, document: global.document };
+  t.after(() => Object.assign(global, original));
+  let onStatus, wrapper;
+  global.document = { createElement: tag => new FakeElement(tag) };
+  global.window = { classTime: {
+    onAppUpdate(callback) { onStatus = callback; return () => {}; },
+    async invoke() { return null; }
+  } };
+  mountAppUpdateButton({ prepend(node) { wrapper = node; } });
+  await new Promise(setImmediate);
+  const find = name => { let hit; const walk = node => { for (const child of node.children || []) { if (child.className === name) hit = child; walk(child); } }; walk(wrapper); return hit; };
+  const bar = find('app-update-progress'), text = find('app-update-progress-text'), button = find('button primary compact app-update-button');
+  const classes = new Set();
+  bar.classList = { add: name => classes.add(name), remove: name => classes.delete(name), toggle() {} };
+  const attributes = new Map();
+  bar.setAttribute = (name, value) => attributes.set(name, value);
+  bar.removeAttribute = name => attributes.delete(name);
+  for (const [stage, pattern] of [['preparing', /설치 준비/], ['saving', /작업 저장/], ['verifying', /무결성 확인/], ['closing', /설치 진행 창/]]) {
+    onStatus({ supported: true, status: 'installing', latest: '1.0.1', percent: 100, installing: true, installStage: stage });
+    assert.match(text.textContent, pattern);
+    assert.equal(text.textContent, installStageText(stage));
+    assert.equal(bar.hidden, false);
+    assert.ok(classes.has('is-indeterminate'));
+    assert.equal(attributes.has('aria-valuenow'), false, 'no percentage is claimed for the install steps');
+    assert.equal(button.disabled, true, 'a second install request cannot be started');
+    assert.doesNotMatch(text.textContent, /%|완료/);
+  }
+  assert.equal(installStageText(undefined), installStageText('preparing'));
+  // A failed save returns to the ready state and the install can be requested again.
+  onStatus({ supported: true, status: 'ready', latest: '1.0.1' });
+  assert.equal(classes.has('is-indeterminate'), false);
+  assert.equal(bar.hidden, true);
+  assert.equal(button.disabled, false);
+  assert.match(button.textContent, /지금 업데이트/);
+});

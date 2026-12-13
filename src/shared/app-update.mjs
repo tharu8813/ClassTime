@@ -29,6 +29,15 @@ export function downloadDetails(state) {
   ].filter(Boolean).join(' · ');
 }
 
+// Steps ClassTime performs before Inno Setup's own progress window takes over (electron/app-update.cjs INSTALL_STAGES).
+const INSTALL_STAGE_TEXT = {
+  preparing: '업데이트 설치 준비 중…',
+  saving: '현재 작업 저장 중…',
+  verifying: '설치 파일 무결성 확인 중…',
+  closing: 'ClassTime을 종료하고 설치 진행 창을 엽니다…'
+};
+export const installStageText = stage => INSTALL_STAGE_TEXT[stage] || INSTALL_STAGE_TEXT.preparing;
+
 export function mountAppUpdateButton(host) {
   if (!api.onAppUpdate) return () => {};
   const wrap = el('div', 'app-update');
@@ -100,10 +109,18 @@ export function mountAppUpdateButton(host) {
     }
     if (state?.installing) {
       button.hidden = false; button.textContent = '설치 준비 중…'; button.disabled = true;
-      text.hidden = false; text.textContent = '작업을 저장하고 설치 프로그램을 시작합니다…';
-      bar.hidden = true;
+      text.hidden = false; text.textContent = installStageText(state.installStage);
+      text.title = '설치가 시작되면 ClassTime이 닫히고 설치 진행 창이 표시됩니다.';
+      // No measurable percentage exists for these steps: an indeterminate bar, never a made-up value.
+      bar.hidden = false; bar.classList?.add('is-indeterminate');
+      bar.removeAttribute?.('aria-valuenow');
+      bar.setAttribute('aria-label', '업데이트 설치 준비');
+      bar.setAttribute('aria-valuetext', text.textContent);
+      fill.style?.removeProperty?.('width');
       return;
     }
+    bar.classList?.remove('is-indeterminate');
+    bar.setAttribute('aria-label', '업데이트 다운로드');
     if (status === 'downloading') {
       button.hidden = true; bar.hidden = false; text.hidden = false; cancel.hidden = false;
       fill.style?.setProperty?.('width', `${percent}%`);

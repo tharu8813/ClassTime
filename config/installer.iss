@@ -87,3 +87,23 @@ Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall; Tasks: relaunch
+
+[Code]
+// In-app updates run with /SILENT /CLASSTIMEUPDATE (electron/app-update.cjs installerArguments): Setup's own progress
+// window shows the real install, and errors are shown, not suppressed. When the person turned off relaunch, nothing
+// else would tell them the install finished, so say so here. Installs without /CLASSTIMEUPDATE are unchanged.
+function IsClassTimeUpdate: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/CLASSTIMEUPDATE') = 0 then
+      Result := True;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssDone) and IsClassTimeUpdate and WizardSilent and not WizardIsTaskSelected('relaunch') then
+    MsgBox('{#AppName} 업데이트 설치를 마쳤습니다. 프로그램을 다시 열어 주세요.', mbInformation, MB_OK);
+end;
