@@ -1586,6 +1586,172 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/LimitExceeded' }
+  /v1/enrollments/{enrollmentId}/presence:
+    parameters:
+      - $ref: '#/components/parameters/EnrollmentId'
+    put:
+      tags: [learning]
+      operationId: touchStudentPresence
+      summary: Student presence heartbeat, current problem, or closing cleanup (StudentPresencePut → StudentPresence)
+      x-status: implemented
+      x-phase: LIVE
+      x-db: "W api.touch_student_presence (M-LIVE)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: Presence recorded; latestLiveGradeId tells the client whether to refetch live grades
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/enrollments/{enrollmentId}/live-grades:
+    parameters:
+      - $ref: '#/components/parameters/EnrollmentId'
+    get:
+      tags: [learning]
+      operationId: listMyLiveReviewGrades
+      summary: Own latest teacher live-review result per deferred-grading problem (MyLiveReviewGradeList)
+      x-status: implemented
+      x-phase: LIVE
+      x-db: "R api.list_my_live_review_grades (M-LIVE)"
+      responses:
+        '200':
+          description: Latest result per problem
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/live-learning:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    get:
+      tags: [grading]
+      operationId: getLiveLearningOverview
+      summary: Teacher live learning overview (LiveLearningOverview)
+      x-status: implemented
+      x-phase: LIVE
+      x-db: "R api.get_live_learning_overview (M-LIVE)"
+      responses:
+        '200':
+          description: Students with presence, progress and review counts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/live-learning/{enrollmentId}:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/EnrollmentId'
+    get:
+      tags: [grading]
+      operationId: getLiveStudentDetail
+      summary: Teacher per-problem detail for one student (LiveStudentDetail)
+      x-status: implemented
+      x-phase: LIVE
+      x-db: "R api.get_live_student_detail (M-LIVE)"
+      responses:
+        '200':
+          description: Per-problem progress, synced draft pointer and results
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/workspaces/{wsId}/live-learning/{enrollmentId}/problems/{problemId}/grades:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+      - $ref: '#/components/parameters/EnrollmentId'
+      - $ref: '#/components/parameters/ProblemId'
+    get:
+      tags: [grading]
+      operationId: listLiveReviewGrades
+      summary: Teacher live-review history for one problem (LiveReviewGradeHistory; each item carries the reviewed revision draft manifest reviewObjectId + reviewSha256)
+      x-status: implemented
+      x-phase: LIVE
+      x-db: "R api.list_live_review_grades (M-LIVE)"
+      responses:
+        '200':
+          description: Append-only history, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [grading]
+      operationId: recordLiveReviewGrade
+      summary: Record correct/incorrect/score on an immutable synced draft revision (LiveReviewGradeCreate → LiveReviewGradeResult)
+      x-status: implemented
+      x-phase: LIVE
+      x-db: "W api.record_live_review_grade (M-LIVE)"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '201':
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object }
+        '200':
+          description: Same Idempotency-Key replayed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /v1/enrollments/{enrollmentId}/submissions:
     parameters:
       - $ref: '#/components/parameters/EnrollmentId'

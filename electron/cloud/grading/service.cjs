@@ -169,11 +169,16 @@ function createCloudGradingService({
     if (codeCache.has(cacheKey)) return codeCache.get(cacheKey);
     const ref = await c.getManifestRef({ workspaceId: cloudWorkspaceId, submissionId, signal });
     assertCurrent();
+    return loadManifestFiles({ cloudWorkspaceId, ref, kind: 'submission', cacheKey, assertCurrent, signal });
+  }
+
+  // 제출 매니페스트와 학생 초안 매니페스트(실시간 학습 현황)는 같은 형식·검증을 쓴다. 두 객체 모두 불변이라 캐시한다.
+  async function loadManifestFiles({ cloudWorkspaceId, ref, kind, cacheKey, assertCurrent, signal }) {
     const manifestBuffer = await downloadText(ref.objectId, ref.sha256, signal);
     assertCurrent();
     let manifest;
     try { manifest = JSON.parse(manifestBuffer.toString('utf8')); } catch { throw new CloudError('invalid_response', { message: '제출 매니페스트 형식이 올바르지 않습니다.' }); }
-    if (manifest?.format !== 'classtime.manifest' || manifest.version !== 1 || manifest.kind !== 'submission' || !Array.isArray(manifest.files)) {
+    if (manifest?.format !== 'classtime.manifest' || manifest.version !== 1 || manifest.kind !== kind || !Array.isArray(manifest.files)) {
       throw new CloudError('invalid_response', { message: '지원하지 않는 제출 매니페스트입니다.' });
     }
     if (manifest.workspaceId && manifest.workspaceId !== cloudWorkspaceId) throw new CloudError('integrity_mismatch');
@@ -549,6 +554,52 @@ function createCloudGradingService({
     return requireClient().withdrawAnnouncement({ workspaceId: cloudWorkspaceId, announcementId });
   }
 
+  // ---- 실시간 학습 현황 (docs/backend/LIVE_LEARNING_MONITOR.md) -----------------------------------------------
+  // 조회만 한다. 학생 초안은 읽기 전용으로 내려받고, 교사가 학생 코드를 바꾸는 경로는 없다.
+  async function getLiveOverview({ cloudWorkspaceId }) {
+    const res = await requireClient().getLiveOverview({ workspaceId: cloudWorkspaceId });
+    const title = await titleFor(cloudWorkspaceId);
+    for (const row of res.items) row.currentProblemTitle = row.currentProblemId ? await title(row.currentProblemId) : null;
+    return res;
+  }
+
+  async function getLiveStudentDetail({ cloudWorkspaceId, enrollmentId }) {
+    const res = await requireClient().getLiveStudentDetail({ workspaceId: cloudWorkspaceId, enrollmentId });
+    const index = await problemIndex(cloudWorkspaceId);
+    const title = await titleFor(cloudWorkspaceId);
+    for (const row of res.items) {
+      row.problemTitle = await title(row.problemId);
+      row.localProblemId = index.legacy.get(row.problemId) || null;
+    }
+    return res;
+  }
+
+  async function loadLiveDraftCode({ cloudWorkspaceId, draftObjectId, draftSha256 }) {
+    const assertCurrent = bindAccount();
+    if (!OPAQUE_ID.test(draftObjectId || '') || !SHA256.test(draftSha256 || '')) throw new CloudError('invalid_request');
+    // 초안 manifest 객체는 리비전마다 새 객체라 불변이다(객체 ID로 캐시).
+    const cacheKey = accountKey(`${cloudWorkspaceId}:draft:${draftObjectId}`);
+    const code = codeCache.get(cacheKey) || await loadManifestFiles({
+      cloudWorkspaceId, ref: { objectId: draftObjectId, sha256: draftSha256 }, kind: 'student_draft', cacheKey, assertCurrent
+    });
+    return { manifest: code.manifest, files: code.files.map(({ path, content, sha256, origin }) => ({ path, content, sha256, origin })) };
+  }
+
+  async function listLiveGrades({ cloudWorkspaceId, enrollmentId, problemId }) {
+    return requireClient().listLiveGrades({ workspaceId: cloudWorkspaceId, enrollmentId, problemId });
+  }
+
+  async function recordLiveGrade({ cloudWorkspaceId, enrollmentId, problemId, expectedDraftRevision, expectedPreviousGradeId = null, passed, score = null, reason = '', feedback = '' }) {
+    const assertCurrent = bindAccount();
+    const result = await requireClient().recordLiveGrade({
+      workspaceId: cloudWorkspaceId, enrollmentId, problemId, expectedDraftRevision, expectedPreviousGradeId,
+      passed, score, reason, feedback, idempotencyKey: uuid()
+    });
+    assertCurrent();
+    emit('live_grade_recorded', { cloudWorkspaceId, enrollmentId, problemId, gradeId: result.grade?.gradeId || null });
+    return result;
+  }
+
   function handleAccountChange() {
     singleJob?.abort();
     codeCache.clear();
@@ -561,6 +612,7 @@ function createCloudGradingService({
     listSubmissions, getSubmissionDetail, loadSubmissionCode, gradeSubmission, gradeBatch, cancelBatch,
     recordManualGrade, addFeedback, requestResubmission, closeResubmission, getGradebook, exportGradebookCsv,
     listAnnouncements, createAnnouncement, updateAnnouncement, withdrawAnnouncement,
+    getLiveOverview, getLiveStudentDetail, loadLiveDraftCode, listLiveGrades, recordLiveGrade,
     handleAccountChange, gradebookRows,
     busyReason: () => (active ? '온라인 제출 채점이 진행 중입니다.' : null)
   };

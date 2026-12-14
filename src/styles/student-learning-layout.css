@@ -45,3 +45,17 @@
 .student-saved-submission[hidden] { display: none; }
 
 .student-save-retry[hidden] { display: none; }
+
+/* 실시간 학습 현황: 교사 채점 결과 표시(색상 + 아이콘 + 텍스트) */
+.nav-task-live { flex: none; display: inline-flex; align-items: center; gap: var(--space-half); font-size: var(--font-micro); color: var(--text-dim); }
+.nav-task-live .ui-icon { width: var(--icon-small); height: var(--icon-small); }
+.nav-task-live.live-correct { color: var(--ok); }
+.nav-task-live.live-incorrect { color: var(--err); }
+.nav-task-live.live-pending { color: var(--warn); }
+.nav-task-live-new { padding: 0 var(--space-half); border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.nav-task.live-unread.live-correct { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.nav-task.live-unread.live-incorrect { background: color-mix(in srgb, var(--err) 14%, transparent); }
+.live-result-card .live-result-head { display: flex; align-items: center; gap: var(--space-half); }
+.live-result-card.live-correct .live-result-head { color: var(--ok); }
+.live-result-card.live-incorrect .live-result-head { color: var(--err); }
+.live-result-feedback { white-space: pre-wrap; }

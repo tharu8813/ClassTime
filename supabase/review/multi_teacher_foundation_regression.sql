@@ -4,7 +4,7 @@ do $$
 declare o uuid:=gen_random_uuid(); a uuid:=gen_random_uuid(); l uuid:=gen_random_uuid();
   w uuid; req uuid; relation text; r record;
 begin
-  if (select count(*) from supabase_migrations.schema_migrations)<>55
+  if (select count(*) from supabase_migrations.schema_migrations)<>56
      or exists(select 1 from auth.users) or exists(select 1 from private.classroom_owner)
      or exists(select 1 from public.workspaces) then raise exception 'Not clean post-replay database'; end if;
   foreach relation in array array['private.teacher_applications','private.approved_teachers','private.classroom_teacher_invitations'] loop

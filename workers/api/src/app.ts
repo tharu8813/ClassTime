@@ -14,6 +14,7 @@ import { gradingRoutes } from './routes/grading.ts';
 import { meRoutes } from './routes/me.ts';
 import { privacyRoutes } from './routes/privacy.ts';
 import { progressRoutes } from './routes/progress.ts';
+import { liveLearningRoutes } from './routes/live-learning.ts';
 import { publicationRoutes } from './routes/publications.ts';
 import { storageRoutes } from './routes/storage.ts';
 import { submissionRoutes } from './routes/submissions.ts';
@@ -52,6 +53,7 @@ export function createApp(overrides: Partial<AppDeps> = {}, workspaceRouter: Hon
   app.route('/', reviewRouters.publication ?? publicationRoutes); // Phase 5A
   app.route('/', reviewRouters.enrollment ?? enrollmentRoutes); // Phase 5A
   app.route('/', progressRoutes); // Phase 6A
+  app.route('/', liveLearningRoutes); // 실시간 학습 현황 (LIVE_LEARNING_MONITOR.md)
   app.route('/', reviewRouters.submission ?? submissionRoutes); // Phase 6A
   app.route('/', reviewRouters.grading ?? gradingRoutes); // Phase 6A
   app.route('/', reviewRouters.announcement ?? announcementRoutes); // Phase 6A

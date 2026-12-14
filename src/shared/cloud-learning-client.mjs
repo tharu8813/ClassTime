@@ -128,6 +128,13 @@ export function createCloudLearningClient(ipc = api) {
       invoke('cloud:learning-get-submission-detail', { enrollmentId, submissionId }),
     listAnnouncements: cloudWorkspaceId =>
       invoke('cloud:learning-list-announcements', { cloudWorkspaceId }),
+    // 실시간 학습 현황: 접속 상태(수강·현재 문제만)와 본인 채점 결과
+    updatePresence: (enrollmentId, problemId = null) =>
+      invoke('cloud:learning-presence', { enrollmentId, problemId: problemId || null, active: true }),
+    stopPresence: () => invoke('cloud:learning-presence', { active: false }),
+    listLiveGrades: enrollmentId => invoke('cloud:learning-live-grades', { enrollmentId }),
+    acknowledgeLiveGrade: (enrollmentId, problemId, gradeId) =>
+      invoke('cloud:learning-ack-live-grade', { enrollmentId, problemId, gradeId }),
     onEvent: callback => (typeof ipc?.onCloudLearningEvent === 'function' ? ipc.onCloudLearningEvent(callback) : () => {})
   };
 }

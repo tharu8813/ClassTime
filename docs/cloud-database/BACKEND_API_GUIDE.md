@@ -33,3 +33,8 @@
 검토용 복구 조회 DTO의 `reservedBytes`는 최초 예약량, `heldBytes`는 현재 해제되지 않은 예약량이다. 만료만으로 보류량을 0으로 만들지 않는다. 두 값 모두 십진수 문자열이며 실제 R2 사용량을 의미하지 않는다.
 
 저장소 전체 원장 집계는 DB 소유자 검토 전용이며 Worker API에 노출하지 않는다. 환경 범위 없는 일반 registry 수치를 기존 복구 목록에 합치지 않는다. 운영 설명은 [STEP 16](../backend/STEP16_OPERATIONS.md) 참조.
+
+
+## 실시간 학습 현황 (2026-12-14, 원격 미적용)
+
+학생 접속 heartbeat·본인 실시간 채점 결과와 교사 현황·상세·추후 채점 결과 기록 API 6개. 설계·권한·동시성: [LIVE_LEARNING_MONITOR.md](../backend/LIVE_LEARNING_MONITOR.md). RPC는 `api.touch_student_presence`, `api.list_my_live_review_grades`, `api.get_live_learning_overview`, `api.get_live_student_detail`, `api.list_live_review_grades`, `api.record_live_review_grade`(모두 service_role 전용, 교사 권한은 `private.can_grade_workspace`). 채점 이력 항목은 채점한 리비전의 불변 초안 manifest(`reviewObjectId`·`reviewSha256`)를 함께 돌려주어 과거 채점 시점 코드를 다시 열 수 있다. 통합 적용 순서는 설계 문서 11장.

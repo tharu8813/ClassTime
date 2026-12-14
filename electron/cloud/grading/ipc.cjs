@@ -22,7 +22,13 @@ const GRADING_CLOUD_CHANNELS = Object.freeze([
   'cloud:grading-list-announcements',
   'cloud:grading-create-announcement',
   'cloud:grading-update-announcement',
-  'cloud:grading-withdraw-announcement'
+  'cloud:grading-withdraw-announcement',
+  // 실시간 학습 현황(docs/backend/LIVE_LEARNING_MONITOR.md): 조회와 추후 채점 문제 결과 기록만 한다.
+  'cloud:grading-live-overview',
+  'cloud:grading-live-student',
+  'cloud:grading-live-draft-code',
+  'cloud:grading-live-grades',
+  'cloud:grading-live-record-grade'
 ]);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -184,6 +190,40 @@ function registerCloudGradingHandlers(ipc, { service = null, onEvent = () => {},
 
   handle('cloud:grading-withdraw-announcement', ['cloudWorkspaceId', 'announcementId'], p =>
     svc.withdrawAnnouncement({ cloudWorkspaceId: uuid(p.cloudWorkspaceId), announcementId: uuid(p.announcementId) }));
+
+  handle('cloud:grading-live-overview', ['cloudWorkspaceId'], p => svc.getLiveOverview({ cloudWorkspaceId: uuid(p.cloudWorkspaceId) }));
+
+  handle('cloud:grading-live-student', ['cloudWorkspaceId', 'enrollmentId'], p =>
+    svc.getLiveStudentDetail({ cloudWorkspaceId: uuid(p.cloudWorkspaceId), enrollmentId: uuid(p.enrollmentId) }));
+
+  handle('cloud:grading-live-draft-code', ['cloudWorkspaceId', 'draftObjectId', 'draftSha256'], p => {
+    if (typeof p.draftObjectId !== 'string' || typeof p.draftSha256 !== 'string') throw new CloudError('invalid_request');
+    return svc.loadLiveDraftCode({ cloudWorkspaceId: uuid(p.cloudWorkspaceId), draftObjectId: p.draftObjectId, draftSha256: p.draftSha256 });
+  });
+
+  handle('cloud:grading-live-grades', ['cloudWorkspaceId', 'enrollmentId', 'problemId'], p =>
+    svc.listLiveGrades({ cloudWorkspaceId: uuid(p.cloudWorkspaceId), enrollmentId: uuid(p.enrollmentId), problemId: uuid(p.problemId) }));
+
+  handle('cloud:grading-live-record-grade',
+    ['cloudWorkspaceId', 'enrollmentId', 'problemId', 'expectedDraftRevision', 'expectedPreviousGradeId', 'passed', 'score', 'reason', 'feedback'], p => {
+      if (!Number.isInteger(p.expectedDraftRevision) || p.expectedDraftRevision < 1) throw new CloudError('invalid_request');
+      const previous = p.expectedPreviousGradeId ?? null;
+      if (previous !== null && (typeof previous !== 'string' || !/^[1-9][0-9]{0,18}$/.test(previous))) throw new CloudError('invalid_request');
+      if (typeof p.passed !== 'boolean') throw new CloudError('invalid_request', { message: '정답 또는 오답을 선택하세요.' });
+      const score = p.score ?? null;
+      if (score !== null && (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 10_000)) throw new CloudError('invalid_request', { message: '점수가 올바르지 않습니다.' });
+      const optionalText = (value, max) => {
+        if (value === undefined || value === null) return '';
+        if (typeof value !== 'string' || value.length > max) throw new CloudError('invalid_request', { message: `${max}자 이하로 입력하세요.` });
+        return value.trim();
+      };
+      return svc.recordLiveGrade({
+        cloudWorkspaceId: uuid(p.cloudWorkspaceId), enrollmentId: uuid(p.enrollmentId), problemId: uuid(p.problemId),
+        expectedDraftRevision: p.expectedDraftRevision, expectedPreviousGradeId: previous, passed: p.passed,
+        score: score === null ? null : Math.round(score * 100) / 100,
+        reason: optionalText(p.reason, 2000), feedback: optionalText(p.feedback, 20000)
+      });
+    });
 
   return { service: svc };
 }

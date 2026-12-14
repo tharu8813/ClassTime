@@ -82,6 +82,12 @@ jobs:
         run: |
           set -euo pipefail
           mv supabase/migrations/20261210042218_classtime_private_classroom_rehearsal.sql "$RUNNER_TEMP/private-classroom-promoted.sql"
+          # Later reviewed migrations build on the classroom policy; hold them back and restore them with it.
+          mkdir -p "$RUNNER_TEMP/post-classroom"
+          for later in supabase/migrations/*.sql; do
+            if [[ "$(basename "$later")" > 20261210042218_classtime_private_classroom_rehearsal.sql ]]; then mv "$later" "$RUNNER_TEMP/post-classroom/"; fi
+          done
+          ls "$RUNNER_TEMP/post-classroom"
       - name: Start disposable Supabase stack (Postgres 17, `api` schema exposed)
         shell: bash
         run: |
@@ -124,6 +130,7 @@ jobs:
         run: |
           set -euo pipefail
           mv "$RUNNER_TEMP/private-classroom-promoted.sql" supabase/migrations/20261210042218_classtime_private_classroom_rehearsal.sql
+          for later in "$RUNNER_TEMP"/post-classroom/*.sql; do if [ -e "$later" ]; then mv "$later" supabase/migrations/; fi; done
           npm exec --yes --package=supabase@2.79.0 -- supabase migration up --local
           mapfile -t db < <(docker ps --filter name=supabase_db_ --format '{{.Names}}')
           test "${#db[@]}" -eq 1
