@@ -1,6 +1,6 @@
 # ClassTime 2.0 실제 개발 로드맵
 
-> **2026-12-14 현재 기준:** 비공개 dev 전환 후 UI/UX 개선·최종 안정화 단계다. 순서는 [UI_UX_STABILIZATION_PLAN.md](UI_UX_STABILIZATION_PLAN.md)를 따르며 아래 순차 안정화 표는 2026-12-10 기록이다.
+> **2026-12-14 현재 기준:** 비공개 dev 전환 후 UI/UX 개선·최종 안정화 단계다. 순서는 [UI_UX_STABILIZATION_PLAN.md](UI_UX_STABILIZATION_PLAN.md)를 따른다. 개발 방식은 [AGENTS.md 8장](../../AGENTS.md#8-git과-pr)의 로컬 main 순차 개발 / 원격 PR 분리를 적용한다. 아래 순차 안정화 표는 2026-12-10 기록이며 과거 Phase별 브랜치·worktree·PR 강제 규칙을 일반 로컬 작업에 적용하지 않는다.
 
 > **2026-12-10 기준:** [단일 교사·비공개 교육 운영 정책](../backend/PRIVATE_CLASSROOM_POLICY.md) 및 [#95](https://github.com/tharu8813/ClassTime/issues/95)가 아래 과거 공개 출시 계획보다 우선한다. 기존 Phase/파일 소유권/프롬프트는 역사적 기록으로 보존하며 대기 표시나 병렬 작업 지시를 현재 상태로 사용하지 않는다. 최신 실제 상태는 [CURRENT_DEVELOPMENT_STATUS.md](CURRENT_DEVELOPMENT_STATUS.md) 참조.
 
@@ -66,7 +66,9 @@
 
 ---
 
-## 2. 공통 규칙·파일 소유권·PR 병합 순서
+## 2. 과거 병렬 Phase 공통 규칙·파일 소유권·PR 병합 순서 (역사적 기록)
+
+이 절의 별도 브랜치·worktree 지침은 이전 병렬 Phase 계획을 설명하는 기록이다. 현재 로컬 개발에는 적용하지 않으며 현재 규칙은 [AGENTS.md](../../AGENTS.md) 8장을 따른다.
 
 - 브랜치·worktree 하나 = 하위 Phase 하나. 이름 `feat/<phase>-<주제>` 또는 `docs/<주제>`. `main` 직접 커밋 금지.
 - **담당 디렉터리 밖을 고치지 않는다.** 특히 별도 세션에서 진행 중인 `fix/java-home-javapath-shim`(`core/java-engine.cjs`, `core/runtime/java-home.cjs`, `core/grading-environment.cjs`, `core/runtime/adapters/java.cjs`, `core/external-ide/adapters/eclipse.cjs`)은 절대 건드리지 않는다.
