@@ -22,6 +22,7 @@ const EXPECTED_SITE_PAGES = [
   'lens/index.html',
   'integrity/index.html',
   'offline/index.html',
+  'account/index.html',
 ];
 
 const EXPECTED_USER_GUIDES = [
