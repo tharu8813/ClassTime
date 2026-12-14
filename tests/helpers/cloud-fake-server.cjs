@@ -88,6 +88,14 @@ async function startFakeCloud(options = {}) {
       if (token.expired) return apiError(res, 401, 'token_expired', requestId);
       return send(res, 200, { data: { billingAccountId: null, planCode: 'free', accessState: 'free', accessEnd: null, canWrite: true, features: [], limits: { storageBytes: 3 * 1024 ** 3, maxWorkspaces: null } } }, { 'X-Request-Id': requestId });
     }
+    if (url.pathname === '/v1/me/web-sign-in-link' && req.method === 'POST') {
+      const token = state.accessTokens.get(bearer);
+      if (!token) return apiError(res, 401, 'unauthorized', requestId);
+      state.webLinks = (state.webLinks || 0) + 1;
+      if (state.webLinkResponse) return send(res, 200, { data: { url: state.webLinkResponse } });
+      const page = /"page":"(profile|support)"/.exec(raw)?.[1] || 'profile';
+      return send(res, 200, { data: { url: `${state.webSiteOrigin || 'https://account.example.test'}/account/auth/confirm/?token_hash=fakehash${state.webLinks}abcdef&type=magiclink&next=${page}` } });
+    }
     if (url.pathname === '/v1/redirect') { res.writeHead(302, { Location: 'http://127.0.0.2/steal' }); return res.end(); }
     return apiError(res, 404, 'not_found', requestId);
   });

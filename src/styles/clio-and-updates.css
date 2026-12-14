@@ -1013,3 +1013,13 @@ body.aia-applied::after {
   .clio-skill-preview, .clio-preview-scene.is-replay, .clio-preview-live::before { animation: none; }
   .clio-preview-scene::after { display: none; }
 }
+
+/* Operator announcements (src/shared/service-notices.mjs): a card under the title bar until 확인. */
+.service-notice { position: fixed; top: calc(env(titlebar-area-height, 35px) + 10px); right: 16px; z-index: 150; width: min(420px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: var(--radius); background: var(--bg-raised); color: var(--text); box-shadow: var(--shadow); }
+.service-notice[data-kind="maintenance"], .service-notice[data-kind="security"] { border-left-color: var(--warn, var(--accent)); }
+.service-notice-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.service-notice-kind { flex: none; padding: 1px 7px; border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text-dim); font-size: var(--font-micro); font-weight: 700; }
+.service-notice-title { flex: 1 1 200px; min-width: 0; color: var(--text-strong); overflow-wrap: anywhere; }
+.service-notice-more { color: var(--text-dim); font-size: var(--font-label); }
+.service-notice-body { margin: 0; max-height: 30vh; overflow: auto; color: var(--text); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.service-notice-actions { display: flex; justify-content: flex-end; }

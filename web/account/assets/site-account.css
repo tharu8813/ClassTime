@@ -1,0 +1,30 @@
+/* 상단 계정 메뉴(assets/js/site-account.mjs). 홈페이지와 계정 페이지의 어두운 머리글 위에서 쓴다. */
+.site-account { display: inline-flex; align-items: center; gap: .4rem; margin-left: .45rem; font-family: inherit; }
+.site-account .sa-link { display: inline-flex; align-items: center; height: 2.3rem; padding: 0 .8rem; border-radius: .6rem; color: #dfe4ff; font-size: .9rem; font-weight: 800; text-decoration: none; white-space: nowrap; }
+.site-account .sa-link:hover { color: #fff; background: #ffffff14; }
+.site-account .sa-btn { display: inline-flex; align-items: center; height: 2.3rem; padding: 0 .95rem; border: 1px solid #ffffff40; border-radius: .6rem; color: #fff; font-size: .9rem; font-weight: 800; text-decoration: none; white-space: nowrap; }
+.site-account .sa-btn:hover { background: #ffffff1a; }
+.site-account a:focus-visible, .site-account button:focus-visible { outline: 2px solid #ff7a59; outline-offset: 2px; }
+.sa-account { position: relative; }
+.sa-chip { display: inline-flex; align-items: center; gap: .5rem; height: 2.4rem; max-width: 14rem; padding: 0 .75rem 0 .3rem; border: 1px solid #ffffff33; border-radius: 999px; background: #ffffff10; color: #fff; font: inherit; font-size: .9rem; font-weight: 800; cursor: pointer; }
+.sa-chip:hover, .sa-account.open .sa-chip { background: #ffffff22; }
+.sa-avatar { flex: none; display: grid; place-items: center; width: 1.85rem; height: 1.85rem; border-radius: 50%; background: #ddff78; color: #12162a; font-size: .85rem; font-weight: 900; }
+.sa-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sa-menu { position: absolute; top: calc(100% + .4rem); right: 0; z-index: 60; width: 15.5rem; display: none; padding: .45rem; border: 1px solid #d7dacf; border-radius: .9rem; background: #fff; color: #12162a; box-shadow: 0 24px 60px -18px #0a0f2c66; }
+/* A small invisible bridge so the menu stays open while the pointer moves down to it. */
+.sa-menu::before { content: ''; position: absolute; inset: -.5rem 0 auto; height: .5rem; }
+.sa-account.open .sa-menu { display: grid; gap: .1rem; }
+.sa-info { display: grid; gap: .1rem; margin-bottom: .3rem; padding: .55rem .65rem .7rem; border-bottom: 1px solid #e6e8ef; }
+.sa-info-name { font-size: .98rem; overflow-wrap: anywhere; }
+.sa-info-email { color: #4f566a; font-size: .82rem; overflow-wrap: anywhere; }
+.sa-role { justify-self: start; margin-top: .3rem; padding: .05rem .55rem; border-radius: 999px; background: #273de61a; color: #273de6; font-size: .75rem; font-weight: 800; }
+.sa-item { display: block; width: 100%; padding: .55rem .65rem; border: 0; border-radius: .55rem; background: none; color: #12162a; font: inherit; font-size: .92rem; font-weight: 700; text-align: left; text-decoration: none; cursor: pointer; }
+.sa-item:hover, .sa-item:focus-visible { background: #273de612; color: #273de6; }
+.sa-signout { margin-top: .2rem; border-top: 1px solid #e6e8ef; border-radius: 0 0 .55rem .55rem; color: #b8401f; }
+@media (max-width: 720px) {
+  .sa-name { display: none; }
+  .sa-chip { padding-right: .3rem; }
+}
+@media (forced-colors: active) {
+  .sa-menu, .sa-chip, .site-account .sa-btn { border: 1px solid CanvasText; }
+}

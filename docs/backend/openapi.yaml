@@ -287,6 +287,43 @@ paths:
         '502': { $ref: '#/components/responses/Unavailable' }
         '503': { $ref: '#/components/responses/Unavailable' }
         '504': { $ref: '#/components/responses/Unavailable' }
+  /v1/me/web-sign-in-link:
+    post:
+      tags: [account]
+      operationId: createWebSignInLink
+      summary: One-time link that opens the ClassTime website already signed in
+      description: |
+        For the desktop app. Auth admin generate_link (type magiclink, no email sent) for the caller's own account;
+        only the hashed token is returned, inside a URL to the website confirm page
+        (/account/auth/confirm/?token_hash=...&type=magiclink&next=profile|support), which exchanges it once with
+        verifyOtp. The token expires with the Auth email OTP lifetime. Suspended accounts get 403. At most
+        10 links per user per minute. The response is no-store and must not be logged.
+      x-status: implemented
+      x-phase: 6
+      x-db: "A Supabase Auth admin (get user, generate_link)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebSignInLinkRequest' }
+      responses:
+        '200':
+          description: Link (single use)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/WebSignInLink' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/Unavailable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Unavailable' }
   /v1/me/roles:request-teacher:
     post:
       tags: [account]
@@ -2930,12 +2967,21 @@ paths:
     get:
       tags: [admin]
       operationId: listAdminUsers
-      summary: Search minimal user account metadata (no student code or grades)
+      summary: List and search minimal user account metadata (no email, student code or grades)
       x-status: implemented
       x-phase: 8C
-      x-db: "S public.profiles, public.user_roles"
+      x-db: "S public.profiles, public.user_roles + A Supabase Auth admin (ban, email confirmation, last sign-in only)"
       parameters:
         - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: q
+          in: query
+          description: Display name substring, or an exact user ID
+          schema: { type: string, maxLength: 100 }
+        - name: role
+          in: query
+          description: Only accounts with this role; none = accounts without any role
+          schema: { type: string, enum: [student, teacher, admin, none] }
       responses:
         '200':
           description: OK
@@ -3458,6 +3504,13 @@ components:
           type: integer
           minimum: 0
           description: Derived from the editable row state for If-Match (equal state, equal revision; compare for equality only)
+        # Role profile fields (migration 20261215090000). Omitted while the server has not applied it.
+        schoolName: { type: [string, 'null'], maxLength: 100, description: 'Student or teacher' }
+        gradeLevel: { type: [integer, 'null'], minimum: 1, maximum: 12, description: 'Student only' }
+        className: { type: [string, 'null'], maxLength: 20, description: 'Student only' }
+        studentNumber: { type: [integer, 'null'], minimum: 1, maximum: 999, description: 'Student only' }
+        subject: { type: [string, 'null'], maxLength: 60, description: 'Teacher only' }
+        bio: { type: [string, 'null'], maxLength: 500, description: 'Teacher only; line breaks allowed' }
     ProfilePatch:
       type: object
       additionalProperties: false
@@ -3466,6 +3519,24 @@ components:
         displayName: { type: string, maxLength: 100 }
         locale: { type: string, pattern: '^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,3}$' }
         avatarUrl: { type: [string, 'null'], maxLength: 2048, pattern: '^https://' }
+        # Role profile fields; null clears. A field of a role the caller does not hold answers 403 forbidden.
+        schoolName: { type: [string, 'null'], maxLength: 100, description: 'Student or teacher' }
+        gradeLevel: { type: [integer, 'null'], minimum: 1, maximum: 12, description: 'Student only' }
+        className: { type: [string, 'null'], maxLength: 20, description: 'Student only' }
+        studentNumber: { type: [integer, 'null'], minimum: 1, maximum: 999, description: 'Student only' }
+        subject: { type: [string, 'null'], maxLength: 60, description: 'Teacher only' }
+        bio: { type: [string, 'null'], maxLength: 500, description: 'Teacher only; line breaks allowed' }
+    WebSignInLinkRequest:
+      type: object
+      additionalProperties: false
+      required: [page]
+      properties:
+        page: { type: string, enum: [profile, support] }
+    WebSignInLink:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, format: uri, pattern: '^https://' }
     Entitlements:
       type: object
       required: [planCode, accessState, canWrite, features, limits]
@@ -4746,6 +4817,9 @@ components:
         locale: { type: string }
         roles: { type: array, items: { type: string } }
         createdAt: { $ref: '#/components/schemas/Timestamp' }
+        suspended: { type: boolean, description: Absent when Supabase Auth could not be read }
+        emailConfirmed: { type: boolean }
+        lastSignInAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }
     AdminUserRestrictionRequest:
       type: object
       additionalProperties: false

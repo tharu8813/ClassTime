@@ -51,14 +51,14 @@ export function createAccountApi({ auth, config }) {
   return Object.freeze({
     kind: 'live',
     getMe: () => callJson(auth, `${base}/v1/me`),
-    updateProfile: ({ displayName, locale, revision }) =>
+    updateProfile: ({ displayName, locale, revision, ...roleFields }) =>
       callJson(auth, `${base}/v1/me/profile`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
           'If-Match': `"${revision}"`,
         },
-        body: JSON.stringify({ displayName, locale }),
+        body: JSON.stringify({ displayName, locale, ...roleFields }),
       }),
     listSessions: () => callJson(auth, `${base}/v1/me/sessions`),
     revokeAllSessions: () =>

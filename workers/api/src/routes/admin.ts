@@ -15,6 +15,7 @@ import {
   AdminSupportTicketPatch,
   AdminUserRestrictionRequest,
   SupportTicketStatus,
+  AdminUserRoleFilter,
 } from '../../../../packages/api-contract/src/index.ts';
 import type { AppEnv } from '../context.ts';
 import { dbContext } from '../db/context.ts';
@@ -179,12 +180,20 @@ adminRoutes.patch('/v1/admin/announcements/:announcementId', async (c) => {
   return c.json({ data }, 200);
 });
 
+const AdminUsersCursor = z.object({ offset: z.number().int().min(1).max(100_000) });
+
 adminRoutes.get('/v1/admin/users', async (c) => {
   const limit = parsePageLimit(c.req.query('limit'));
   const q = c.req.query('q')?.trim();
   if (q && q.length > 100) throw new ApiError('invalid_request');
-  const data = await getAdminUsers(dbContext(c), { q, limit });
-  return c.json({ data, page: { nextCursor: null } }, 200);
+  const rawRole = c.req.query('role');
+  const roleParsed = rawRole ? AdminUserRoleFilter.safeParse(rawRole) : undefined;
+  if (roleParsed && !roleParsed.success) throw new ApiError('invalid_request', { details: [{ field: 'role', issue: 'invalid_enum' }] });
+  const rawCursor = c.req.query('cursor');
+  const offset = rawCursor ? decodeCursor(rawCursor, AdminUsersCursor).offset : 0;
+  const data = await getAdminUsers(dbContext(c), { q, limit, role: roleParsed?.data, offset });
+  const nextCursor = data.length === limit ? encodeCursor({ offset: offset + limit }) : null;
+  return c.json({ data, page: { nextCursor } }, 200);
 });
 
 async function handleUserRestriction(c: Context<AppEnv>, suspend: boolean) {

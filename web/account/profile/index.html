@@ -11,6 +11,7 @@
   <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" integrity="sha384-2nNKoOPayicGa+aRguOQuiZP+RqQ4G3jalfDeOgftkKD7zBM2gJXTwcFqCZltdv0" crossorigin="anonymous" referrerpolicy="no-referrer">
   <link rel="stylesheet" href="../assets/account.css">
+  <link rel="stylesheet" href="../assets/site-account.css">
   <script src="../assets/config.js"></script>
   <script type="module" src="../assets/js/pages/profile.mjs"></script>
 </head>
@@ -23,8 +24,19 @@
         <a href="../privacy/">개인정보·회원 탈퇴</a>
         <a data-link="home" href="https://tharu8813.github.io/ClassTime/">ClassTime 홈페이지</a>
       </nav>
+      <div class="site-account" data-site-account aria-label="계정"></div>
     </div>
   </header>
+  <nav class="acct-tabs" aria-label="계정 서비스">
+    <div class="inner">
+      <a class="acct-tab" href="../">홈</a>
+      <a class="acct-tab" href="../signup/">계정 만들기</a>
+      <a class="acct-tab" href="../recover/">비밀번호 재설정</a>
+      <a class="acct-tab" href="../profile/" aria-current="page">내 계정</a>
+      <a class="acct-tab" href="../privacy/">개인정보·탈퇴</a>
+      <a class="acct-tab" href="../delete/">계정 삭제 요청</a>
+    </div>
+  </nav>
   <div class="mode-banner" role="note" data-mode-banner hidden></div>
   <main id="main" class="acct-main">
     <section class="card stack" data-page-error hidden aria-labelledby="page-error-title">
@@ -37,7 +49,7 @@
     <section class="card stack" data-view="signin" data-title="프로필·기기 세션 관리" aria-labelledby="signin-title">
       <p class="eyebrow">계정 관리</p>
       <h1 class="title" id="signin-title">프로필·기기 세션 관리</h1>
-      <p class="lead">로그인 후 표시 이름, 이메일, 비밀번호, 로그인된 기기 세션을 관리합니다. 웹 로그인은 이 탭 메모리에만 유지됩니다.</p>
+      <p class="lead">로그인 후 표시 이름, 이메일, 비밀번호, 로그인된 기기 세션을 관리합니다. 로그인하면 ClassTime 웹사이트 어디서나 로그인 상태가 유지됩니다.</p>
       <form id="signin-form" novalidate>
         <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
         <div class="field">
@@ -85,6 +97,44 @@
             <input id="profile-locale" name="locale" type="text" maxlength="35" placeholder="ko-KR" required aria-describedby="profile-locale-error">
             <p class="field-error" id="profile-locale-error" hidden></p>
           </div>
+          <fieldset class="role-fields stack" data-role-fields="any" hidden>
+            <legend data-role-legend>내 정보</legend>
+            <div class="field">
+              <label for="profile-school">학교·기관</label>
+              <input id="profile-school" name="schoolName" type="text" maxlength="100" autocomplete="organization" aria-describedby="profile-school-error">
+              <p class="field-error" id="profile-school-error" hidden></p>
+            </div>
+            <div class="field-row" data-role-fields="student" hidden>
+              <div class="field">
+                <label for="profile-grade">학년</label>
+                <input id="profile-grade" name="gradeLevel" type="number" min="1" max="12" inputmode="numeric" aria-describedby="profile-grade-error">
+                <p class="field-error" id="profile-grade-error" hidden></p>
+              </div>
+              <div class="field">
+                <label for="profile-class">반</label>
+                <input id="profile-class" name="className" type="text" maxlength="20" aria-describedby="profile-class-error">
+                <p class="field-error" id="profile-class-error" hidden></p>
+              </div>
+              <div class="field">
+                <label for="profile-number">번호</label>
+                <input id="profile-number" name="studentNumber" type="number" min="1" max="999" inputmode="numeric" aria-describedby="profile-number-error">
+                <p class="field-error" id="profile-number-error" hidden></p>
+              </div>
+            </div>
+            <div class="stack" data-role-fields="teacher" hidden>
+              <div class="field">
+                <label for="profile-subject">담당 과목</label>
+                <input id="profile-subject" name="subject" type="text" maxlength="60" aria-describedby="profile-subject-error">
+                <p class="field-error" id="profile-subject-error" hidden></p>
+              </div>
+              <div class="field">
+                <label for="profile-bio">소개</label>
+                <textarea id="profile-bio" name="bio" rows="4" maxlength="500" aria-describedby="profile-bio-error"></textarea>
+                <p class="field-error" id="profile-bio-error" hidden></p>
+              </div>
+            </div>
+          </fieldset>
+          <p class="muted" data-role-fields-unavailable hidden>학교·학년 같은 역할별 정보는 서버 준비가 끝나면 이곳에서 고칠 수 있습니다.</p>
           <button class="btn btn-primary" type="submit">프로필 저장</button>
         </form>
       </section>

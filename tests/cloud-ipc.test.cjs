@@ -87,17 +87,42 @@ test('IPC responses and logs never contain tokens, the password or the user id',
 
 test('cloud:auth-open-web opens only the allowed account pages of the configured site', async t => {
   const h = harness(t, { env: { CLASSTIME_ACCOUNT_WEB_URL: 'https://account.example.test/classtime' } });
-  assert.deepEqual(await h.invoke('cloud:auth-open-web', { page: 'signup' }), { ok: true });
-  assert.deepEqual(await h.invoke('cloud:auth-open-web', { page: 'recover' }), { ok: true });
-  assert.deepEqual(await h.invoke('cloud:auth-open-web', { page: 'account' }), { ok: true });
-  assert.deepEqual(h.opened, ['https://account.example.test/classtime/account/signup', 'https://account.example.test/classtime/account/recover', 'https://account.example.test/classtime/account']);
+  assert.deepEqual(await h.invoke('cloud:auth-open-web', { page: 'signup' }), { ok: true, signedIn: false });
+  assert.deepEqual(await h.invoke('cloud:auth-open-web', { page: 'recover' }), { ok: true, signedIn: false });
+  assert.deepEqual(await h.invoke('cloud:auth-open-web', { page: 'account' }), { ok: true, signedIn: false });
+  assert.deepEqual(h.opened, ['https://account.example.test/classtime/account/signup/', 'https://account.example.test/classtime/account/recover/', 'https://account.example.test/classtime/account/profile/']);
   for (const payload of [{ page: 'https://evil.example.test' }, { page: '../admin' }, { page: 'toString' }, { url: 'https://account.example.test' }, null, 'signup'])
     assert.equal((await h.invoke('cloud:auth-open-web', payload)).error.code, 'invalid_request');
   assert.equal(h.opened.length, 3);
-  assert.deepEqual(Object.keys(WEB_PAGES).sort(), ['account', 'recover', 'signup']);
+  assert.deepEqual(Object.keys(WEB_PAGES).sort(), ['account', 'recover', 'signup', 'support']);
   const none = harness(t);
   assert.equal((await none.invoke('cloud:auth-open-web', { page: 'signup' })).error.code, 'not_configured');
   assert.equal(none.opened.length, 0);
+});
+
+test('signed in: 계정 관리·고객지원 open the website already signed in with a one-time link to the same site only', async t => {
+  const fake = await startFakeCloud();
+  t.after(() => fake.close());
+  const h = harness(t, { env: { CLASSTIME_API_URL: fake.base, CLASSTIME_SUPABASE_URL: fake.base, CLASSTIME_SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE_KEY, CLASSTIME_ACCOUNT_WEB_URL: 'https://account.example.test' } });
+  await h.services.start();
+  assert.equal((await h.invoke('cloud:auth-sign-in', { email: USER.email, password: USER.password })).ok, true);
+  assert.deepEqual(await h.invoke('cloud:auth-open-web', { page: 'account' }), { ok: true, signedIn: true });
+  assert.deepEqual(await h.invoke('cloud:auth-open-web', { page: 'support' }), { ok: true, signedIn: true });
+  assert.match(h.opened[0], /^https:\/\/account\.example\.test\/account\/auth\/confirm\/\?token_hash=fakehash1abcdef&type=magiclink&next=profile$/);
+  assert.match(h.opened[1], /next=support$/);
+  // Sign-up and password reset never ask for a link.
+  await h.invoke('cloud:auth-open-web', { page: 'signup' });
+  assert.equal(fake.state.webLinks, 2);
+  assert.equal(h.opened[2], 'https://account.example.test/account/signup/');
+  // A link to any other site (or page) is not opened: the plain page is, without the token.
+  for (const bad of ['https://evil.example.test/account/auth/confirm/?token_hash=x&type=magiclink&next=profile',
+    'https://account.example.test/account/profile/?token_hash=x&type=magiclink&next=profile',
+    'https://account.example.test/account/auth/confirm/?token_hash=x&type=signup&next=profile']) {
+    fake.state.webLinkResponse = bad;
+    assert.deepEqual(await h.invoke('cloud:auth-open-web', { page: 'account' }), { ok: true, signedIn: false });
+    assert.equal(h.opened.at(-1), 'https://account.example.test/account/profile/');
+  }
+  assert.ok(!h.logs.join('\n').includes('fakehash'), 'the one-time token is never logged');
 });
 
 test('without a configured account nothing touches the network, at start-up or from the panel', async t => {

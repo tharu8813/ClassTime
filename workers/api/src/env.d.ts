@@ -16,4 +16,6 @@ interface Env {
   EMAIL_REPLY_TO?: string;
   EMAIL_DAILY_BUDGET_LIMIT?: string;
   ACCOUNT_WEB_URL?: string;
+  /** Origin of the merged ClassTime website (homepage + /account/). Default https://account-dev.class-time.app. */
+  WEB_SITE_URL?: string;
 }

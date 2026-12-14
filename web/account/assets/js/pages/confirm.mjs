@@ -3,7 +3,7 @@
 
 import { startPage } from './common.mjs';
 import { handleConfirmLink, submitNewPassword } from '../flows.mjs';
-import { isAuthFragment } from '../link.mjs';
+import { isAuthFragment, WEB_SIGN_IN_NEXT } from '../link.mjs';
 import { $, showView, clearFormErrors, showFieldErrors, showFormAlert, setBusy, bindPasswordToggles, resetFieldErrorOnInput } from '../ui.mjs';
 
 const REASONS = {
@@ -43,6 +43,13 @@ function renderResult(result, page) {
       setBusy(retry, false);
       renderResult(next, page);
     };
+  }
+  if (result.view === 'web-signed-in') {
+    const target = WEB_SIGN_IN_NEXT[result.next] || WEB_SIGN_IN_NEXT.profile;
+    $('[data-web-next]').href = target;
+    showView(result.view);
+    location.replace(target);
+    return;
   }
   showView(result.view);
 }

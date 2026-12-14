@@ -11,6 +11,7 @@
   <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" integrity="sha384-2nNKoOPayicGa+aRguOQuiZP+RqQ4G3jalfDeOgftkKD7zBM2gJXTwcFqCZltdv0" crossorigin="anonymous" referrerpolicy="no-referrer">
   <link rel="stylesheet" href="../assets/account.css">
+  <link rel="stylesheet" href="../assets/site-account.css">
   <script src="../assets/config.js"></script>
   <script type="module" src="../assets/js/pages/signup.mjs"></script>
 </head>
@@ -22,8 +23,19 @@
       <nav aria-label="계정 메뉴">
         <a data-link="home" href="https://tharu8813.github.io/ClassTime/">ClassTime 홈페이지</a>
       </nav>
+      <div class="site-account" data-site-account aria-label="계정"></div>
     </div>
   </header>
+  <nav class="acct-tabs" aria-label="계정 서비스">
+    <div class="inner">
+      <a class="acct-tab" href="../">홈</a>
+      <a class="acct-tab" href="../signup/" aria-current="page">계정 만들기</a>
+      <a class="acct-tab" href="../recover/">비밀번호 재설정</a>
+      <a class="acct-tab" href="../profile/">내 계정</a>
+      <a class="acct-tab" href="../privacy/">개인정보·탈퇴</a>
+      <a class="acct-tab" href="../delete/">계정 삭제 요청</a>
+    </div>
+  </nav>
   <div class="mode-banner" role="note" data-mode-banner hidden></div>
   <main id="main" class="acct-main">
     <section class="card stack" data-page-error hidden aria-labelledby="page-error-title">
@@ -43,6 +55,12 @@
       <div class="notice warn" data-policy-blocked hidden><strong>지금은 가입을 받지 않습니다</strong>이용약관·개인정보 처리방침과 연령 확인 절차가 확정되면 가입할 수 있습니다.</div>
       <form id="signup-form" novalidate>
         <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
+        <fieldset class="account-kind">
+          <legend class="legend">어떤 계정을 만드나요?</legend>
+          <label class="kind-option"><input type="radio" name="accountKind" value="student" checked><span><b>학생 계정</b><small>선생님이 연 온라인 강의에 참여하고, 작성한 코드가 자동으로 저장됩니다.</small></span></label>
+          <label class="kind-option"><input type="radio" name="accountKind" value="teacher"><span><b>교사 계정</b><small>온라인 강의를 만들고 게시합니다. 가입 후 운영자 승인이 있어야 교사 기능을 쓸 수 있습니다.</small></span></label>
+          <p class="notice info" role="note" data-kind-note="teacher" hidden><strong>교사 계정 안내</strong>가입만으로 교사 권한이 생기지 않습니다. 메일 확인을 마친 뒤 운영자에게 교사 권한을 요청하세요.</p>
+        </fieldset>
         <div class="field">
           <label for="signup-email">이메일</label>
           <p class="hint" id="signup-email-hint">확인 메일을 받을 수 있는 주소를 입력하세요.</p>

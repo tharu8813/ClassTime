@@ -20,7 +20,7 @@ const LABELS = {
   alertSeverity: { info: '정보', warning: '경고', critical: '심각' },
   auditResult: { success: '성공', denied: '거부', failure: '실패' },
   errorSource: { automation_run: '자동 작업', email_delivery: '메일 발송', audit_log: '감사' },
-  role: { admin: '운영자', teacher: '교사', student: '학생' },
+  role: { admin: '운영자', teacher: '교사', student: '학생', none: '역할 없음' },
 };
 
 const TONES = {
@@ -54,6 +54,7 @@ const PRIVACY_NEXT = {
 };
 
 const state = {
+  users: { role: '', q: '', cursor: null, items: [] },
   activeTicketId: null,
   auditCursor: null,
   connected: false,
@@ -109,9 +110,13 @@ function getToken() {
   return auth?.getToken() || '';
 }
 
+let statusTimer = null;
+// 성공 알림은 잠시 뒤 사라지고, 오류는 다음 알림까지 남는다.
 function setStatus(text, kind = '') {
   const el = document.getElementById('ops-status-msg');
   if (!el) return;
+  clearTimeout(statusTimer);
+  if (kind === 'ok') statusTimer = setTimeout(() => { el.textContent = ''; }, 5000);
   el.textContent = text;
   if (kind) el.dataset.tone = kind;
   else delete el.dataset.tone;
@@ -575,6 +580,7 @@ async function loadAllPanels() {
     renderPrivacy(privacy.data || []);
     renderErrors(errors.data || []);
     renderAudit(audits);
+    await loadUsers();
     setConnected(true);
     setConnection('ok', '연결됨');
   } catch (err) {
@@ -620,41 +626,118 @@ async function loadAdminTicket(ticketId) {
   }
 }
 
-async function searchUsers(q) {
-  const query = q ? `?q=${encodeURIComponent(q)}` : '';
-  const res = await adminFetch(`/v1/admin/users${query}`);
-  fill(
-    'users-admin-list',
-    (res.data || []).map((user) => {
-      const isAdmin = (user.roles || []).includes('admin');
-      const restrict = (suspend) => (node) =>
-        runAction(
-          node,
-          () =>
-            adminFetch(`/v1/admin/users/${user.id}:${suspend ? 'suspend' : 'unsuspend'}`, {
-              method: 'POST',
-              ...(suspend ? { body: JSON.stringify({ reason: 'operator_action' }) } : {}),
-            }),
-          {
-            confirmText: suspend
-              ? `${user.displayName} 계정의 이용을 제한합니다. 로그인한 세션도 끊깁니다. 계속할까요?`
-              : `${user.displayName} 계정의 제한을 해제할까요?`,
-            success: `${user.displayName}: ${suspend ? '이용 제한' : '제한 해제'}`,
-          },
-        );
-      const actions = [button('제한 해제', restrict(false))];
-      const suspendBtn = button('이용 제한', restrict(true), 'danger');
-      if (isAdmin) suspendBtn.disabled = true;
-      actions.unshift(suspendBtn);
-      return makeItem({
-        title: user.displayName,
-        pills: (user.roles || []).map((r) => pill(label('role', r), r === 'admin' ? 'info' : '')),
-        sub: `ID ${user.id} · 가입 ${formatDateTime(user.createdAt)}`,
-        actions,
-      });
-    }),
-    '검색 결과가 없습니다.',
+const USERS_PAGE = 50;
+
+// 계정 탭의 현재 조건. 조건이 바뀌면 처음부터 다시 불러온다.
+function usersQuery({ role, q, cursor }) {
+  const params = new URLSearchParams({ limit: String(USERS_PAGE) });
+  if (role) params.set('role', role);
+  if (q) params.set('q', q);
+  if (cursor) params.set('cursor', cursor);
+  return `?${params}`;
+}
+
+// 상태 표시: Auth를 읽지 못해 값이 없으면 '-'로 둔다.
+function userStatus(user) {
+  if (user.suspended === true) return { text: '이용 제한', tone: 'err' };
+  if (user.emailConfirmed === false) return { text: '메일 미확인', tone: 'warn' };
+  if (user.suspended === false) return { text: '정상', tone: 'ok' };
+  return { text: '-', tone: '' };
+}
+
+function userRow(user) {
+  const row = el('tr');
+  row.dataset.userId = user.id;
+  const name = el('td', 'ops-user-name');
+  name.append(el('strong', '', user.displayName || '(이름 없음)'), el('span', 'ops-mono ops-muted', shortId(user.id)));
+  name.title = user.id;
+  const roles = el('td');
+  const list = user.roles || [];
+  if (list.length === 0) roles.append(pill(label('role', 'none'), ''));
+  for (const r of list) roles.append(pill(label('role', r), r === 'admin' ? 'info' : r === 'teacher' ? 'ok' : ''));
+  const status = userStatus(user);
+  const state = el('td');
+  state.append(pill(status.text, status.tone));
+  const actions = el('td', 'ops-cell-actions');
+  const isAdmin = list.includes('admin');
+  const restrict = (suspend) => (node) =>
+    runAction(
+      node,
+      () =>
+        adminFetch(`/v1/admin/users/${user.id}:${suspend ? 'suspend' : 'unsuspend'}`, {
+          method: 'POST',
+          ...(suspend ? { body: JSON.stringify({ reason: 'operator_action' }) } : {}),
+        }),
+      {
+        confirmText: suspend
+          ? `${user.displayName} 계정의 이용을 제한합니다. 로그인한 세션도 끊깁니다. 계속할까요?`
+          : `${user.displayName} 계정의 제한을 해제할까요?`,
+        success: `${user.displayName}: ${suspend ? '이용 제한' : '제한 해제'}`,
+        onDone: () => loadUsers(),
+      },
+    );
+  // 상태를 아는 경우 맞는 버튼 하나만, 모르면(이전 API) 둘 다 보인다.
+  if (user.suspended !== true) {
+    const suspendBtn = button('이용 제한', restrict(true), 'danger');
+    if (isAdmin) {
+      suspendBtn.disabled = true;
+      suspendBtn.title = '운영자 계정은 제한할 수 없습니다.';
+    }
+    actions.append(suspendBtn);
+  }
+  if (user.suspended !== false) actions.append(button('제한 해제', restrict(false)));
+  actions.append(
+    button('ID 복사', (node) =>
+      runAction(node, () => navigator.clipboard.writeText(user.id), { success: `${user.displayName}의 ID를 복사했습니다.` }), 'quiet'),
   );
+  row.append(name, roles, state, el('td', 'ops-nowrap', formatDateTime(user.createdAt)), el('td', 'ops-nowrap', user.lastSignInAt === undefined ? '-' : user.lastSignInAt ? formatDateTime(user.lastSignInAt) : '로그인 기록 없음'), actions);
+  return row;
+}
+
+function renderUsers(items, { more }) {
+  const body = document.getElementById('users-admin-list');
+  if (!body) return;
+  if (items.length === 0) {
+    const cell = el('td', 'ops-empty', state.users.q || state.users.role ? '조건에 맞는 계정이 없습니다.' : '계정이 없습니다.');
+    cell.colSpan = 6;
+    const row = el('tr');
+    row.append(cell);
+    body.replaceChildren(row);
+  } else {
+    body.replaceChildren(...items.map(userRow));
+  }
+  const btn = document.getElementById('btn-users-more');
+  if (btn) btn.hidden = !more;
+  const summary = document.getElementById('users-summary');
+  if (summary) {
+    const scope = [state.users.role ? label('role', state.users.role) : '전체', state.users.q ? `"${state.users.q}" 검색` : ''].filter(Boolean).join(' · ');
+    summary.textContent = `${scope}: ${items.length}명${more ? ' 표시 (더 있음)' : ''}`;
+  }
+}
+
+async function loadUsers({ append = false } = {}) {
+  const query = usersQuery({ role: state.users.role, q: state.users.q, cursor: append ? state.users.cursor : null });
+  const res = await adminFetch(`/v1/admin/users${query}`);
+  const items = append ? [...state.users.items, ...(res.data || [])] : res.data || [];
+  state.users.items = items;
+  state.users.cursor = res.page?.nextCursor || null;
+  renderUsers(items, { more: Boolean(state.users.cursor) });
+}
+
+function clearUsers(text) {
+  state.users = { role: state.users?.role || '', q: '', cursor: null, items: [] };
+  const body = document.getElementById('users-admin-list');
+  if (body) {
+    const cell = el('td', 'ops-empty', text);
+    cell.colSpan = 6;
+    const row = el('tr');
+    row.append(cell);
+    body.replaceChildren(row);
+  }
+  const btn = document.getElementById('btn-users-more');
+  if (btn) btn.hidden = true;
+  const summary = document.getElementById('users-summary');
+  if (summary) summary.textContent = '';
 }
 
 function setConnected(connected) {
@@ -664,6 +747,8 @@ function setConnected(connected) {
 }
 
 function showSignedIn(session) {
+  const card = document.getElementById('auth-card');
+  if (card) card.hidden = true;
   const loginForm = document.getElementById('login-form');
   const bar = document.getElementById('session-bar');
   const area = document.getElementById('console-area');
@@ -671,7 +756,10 @@ function showSignedIn(session) {
   if (bar) bar.hidden = false;
   if (area) area.hidden = false;
   const info = document.getElementById('session-info');
-  if (info) info.textContent = `${session.email} 로 로그인 · 세션 만료 ${formatDateTime(new Date(session.expiresAt).toISOString())}`;
+  if (info) {
+    info.textContent = session.email;
+    info.title = `세션 만료 ${formatDateTime(new Date(session.expiresAt).toISOString())}`;
+  }
   const title = document.getElementById('auth-title');
   if (title) title.textContent = '운영자 세션';
   clearTimeout(expiryTimer);
@@ -686,6 +774,8 @@ function endSession({ message = '', signOut = false } = {}) {
   else auth?.clear();
   setConnected(false);
   resetPanels();
+  const card = document.getElementById('auth-card');
+  if (card) card.hidden = false;
   const loginForm = document.getElementById('login-form');
   const bar = document.getElementById('session-bar');
   const area = document.getElementById('console-area');
@@ -734,7 +824,6 @@ function resetPanels() {
     'incidents-admin-list',
     'announcements-admin-list',
     'support-admin-list',
-    'users-admin-list',
     'privacy-requests-list',
     'errors-admin-list',
     'audit-admin-list',
@@ -742,6 +831,7 @@ function resetPanels() {
     fill(id, [], waiting);
   }
   fill('overview-metrics', [], waiting);
+  clearUsers(waiting);
   for (const id of ['count-incidents', 'count-support', 'count-privacy']) setCount(id, 0);
   state.activeTicketId = null;
   state.auditCursor = null;
@@ -771,7 +861,7 @@ function initTabs() {
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => select(tab));
     tab.addEventListener('keydown', (e) => {
-      const keys = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 };
+      const keys = { ArrowDown: index + 1, ArrowUp: index - 1, ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 };
       if (!(e.key in keys)) return;
       e.preventDefault();
       select(tabs[(keys[e.key] + tabs.length) % tabs.length], true);
@@ -870,8 +960,23 @@ function init() {
 
   document.getElementById('user-search-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
-    const q = document.getElementById('user-search-q')?.value.trim() || '';
-    runAction(e.currentTarget.querySelector('button[type="submit"]'), () => searchUsers(q));
+    state.users.q = document.getElementById('user-search-q')?.value.trim() || '';
+    runAction(e.currentTarget.querySelector('button[type="submit"]'), () => loadUsers());
+  });
+  for (const btn of document.querySelectorAll('#user-role-filter [data-role]')) {
+    btn.addEventListener('click', () => {
+      state.users.role = btn.dataset.role || '';
+      for (const other of document.querySelectorAll('#user-role-filter [data-role]')) {
+        other.setAttribute('aria-pressed', String(other === btn));
+      }
+      if (state.connected) runAction(btn, () => loadUsers());
+    });
+  }
+  document.getElementById('btn-users-more')?.addEventListener('click', (e) => {
+    if (state.users.cursor) runAction(e.currentTarget, () => loadUsers({ append: true }));
+  });
+  document.getElementById('btn-users-reload')?.addEventListener('click', (e) => {
+    if (state.connected) runAction(e.currentTarget, () => loadUsers());
   });
 
   document.getElementById('btn-audit-more')?.addEventListener('click', (e) => {
@@ -938,4 +1043,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('DOMContentLoaded', init);
 }
 
-export { formatBytes, featureFlagAction, formatDateTime, environmentLabel, label, tone, PRIVACY_NEXT, passwordResetUrl };
+export { formatBytes, featureFlagAction, formatDateTime, environmentLabel, label, tone, PRIVACY_NEXT, passwordResetUrl, usersQuery, userStatus };

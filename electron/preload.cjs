@@ -35,7 +35,7 @@ const allow = new Set([
   'ai:local-status', 'ai:local-install', 'ai:local-cancel-install', 'ai:local-start', 'ai:local-stop',
   'ai:local-pull', 'ai:local-cancel-pull', 'ai:local-remove', 'ai:local-recommend', 'ai:local-server',
   'ai:agent-send', 'ai:agent-approve', 'ai:agent-answer', 'ai:agent-mode', 'ai:agent-cancel', 'ai:agent-reset',
-  'cloud:auth-state', 'cloud:auth-sign-in', 'cloud:auth-sign-out', 'cloud:auth-open-web', 'cloud:status', 'cloud:entitlements',
+  'cloud:auth-state', 'cloud:auth-sign-in', 'cloud:auth-sign-out', 'cloud:auth-open-web', 'cloud:status', 'cloud:entitlements', 'cloud:service-notices',
   'cloud:workspace-list', 'cloud:workspace-trash', 'cloud:workspace-create', 'cloud:workspace-open', 'cloud:workspace-rename',
   'cloud:workspace-duplicate', 'cloud:workspace-delete', 'cloud:workspace-restore', 'cloud:workspace-import-local',
   'cloud:workspace-export-local', 'cloud:workspace-sync', 'cloud:workspace-sync-status', 'cloud:workspace-conflict-detail',

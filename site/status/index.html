@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ClassTime 서버 상태: API, 데이터베이스, 로그인, 파일 저장소의 현재 상태를 자동으로 확인해 보여 줍니다.">
+  <meta property="og:title" content="서버 상태 | ClassTime">
+  <meta property="og:description" content="ClassTime 서비스 구성 요소의 현재 상태와 장애·공지.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://tharu8813.github.io/ClassTime/status/">
+  <meta name="theme-color" content="#0a0f2c">
+  <title>서버 상태 | ClassTime</title>
+  <link rel="icon" href="../assets/classtime.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="../assets/ct.css">
+  <link rel="stylesheet" href="../assets/pages.css">
+  <script>document.documentElement.classList.add('js')</script>
+  <script src="../assets/ct.js" defer></script>
+  <script type="module" src="../assets/account-menu.mjs"></script>
+  <script src="../assets/pages.js" defer></script>
+  <link rel="stylesheet" href="../assets/status.css">
+  <script src="../assets/status.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="site-header is-dark">
+    <div class="wrap-wide header-inner">
+      <a class="brand" href="../"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="main-nav" aria-label="메뉴 열기"><span></span></button>
+      <nav class="main-nav" id="main-nav" aria-label="주 메뉴">
+        <div class="nav-group">
+          <button type="button" aria-expanded="false">기술 소개</button>
+          <div class="nav-menu">
+            <a href="../online/"><span class="ico ico-online">☁</span><b>온라인 수업</b><small>클라우드 동기화·6자리 코드·자동 채점</small></a>
+            <a href="../offline/"><span class="ico ico-file">⇄</span><b>오프라인 수업</b><small>파일 하나로 이어지는 수업</small></a>
+            <a href="../clio/"><span class="ico ico-clio">✦</span><b>Clio AI</b><small>수업을 만들고, 스스로 풀게 돕는 AI</small></a>
+            <a href="../lens/"><span class="ico ico-lens">◎</span><b>Clio Lens</b><small>코드 위에 그려 주는 시각적 학습</small></a>
+            <a href="../integrity/"><span class="ico ico-shield">✓</span><b>부정행위 방지</b><small>제출 서명과 원본 기준 재채점</small></a>
+          </div>
+        </div>
+        <a href="../student/">학생 가이드</a>
+        <a href="../teacher/">교사 가이드</a>
+        <a href="../support/">고객지원</a>
+        <a class="header-cta" href="../download/">다운로드</a>
+      </nav>
+      <div class="site-account" data-site-account aria-label="계정"></div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="fx-hero on-dark" aria-labelledby="page-title">
+      <div class="glow glow-a"></div><div class="glow glow-b"></div>
+      <div class="wrap fx-hero-inner stack hero-in">
+        <span class="chip"><i></i>Server · 서버 상태</span>
+        <h1 id="page-title" class="h-xl">ClassTime<br><span class="grad-text">서버 상태</span></h1>
+        <p class="lead">서버가 직접 각 구성 요소에 접속해 본 결과를 보여 줍니다. 운영자가 입력한 값이 아니며, 이 페이지는 1분마다 자동으로 새로 고칩니다.</p>
+      </div>
+    </section>
+
+    <section class="sec sec-white" aria-labelledby="status-title">
+      <div class="wrap status-wrap">
+        <div id="status-overall" class="status-overall" data-state="loading" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <div>
+            <h2 id="status-title" class="status-overall-title">상태를 확인하는 중입니다…</h2>
+            <p id="status-checked" class="status-checked"></p>
+          </div>
+          <button id="status-refresh" class="btn btn-ghost status-refresh" type="button">다시 확인</button>
+        </div>
+
+        <h3 class="status-heading">구성 요소</h3>
+        <ul id="status-components" class="status-list" aria-label="구성 요소 상태"></ul>
+
+        <div id="status-incidents-block" hidden>
+          <h3 class="status-heading">진행 중인 장애</h3>
+          <ul id="status-incidents" class="status-notes"></ul>
+        </div>
+
+        <div id="status-notices-block" hidden>
+          <h3 class="status-heading">공지</h3>
+          <ul id="status-notices" class="status-notes"></ul>
+        </div>
+
+        <p class="status-foot">문제가 계속되면 <a href="../support/">고객지원</a>으로 알려 주세요.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div><a class="brand" href="../"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a><p>오프라인 코딩 수업 · 비공개 온라인 교육 운영. Windows 11 x64 · Java · Python · C# · C · C++</p></div>
+      <nav class="footer-col" aria-label="기능 소개"><h4>FEATURES</h4><a href="../online/">온라인 수업</a><a href="../offline/">오프라인 수업</a><a href="../clio/">Clio AI</a><a href="../lens/">Clio Lens</a><a href="../integrity/">부정행위 방지</a></nav>
+      <nav class="footer-col" aria-label="가이드와 지원"><h4>GUIDES</h4><a href="../download/">다운로드</a><a href="../student/">학생 가이드</a><a href="../teacher/">교사 가이드</a><a href="../support/">고객지원 · FAQ</a></nav>
+      <nav class="footer-col" aria-label="서버"><h4>SERVER</h4><a href="./" aria-current="page">서버 상태</a></nav>
+      <nav class="footer-col" aria-label="프로젝트와 약관"><h4>PROJECT</h4><a href="https://github.com/tharu8813/ClassTime">GitHub 저장소</a><a href="https://github.com/tharu8813/ClassTime/releases">릴리스</a><a href="https://github.com/tharu8813/ClassTime/issues">오류 제보</a><a href="https://github.com/tharu8813/ClassTime/security/policy">보안 정책</a><a href="../support/#legal">약관 · 개인정보(초안)</a><a href="https://github.com/tharu8813/ClassTime/blob/main/LICENSE">MIT 라이선스</a></nav>
+    </div>
+    <div class="wrap footer-bottom"><span>© ClassTime · MIT License</span><span>고객지원</span></div>
+  </footer>
+</body>
+</html>

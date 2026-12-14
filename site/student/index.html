@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="../assets/wiki.css">
   <script>document.documentElement.classList.add('js')</script>
   <script src="../assets/ct.js" defer></script>
+  <script type="module" src="../assets/account-menu.mjs"></script>
   <script src="../assets/wiki.js" defer></script>
 </head>
 <body class="wiki-body">
@@ -34,13 +35,12 @@
             <a href="../integrity/"><span class="ico ico-shield">✓</span><b>부정행위 방지</b><small>제출 서명과 원본 기준 재채점</small></a>
           </div>
         </div>
-        <a href="../free-launch/">비공개 운영 정책</a>
         <a href="./" aria-current="page">학생 가이드</a>
         <a href="../teacher/">교사 가이드</a>
-        <a href="../account/">계정</a>
         <a href="../support/">고객지원</a>
         <a class="header-cta" href="../download/">다운로드</a>
       </nav>
+      <div class="site-account" data-site-account aria-label="계정"></div>
     </div>
   </header>
 
@@ -522,7 +522,7 @@
       <article class="wiki-page" id="online" data-group="온라인 수업" data-title="온라인 수업 참여와 제출">
         <h1>온라인 수업 참여와 제출</h1>
         <p class="summary">온라인 수업 안내를 받은 학생은 ClassTime 계정으로 로그인하고 강의 코드를 한 번 등록해 교사 승인을 받습니다.</p>
-        <div class="co"><b>계정 만들기</b><p>온라인 계정은 <a href="https://account-dev.class-time.app/signup/">ClassTime 계정 페이지</a>에서 만듭니다. 온라인 수업은 선생님이 안내한 학생용 설치본에서 사용하며, 기존 오프라인 <code>.classtime</code> 파일은 계정 없이 사용할 수 있습니다. <a href="../account/">계정 안내 보기</a></p></div>
+        <div class="co"><b>계정 만들기</b><p>온라인 계정은 <a href="https://account-dev.class-time.app/signup/">ClassTime 계정 페이지</a>에서 만듭니다. 온라인 수업은 선생님이 안내한 학생용 설치본에서 사용하며, 기존 오프라인 <code>.classtime</code> 파일은 계정 없이 사용할 수 있습니다.</p></div>
         <h2>1. 온라인 계정과 파일 비밀번호의 차이</h2>
         <ul class="defs">
           <li><b>온라인 계정</b><span>이메일과 비밀번호로 로그인해 클라우드 수업 참여·자동 저장·다른 PC 이어가기를 쓸 때 사용합니다.</span></li>

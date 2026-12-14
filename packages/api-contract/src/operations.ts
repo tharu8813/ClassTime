@@ -234,7 +234,13 @@ export const AdminUserSummary = z.object({
   locale: z.string(),
   roles: z.array(z.string()),
   createdAt: Timestamp,
+  // Sign-in state from Supabase Auth. Absent when the Auth admin lookup was unavailable.
+  suspended: z.boolean().optional(),
+  emailConfirmed: z.boolean().optional(),
+  lastSignInAt: Timestamp.nullable().optional(),
 });
+export const AdminUserRoleFilter = z.enum(['student', 'teacher', 'admin', 'none']);
+export type AdminUserRoleFilter = z.infer<typeof AdminUserRoleFilter>;
 export type AdminUserSummary = z.infer<typeof AdminUserSummary>;
 
 export const AdminUserRestrictionRequest = z.strictObject({

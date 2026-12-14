@@ -556,3 +556,408 @@ a {
     transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
   }
 }
+
+/* ── 운영자 콘솔 앱 레이아웃 (index.html, body.ops-app) ──────────────────────────
+   상단 바 + 왼쪽 메뉴 + 본문. 미리보기 페이지(teacher-review/, teacher-local/)는 body.ops-app이 아니므로
+   아래 규칙의 영향을 받지 않는다. */
+body.ops-app {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+body.ops-app > .ops-shell {
+  flex: 1 0 auto;
+}
+
+.ops-app .ops-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  padding: var(--space-2) var(--space-4);
+}
+
+.ops-app .ops-header-inner {
+  max-width: none;
+  min-height: 40px;
+}
+
+.ops-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.ops-app .ops-topbar .ops-conn {
+  color: #f4f7fc;
+}
+
+.ops-session {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ops-session[hidden] {
+  display: none;
+}
+
+.ops-session-info {
+  color: var(--night-muted);
+  font-size: var(--font-ui);
+  margin-right: var(--space-2);
+}
+
+.ops-btn.ops-btn-night {
+  background: transparent;
+  border-color: #ffffff40;
+  color: #f4f7fc;
+}
+
+.ops-btn.ops-btn-night:hover:not(:disabled) {
+  background: #ffffff1a;
+}
+
+.ops-toast {
+  position: fixed;
+  right: var(--space-6);
+  bottom: var(--space-6);
+  z-index: 30;
+  max-width: min(440px, calc(100vw - 2 * var(--space-6)));
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+
+.ops-toast:empty {
+  display: none;
+}
+
+.ops-toast[data-tone='error'] {
+  border-left-color: var(--err);
+}
+
+.ops-toast[data-tone='ok'] {
+  border-left-color: var(--ok);
+}
+
+.ops-app .ops-shell {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+}
+
+/* 로그인 */
+.ops-login {
+  width: min(420px, calc(100% - 2 * var(--space-4)));
+  margin: 10vh auto var(--space-8);
+  padding: var(--space-8) var(--space-6) var(--space-6);
+  box-shadow: var(--shadow);
+}
+
+.ops-login[hidden] {
+  display: none;
+}
+
+.ops-login-logo {
+  width: 44px;
+  height: 44px;
+}
+
+.ops-login > p {
+  margin: 0;
+}
+
+.ops-btn-block {
+  width: 100%;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  text-decoration: none;
+}
+
+/* 콘솔: 메뉴 + 본문 */
+.ops-console {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  min-height: calc(100vh - 56px);
+}
+
+.ops-console[hidden] {
+  display: none;
+}
+
+.ops-sidebar {
+  position: sticky;
+  top: 56px;
+  align-self: start;
+  height: calc(100vh - 56px);
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-3);
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+}
+
+.ops-sidebar .ops-tabs {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 2px;
+  border-bottom: 0;
+}
+
+.ops-nav-group {
+  margin: var(--space-4) var(--space-3) var(--space-1);
+  color: var(--text-dim);
+  font-size: var(--font-caption);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.ops-nav-group:first-child {
+  margin-top: 0;
+}
+
+.ops-sidebar .ops-tab {
+  justify-content: space-between;
+  width: 100%;
+  min-height: 36px;
+  border-bottom: 0;
+  border-left: 3px solid transparent;
+  border-radius: var(--radius);
+  text-align: left;
+}
+
+.ops-sidebar .ops-tab.active,
+.ops-sidebar .ops-tab[aria-selected='true'] {
+  background: var(--bg-active);
+  border-left-color: var(--accent);
+}
+
+.ops-sidebar .ops-tab:focus-visible,
+.ops-seg-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.ops-content {
+  width: 100%;
+  max-width: 1240px;
+  padding: var(--space-6) var(--space-8) var(--space-8);
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+}
+
+.ops-content .ops-panel {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+}
+
+.ops-content .ops-panel[hidden] {
+  display: none;
+}
+
+.ops-content .ops-panel h2 {
+  font-size: 20px;
+}
+
+/* 계정 목록 */
+.ops-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.ops-seg {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+}
+
+.ops-seg-btn {
+  min-height: 28px;
+  padding: 2px 12px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--font-ui);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ops-seg-btn:hover {
+  color: var(--text-strong);
+}
+
+.ops-seg-btn[aria-pressed='true'] {
+  background: var(--bg);
+  color: var(--accent);
+  box-shadow: 0 1px 3px #30446433;
+}
+
+.ops-search {
+  display: flex;
+  gap: var(--space-2);
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
+.ops-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 5px 10px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+}
+
+.ops-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.ops-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.ops-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-ui);
+}
+
+.ops-table th {
+  position: sticky;
+  top: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-raised);
+  color: var(--text-dim);
+  font-size: var(--font-caption);
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+
+.ops-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.ops-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.ops-table tbody tr:hover td {
+  background: var(--bg-raised);
+}
+
+.ops-table .ops-pill {
+  white-space: nowrap;
+}
+
+.ops-table td .ops-pill + .ops-pill {
+  margin-left: var(--space-1);
+}
+
+.ops-user-name {
+  min-width: 160px;
+}
+
+.ops-user-name strong {
+  display: block;
+  color: var(--text-strong);
+}
+
+.ops-user-name .ops-mono {
+  font-size: var(--font-caption);
+}
+
+.ops-nowrap {
+  white-space: nowrap;
+}
+
+.ops-cell-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ops-cell-actions .ops-btn + .ops-btn {
+  margin-left: var(--space-1);
+}
+
+.ops-table .ops-empty {
+  padding: var(--space-6);
+  text-align: center;
+}
+
+.ops-center {
+  justify-content: center;
+}
+
+.ops-app .ops-footer {
+  max-width: none;
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+@media (max-width: 860px) {
+  .ops-console {
+    grid-template-columns: 1fr;
+  }
+
+  .ops-sidebar {
+    position: static;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding: var(--space-2);
+  }
+
+  .ops-sidebar .ops-tabs {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+
+  .ops-sidebar .ops-tab {
+    width: auto;
+    flex: none;
+    border-left: 0;
+    border-bottom: 3px solid transparent;
+  }
+
+  .ops-sidebar .ops-tab[aria-selected='true'] {
+    border-bottom-color: var(--accent);
+  }
+
+  .ops-nav-group {
+    display: none;
+  }
+
+  .ops-content {
+    padding: var(--space-4);
+  }
+}

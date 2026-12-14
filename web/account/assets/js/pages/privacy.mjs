@@ -196,6 +196,15 @@ async function main() {
     $('[data-received-status]').textContent = STATUS_KO[result.request?.status] || result.request?.status || '접수됨';
     showView('received');
   });
+
+  // Already signed in on the website: skip the sign-in form.
+  const resumed = await auth.getSessionInfo?.();
+  if (resumed?.signedIn) {
+    currentEmail = resumed.email;
+    $('[data-signed-in-email]').textContent = maskEmail(currentEmail);
+    showView('manage');
+    await refreshPrivacyState();
+  }
 }
 
 main();

@@ -352,3 +352,18 @@ kbd { display: inline-block; min-width: 1.6em; padding: .05em .42em; border: 1px
   .hl::after { width: 1.25rem; height: 1.25rem; font-size: .65rem; top: -.65rem; left: -.65rem; }
   .callout-tag { display: none; }
 }
+
+/* Top-bar account menu (assets/account-menu.mjs, styles in /account/assets/site-account.css).
+   Before that file loads (or without account pages) the plain 로그인·회원가입 links use these. */
+.header-inner .main-nav { margin-left: auto; }
+.header-inner > .site-account { display: inline-flex; align-items: center; gap: .35rem; flex: none; }
+.site-account .sa-link, .site-account .sa-btn { display: inline-flex; align-items: center; height: 2.3rem; padding: 0 .8rem; border-radius: .6rem; color: inherit; font-weight: 800; font-size: .9rem; text-decoration: none; white-space: nowrap; }
+.site-account .sa-btn { border: 1px solid currentColor; }
+.site-header:not(.is-dark) .site-account .sa-link, .site-header:not(.is-dark) .site-account .sa-btn { color: var(--ink); }
+.site-header:not(.is-dark) .site-account .sa-btn { border-color: #12162a40; }
+.site-header:not(.is-dark) .sa-chip { border-color: #12162a26; background: #12162a0a; color: var(--ink); }
+@media (max-width: 880px) {
+  .header-inner > .site-account { order: 2; margin-left: auto; }
+  .header-inner > .nav-toggle { order: 3; }
+  .site-account .sa-link { padding: 0 .55rem; }
+}

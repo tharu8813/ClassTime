@@ -7,6 +7,7 @@ import {
   AdminPrivacyRequest,
   AdminSupportTicketDetail,
   AdminUserRestrictionResult,
+  AdminUserSummary,
   ErrorResponse,
   ServiceAnnouncement,
   ServiceIncident,
@@ -495,5 +496,99 @@ describe('minimal admin API (/v1/admin/*)', () => {
     expect(auditInserts.some((a) => a['action'] === 'support_ticket.update')).toBe(true);
     expect(auditInserts.some((a) => a['action'] === 'support_ticket.reply')).toBe(true);
     expect(auditInserts.some((a) => a['action'] === 'privacy_request.update')).toBe(true);
+  });
+  it('lists every account with role filter, paging and sign-in state, without emails', async () => {
+    const STUDENT_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const TEACHER_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const profileRows = [
+      { id: STUDENT_A, display_name: '학생 A', locale: 'ko-KR', created_at: NOW },
+      { id: TEACHER_B, display_name: '교사 B', locale: 'ko-KR', created_at: NOW },
+    ];
+    const roleRows = [
+      { user_id: STUDENT_A, role: 'student' },
+      { user_id: TEACHER_B, role: 'teacher' },
+    ];
+    const db = fakeDb(
+      { roles: ['admin'] },
+      {
+        'GET /rest/v1/user_roles': (call) => {
+          const userId = call.url.searchParams.get('user_id');
+          const role = call.url.searchParams.get('role');
+          // The caller's own admin check.
+          if (userId === `eq.${TEST_USER_ID}`) return Response.json([{ role: 'admin' }]);
+          if (role) return Response.json(roleRows.filter((row) => `eq.${row.role}` === role).map((row) => ({ user_id: row.user_id })));
+          if (userId?.startsWith('in.')) return Response.json(roleRows.filter((row) => userId.includes(row.user_id)));
+          return Response.json(roleRows.map((row) => ({ user_id: row.user_id })));
+        },
+        'GET /rest/v1/profiles': (call) => {
+          const id = call.url.searchParams.get('id');
+          const limit = Number(call.url.searchParams.get('limit'));
+          const offset = Number(call.url.searchParams.get('offset') ?? 0);
+          let rows = profileRows;
+          if (id?.startsWith('in.')) rows = rows.filter((row) => id.includes(row.id));
+          if (id?.startsWith('not.in.')) rows = rows.filter((row) => !id.includes(row.id));
+          return Response.json(rows.slice(offset, offset + limit));
+        },
+        'GET /auth/v1/admin/users': () =>
+          Response.json({
+            users: [
+              { id: STUDENT_A, email: 'student@example.test', banned_until: '2126-01-01T00:00:00Z', email_confirmed_at: NOW, last_sign_in_at: NOW },
+              { id: TEACHER_B, email: 'teacher@example.test', banned_until: null, email_confirmed_at: null, last_sign_in_at: null },
+            ],
+          }),
+      },
+    );
+    const app = await makeTestApp({ fetch: db.fetch });
+    const adminAuth = bearer(await app.signer.sign(validClaims()));
+    const list = async (query: string) => {
+      const res = await app.request(`/v1/admin/users${query}`, { headers: adminAuth }, serverEnv());
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).not.toContain('@example.test');
+      return JSON.parse(text) as { data: unknown[]; page: { nextCursor: string | null } };
+    };
+
+    // Everyone, with ban / email confirmation / last sign-in from Auth.
+    const all = await list('');
+    const users = all.data.map((item) => AdminUserSummary.parse(item));
+    expect(users.map((u) => u.displayName)).toEqual(['학생 A', '교사 B']);
+    expect(users[0]).toMatchObject({ roles: ['student'], suspended: true, emailConfirmed: true, lastSignInAt: NOW });
+    expect(users[1]).toMatchObject({ roles: ['teacher'], suspended: false, emailConfirmed: false, lastSignInAt: null });
+    expect(all.page.nextCursor).toBeNull();
+
+    // Role filter.
+    const teachers = await list('?role=teacher');
+    expect(teachers.data.map((u) => (u as { id: string }).id)).toEqual([TEACHER_B]);
+    const noRole = await list('?role=none');
+    expect(noRole.data).toEqual([]);
+
+    // Paging: a full page returns a cursor that continues after it.
+    const first = await list('?limit=1');
+    expect(first.data).toHaveLength(1);
+    expect(first.page.nextCursor).toBeTruthy();
+    const second = await list(`?limit=1&cursor=${first.page.nextCursor}`);
+    expect((second.data[0] as { id: string }).id).toBe(TEACHER_B);
+
+    const badRole = await app.request('/v1/admin/users?role=owner', { headers: adminAuth }, serverEnv());
+    expect(badRole.status).toBe(400);
+    const badCursor = await app.request('/v1/admin/users?cursor=abc$', { headers: adminAuth }, serverEnv());
+    expect(badCursor.status).toBe(400);
+  });
+
+  it('still lists accounts when Supabase Auth cannot be read', async () => {
+    const db = fakeDb(
+      { roles: ['admin'] },
+      {
+        'GET /rest/v1/profiles': () => Response.json([{ id: OTHER_USER_ID, display_name: '학생', locale: 'ko-KR', created_at: NOW }]),
+        'GET /auth/v1/admin/users': () => new Response('{}', { status: 500 }),
+      },
+    );
+    const app = await makeTestApp({ fetch: db.fetch });
+    const adminAuth = bearer(await app.signer.sign(validClaims()));
+    const res = await app.request('/v1/admin/users', { headers: adminAuth }, serverEnv());
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: Record<string, unknown>[] };
+    expect(body.data[0]?.['displayName']).toBe('학생');
+    expect(body.data[0]).not.toHaveProperty('suspended');
   });
 });

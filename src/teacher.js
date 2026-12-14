@@ -14,6 +14,7 @@ import { openAppSettings } from './shared/app-settings.mjs';
 import { renderRuntimePack } from './shared/runtime-settings.mjs';
 import { showFirstRunWizard } from './shared/startup-wizard.mjs';
 import { startLoginGate } from './shared/login-screen.mjs';
+import { startServiceNotices } from './shared/service-notices.mjs';
 import { enableFileDrop } from './shared/file-drop.mjs';
 const { monaco, javaLsp, csharpLsp } = initializeEditor(api);
 applySyntaxTheme(monaco, readIdeSettings());
@@ -149,6 +150,7 @@ if (reviewId) {
   // Online first: sign in (or choose offline use) before the start screen, unless a file was opened directly.
   const access = launch ? 'offline' : await startLoginGate('teacher');
   setPreferOnline(access === 'online');
+  startServiceNotices();
   // A saved gradebook start cannot be honoured before a workspace is open; the tab is
   // disabled in that state, so land on the workspace instead.
   mode = saved === 'gradebook' && !hasOpenWorkspace() ? 'workspace' : saved;

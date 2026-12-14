@@ -9,6 +9,7 @@ import type {
   AdminSupportTicketDetail,
   AdminSupportTicketItem,
   AdminUserSummary,
+  AdminUserRoleFilter,
   ServiceAnnouncement,
   ServiceComponent,
   ServiceIncident,
@@ -34,6 +35,7 @@ import {
   listFeatureFlags,
   listPrivacyRequests,
   searchUsersMinimal,
+  getAuthUserStates,
   setUserSuspension,
   updateAdminSupportTicket,
   updateComponentStatus,
@@ -478,16 +480,21 @@ export async function patchAdminAnnouncement(
 
 export async function getAdminUsers(
   ctx: DbContext,
-  input: { q?: string | undefined; limit: number },
+  input: { q?: string | undefined; limit: number; role?: AdminUserRoleFilter | undefined; offset?: number | undefined },
 ): Promise<AdminUserSummary[]> {
   const { profiles, rolesByUserId } = await searchUsersMinimal(ctx, input);
-  return profiles.map((p) => ({
-    id: p.id,
-    displayName: p.display_name,
-    locale: p.locale,
-    roles: rolesByUserId.get(p.id) ?? [],
-    createdAt: isoTimestamp(p.created_at),
-  }));
+  const states = await getAuthUserStates(ctx, profiles.map((p) => p.id));
+  return profiles.map((p) => {
+    const state = states?.get(p.id);
+    return {
+      id: p.id,
+      displayName: p.display_name,
+      locale: p.locale,
+      roles: rolesByUserId.get(p.id) ?? [],
+      createdAt: isoTimestamp(p.created_at),
+      ...(state ? { suspended: state.suspended, emailConfirmed: state.emailConfirmed, lastSignInAt: state.lastSignInAt } : {}),
+    };
+  });
 }
 
 export async function restrictAdminUser(

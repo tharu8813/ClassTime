@@ -3,6 +3,7 @@
 // electron/ipc-security.cjs, so only the app's own top-level Student/Editor page may call them:
 // the teacher preview window and the AI tutor window are refused there. Responses never contain
 // tokens, the user id or raw errors, and sign-in arguments are never logged.
+const { createServiceNotices } = require('./service-notices.cjs');
 const { createApiClient } = require('./api-client.cjs');
 const { createCloudAuth } = require('./auth.cjs');
 const { createSessionStore } = require('./session-store.cjs');
@@ -12,11 +13,35 @@ const { CloudError, toPublicError } = require('./errors.cjs');
 
 // Pages of the ClassTime web account site (Phase 2B) the apps may open. Nothing else.
 // Relative to the configured web root, so a path prefix in the root is kept.
-const WEB_PAGES = Object.freeze({ signup: 'account/signup', recover: 'account/recover', account: 'account' });
-const CHANNELS = Object.freeze(['cloud:auth-state', 'cloud:auth-sign-in', 'cloud:auth-sign-out', 'cloud:auth-open-web', 'cloud:status', 'cloud:entitlements']);
+// Paths in the ClassTime website (scripts/build-web-site.cjs): the homepage at the root and the account pages
+// under account/. 계정 관리 opens the profile page. Always with the trailing slash.
+const WEB_PAGES = Object.freeze({ signup: 'account/signup/', recover: 'account/recover/', account: 'account/profile/', support: 'account/support/' });
+// Pages that open already signed in when the app has a session (one-time link, POST /v1/me/web-sign-in-link).
+const SIGNED_IN_WEB_PAGES = Object.freeze({ account: 'profile', support: 'support' });
+const WEB_SIGN_IN_PATH = '/account/auth/confirm/';
+
+/**
+ * Asks the server for a one-time sign-in link to the configured website. Returns null (open the plain page) when
+ * signed out, offline, or the link does not point at the configured site's confirm page: the token never goes
+ * to another origin, and it is never logged.
+ */
+async function webSignInLink(services, page, base) {
+  const web = SIGNED_IN_WEB_PAGES[page];
+  if (!web || !services.api || !services.auth.publicState().signedIn) return null;
+  try {
+    const result = await services.api.request('POST', '/v1/me/web-sign-in-link', { body: { page: web }, retry: false });
+    const url = new URL(String(result?.data?.data?.url ?? result?.data?.url ?? ''));
+    const ok = url.protocol === base.protocol && url.origin === base.origin && url.pathname === WEB_SIGN_IN_PATH
+      && url.searchParams.get('type') === 'magiclink' && url.searchParams.get('next') === web && !url.username && !url.password && !url.hash;
+    return ok ? url : null;
+  } catch {
+    return null;
+  }
+}
+const CHANNELS = Object.freeze(['cloud:auth-state', 'cloud:auth-sign-in', 'cloud:auth-sign-out', 'cloud:auth-open-web', 'cloud:status', 'cloud:entitlements', 'cloud:service-notices']);
 const STATUS_CHECK_INTERVAL_MS = 10_000;
 
-function createCloudServices({ role, version, packaged, userData, safeStorage, fetch, isOnline, env = process.env, log = () => {}, notify = () => {}, now = Date.now }) {
+function createCloudServices({ role, version, packaged, userData, safeStorage, fetch, isOnline, env = process.env, log = () => {}, notify = () => {}, onServiceNotice = () => {}, now = Date.now }) {
   const config = safeResolveCloudConfig({ packaged, env }, log);
   const store = createSessionStore({ userData, safeStorage, log });
   let auth = null;
@@ -27,9 +52,10 @@ function createCloudServices({ role, version, packaged, userData, safeStorage, f
     ? createApiClient({ baseUrl: config.apiBaseUrl, fetch, role, version, auth, status, log, now })
     : null;
   auth.setApi(api);
+  const notices = createServiceNotices({ api, role, userData, notify: onServiceNotice, log, now });
   let lastCheck = 0;
   return {
-    config, auth, status, api, store,
+    config, auth, status, api, store, notices,
     // Disk only; the network check runs in the background after the window has loaded.
     async start() { await auth.restore(); setTimeout(() => { void auth.verifyInBackground(); }, 0); return auth.publicState(); },
     // Snapshot only unless the account panel asks for a check (at most once per 10 s): no start-up traffic.
@@ -46,6 +72,10 @@ const failure = error => ({ ok: false, error: toPublicError(error) });
 function registerCloudHandlers(ipc, { services, shell }) {
   const { auth, config } = services;
   ipc.handle('cloud:auth-state', () => auth.publicState());
+  ipc.handle('cloud:service-notices', async (_event, payload) => {
+    if (!plainObject(payload)) throw new Error('잘못된 요청입니다.');
+    return services.notices.list({ force: payload?.force === true });
+  });
   ipc.handle('cloud:status', async (_event, payload) => {
     if (!plainObject(payload)) throw new Error('잘못된 요청입니다.');
     return services.checkStatus({ check: payload?.check === true });
@@ -72,8 +102,9 @@ function registerCloudHandlers(ipc, { services, shell }) {
       const target = new URL(WEB_PAGES[page], `${config.webAccountUrl}/`);
       const base = new URL(`${config.webAccountUrl}/`);
       if (target.origin !== base.origin) throw new CloudError('invalid_request');
-      await shell.openExternal(target.href);
-      return { ok: true };
+      const signedIn = await webSignInLink(services, page, base);
+      await shell.openExternal((signedIn ?? target).href);
+      return { ok: true, signedIn: Boolean(signedIn) };
     } catch (error) { return failure(error); }
   });
   ipc.handle('cloud:entitlements', async () => {

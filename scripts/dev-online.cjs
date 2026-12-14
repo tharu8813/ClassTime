@@ -18,7 +18,8 @@ const { spawn, spawnSync } = require('node:child_process');
 const { validateBuildCloudProfile, ENV_NAMES } = require('../electron/cloud/config.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORTS = { student: 9222, teacher: 9223 };
+// Renderer debug ports for reload. Not the VS Code debug ports (9222/9223), so both launchers can run at once.
+const PORTS = { student: 9224, teacher: 9225 };
 const HOME_DIR = path.join(os.homedir(), '.classtime');
 
 function parseArgs(argv) {
@@ -27,8 +28,12 @@ function parseArgs(argv) {
   return { roles: target === 'both' ? ['teacher', 'student'] : [target], watch: argv.includes('--watch'), fresh: argv.includes('--fresh') };
 }
 
+function profileFile(env = process.env) {
+  return path.resolve(env.CLASSTIME_DEV_PROFILE || path.join(HOME_DIR, 'dev-online.json'));
+}
+
 function loadProfile(env = process.env) {
-  const file = path.resolve(env.CLASSTIME_DEV_PROFILE || path.join(HOME_DIR, 'dev-online.json'));
+  const file = profileFile(env);
   const relative = path.relative(ROOT, file);
   if (!relative.startsWith('..') && !path.isAbsolute(relative)) throw new Error('개발 서버 설정 파일은 저장소 밖에 두세요.');
   if (!fs.existsSync(file)) {
@@ -53,7 +58,7 @@ function dataDir(role, { fresh = false, env = process.env } = {}) {
 }
 
 function electronArgs(role, dir) {
-  return ['.', `--${role}`, `--classtime-data=${dir}`, '--classtime-vscode-debug'];
+  return [`--remote-debugging-port=${PORTS[role]}`, '--remote-debugging-address=127.0.0.1', '.', `--${role}`, `--classtime-data=${dir}`, '--classtime-vscode-debug'];
 }
 
 // Run node scripts directly (no shell): same steps as npm run build:ui.
@@ -133,4 +138,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { console.error(`[dev-online] ${error.message}`); process.exit(1); });
-module.exports = { parseArgs, loadProfile, cloudEnv, dataDir, electronArgs, PORTS };
+module.exports = { parseArgs, profileFile, loadProfile, cloudEnv, dataDir, electronArgs, PORTS };

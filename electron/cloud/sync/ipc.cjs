@@ -60,6 +60,9 @@ function assertUuid(value) {
 
 function failure(error) {
   if (error instanceof CloudError) return { ok: false, error: toPublicError(error) };
+  // The lock message names the local file path and is too long for the generic case below, which used
+  // to turn it into '서버에서 문제가 생겼습니다' although the server answered normally.
+  if (error?.code === 'CLASSTIME_WORKSPACE_LOCKED') return { ok: false, error: toPublicError(new CloudError('workspace_locked')) };
   if (error && typeof error.message === 'string' && error.message.length <= 200 && !/[\u0000-\u001f<>]/.test(error.message)) {
     return { ok: false, error: { code: 'invalid_request', message: error.message } };
   }

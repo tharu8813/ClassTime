@@ -12,284 +12,310 @@
   <script src="./assets/config.js"></script>
   <script type="module" src="./assets/admin.mjs"></script>
 </head>
-<body>
+<body class="ops-app">
   <a class="skip-link" href="#main">본문 바로가기</a>
-  <header class="ops-header">
+  <header class="ops-header ops-topbar">
     <div class="ops-header-inner">
       <strong class="ops-brand"><img src="./assets/classtime.svg" alt="" width="26" height="26">ClassTime 운영자 콘솔 <small id="ops-env-label">API 미설정</small></strong>
-      <span class="ops-badge">서비스 운영자 전용 · 학생 코드·성적 열람 불가</span>
+      <div class="ops-topbar-right">
+        <span id="ops-conn" class="ops-conn" data-state="idle">로그인 전</span>
+        <div id="session-bar" class="ops-session" hidden>
+          <span class="ops-session-info" id="session-info"></span>
+          <button type="button" class="ops-btn ops-btn-night" id="btn-refresh">새로 고침</button>
+          <button type="button" class="ops-btn ops-btn-night" id="btn-logout">로그아웃</button>
+        </div>
+      </div>
     </div>
   </header>
 
-  <main id="main" class="ops-main">
-    <section class="ops-card ops-auth-bar" aria-labelledby="auth-title">
-      <div class="ops-auth-head">
-        <div>
-          <h1 id="auth-title">운영자 로그인</h1>
-          <p class="ops-muted" id="auth-help">ClassTime 운영자 계정으로 로그인하세요. 로그인 정보는 이 탭의 메모리에만 두며, 새로 고치거나 탭을 닫으면 다시 로그인해야 합니다.</p>
-        </div>
-        <span id="ops-conn" class="ops-conn" data-state="idle">로그인 전</span>
-      </div>
-      <form id="login-form" class="ops-row">
-        <div class="ops-field ops-grow">
+  <p id="ops-status-msg" class="ops-status ops-toast" role="status" aria-live="polite"></p>
+
+  <main id="main" class="ops-main ops-shell">
+    <section class="ops-card ops-auth-bar ops-login" id="auth-card" aria-labelledby="auth-title">
+      <img class="ops-login-logo" src="./assets/classtime.svg" alt="" width="44" height="44">
+      <h1 id="auth-title">운영자 로그인</h1>
+      <p class="ops-muted" id="auth-help">ClassTime 운영자 계정으로 로그인하세요. 로그인 정보는 이 탭의 메모리에만 두며, 새로 고치거나 탭을 닫으면 다시 로그인해야 합니다.</p>
+      <form id="login-form" class="ops-stack">
+        <div class="ops-field">
           <label for="login-email">이메일</label>
           <input id="login-email" type="email" autocomplete="username" spellcheck="false" maxlength="254" required>
         </div>
-        <div class="ops-field ops-grow">
+        <div class="ops-field">
           <label for="login-password">비밀번호</label>
           <input id="login-password" type="password" autocomplete="current-password" maxlength="1024" required>
         </div>
-        <button type="submit" class="ops-btn primary" id="btn-login">로그인</button>
-        <a class="ops-btn quiet" id="password-reset-link" href="#" rel="noopener noreferrer" target="_blank" hidden>비밀번호 재설정</a>
+        <button type="submit" class="ops-btn primary ops-btn-block" id="btn-login">로그인</button>
+        <a class="ops-btn quiet ops-btn-block" id="password-reset-link" href="#" rel="noopener noreferrer" target="_blank" hidden>비밀번호 재설정</a>
       </form>
-      <div id="session-bar" class="ops-row ops-between" hidden>
-        <p class="ops-muted" id="session-info"></p>
-        <div class="ops-row">
-          <button type="button" class="ops-btn" id="btn-refresh">새로 고침</button>
-          <button type="button" class="ops-btn quiet" id="btn-logout">로그아웃</button>
-        </div>
-      </div>
-      <p id="ops-status-msg" class="ops-status" role="status" aria-live="polite"></p>
+      <p class="ops-note">서비스 운영자 전용 화면입니다. 학생 코드·성적은 볼 수 없습니다.</p>
     </section>
 
-    <div id="console-area" class="ops-stack" hidden>
-    <div class="ops-tabs" role="tablist" aria-label="운영 섹션">
-      <button type="button" class="ops-tab active" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview">개요</button>
-      <button type="button" class="ops-tab" role="tab" id="tab-incidents" aria-controls="panel-incidents" aria-selected="false" tabindex="-1" data-tab="incidents">장애·공지 <span class="ops-count" id="count-incidents" hidden></span></button>
-      <button type="button" class="ops-tab" role="tab" id="tab-flags" aria-controls="panel-flags" aria-selected="false" tabindex="-1" data-tab="flags">운영 플래그</button>
-      <button type="button" class="ops-tab" role="tab" id="tab-support" aria-controls="panel-support" aria-selected="false" tabindex="-1" data-tab="support">고객 문의 <span class="ops-count" id="count-support" hidden></span></button>
-      <button type="button" class="ops-tab" role="tab" id="tab-users" aria-controls="panel-users" aria-selected="false" tabindex="-1" data-tab="users">사용자·탈퇴 <span class="ops-count" id="count-privacy" hidden></span></button>
-      <button type="button" class="ops-tab" role="tab" id="tab-logs" aria-controls="panel-logs" aria-selected="false" tabindex="-1" data-tab="logs">오류·감사 로그</button>
-    </div>
-
-    <section class="ops-panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0" data-panel="overview">
-      <div class="ops-panel-head">
-        <div>
-          <h2>서비스 개요</h2>
-          <p class="ops-muted" id="overview-synced">로그인하면 최신 값을 불러옵니다.</p>
+    <div id="console-area" class="ops-console" hidden>
+      <nav class="ops-sidebar" aria-label="운영 메뉴">
+        <div class="ops-tabs" role="tablist" aria-label="운영 섹션" aria-orientation="vertical">
+        <span class="ops-nav-group" aria-hidden="true">서비스</span>
+        <button type="button" class="ops-tab active" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview"><span>개요</span></button>
+        <button type="button" class="ops-tab" role="tab" id="tab-incidents" aria-controls="panel-incidents" aria-selected="false" tabindex="-1" data-tab="incidents"><span>장애·공지</span> <span class="ops-count" id="count-incidents" hidden></span></button>
+        <button type="button" class="ops-tab" role="tab" id="tab-flags" aria-controls="panel-flags" aria-selected="false" tabindex="-1" data-tab="flags"><span>운영 플래그</span></button>
+        <span class="ops-nav-group" aria-hidden="true">사용자</span>
+        <button type="button" class="ops-tab" role="tab" id="tab-users" aria-controls="panel-users" aria-selected="false" tabindex="-1" data-tab="users"><span>계정</span></button>
+        <button type="button" class="ops-tab" role="tab" id="tab-privacy" aria-controls="panel-privacy" aria-selected="false" tabindex="-1" data-tab="privacy"><span>탈퇴·개인정보</span> <span class="ops-count" id="count-privacy" hidden></span></button>
+        <button type="button" class="ops-tab" role="tab" id="tab-support" aria-controls="panel-support" aria-selected="false" tabindex="-1" data-tab="support"><span>고객 문의</span> <span class="ops-count" id="count-support" hidden></span></button>
+        <span class="ops-nav-group" aria-hidden="true">기록</span>
+        <button type="button" class="ops-tab" role="tab" id="tab-logs" aria-controls="panel-logs" aria-selected="false" tabindex="-1" data-tab="logs"><span>오류·감사 로그</span></button>
         </div>
-        <button type="button" class="ops-btn" id="btn-collect-usage" disabled>사용량 수집</button>
-      </div>
-      <h3>지표</h3>
-      <div class="ops-grid" id="overview-metrics"></div>
-      <div class="ops-split">
-        <div>
-          <h3>경보</h3>
-          <div id="overview-alerts" class="ops-stack"></div>
+      </nav>
+      <div class="ops-content">
+      <section class="ops-panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0" data-panel="overview">
+        <div class="ops-panel-head">
+          <div>
+            <h2>서비스 개요</h2>
+            <p class="ops-muted" id="overview-synced">로그인하면 최신 값을 불러옵니다.</p>
+          </div>
+          <button type="button" class="ops-btn" id="btn-collect-usage" disabled>사용량 수집</button>
         </div>
-        <div>
-          <h3>무료 한도 (80%에서 경고)</h3>
-          <div id="overview-budgets" class="ops-stack"></div>
+        <h3>지표</h3>
+        <div class="ops-grid" id="overview-metrics"></div>
+        <div class="ops-split">
+          <div>
+            <h3>경보</h3>
+            <div id="overview-alerts" class="ops-stack"></div>
+          </div>
+          <div>
+            <h3>무료 한도 (80%에서 경고)</h3>
+            <div id="overview-budgets" class="ops-stack"></div>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <section class="ops-panel" id="panel-incidents" role="tabpanel" aria-labelledby="tab-incidents" tabindex="0" data-panel="incidents" hidden>
-      <div class="ops-panel-head">
-        <div>
-          <h2>장애·공지</h2>
-          <p class="ops-muted">구성 요소 상태와 장애는 상태 페이지에, 공지는 앱과 계정 페이지에 표시됩니다.</p>
+      <section class="ops-panel" id="panel-users" role="tabpanel" aria-labelledby="tab-users" tabindex="0" data-panel="users" hidden>
+        <div class="ops-panel-head">
+          <div>
+            <h2>계정</h2>
+            <p class="ops-muted">가입한 학생·교사·운영자 계정을 모두 봅니다. 이메일·제출 코드·성적은 이 화면에 나오지 않습니다.</p>
+          </div>
+          <button type="button" class="ops-btn" id="btn-users-reload">목록 새로 고침</button>
         </div>
-      </div>
-
-      <h3>구성 요소 상태</h3>
-      <div id="components-admin-list" class="ops-grid"></div>
-
-      <div class="ops-split">
-        <div>
-          <h3>장애</h3>
-          <div id="incidents-admin-list" class="ops-stack"></div>
-          <h3>새 장애 등록</h3>
-          <form id="incident-form" class="ops-stack ops-card-sub">
-            <div class="ops-row">
-              <div class="ops-field">
-                <label for="inc-component">구성 요소</label>
-                <select id="inc-component">
-                  <option value="api">API</option>
-                  <option value="auth">로그인</option>
-                  <option value="database">데이터베이스</option>
-                  <option value="storage">저장소</option>
-                  <option value="email">이메일</option>
-                </select>
-              </div>
-              <div class="ops-field">
-                <label for="inc-severity">심각도</label>
-                <select id="inc-severity">
-                  <option value="minor">경미</option>
-                  <option value="major">주요</option>
-                  <option value="critical">심각</option>
-                </select>
-              </div>
-            </div>
-            <div class="ops-field">
-              <label for="inc-title">제목</label>
-              <input id="inc-title" type="text" maxlength="200" required>
-            </div>
-            <div class="ops-field">
-              <label for="inc-message">첫 안내 (선택)</label>
-              <textarea id="inc-message" rows="2" maxlength="10000"></textarea>
-            </div>
-            <div class="ops-row">
-              <button type="submit" class="ops-btn primary">장애 등록</button>
-            </div>
+        <div class="ops-toolbar">
+          <div class="ops-seg" role="group" aria-label="역할로 거르기" id="user-role-filter">
+            <button type="button" class="ops-seg-btn" data-role="" aria-pressed="true">전체</button>
+            <button type="button" class="ops-seg-btn" data-role="student" aria-pressed="false">학생</button>
+            <button type="button" class="ops-seg-btn" data-role="teacher" aria-pressed="false">교사</button>
+            <button type="button" class="ops-seg-btn" data-role="admin" aria-pressed="false">운영자</button>
+            <button type="button" class="ops-seg-btn" data-role="none" aria-pressed="false">역할 없음</button>
+          </div>
+          <form id="user-search-form" class="ops-search" role="search">
+            <label class="ops-sr" for="user-search-q">표시 이름 또는 사용자 ID</label>
+            <input id="user-search-q" type="search" maxlength="100" placeholder="표시 이름 또는 사용자 ID">
+            <button type="submit" class="ops-btn">검색</button>
           </form>
         </div>
-        <div>
-          <h3>서비스 공지</h3>
-          <div id="announcements-admin-list" class="ops-stack"></div>
-          <h3>새 공지</h3>
-          <form id="announcement-form" class="ops-stack ops-card-sub">
-            <div class="ops-row">
-              <div class="ops-field">
-                <label for="ann-kind">유형</label>
-                <select id="ann-kind">
-                  <option value="maintenance">점검</option>
-                  <option value="general">일반</option>
-                  <option value="release">업데이트</option>
-                  <option value="security">보안</option>
-                </select>
-              </div>
-              <div class="ops-field">
-                <label for="ann-audience">대상</label>
-                <select id="ann-audience">
-                  <option value="all">전체</option>
-                  <option value="teacher">교사</option>
-                  <option value="student">학생</option>
-                </select>
-              </div>
-            </div>
-            <div class="ops-field">
-              <label for="ann-title">제목</label>
-              <input id="ann-title" type="text" maxlength="200" required>
-            </div>
-            <div class="ops-field">
-              <label for="ann-body">내용</label>
-              <textarea id="ann-body" rows="3" maxlength="30000" required></textarea>
-            </div>
-            <div class="ops-row">
-              <button type="submit" class="ops-btn primary">공지 게시</button>
-            </div>
-          </form>
+        <p class="ops-muted" id="users-summary" aria-live="polite"></p>
+        <div class="ops-table-wrap">
+          <table class="ops-table">
+            <thead>
+              <tr><th scope="col">이름</th><th scope="col">역할</th><th scope="col">상태</th><th scope="col">가입</th><th scope="col">마지막 로그인</th><th scope="col"><span class="ops-sr">관리</span></th></tr>
+            </thead>
+            <tbody id="users-admin-list"></tbody>
+          </table>
         </div>
-      </div>
-    </section>
+        <div class="ops-row ops-center">
+          <button type="button" class="ops-btn" id="btn-users-more" hidden>더 보기</button>
+        </div>
+        <p class="ops-note">이용 제한은 로그인을 막고 이미 로그인한 기기의 세션도 끊습니다. 운영자 계정은 제한할 수 없습니다. 계정 삭제는 [탈퇴·개인정보] 탭의 요청 절차로 처리합니다.</p>
+      </section>
 
-    <section class="ops-panel" id="panel-flags" role="tabpanel" aria-labelledby="tab-flags" tabindex="0" data-panel="flags" hidden>
-      <div class="ops-panel-head">
-        <div>
-          <h2>운영 플래그</h2>
-          <p class="ops-muted">결제·무료 출시 플래그는 비공개 운영 정책으로 잠겨 있습니다. 메일 발송과 자동 정리는 끄기만 할 수 있습니다.</p>
+      <section class="ops-panel" id="panel-privacy" role="tabpanel" aria-labelledby="tab-privacy" tabindex="0" data-panel="privacy" hidden>
+        <div class="ops-panel-head">
+          <div>
+            <h2>탈퇴·개인정보 요청</h2>
+            <p class="ops-muted">사용자가 계정 사이트에서 보낸 요청입니다. 접수 → 본인 확인 → 처리 중 순서로 진행합니다.</p>
+          </div>
         </div>
-      </div>
-      <div id="flags-list" class="ops-stack"></div>
-    </section>
+        <div id="privacy-requests-list" class="ops-stack"></div>
+      </section>
 
-    <section class="ops-panel" id="panel-support" role="tabpanel" aria-labelledby="tab-support" tabindex="0" data-panel="support" hidden>
-      <div class="ops-panel-head">
-        <div>
-          <h2>고객 문의</h2>
-          <p class="ops-muted">내부 메모는 사용자에게 보이지 않습니다.</p>
+      <section class="ops-panel" id="panel-support" role="tabpanel" aria-labelledby="tab-support" tabindex="0" data-panel="support" hidden>
+        <div class="ops-panel-head">
+          <div>
+            <h2>고객 문의</h2>
+            <p class="ops-muted">내부 메모는 사용자에게 보이지 않습니다.</p>
+          </div>
+          <div class="ops-field">
+            <label for="support-filter">상태</label>
+            <select id="support-filter">
+              <option value="">전체</option>
+              <option value="open">새 문의</option>
+              <option value="in_progress">처리 중</option>
+              <option value="waiting_user">사용자 답변 대기</option>
+              <option value="resolved">해결됨</option>
+              <option value="closed">종료</option>
+            </select>
+          </div>
         </div>
-        <div class="ops-field">
-          <label for="support-filter">상태</label>
-          <select id="support-filter">
-            <option value="">전체</option>
-            <option value="open">새 문의</option>
-            <option value="in_progress">처리 중</option>
-            <option value="waiting_user">사용자 답변 대기</option>
-            <option value="resolved">해결됨</option>
-            <option value="closed">종료</option>
-          </select>
-        </div>
-      </div>
-      <div class="ops-split">
-        <div>
-          <h3>목록</h3>
-          <div id="support-admin-list" class="ops-stack"></div>
-        </div>
-        <div>
-          <h3>상세</h3>
-          <p id="support-admin-empty" class="ops-empty">왼쪽에서 문의를 여세요.</p>
-          <div id="support-admin-detail" class="ops-stack" hidden>
-            <div class="ops-card-sub ops-stack">
-              <strong id="admin-ticket-subject"></strong>
-              <div class="ops-row">
-                <button type="button" class="ops-btn" id="btn-ticket-assign">내게 배정</button>
-                <button type="button" class="ops-btn" id="btn-ticket-progress">처리 중</button>
-                <button type="button" class="ops-btn" id="btn-ticket-waiting">답변 대기</button>
-                <button type="button" class="ops-btn" id="btn-ticket-resolve">해결됨</button>
-                <button type="button" class="ops-btn" id="btn-ticket-close">종료</button>
+        <div class="ops-split">
+          <div>
+            <h3>목록</h3>
+            <div id="support-admin-list" class="ops-stack"></div>
+          </div>
+          <div>
+            <h3>상세</h3>
+            <p id="support-admin-empty" class="ops-empty">왼쪽에서 문의를 여세요.</p>
+            <div id="support-admin-detail" class="ops-stack" hidden>
+              <div class="ops-card-sub ops-stack">
+                <strong id="admin-ticket-subject"></strong>
+                <div class="ops-row">
+                  <button type="button" class="ops-btn" id="btn-ticket-assign">내게 배정</button>
+                  <button type="button" class="ops-btn" id="btn-ticket-progress">처리 중</button>
+                  <button type="button" class="ops-btn" id="btn-ticket-waiting">답변 대기</button>
+                  <button type="button" class="ops-btn" id="btn-ticket-resolve">해결됨</button>
+                  <button type="button" class="ops-btn" id="btn-ticket-close">종료</button>
+                </div>
               </div>
+              <div id="admin-ticket-messages" class="ops-stack"></div>
+              <form id="admin-reply-form" class="ops-stack ops-card-sub">
+                <div class="ops-field">
+                  <label for="admin-reply-vis">공개 범위</label>
+                  <select id="admin-reply-vis">
+                    <option value="customer">사용자에게 답변</option>
+                    <option value="internal">내부 메모</option>
+                  </select>
+                </div>
+                <div class="ops-field">
+                  <label for="admin-reply-body">내용</label>
+                  <textarea id="admin-reply-body" rows="4" maxlength="20000" required></textarea>
+                </div>
+                <div class="ops-row">
+                  <button type="submit" class="ops-btn primary">등록</button>
+                </div>
+              </form>
             </div>
-            <div id="admin-ticket-messages" class="ops-stack"></div>
-            <form id="admin-reply-form" class="ops-stack ops-card-sub">
-              <div class="ops-field">
-                <label for="admin-reply-vis">공개 범위</label>
-                <select id="admin-reply-vis">
-                  <option value="customer">사용자에게 답변</option>
-                  <option value="internal">내부 메모</option>
-                </select>
+          </div>
+        </div>
+      </section>
+
+      <section class="ops-panel" id="panel-incidents" role="tabpanel" aria-labelledby="tab-incidents" tabindex="0" data-panel="incidents" hidden>
+        <div class="ops-panel-head">
+          <div>
+            <h2>장애·공지</h2>
+            <p class="ops-muted">구성 요소 상태와 장애는 상태 페이지에, 공지는 앱과 계정 페이지에 표시됩니다.</p>
+          </div>
+        </div>
+
+        <h3>구성 요소 상태</h3>
+        <div id="components-admin-list" class="ops-grid"></div>
+
+        <div class="ops-split">
+          <div>
+            <h3>장애</h3>
+            <div id="incidents-admin-list" class="ops-stack"></div>
+            <h3>새 장애 등록</h3>
+            <form id="incident-form" class="ops-stack ops-card-sub">
+              <div class="ops-row">
+                <div class="ops-field">
+                  <label for="inc-component">구성 요소</label>
+                  <select id="inc-component">
+                    <option value="api">API</option>
+                    <option value="auth">로그인</option>
+                    <option value="database">데이터베이스</option>
+                    <option value="storage">저장소</option>
+                    <option value="email">이메일</option>
+                  </select>
+                </div>
+                <div class="ops-field">
+                  <label for="inc-severity">심각도</label>
+                  <select id="inc-severity">
+                    <option value="minor">경미</option>
+                    <option value="major">주요</option>
+                    <option value="critical">심각</option>
+                  </select>
+                </div>
               </div>
               <div class="ops-field">
-                <label for="admin-reply-body">내용</label>
-                <textarea id="admin-reply-body" rows="4" maxlength="20000" required></textarea>
+                <label for="inc-title">제목</label>
+                <input id="inc-title" type="text" maxlength="200" required>
+              </div>
+              <div class="ops-field">
+                <label for="inc-message">첫 안내 (선택)</label>
+                <textarea id="inc-message" rows="2" maxlength="10000"></textarea>
               </div>
               <div class="ops-row">
-                <button type="submit" class="ops-btn primary">등록</button>
+                <button type="submit" class="ops-btn primary">장애 등록</button>
+              </div>
+            </form>
+          </div>
+          <div>
+            <h3>서비스 공지</h3>
+            <div id="announcements-admin-list" class="ops-stack"></div>
+            <h3>새 공지</h3>
+            <form id="announcement-form" class="ops-stack ops-card-sub">
+              <div class="ops-row">
+                <div class="ops-field">
+                  <label for="ann-kind">유형</label>
+                  <select id="ann-kind">
+                    <option value="maintenance">점검</option>
+                    <option value="general">일반</option>
+                    <option value="release">업데이트</option>
+                    <option value="security">보안</option>
+                  </select>
+                </div>
+                <div class="ops-field">
+                  <label for="ann-audience">대상</label>
+                  <select id="ann-audience">
+                    <option value="all">전체</option>
+                    <option value="teacher">교사</option>
+                    <option value="student">학생</option>
+                  </select>
+                </div>
+              </div>
+              <div class="ops-field">
+                <label for="ann-title">제목</label>
+                <input id="ann-title" type="text" maxlength="200" required>
+              </div>
+              <div class="ops-field">
+                <label for="ann-body">내용</label>
+                <textarea id="ann-body" rows="3" maxlength="30000" required></textarea>
+              </div>
+              <div class="ops-row">
+                <button type="submit" class="ops-btn primary">공지 게시</button>
               </div>
             </form>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <section class="ops-panel" id="panel-users" role="tabpanel" aria-labelledby="tab-users" tabindex="0" data-panel="users" hidden>
-      <div class="ops-panel-head">
-        <div>
-          <h2>사용자·탈퇴 요청</h2>
-          <p class="ops-muted">표시 이름·역할·ID만 봅니다. 이메일·제출 코드·성적은 이 화면에 없습니다.</p>
-        </div>
-      </div>
-      <div class="ops-split">
-        <div>
-          <h3>계정 이용 제한</h3>
-          <form id="user-search-form" class="ops-row">
-            <div class="ops-field ops-grow">
-              <label for="user-search-q">표시 이름 또는 사용자 ID</label>
-              <input id="user-search-q" type="text" maxlength="100">
-            </div>
-            <button type="submit" class="ops-btn">검색</button>
-          </form>
-          <div id="users-admin-list" class="ops-stack"></div>
-        </div>
-        <div>
-          <h3>개인정보·탈퇴 요청</h3>
-          <div id="privacy-requests-list" class="ops-stack"></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="ops-panel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" tabindex="0" data-panel="logs" hidden>
-      <div class="ops-panel-head">
-        <div>
-          <h2>오류·감사 로그</h2>
-          <p class="ops-muted">비밀값과 개인정보는 서버에서 가린 뒤 보냅니다.</p>
-        </div>
-      </div>
-      <div class="ops-split">
-        <div>
-          <h3>최근 오류</h3>
-          <div id="errors-admin-list" class="ops-stack"></div>
-        </div>
-        <div>
-          <h3>감사 로그</h3>
-          <div id="audit-admin-list" class="ops-stack"></div>
-          <div class="ops-row">
-            <button type="button" class="ops-btn" id="btn-audit-more" hidden>더 보기</button>
+      <section class="ops-panel" id="panel-flags" role="tabpanel" aria-labelledby="tab-flags" tabindex="0" data-panel="flags" hidden>
+        <div class="ops-panel-head">
+          <div>
+            <h2>운영 플래그</h2>
+            <p class="ops-muted">결제·무료 출시 플래그는 비공개 운영 정책으로 잠겨 있습니다. 메일 발송과 자동 정리는 끄기만 할 수 있습니다.</p>
           </div>
         </div>
+        <div id="flags-list" class="ops-stack"></div>
+      </section>
+
+      <section class="ops-panel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" tabindex="0" data-panel="logs" hidden>
+        <div class="ops-panel-head">
+          <div>
+            <h2>오류·감사 로그</h2>
+            <p class="ops-muted">비밀값과 개인정보는 서버에서 가린 뒤 보냅니다.</p>
+          </div>
+        </div>
+        <div class="ops-split">
+          <div>
+            <h3>최근 오류</h3>
+            <div id="errors-admin-list" class="ops-stack"></div>
+          </div>
+          <div>
+            <h3>감사 로그</h3>
+            <div id="audit-admin-list" class="ops-stack"></div>
+            <div class="ops-row">
+              <button type="button" class="ops-btn" id="btn-audit-more" hidden>더 보기</button>
+            </div>
+          </div>
+        </div>
+      </section>
       </div>
-    </section>
     </div>
   </main>
   <footer class="ops-footer">

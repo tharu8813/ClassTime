@@ -60,6 +60,27 @@ async function main() {
 
   let currentEmail = '';
   let currentRevision = null;
+  // 'teacher' | 'student' | null: whose fields this form edits (teacher wins when both roles are held).
+  let profileRole = null;
+
+  function showRoleFields(me) {
+    const roles = Array.isArray(me.roles) ? me.roles : [];
+    const available = me.schoolName !== undefined;
+    profileRole = !available ? null : roles.includes('teacher') || roles.includes('admin') ? 'teacher' : roles.includes('student') ? 'student' : null;
+    for (const box of document.querySelectorAll('[data-role-fields]')) {
+      const kind = box.dataset.roleFields;
+      box.hidden = !profileRole || (kind !== 'any' && kind !== profileRole);
+    }
+    $('[data-role-fields-unavailable]').hidden = available;
+    $('[data-role-legend]').textContent = profileRole === 'teacher' ? '교사 정보' : '학생 정보';
+    const set = (name, value) => { profileForm.elements.namedItem(name).value = value ?? ''; };
+    set('schoolName', me.schoolName);
+    set('gradeLevel', me.gradeLevel);
+    set('className', me.className);
+    set('studentNumber', me.studentNumber);
+    set('subject', me.subject);
+    set('bio', me.bio);
+  }
 
   async function loadAccountState() {
     const apiDisabled = accountApi.kind === 'disabled';
@@ -77,6 +98,7 @@ async function main() {
       profileForm.elements.namedItem('displayName').value = meRes.data.displayName || '';
       profileForm.elements.namedItem('locale').value = meRes.data.locale || 'ko-KR';
       $('[data-account-roles]').textContent = formatRoles(meRes.data.roles);
+      showRoleFields(meRes.data);
     }
 
     const sessionsErr = $('[data-sessions-err]');
@@ -134,6 +156,13 @@ async function main() {
       input: {
         displayName: profileForm.elements.namedItem('displayName').value,
         locale: profileForm.elements.namedItem('locale').value,
+        role: profileRole,
+        schoolName: profileForm.elements.namedItem('schoolName').value,
+        gradeLevel: profileForm.elements.namedItem('gradeLevel').value,
+        className: profileForm.elements.namedItem('className').value,
+        studentNumber: profileForm.elements.namedItem('studentNumber').value,
+        subject: profileForm.elements.namedItem('subject').value,
+        bio: profileForm.elements.namedItem('bio').value,
       },
     });
     setBusy(btn, false);
@@ -219,6 +248,15 @@ async function main() {
     currentRevision = null;
     showView('signin');
   });
+
+  // Already signed in on the website (top-bar menu, another page or the app's link): skip the sign-in form.
+  const resumed = await auth.getSessionInfo?.();
+  if (resumed?.signedIn) {
+    currentEmail = resumed.email;
+    $('[data-signed-in-email]').textContent = maskEmail(currentEmail);
+    showView('manage');
+    await loadAccountState();
+  }
 }
 
 main();

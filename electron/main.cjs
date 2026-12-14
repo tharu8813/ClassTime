@@ -2,7 +2,7 @@
 // Do not forward legacy classroom credentials into student code runner environments.
 delete process.env.CLASSTIME_WORKERS_AI_KEY;
 delete process.env.CLASSTIME_WORKERS_AI_URL;
-const { app, BrowserWindow, dialog: electronDialog, ipcMain, protocol, net, session, safeStorage, nativeImage, clipboard } = require('electron');
+const { app, BrowserWindow, dialog: electronDialog, ipcMain, protocol, net, session, safeStorage, nativeImage, clipboard, Notification } = require('electron');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
@@ -21,7 +21,8 @@ const { createAppUpdater, installerArguments, INSTALLER_SPAWN_OPTIONS } = requir
 const { createOllamaManager } = require('../core/ai/ollama.cjs');
 
 // Bind the Chromium debugger to localhost only for explicit VS Code sessions.
-if (!app.isPackaged && process.argv.includes('--classtime-vscode-debug')) {
+// A launcher that already chose a port (VS Code debug host, dev:online) keeps it, so both can run at once.
+if (!app.isPackaged && process.argv.includes('--classtime-vscode-debug') && !app.commandLine.hasSwitch('remote-debugging-port')) {
   app.commandLine.appendSwitch('remote-debugging-port', process.argv.includes('--teacher') ? '9223' : '9222');
   app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
 }
@@ -542,6 +543,13 @@ async function registerHandlers() {
   cloudServices = require('./cloud/ipc.cjs').createCloudServices({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged,
     userData: app.getPath('userData'), safeStorage, fetch: (url, init) => cloudSession.fetch(url, init), isOnline: () => net.isOnline(),
     log: message => settingsService?.log(message),
+    // A new operator announcement raises one Windows notification; clicking it brings the window forward.
+    onServiceNotice: (notice, count) => {
+      if (!Notification.isSupported()) return;
+      const alert = new Notification({ title: count > 1 ? `ClassTime 공지 ${count}건` : 'ClassTime 공지', body: notice.title, silent: false });
+      alert.on('click', () => { if (mainWindow && !mainWindow.isDestroyed()) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });
+      alert.show();
+    },
     notify: payload => {
       if(collaborationReviewEnabled)workspaceApi?.checkActiveCloudAccess?.({offline:payload?.status?.connectivity==='offline'});
       cloudWorkspaceSync?.handleAccountChange?.(cloudServices.auth.getAccountId?.() || null);

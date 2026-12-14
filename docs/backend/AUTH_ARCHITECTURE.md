@@ -76,6 +76,15 @@
 - Pages 배포용 `web/account/_headers`는 HTML CSP 및 미리보기와 일치해야 한다. CSP에는 현재 Worker API 연결 대상이 포함되며, 프레임 차단·no-referrer·no-store를 유지한다. 실제 배포 응답은 별도로 검증한다.
 - 테스트는 `workers/api/test/unit/account-cors.test.ts`와 `web/account/tests/static.test.mjs`를 기준으로 한다.
 
+### 3.9 웹사이트 로그인·프로그램에서 여는 일회용 로그인 (2026-12-15 사용자 결정, 미배포)
+
+- **한 사이트:** 홈페이지(`site/`)와 계정 페이지(`web/account/`)를 `node scripts/build-web-site.cjs`가 `dist/web-site` 하나로 합친다(계정 페이지는 `/account/` 아래). 상단 계정 메뉴(`site-account.mjs`)는 로그인 전 [로그인]·[회원가입], 로그인 뒤 이름·이메일 일부·역할과 [계정 관리]·[고객지원]·[로그아웃]을 보인다. 배포 구조: [docs/WEB_SITE.md](../WEB_SITE.md).
+- **웹 세션 유지(설계 변경):** 사용자 요청으로 웹 로그인은 같은 사이트 안에서 유지된다. supabase-js 세션을 이 사이트의 `localStorage`(`classtime-web-auth`)에 둔다(4장 표의 "렌더러 localStorage 금지"는 **데스크톱 앱**에 대한 결정이며 그대로다). 토큰은 `auth-client.mjs` 어댑터 밖으로 나가지 않고, 페이지는 `getSessionInfo()`로 로그인 여부·이메일만 읽는다. 저장소 사용은 `auth-client.mjs`·`mock-auth.mjs` 두 파일로 제한(`web/account/scripts/check.mjs`). 엄격한 CSP(외부 스크립트는 SRI 고정 jsdelivr만)를 유지한다. 가입·이메일 변경·비밀번호 재설정 확인 링크는 지금처럼 확인 뒤 웹 세션을 끝낸다.
+- **고객지원:** 액세스 토큰 붙여넣기를 없애고 로그인한 웹 세션(`authorizedFetch`)으로 문의를 보낸다.
+- **프로그램 → 웹 일회용 로그인:** 앱 설정의 [계정 관리]·[고객지원]은 로그인 상태면 `POST /v1/me/web-sign-in-link`(live session, 사용자당 분당 10회)를 부른다. Worker는 Auth 관리자 `generate_link`(type `magiclink`, **메일 발송 없음**)로 호출자 자신의 계정 토큰을 만들고 해시 토큰만 `https://<사이트>/account/auth/confirm/?token_hash=…&type=magiclink&next=profile|support`에 담아 돌려준다(이메일·Auth action link는 응답에 없음, `no-store`). 정지된 계정은 403. 웹 확인 페이지는 `verifyOtp` 한 번으로 세션을 만들고 정해진 페이지로만 보낸다. 앱 Main은 링크가 설정된 웹 주소와 같은 Origin의 확인 페이지인지 검사하고, 아니면 토큰 없이 일반 페이지를 연다. 토큰은 로그에 남기지 않는다. Worker 사이트 주소는 `WEB_SITE_URL`(선택, https Origin만, 기본 `https://account-dev.class-time.app`).
+- **역할별 프로필:** 마이그레이션 `20261215090000`이 `profiles`에 `school_name`·`grade_level`·`class_name`·`student_number`·`subject`·`bio`(모두 선택, CHECK로 범위·제어문자 제한, `authenticated` 열 UPDATE 허용)를 더한다. `PATCH /v1/me/profile`은 학생 필드(학년·반·번호)를 student 역할에만, 교사 필드(담당 과목·소개)를 teacher/admin에만, 학교를 둘 중 하나에만 허용한다(아니면 403). 마이그레이션 적용 전 서버에서는 기본 열만 읽고 역할 필드 저장은 503으로 거절한다.
+- **원격 적용(승인 필요):** 마이그레이션 적용, Worker 배포(`SUPABASE_SECRET_KEY` 필요), 합친 사이트 Pages 배포, Supabase Auth 리디렉션 허용 목록에 `/account/auth/confirm/` 추가.
+
 ## 4. 토큰 보관
 
 | 비교 | Main 메모리 + `safeStorage` 파일 (채택) | OS 자격 증명 관리자(keytar) | 렌더러 localStorage |
@@ -154,7 +163,7 @@
 - **로컬 오류 코드**(서버 계약에 없음): `network_unavailable`, `network_timeout`, `not_configured`, `invalid_response`, `session_expired`, `busy`, `auth_failed`, `account_unavailable`. 렌더러는 `{ code, message }`만 받는다.
 - **세션 파일** `cloud-session.json`: `{ format, version, userId, savedAt, secret }`. `secret`은 `safeStorage`로 암호화한 `{ refreshToken, email }`. 복호화 실패(다른 PC·Windows 계정, 손상) 시 파일을 지우고 로그인 화면으로.
 - **시작 시**: 파일만 읽고(네트워크 없음), 창이 뜬 뒤 백그라운드에서 갱신·`/v1/me`를 확인한다. 오프라인이면 로그인 상태를 유지하고 "서버 확인 대기"를 표시한다.
-- **웹 계정 페이지 경로**(Phase 2B와 맞출 것): 웹 루트 기준 `account/signup`, `account/recover`, `account`. 이 세 경로 외에는 열지 않는다.
+- **웹 계정 페이지 경로**(Phase 2B와 맞출 것): 웹 루트는 홈페이지와 계정 페이지를 합친 ClassTime 웹사이트(`scripts/build-web-site.cjs`)이며, 앱은 `account/signup/`, `account/recover/`, `account/profile/`(계정 관리)만 연다. 3.0.0의 `account/signup`(끝 `/` 없음)도 같은 페이지로 이어진다.
 - **`cloud:status`**: `GET /v1/client-compat`(공개)로 연결·점검·최소 버전을 확인하고, 동기화 대기열(Phase 4C) 전까지 `queue: { available: false, pending: 0 }`을 돌려준다. 앱 시작 때는 호출하지 않고 계정 화면에서 요청할 때만(10초에 한 번) 호출한다.
 - **오프라인 판정**: 실제 요청의 네트워크 오류는 즉시 오프라인이다. Windows의 네트워크 감지(`net.isOnline()`)가 "연결 없음"이라고 해도 최근 30초 안에 서버가 실제로 응답했으면 오프라인으로 보지 않는다. Hyper-V·WSL·VirtualBox 가상 어댑터가 있는 PC에서 이 신호가 잠깐 바뀌어 연결 상태가 깜박이고 동기화·토큰 갱신이 건너뛰어지는 문제를 막기 위해서다. 상태가 바뀔 때마다 원인과 함께 진단 로그에 `[cloud] 연결 상태 A → B (원인)`을 남긴다.
 - **테스트**: `tests/cloud-status.test.cjs`, `tests/cloud-api-client.test.cjs`, `tests/cloud-auth.test.cjs`, `tests/cloud-ipc.test.cjs`, `tests/cloud-account-ui.test.cjs`(가짜 서버 `tests/helpers/cloud-fake-server.cjs`). 실제 Supabase·Worker로는 검증하지 않았다.

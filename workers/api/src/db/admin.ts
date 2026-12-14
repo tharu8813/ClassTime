@@ -501,21 +501,35 @@ export async function updateServiceAnnouncement(ctx: DbContext,
   return rows[0];
 }
 
+// The private classroom has few accounts; role filters read at most this many role rows.
+const ROLE_FILTER_MAX = 1000;
+
 export async function searchUsersMinimal(ctx: DbContext,
-  input: { q?: string | undefined; limit: number },
+  input: { q?: string | undefined; limit: number; role?: 'student' | 'teacher' | 'admin' | 'none' | undefined; offset?: number | undefined },
 ): Promise<{ profiles: ProfileMinimalRow[]; rolesByUserId: Map<string, string[]> }> {
   const query: Record<string, string> = {
     select: 'id,display_name,locale,created_at',
-    order: 'created_at.desc',
+    order: 'created_at.desc,id.desc',
     limit: String(input.limit),
   };
-  if (input.q) {
-    const trimmed = input.q.trim();
-    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (uuidPattern.test(trimmed)) {
-      query['id'] = `eq.${trimmed.toLowerCase()}`;
-    } else {
-      query['display_name'] = `ilike.*${trimmed.replaceAll('*', '')}*`;
+  if (input.offset) query['offset'] = String(input.offset);
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const trimmed = input.q?.trim() ?? '';
+  const exactId = uuidPattern.test(trimmed);
+  if (exactId) {
+    query['id'] = `eq.${trimmed.toLowerCase()}`;
+  } else {
+    if (trimmed) query['display_name'] = `ilike.*${trimmed.replaceAll('*', '')}*`;
+    if (input.role) {
+      const roleQuery: Record<string, string> = { select: 'user_id', limit: String(ROLE_FILTER_MAX) };
+      if (input.role !== 'none') roleQuery['role'] = `eq.${input.role}`;
+      const ids = [...new Set((await privilegedDb(ctx).select<{ user_id: string }>('user_roles', roleQuery)).map((row) => row.user_id))];
+      if (input.role !== 'none') {
+        if (ids.length === 0) return { profiles: [], rolesByUserId: new Map() };
+        query['id'] = inList(ids);
+      } else if (ids.length > 0) {
+        query['id'] = `not.${inList(ids)}`;
+      }
     }
   }
   const profiles = await privilegedDb(ctx).select<ProfileMinimalRow>('profiles', query);
@@ -532,6 +546,36 @@ export async function searchUsersMinimal(ctx: DbContext,
     }
   }
   return { profiles, rolesByUserId };
+}
+
+export interface AuthUserState { suspended: boolean; emailConfirmed: boolean; lastSignInAt: string | null }
+
+/**
+ * Sign-in state of the listed accounts from Supabase Auth, in one admin request. Only the ban, email
+ * confirmation and last sign-in times leave this function: emails and other Auth fields are dropped here.
+ * Returns null when Auth cannot be read, so the list still loads without these fields.
+ */
+export async function getAuthUserStates(ctx: DbContext, userIds: string[], now = Date.now()): Promise<Map<string, AuthUserState> | null> {
+  if (userIds.length === 0) return new Map();
+  let result: { users?: Array<{ id?: unknown; banned_until?: unknown; email_confirmed_at?: unknown; last_sign_in_at?: unknown }> };
+  try {
+    result = await privilegedDb(ctx).authAdmin('GET', `/auth/v1/admin/users?page=1&per_page=${ROLE_FILTER_MAX}`);
+  } catch {
+    return null;
+  }
+  const wanted = new Set(userIds);
+  const states = new Map<string, AuthUserState>();
+  for (const user of result?.users ?? []) {
+    if (typeof user.id !== 'string' || !wanted.has(user.id)) continue;
+    const bannedUntil = typeof user.banned_until === 'string' ? Date.parse(user.banned_until) : NaN;
+    const last = typeof user.last_sign_in_at === 'string' && !Number.isNaN(Date.parse(user.last_sign_in_at)) ? new Date(user.last_sign_in_at).toISOString() : null;
+    states.set(user.id, {
+      suspended: Number.isFinite(bannedUntil) && bannedUntil > now,
+      emailConfirmed: typeof user.email_confirmed_at === 'string' && user.email_confirmed_at.length > 0,
+      lastSignInAt: last,
+    });
+  }
+  return states;
 }
 
 export async function getUserRoles(ctx: DbContext, userId: string): Promise<string[]> {

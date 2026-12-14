@@ -10,7 +10,8 @@ import { renderDbTools } from './shared/db-console.mjs';
 import { createProblemRunApi, createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
 import { describeCheck } from './shared/check-result.mjs';
 import { renderStudentCheck, renderCheckMessage } from './shared/student-check-view.mjs';
-import { askSetup, askLogin, askChangePassword, askLegacyConvert } from './shared/student-auth.mjs';
+import { askSetup, askLogin, askChangePassword, askLegacyConvert, studentLabel } from './shared/student-auth.mjs';
+import { renderStartModeTabs } from './shared/start-mode-tabs.mjs';
 import { renderStudentTimeline } from './shared/student-timeline.mjs';
 import { enableFileDrop } from './shared/file-drop.mjs';
 import { isQuiz, QUIZ_LABEL, problemFormat, answerFileId, parseAnswer, answerContent, renderQuizSolver, renderQuizStatement, describeQuiz } from './shared/quiz.mjs';
@@ -64,6 +65,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   let queue = Promise.resolve(), pending = {}, busy = false, closing = false, statusNode = null, stopProjectSync = null, runConsole = null;
   let savingOnClose = false;
   let timeline = null, stopLive = null, scheduleLive = null, lastSaved = null, quizCheck = null, refreshCheck = null;
+  let homeMode = null;
   let stopHomeUpdates = null, stopHomeEnrollment = null, stopWorkspaceSync = null, activeCloudEnrollment = null, lastCloudAccount = null;
   let stopCloudLearningControls = null, cloudAutosaveTimer = null, cloudLearningState = { status: 'idle', pending: 0, draftRevision: null, conflictCount: 0 };
   const lastCloudSaveAt = new Map();
@@ -435,18 +437,15 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     event.preventDefault(); event.returnValue = false;
     if (savingOnClose) return;
     savingOnClose = true;
+    // A pending app update is cancelled by the main process when saving before quit fails
+    // (electron/main.cjs before-quit), so only a pending reset is cancelled here.
     api.invoke('student:stop').then(() => flush({ checkpoint: true })).then(async result => {
-      if (result?.warning && await api.invoke('app-update:cancel')) {
-        toast(`업데이트를 취소했습니다. ${result.warning}`, 'error');
-        return;
-      }
       if (result?.warning && await api.invoke('settings:reset-cancel')) {
         toast(`초기화를 취소했습니다. ${result.warning}`, 'error');
         return;
       }
       closing = true; window.close();
     }).catch(async error => {
-      if (await api.invoke('app-update:cancel')) { showError(error); return; }
       await api.invoke('settings:reset-cancel');
       showError(error);
       if (await confirmAction('학생 작업을 저장할 수 없습니다.', '저장하지 않고 종료', {
@@ -620,18 +619,24 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     // secondary, offline path below it. Without an account the file path leads as before.
     const account = lastCloudAccount || (enrollmentClient && !preview ? await api.invoke('cloud:auth-state').catch(() => null) : null);
     const online = Boolean(account?.configured && account.signedIn);
+    // Tabs under the title split the online menus (lectures, account) from the offline ones (files on this PC).
+    // The choice stays for this run; until then a signed-in student starts online.
+    const cloudAvailable = !preview && Boolean(enrollmentClient) && Boolean(account?.configured);
+    const mode = cloudAvailable ? homeMode || (online ? 'online' : 'offline') : 'offline';
     const heading = el('header', 'start-heading student-start-hero');
     const heroCopy = el('div', 'student-start-hero-copy');
     heroCopy.append(el('span', 'student-start-eyebrow', '학생용 · 문제 풀이와 제출'), el('h1', '', '내 학습 공간'),
-      el('p', 'student-start-lead', online
-        ? '참여한 강의를 열어 이어서 학습하세요. 작성한 코드는 자동으로 저장되어 선생님 화면에도 반영됩니다.'
+      el('p', 'student-start-lead', mode === 'online'
+        ? (online ? '참여한 강의를 열어 이어서 학습하세요. 작성한 코드는 자동으로 저장되어 선생님 화면에도 반영됩니다.'
+          : '로그인하면 선생님이 연 강의에 참여하고, 작성한 코드가 자동으로 저장됩니다.')
         : '선생님께 받은 .classtime 파일 하나에 내 코드와 정답 확인 기록이 모두 저장됩니다. 처음 열 때 이름·학년·반·번호와 비밀번호를 정합니다.'));
     heading.append(svgIcon('book', 'start-heading-icon'), heroCopy);
-    const columns = el('div', online ? 'start-columns student-offline-files' : 'start-columns');
-    const onlineHost = el('div', online ? 'student-online-primary' : '');
-    if (online) card.append(heading, onlineHost, columns);
-    else card.append(heading, columns, onlineHost, renderWorkflowSteps('student', { onHelp: () => openUsageGuide('student') }));
-    if (!preview && enrollmentClient) {
+    card.append(heading);
+    if (cloudAvailable) card.append(renderStartModeTabs({ value: mode, label: '학습 시작 방법',
+      onChange: next => { homeMode = next; void home().catch(showError); } }));
+    if (mode === 'online') {
+      const onlineHost = el('div', 'student-online-primary');
+      card.append(onlineHost);
       stopHomeEnrollment = renderOnlineEnrollmentSection(onlineHost, {
         client: enrollmentClient,
         initialAccount: account,
@@ -639,7 +644,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         onOpenAccountSettings: () => openLoginScreen({ role: 'student' }),
         onOpenLesson: openCloudEnrollment
       });
+      return;
     }
+    const columns = el('div', 'start-columns');
+    card.append(columns, renderWorkflowSteps('student', { onHelp: () => openUsageGuide('student') }));
     const startColumn = el('section', 'start-actions'), recentColumn = el('section', 'start-recent');
     columns.append(startColumn, recentColumn);
     // Each tile is one button whose hit area covers the tile, so the button label stays exact.
@@ -650,9 +658,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     };
     const primaryActions = el('div', 'student-start-primary');
     primaryActions.append(
-      tile('수업 파일 열기', '선생님이 준 .classtime 파일을 열고 이어서 풉니다.', chooseLesson, online ? 'button' : 'button primary', 'import'),
+      tile('수업 파일 열기', '선생님이 준 .classtime 파일을 열고 이어서 풉니다.', chooseLesson, 'button primary', 'import'),
       tile('실행 환경 관리', 'Java·Python·C# 등 코드 실행에 필요한 환경을 확인합니다.', () => openAppSettings({ role: 'student', focus: 'runtime' }), 'button', 'settings'));
-    startColumn.append(el('h2', '', online ? '이 PC의 수업 파일 (오프라인)' : '수업 시작'), primaryActions,
+    startColumn.append(el('h2', '', '수업 시작'), primaryActions,
       el('p', 'small-muted student-start-drop-hint', '파일을 이 창에 끌어다 놓아도 열 수 있습니다.'));
     // Work saved by an older ClassTime on this PC (learning.sqlite): carried into .classtime files on request.
     fileOp('legacy-list').then(list => {
@@ -690,7 +698,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const active = problems.find(x => x.problem.id === selected && session.progress[x.problem.id].unlocked)
       || problems.find(x => x.problem.id === session.selectedProblem && session.progress[x.problem.id].unlocked)
       || problems.find(x => session.progress[x.problem.id].unlocked);
-    const who = file?.profile ? ` · ${file.profile.grade ? `${file.profile.grade}학년 ` : ''}${file.profile.className}반 ${file.profile.number}번 ${file.profile.name}` : '';
+    const who = file?.profile ? ` · ${studentLabel(file.profile)}` : '';
     // Selecting another problem keeps the window frame. Rebuilding it fades the whole IDE in again.
     const reuse = !!ide?.element?.isConnected;
     const sidebarBody = reuse ? ide.view('explorer')?.parentElement : null;
@@ -819,7 +827,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     progressCard.append(summaryTitle, summaryMeta, progressTrack);
     if (file?.profile) {
       const profile = file.profile;
-      progressCard.append(el('span', 'student-explorer-profile', `${profile.name} · ${profile.grade ? `${profile.grade}학년 ` : ''}${profile.className}반 ${profile.number}번`));
+      progressCard.append(el('span', 'student-explorer-profile', studentLabel(profile, { nameFirst: true })));
     }
     explorer.append(progressCard);
     const tree = el('div', 'ide-tree student-lesson-tree');

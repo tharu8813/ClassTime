@@ -13,7 +13,6 @@ const LEGAL_DIR = path.join(ROOT, 'web', 'account', 'legal');
 const EXPECTED_SITE_PAGES = [
   'index.html',
   'online/index.html',
-  'free-launch/index.html',
   'download/index.html',
   'support/index.html',
   'student/index.html',
@@ -22,7 +21,7 @@ const EXPECTED_SITE_PAGES = [
   'lens/index.html',
   'integrity/index.html',
   'offline/index.html',
-  'account/index.html',
+  'status/index.html',
 ];
 
 const EXPECTED_USER_GUIDES = [
@@ -129,8 +128,8 @@ test('site/ HTML pages pass accessibility basics, link integrity, and free-launc
     verifyHtmlLinksAndAnchors(file, html);
   }
 
-  const freeLaunchHtml = fs.readFileSync(path.join(SITE_DIR, 'free-launch', 'index.html'), 'utf8');
-  assert.match(freeLaunchHtml, /확정 예정/, 'site/free-launch/index.html must mark unconfirmed limits');
+  // The 비공개 운영 정책 and 계정 pages were removed from the site at the user's request (2026-12-15).
+  for (const removed of ['free-launch', 'account']) assert.ok(!fs.existsSync(path.join(SITE_DIR, removed)), removed + ' page was removed');
 });
 
 test('web/account/legal/ pages pass web/account check.mjs rules, links, and draft markers', async () => {
@@ -168,7 +167,8 @@ test('docs/user-guide/ files exist and all relative markdown links resolve', () 
 test('private classroom guidance distinguishes approved education from public availability', () => {
   for (const page of EXPECTED_SITE_PAGES) {
     const html = fs.readFileSync(path.join(SITE_DIR, page), 'utf8');
-    assert.match(html, /비공개 운영 정책/, page);
+    // The menu link to the removed 비공개 운영 정책 page is gone; no page may still point at it.
+    assert.doesNotMatch(html, /free-launch\//, page);
     for (const phrase of ['무료 출시 정책', '무료 온라인 우선 출시', '무료 온라인 서비스를 먼저 공개', '무료 온라인 서비스로 우선 출시']) {
       assert.ok(!html.includes(phrase), page + ': outdated policy ' + phrase);
     }
@@ -179,10 +179,6 @@ test('private classroom guidance distinguishes approved education from public av
   assert.match(home, /승인된 설치본/);
   assert.match(home, /공개 설치 파일만으로는 참여할 수 없습니다/);
   assert.doesNotMatch(home, /아직 비공개 사용을 개시하지 않았습니다/);
-  const policy = fs.readFileSync(path.join(SITE_DIR, 'free-launch', 'index.html'), 'utf8');
-  assert.match(policy, /단일 지정 교사/);
-  assert.match(policy, /필수 교사 승인/);
-  assert.match(policy, /장기 보류/);
   const student = fs.readFileSync(path.join(USER_GUIDE_DIR, 'student-guide.md'), 'utf8');
   assert.match(student, /승인을 기다립니다/);
   assert.match(student, /다시 코드를 등록할 필요가 없습니다/);

@@ -6,7 +6,7 @@ STEP 8-6 완료 시점의 classtime-dev PostgreSQL 카탈로그에서 추출. �
 
 ## 테이블 및 View 권한
 
-RLS는 테이블 기준, View는 security_invoker 옵션 참조. 아래 권한은 객체 전체 권한이며 authenticated의 profiles 세 컬럼(display_name, avatar_url, locale) UPDATE는 별도 허용된다. 서비스 권한은 RLS 우회 가능하므로 API에서 반드시 사용자 신원과 업무 권한을 검증한다.
+RLS는 테이블 기준, View는 security_invoker 옵션 참조. 아래 권한은 객체 전체 권한이며 authenticated의 profiles 세 컬럼(display_name, avatar_url, locale) UPDATE는 별도 허용된다(마이그레이션 20261215090000부터 역할별 열 school_name, grade_level, class_name, student_number, subject, bio도 열 UPDATE 허용 — 어느 역할이 어느 열을 고칠지는 Worker `PATCH /v1/me/profile`이 검사, 원격 미적용). 서비스 권한은 RLS 우회 가능하므로 API에서 반드시 사용자 신원과 업무 권한을 검증한다.
 
 | 객체 | 유형 | RLS / 옵션 | anon | authenticated | service_role |
 |---|---|---|---|---|---|

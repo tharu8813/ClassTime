@@ -33,6 +33,12 @@ async function main() {
   bindPasswordToggles(form);
   resetFieldErrorOnInput(form);
   bindConsents(form);
+  // The account kind only changes the guidance on this page: the server never takes a role from sign-up,
+  // and teacher access is granted by the operator afterwards.
+  const kindNote = $('[data-kind-note="teacher"]', form);
+  const syncKind = () => { kindNote.hidden = form.elements.namedItem('accountKind').value !== 'teacher'; };
+  for (const radio of $$('input[name="accountKind"]', form)) radio.addEventListener('change', syncKind);
+  syncKind();
   if (!signupAllowed(config)) {
     $('[data-policy-blocked]').hidden = false;
     submit.disabled = true;

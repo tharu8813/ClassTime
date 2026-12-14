@@ -54,5 +54,13 @@ export async function startPage() {
     showPageError(messageFor(created.error.code));
     return null;
   }
+  mountHeaderAccount(created.auth, config);
   return { config, auth: created.auth };
+}
+
+/** 머리글의 상단 계정 메뉴. 메뉴가 실패해도 페이지는 계속 동작한다. */
+export function mountHeaderAccount(auth, config) {
+  const slot = $('[data-site-account]');
+  if (!slot) return;
+  import('../site-account.mjs').then(m => m.mountSiteAccount(slot, { auth, config })).catch(() => {});
 }

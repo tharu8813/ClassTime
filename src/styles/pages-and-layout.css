@@ -283,6 +283,11 @@ html[data-reduced-motion='true'] dialog::backdrop {
 
 /* Full-window ClassTime account sign-in (src/shared/login-screen.mjs), shared by Student and Editor. */
 .login-screen { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: var(--space-6); overflow: auto; background: var(--bg-deep); color: var(--text); }
+/* The sign-in screen covers the app title bar, which is the window's only drag region (frameless window).
+   This strip keeps the window movable; the Windows controls (env(titlebar-area-*)) stay on top of it. */
+.login-screen { padding-top: calc(env(titlebar-area-height, 35px) + var(--space-6)); }
+.login-screen::before { content: ''; position: fixed; inset: 0 0 auto; height: env(titlebar-area-height, 35px); -webkit-app-region: drag; }
+.login-panel { -webkit-app-region: no-drag; }
 .login-panel { display: flex; flex-direction: column; gap: var(--space-4); width: min(420px, 100%); padding: var(--space-8) var(--space-6) var(--space-6); border: var(--border-width) solid var(--border); border-radius: var(--card-radius); background: var(--bg-raised); box-shadow: var(--shadow); }
 .login-brand { display: flex; align-items: center; gap: var(--space-3); }
 .login-logo { width: 44px; height: 44px; object-fit: contain; }

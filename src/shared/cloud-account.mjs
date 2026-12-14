@@ -139,6 +139,9 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
     const buttons = el('div', 'row-buttons');
     const manage = action('계정 관리', () => openWeb('account'), 'button subtle compact', 'link');
     manage.disabled = busy || !account.webConfigured;
+    manage.title = '웹사이트의 계정 관리를 이 계정으로 로그인된 상태로 엽니다.';
+    const support = action('고객지원', () => openWeb('support'), 'button subtle compact', 'link');
+    support.disabled = busy || !account.webConfigured;
     const signOut = action('로그아웃', () => run(async () => {
       const result = await invoke('cloud:auth-sign-out', { scope: 'local' });
       if (fail(result)) return;
@@ -156,7 +159,7 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
       }, { keepMessage: false });
     }, 'button subtle compact');
     signOut.disabled = signOutAll.disabled = busy;
-    buttons.append(manage, signOut, signOutAll);
+    buttons.append(manage, support, signOut, signOutAll);
     children.push(buttons);
     const launchBanner = el('p', 'small-muted cloud-free-launch-banner');
     launchBanner.hidden = true;

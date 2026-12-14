@@ -202,3 +202,13 @@ test('settings account card: repaints on cloud events reuse usage and entitlemen
   await tick(); await tick();
   assert.equal(counts['cloud:entitlements'], 2);
 });
+
+// The full-window sign-in screen hid the title bar, so neither program's window could be moved.
+test('sign-in screen keeps a drag strip so the frameless window can be moved', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'styles', 'pages-and-layout.css'), 'utf8');
+  const strip = css.match(/\.login-screen::before\s*\{([^}]*)\}/);
+  assert.ok(strip, 'login screen has a drag strip');
+  assert.match(strip[1], /-webkit-app-region:\s*drag/);
+  assert.match(strip[1], /position:\s*fixed/);
+  assert.match(css, /\.login-panel\s*\{[^}]*-webkit-app-region:\s*no-drag/);
+});

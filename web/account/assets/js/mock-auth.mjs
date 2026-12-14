@@ -24,9 +24,16 @@ function passwordScenario(password) {
   return null;
 }
 
-export function createMockAuth({ delayMs = 250 } = {}) {
+// 미리보기에서도 페이지를 옮겨 다닐 때 로그인 상태가 이어지게 이 탭의 sessionStorage에 이메일만 둔다.
+const MOCK_SESSION_KEY = 'classtime-web-auth-mock';
+const mockStore = () => { try { return globalThis.sessionStorage || null; } catch { return null; } };
+
+export function createMockAuth({ delayMs = 250, persist = false } = {}) {
   const calls = [];
-  let session = null; // 'recovery' | 'user' | null
+  const store = persist ? mockStore() : null;
+  let sessionEmail = store?.getItem(MOCK_SESSION_KEY) || '';
+  let session = sessionEmail ? 'user' : null; // 'recovery' | 'user' | null
+  const remember = email => { sessionEmail = email; try { if (email) store?.setItem(MOCK_SESSION_KEY, email); else store?.removeItem(MOCK_SESSION_KEY); } catch { /* optional */ } };
   const wait = () => (delayMs > 0 ? new Promise(resolve => setTimeout(resolve, delayMs)) : Promise.resolve());
   const record = entry => calls.push(Object.freeze(entry));
 
@@ -84,12 +91,20 @@ export function createMockAuth({ delayMs = 250 } = {}) {
       const scenario = emailScenario(email);
       if (scenario) return scenario;
       session = 'user';
+      remember(String(email || ''));
       return ok();
     },
     async signOut() {
       record({ method: 'signOut' });
       session = null;
+      remember('');
       return ok();
+    },
+    async getSessionInfo() {
+      return session === 'user' ? { signedIn: true, email: sessionEmail } : { signedIn: false, email: '' };
+    },
+    onSessionChange() {
+      return () => {};
     },
   });
 }
@@ -122,7 +137,14 @@ export function createMockAccountApi({ delayMs = 150, auth } = {}) {
     locale: 'ko-KR',
     roles: ['student'],
     revision: 1001,
+    schoolName: null,
+    gradeLevel: null,
+    className: null,
+    studentNumber: null,
+    subject: null,
+    bio: null,
   };
+  const ROLE_FIELDS = ['schoolName', 'gradeLevel', 'className', 'studentNumber', 'subject', 'bio'];
   let sessions = [
     { id: '10000000-0000-4000-8000-000000000001', createdAt: '2026-12-09T09:00:00.000Z', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ClassTime-Preview', current: true },
     { id: '10000000-0000-4000-8000-000000000002', createdAt: '2026-12-08T14:30:00.000Z', userAgent: 'ClassTime Desktop / Windows 11', current: false },
@@ -141,9 +163,12 @@ export function createMockAccountApi({ delayMs = 150, auth } = {}) {
     kind: 'mock',
     async getMe() {
       await wait();
+      // 미리보기: 이메일에 teacher가 들어 있으면 교사 계정 화면을 보여 준다.
+      const email = (await auth?.getSessionInfo?.())?.email || '';
+      if (/teacher/i.test(email.split('@')[0]) && !me.roles.includes('teacher')) me = { ...me, roles: ['student', 'teacher'] };
       return ensureAuth() || { ok: true, data: { ...me, roles: [...me.roles] } };
     },
-    async updateProfile({ displayName, locale, revision }) {
+    async updateProfile({ displayName, locale, revision, ...roleFields }) {
       await wait();
       const unauth = ensureAuth();
       if (unauth) return unauth;
@@ -154,6 +179,7 @@ export function createMockAccountApi({ delayMs = 150, auth } = {}) {
         ...me,
         displayName: displayName !== undefined ? displayName.trim() : me.displayName,
         locale: locale !== undefined ? locale : me.locale,
+        ...Object.fromEntries(ROLE_FIELDS.filter(key => roleFields[key] !== undefined).map(key => [key, roleFields[key]])),
         revision: me.revision + 1,
       };
       return { ok: true, data: { ...me, roles: [...me.roles] } };

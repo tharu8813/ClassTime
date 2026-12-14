@@ -1,0 +1,8 @@
+# Cloudflare Pages redirects. ClassTime 3.0.0 and earlier opened /account/signup, /account/recover and
+# /account, which do not exist on this site; send them to the real pages.
+/account/signup   /signup/   301
+/account/signup/  /signup/   301
+/account/recover  /recover/  301
+/account/recover/ /recover/  301
+/account         /          301
+/account/        /          301

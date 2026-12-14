@@ -110,3 +110,18 @@ test('build output holds only the operator console with injected config', () => 
   }
   assert.throws(() => buildPages({ ...AUTH, outDir: ROOT }));
 });
+
+test('account list query carries role, search and the next-page cursor', async () => {
+  const { usersQuery } = await import('../assets/admin.mjs');
+  assert.equal(usersQuery({ role: '', q: '', cursor: null }), '?limit=50');
+  assert.equal(usersQuery({ role: 'teacher', q: '김 교사', cursor: 'eyJvZmZzZXQiOjUwfQ' }), '?limit=50&role=teacher&q=%EA%B9%80+%EA%B5%90%EC%82%AC&cursor=eyJvZmZzZXQiOjUwfQ');
+});
+
+test('account status shows suspension first, then unconfirmed email, and a dash when Auth was not read', async () => {
+  const { userStatus, label } = await import('../assets/admin.mjs');
+  assert.deepEqual(userStatus({ suspended: true, emailConfirmed: false }), { text: '이용 제한', tone: 'err' });
+  assert.deepEqual(userStatus({ suspended: false, emailConfirmed: false }), { text: '메일 미확인', tone: 'warn' });
+  assert.deepEqual(userStatus({ suspended: false, emailConfirmed: true }), { text: '정상', tone: 'ok' });
+  assert.deepEqual(userStatus({}), { text: '-', tone: '' });
+  assert.equal(label('role', 'none'), '역할 없음');
+});

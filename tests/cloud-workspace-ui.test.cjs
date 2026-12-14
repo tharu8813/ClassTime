@@ -118,6 +118,7 @@ function createFakeIde() {
     clearView: id => { const v = views.get(id); v?.replaceChildren(); return v; },
     clearPanel: () => new Element('div'),
     sidebarHeading: () => {},
+    sidebarTools: new Element('div'),
     setSubtitle: () => {},
     refreshCommandAvailability: () => {},
     setRunActive: () => {},
@@ -466,6 +467,10 @@ test('start screen, offline UX, session expiry preservation, and status bar sync
     if (channel === 'cloud:workspace-open') {
       return { workspace: structuredClone(stored), revision: 2, cloud: { workspaceId: payload.workspaceId } };
     }
+    if (channel === 'cloud:auth-state') return { configured: true, apiConfigured: true, signedIn: true, email: 't@example.test' };
+    if (channel === 'cloud:workspace-list') {
+      return { ok: true, items: [{ id: 'ws-cloud-1', title: '온라인 수업', lessonCount: 1, problemCount: 1, sizeBytes: 1024, updatedAt: '2026-12-08T09:00:00Z', createdAt: '2026-12-08T09:00:00Z', syncState: 'saved' }] };
+    }
     if (channel === 'workspace:save') {
       stored = structuredClone(payload.workspace);
       return { workspace: stored, revision: payload.revision + 1 };
@@ -483,20 +488,31 @@ test('start screen, offline UX, session expiry preservation, and status bar sync
   renderTeacherWorkspace(ide);
   await tick(); await tick();
 
-  // Start screen shows cloud/local actions, trash, import, and recent badges
+  // Tabs under the title: the offline tab has only this PC's files; online menus are in the online tab.
+  const tab = mode => ide.editorArea.find(n => n.tag === 'button' && n.dataset?.mode === mode);
+  assert.equal(tab('offline').getAttribute('aria-selected'), 'true');
+  assert.equal(tab('online').getAttribute('aria-selected'), 'false');
   const startText = ide.editorArea.text();
   assert.ok(startText.includes('새 워크스페이스'));
-  assert.ok(startText.includes('온라인 강의'));
   assert.ok(startText.includes('워크스페이스 열기'));
-  assert.ok(startText.includes('기존 워크스페이스 가져오기'));
-  assert.ok(startText.includes('휴지통'));
-  assert.ok(startText.includes('로컬'));
-  assert.ok(startText.includes('클라우드'));
+  assert.ok(startText.includes('로컬 수업'));
+  assert.ok(!startText.includes('온라인 수업'), 'cloud recent items belong to the online tab');
+  assert.ok(!startText.includes('기존 워크스페이스 가져오기'));
+  assert.ok(!startText.includes('휴지통'));
   assert.equal(ide.getWorkAreaVisible(), false);
   assert.deepEqual(ide.getMenus().map(m => m.label), ['파일', '보기']);
 
-  // Open cloud recent item
-  ide.editorArea.find(n => n.tag === 'button' && n.textContent === '온라인 수업').dispatchEvent(new Event('click'));
+  // Online tab: the lecture manager (with its own import and trash), no back button
+  tab('online').dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(tab('online').getAttribute('aria-selected'), 'true');
+  assert.ok(ide.editorArea.text().includes('휴지통'));
+  assert.ok(!ide.editorArea.find(n => n.tag === 'button' && /뒤로|이 PC 파일로 작업/.test(n.textContent || '')));
+  const findRow = () => ide.editorArea.find(n => n.tag === 'article' && n.className?.includes?.('cloud-workspace-row') && n.text().includes('온라인 수업'));
+  for (let i = 0; i < 20 && !findRow(); i++) await flush(); // the manager loads its list after app:info
+  const row = findRow();
+  assert.ok(row, 'online tab lists the cloud workspace');
+  row.find(n => n.tag === 'button' && n.textContent === '열기').dispatchEvent(new Event('click'));
   await flush();
   assert.equal(ide.getWorkAreaVisible(), true);
   assert.equal(ide.getStatus('sync').text, '클라우드 저장됨');
@@ -898,4 +914,31 @@ test('import dialog → real main-process handler: the payload the dialog sends 
   const refused = await handlers.get('cloud:workspace-import-local')({}, { path: source, duplicateMode: 'link_existing' });
   assert.equal(refused.ok, false);
   assert.match(refused.error.message, /지원하지 않는 중복 처리/);
+});
+
+// Authoring had no way back to the start screen: no close command, no home button.
+test('teacher can close the open workspace and return to the start screen', async t => {
+  installDom(t, async (channel, payload) => {
+    if (channel === 'workspace:recent') return [{ id: 'r1', title: '로컬 수업', path: 'C:/수업/로컬.classworkspace', source: 'local' }];
+    if (channel === 'workspace:open-recent') return { workspace: createWorkspace('로컬 수업'), revision: 1 };
+    if (channel === 'workspace:save') return { workspace: payload.workspace, revision: payload.revision + 1 };
+    return { ok: true };
+  });
+  const { renderTeacherWorkspace, closeWorkspace } = await import('../src/teacher-workspace.mjs');
+  await closeWorkspace(); // a workspace left open by an earlier test in this file
+  const ide = createFakeIde();
+  renderTeacherWorkspace(ide);
+  await flush();
+  ide.editorArea.find(n => n.tag === 'button' && n.textContent === '로컬 수업').dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(ide.getWorkAreaVisible(), true);
+  // Visible in the sidebar title and in the file menu.
+  const home = ide.sidebarTools.find(n => n.tag === 'button' && n.textContent === '메인 화면');
+  assert.ok(home, 'sidebar has a button back to the start screen');
+  assert.ok(ide.getMenus().flatMap(menu => menu.items).some(item => item.label === '워크스페이스 닫기 (메인 화면)'));
+  home.dispatchEvent(new Event('click'));
+  await flush(); await flush();
+  assert.equal(ide.getWorkAreaVisible(), false);
+  assert.ok(ide.editorArea.find(n => n.tag === 'button' && n.dataset?.mode === 'offline'), 'start screen tabs are back');
+  assert.equal(ide.sidebarTools.children.length, 0);
 });

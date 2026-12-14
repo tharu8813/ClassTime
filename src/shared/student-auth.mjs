@@ -100,6 +100,14 @@ export function formDialog({ title, lead, icon = 'lock', groups, checks = [], no
   });
 }
 
+/** How a student is shown. An online lesson's file has only the account name (electron/cloud/enrollment/service.cjs). */
+export function studentLabel(profile, { nameFirst = false } = {}) {
+  if (!profile) return '';
+  if (profile.className === '-' && profile.number === '-') return profile.name;
+  const place = `${profile.grade && profile.grade !== '-' ? `${profile.grade}학년 ` : ''}${profile.className}반 ${profile.number}번`;
+  return nameFirst ? `${profile.name} · ${place}` : `${place} ${profile.name}`;
+}
+
 // Match core/classtime-file.cjs. Existing login passwords are not subject to the new-password policy.
 export const PASSWORD_HINT = '숫자 6자리 PIN 또는 12~128자의 긴 비밀번호. 파일을 다른 곳으로 옮길 때에는 긴 비밀번호를 권장합니다.';
 export const SIX_DIGITS = /^[0-9]{6}$/;

@@ -27,6 +27,17 @@ begin begin
  begin update public.profiles set display_name=E'bad\x01name' where id=u; raise exception 'Control character accepted'; exception when check_violation then null; end;
  begin update public.profiles set avatar_url='http://example.invalid/a.png' where id=u; raise exception 'Non-HTTPS avatar accepted'; exception when check_violation then null; end;
  begin update public.profiles set locale='not a locale' where id=u; raise exception 'Invalid locale accepted'; exception when check_violation then null; end;
+ -- Role profile fields (20261215090000): own row only, bounded values, line breaks allowed in bio only.
+ update public.profiles set school_name='Test School', grade_level=2, class_name='3', student_number=14, subject='Info', bio=E'line1\nline2' where id=u;
+ get diagnostics n=row_count; if n<>1 then raise exception 'Role profile fields update failed (% rows)', n; end if;
+ update public.profiles set school_name='Hijack' where id=o;
+ get diagnostics n=row_count; if n<>0 then raise exception 'Other user role profile updated'; end if;
+ begin update public.profiles set grade_level=13 where id=u; raise exception 'Grade 13 accepted'; exception when check_violation then null; end;
+ begin update public.profiles set student_number=0 where id=u; raise exception 'Student number 0 accepted'; exception when check_violation then null; end;
+ begin update public.profiles set school_name=E'bad\x01school' where id=u; raise exception 'Control character in school accepted'; exception when check_violation then null; end;
+ begin update public.profiles set class_name=repeat('x',21) where id=u; raise exception 'Long class accepted'; exception when check_violation then null; end;
+ begin update public.profiles set bio=E'bad\x07bio' where id=u; raise exception 'Control character in bio accepted'; exception when check_violation then null; end;
+ begin update public.profiles set bio=repeat('x',501) where id=u; raise exception 'Long bio accepted'; exception when check_violation then null; end;
  begin insert into public.user_roles(user_id,role) values(u,'teacher'); raise exception 'Client role self-grant accepted'; exception when insufficient_privilege then null; end;
  -- Signed-out session: RLS hides the row and blocks the update.
  perform set_config('request.jwt.claims', json_build_object('sub',u,'role','authenticated','session_id',gen_random_uuid())::text, true);

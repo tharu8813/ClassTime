@@ -29,6 +29,7 @@ import { fileIcon } from './shared/file-types.mjs';
 import { createListReorder, moveRelative } from './shared/list-reorder.mjs';
 import { createCloudWorkspaceClient, describeSyncState } from './shared/cloud-workspace-client.mjs';
 import { renderCloudWorkspaceManager, openCloudImportDialog, openSyncConflictDialog } from './shared/cloud-workspace-ui.mjs';
+import { renderStartModeTabs } from './shared/start-mode-tabs.mjs';
 import { createCloudPublishClient, describePublishStatus } from './shared/cloud-publish-client.mjs';
 import { createPublishStatusBadge, openCloudPublishDialog } from './shared/cloud-publish-ui.mjs';
 import { createCloudGradingClient } from './shared/cloud-grading-client.mjs';
@@ -103,6 +104,33 @@ export async function withWorkspaceSwitch(change) {
   switching = true;
   try { await flushWorkspace(); return await change(); }
   finally { switching = false; }
+}
+/**
+ * Back to the start screen. Saves first like switching workspaces does; the file keeps this program's edit
+ * lock until the program closes, as after a switch. Unsynced cloud changes stay queued and sync later.
+ */
+export async function closeWorkspace() {
+  if (!state || closing) return false;
+  let closed = false;
+  await withWorkspaceSwitch(async () => {
+    if (cloudMeta && (syncState === 'syncing' || pendingSyncCount > 0 || conflictInfo)) {
+      const ok = await confirmAction('클라우드 동기화가 완료되지 않았습니다.', '그래도 닫기', {
+        detail: '이 PC에는 저장되었지만 클라우드에 아직 반영되지 않은 변경 사항이 있습니다. 다시 열면 이어서 동기화합니다.', warning: true });
+      if (!ok) return;
+    }
+    disposeWorkspaceEditor();
+    state = null; generation++; activeReviewAccess = null;
+    cloudMeta = null; publishMeta = null; conflictInfo = null; pendingSyncCount = 0; syncError = '';
+    syncState = connectivity === 'offline' ? 'offline' : 'saved';
+    activeProblem = authoringProblem = null; authoringDockMode = null;
+    startScreenView = defaultStartView();
+    closed = true;
+  });
+  if (!closed) return false;
+  refreshPublishBadge();
+  status('워크스페이스를 닫았습니다.');
+  rerenderWorkspace();
+  return true;
 }
 let activeProblem = null, workbench = null, referenceBench = null, teacherRun = null;
 let releaseTestsSplit = () => {};
@@ -720,7 +748,7 @@ window.addEventListener('beforeunload', event => {
     }
     closing = true; window.close();
   }).catch(async error => {
-    if (await api.invoke('app-update:cancel')) { showError(error); return; }
+    // A pending app update is cancelled by the main process (electron/main.cjs before-quit).
     await api.invoke('settings:reset-cancel');
     showError(error);
     if (await confirmAction('워크스페이스를 저장할 수 없습니다.', '저장하지 않고 종료', {
@@ -1313,6 +1341,15 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     // Less frequent file commands stay in the menu bar when the IDE is present.
     if (!ide) page.append(el('h2', '', '워크스페이스'), controls);
     else ide.sidebarHeading(state ? '수업과 문제' : '워크스페이스');
+    // A visible way back to the start screen while authoring (the file menu has the same command).
+    if (ide?.sidebarTools) {
+      clear(ide.sidebarTools);
+      if (state) {
+        const home = action('메인 화면', () => void closeWorkspace().catch(showError), 'button subtle compact teacher-close-workspace', 'back');
+        home.title = '워크스페이스를 닫고 메인 화면으로 돌아갑니다';
+        ide.sidebarTools.append(home);
+      }
+    }
     for (const [channel, label] of [['workspace:create', '새 워크스페이스'], ['workspace:open', '워크스페이스 열기']]) {
       controls.append(action(label, () => withWorkspaceSwitch(async () => {
         const loaded = channel === 'workspace:create' ? await createWorkspaceDialog(state?.workspace.settings, { defaultStorage: preferOnline ? 'cloud' : 'local' }) : await api.invoke(channel);
@@ -1329,8 +1366,22 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       recent.append(el(ide ? 'h2' : 'h3', '', '최근 워크스페이스'));
       if (ide) {
         const welcome = el('main', 'results-page start-page teacher-start-page');
-        if (startScreenView === 'cloud' || startScreenView === 'trash') {
-          const managerHost = el('section', 'start-card teacher-start-shell view-enter');
+        // Tabs under the title split the online menus (account lectures, publishing, trash) from the
+        // offline ones (.classworkspace files on this PC). A signed-in teacher starts online (preferOnline).
+        const onlineView = startScreenView === 'cloud' || startScreenView === 'trash';
+        const heading = el('header', 'start-heading teacher-start-hero');
+        const heroCopy = el('div', 'teacher-start-hero-copy');
+        heroCopy.append(el('span', 'teacher-start-eyebrow', '교사용 · 수업 제작과 채점'), el('h1', '', '내 워크스페이스'),
+          el('p', 'teacher-start-lead', onlineView
+            ? '계정에 저장된 강의를 열고 게시·학생 관리를 합니다. 변경 내용은 클라우드에 자동으로 동기화됩니다.'
+            : '이 PC의 .classworkspace 파일에서 수업과 문제, 채점 테스트를 만들고 관리합니다.'));
+        heading.append(svgIcon('folderOpen', 'start-heading-icon'), heroCopy);
+        const modeTabs = renderStartModeTabs({ value: onlineView ? 'online' : 'offline', label: '워크스페이스 시작 방법',
+          onChange: next => { startScreenView = next === 'online' ? 'cloud' : 'home'; render(); } });
+        if (onlineView) {
+          const shell = el('section', 'start-card teacher-start-shell view-enter');
+          const managerHost = el('div', 'teacher-start-online');
+          shell.append(heading, modeTabs, managerHost);
           // Wait for the main-process capability, never enable review from a
           // renderer query, localStorage or a failed capability request.
           let managerDisposed=false, manager=null;
@@ -1344,10 +1395,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             collaborationReview: info?.role==='teacher' && info?.packaged===false && info?.collaborationReview===true
               ? {enabled:true,invoke:(channel,payload)=>api.invoke(channel,payload)} : null,
             initialTab: startScreenView === 'trash' ? 'trash' : 'active',
-            onBack: () => { startScreenView = 'home'; render(); },
-            // Online first: the way back is to the secondary local-file view, not a previous page.
-            backLabel: preferOnline ? '이 PC 파일로 작업' : '뒤로',
-            backIcon: preferOnline ? 'folderOpen' : 'back',
+            // No back button: the offline view is the other tab above.
             onOpenWorkspace: loaded => withWorkspaceSwitch(async () => {
               if (loaded) { setOpenedWorkspace(loaded); render(); }
             }),
@@ -1366,7 +1414,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             clear(managerHost);
             managerHost.append(el('p','small-muted','클라우드 관리 화면을 시작하지 못했습니다.'),action('다시 시도',render,'button primary'));
           });
-          welcome.append(managerHost);
+          welcome.append(shell);
           ide.editorArea.append(welcome);
           ide.setMenus(baseMenus());
           ide.setStatus('workspace', '열린 워크스페이스 없음');
@@ -1375,11 +1423,6 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           return;
         }
         const card = el('section', 'start-card learning-home teacher-start-shell view-enter');
-        const heading = el('header', 'start-heading teacher-start-hero');
-        const heroCopy = el('div', 'teacher-start-hero-copy');
-        heroCopy.append(el('span', 'teacher-start-eyebrow', '교사용 · 수업 제작과 채점'), el('h1', '', '내 워크스페이스'),
-          el('p', 'teacher-start-lead', '수업과 문제, 채점 테스트를 한 파일에서 만들고 클라우드 또는 로컬에서 이어서 관리합니다.'));
-        heading.append(svgIcon('folderOpen', 'start-heading-icon'), heroCopy);
         const columns = el('div', 'start-columns');
         const start = el('section', 'start-actions');
         const primaryActions = el('div', 'teacher-start-primary');
@@ -1391,13 +1434,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           return node;
         };
         primaryActions.append(
-          tile('새 워크스페이스', '클라우드 또는 로컬에 새 수업 워크스페이스를 만듭니다.', () => controls.children[0].dispatchEvent(new Event('click')), 'button primary', 'plus'),
-          tile('온라인 강의', '계정에 저장된 강의를 열고 게시·학생 관리를 합니다.', () => { startScreenView = 'cloud'; render(); }, 'button', 'cloud'),
-          tile('워크스페이스 열기', '컴퓨터에 저장된 .classworkspace 파일을 엽니다.', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'),
-          tile('기존 워크스페이스 가져오기', '로컬 .classworkspace 파일을 클라우드로 가져옵니다.', () => openCloudImportDialog({
-            client: getCloudClient(),
-            onImported: () => { startScreenView = 'cloud'; render(); }
-          }), 'button', 'import'));
+          // Online lectures, cloud import and the cloud trash are in the online tab.
+          tile('새 워크스페이스', '이 PC에 새 수업 워크스페이스 파일을 만듭니다.', () => withWorkspaceSwitch(async () => {
+            const loaded = await createWorkspaceDialog(state?.workspace.settings, { defaultStorage: 'local' });
+            if (loaded) { setOpenedWorkspace(loaded); render(); }
+          }), 'button primary', 'plus'),
+          tile('워크스페이스 열기', '컴퓨터에 저장된 .classworkspace 파일을 엽니다.', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'));
         const recovery = el('details', 'teacher-start-recovery');
         const recoveryActions = el('div', 'teacher-start-recovery-actions');
         recoveryActions.append(
@@ -1409,7 +1451,6 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         const management = el('section', 'teacher-start-management');
         const quickLinks = el('div', 'row-buttons teacher-start-quick-links');
         quickLinks.append(
-          action('휴지통', () => { startScreenView = 'trash'; render(); }, 'button subtle', 'trash'),
           action('실행 환경 관리', () => openAppSettings({ role: 'teacher', focus: 'runtime' }), 'button subtle', 'settings'));
         management.append(el('h3', '', '관리 도구'), recovery, quickLinks);
         start.append(el('h2', '', '워크스페이스 시작'),
@@ -1417,13 +1458,15 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           el('p', 'small-muted teacher-start-drop-hint', '.classworkspace 또는 .classresult 파일을 이 창에 끌어다 놓을 수도 있습니다.'),
           management);
         // Opening work comes first; the four-step overview is reference material below it.
-        columns.append(start, recent); card.append(heading, columns, renderWorkflowSteps('teacher', { onHelp: () => openUsageGuide('teacher') })); welcome.append(card); ide.editorArea.append(welcome);
+        columns.append(start, recent); card.append(heading, modeTabs, columns, renderWorkflowSteps('teacher', { onHelp: () => openUsageGuide('teacher') })); welcome.append(card); ide.editorArea.append(welcome);
         ide.setMenus(baseMenus());
         ide.setStatus('workspace', '열린 워크스페이스 없음');
         ide.setStatus('counts', '');
         updateSyncStatusBar();
       } else page.append(recent);
-      api.invoke('workspace:recent').then(records => {
+      api.invoke('workspace:recent').then(all => {
+        // The offline start tab lists files on this PC; cloud workspaces are in the online tab.
+        const records = ide ? all.filter(record => !(record.source === 'cloud' || record.cloudWorkspaceId)) : all;
         if (!records.length) {
           const empty = el('div', 'empty-message start-empty');
           empty.append(el('strong', '', '아직 연 워크스페이스가 없습니다'),
@@ -1993,6 +2036,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
               else if (res?.path) toast(`.classworkspace 파일로 내보냈습니다: ${res.path}`, 'success');
             } }
           ] : []),
+          { label: '워크스페이스 닫기 (메인 화면)', icon: 'back', run: () => closeWorkspace().catch(showError) },
           { separator: true },
           { label: '수업만 복제…', icon: 'file', run: cloneCurrent },
           { label: '기존 수업 이관', icon: 'import', run: importLegacy },

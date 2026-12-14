@@ -61,20 +61,22 @@ export async function handleConfirmLink({ auth, raw }) {
   const link = classifyLink(readAuthLink(raw));
   if (link.kind === 'expired') return { view: 'expired', linkType: link.linkType };
   if (link.kind === 'invalid') return { view: 'invalid', reason: link.reason, linkType: link.linkType };
-  return verifyLink({ auth, tokenHash: link.tokenHash, type: link.type, linkType: link.linkType });
+  return verifyLink({ auth, tokenHash: link.tokenHash, type: link.type, linkType: link.linkType, next: link.next });
 }
 
-export async function verifyLink({ auth, tokenHash, type, linkType }) {
+export async function verifyLink({ auth, tokenHash, type, linkType, next = '' }) {
   const result = await auth.verifyOtp({ tokenHash, type });
   if (!result.ok) {
     const error = describeError(result.error);
     if (error.code === 'otp_expired') return { view: 'expired', linkType };
     if (error.retryable) {
-      return { view: 'error', linkType, error, retry: () => verifyLink({ auth, tokenHash, type, linkType }) };
+      return { view: 'error', linkType, error, retry: () => verifyLink({ auth, tokenHash, type, linkType, next }) };
     }
     return { view: 'invalid', reason: error.code, linkType };
   }
   if (linkType === 'recovery') return { view: 'new-password', linkType };
+  // 프로그램에서 연 일회용 웹 로그인: 세션을 유지하고 요청한 페이지로 보낸다.
+  if (linkType === 'magiclink') return { view: 'web-signed-in', linkType, next: next || 'profile' };
   // 가입·이메일 변경 확인 뒤 웹 세션은 바로 끝낸다. 앱으로 넘기지 않는다.
   await auth.signOut();
   return { view: linkType === 'email_change' ? 'email-changed' : 'signup-done', linkType };
@@ -147,6 +149,42 @@ export async function signInAccount({ auth, input }) {
   return { ok: true, email };
 }
 
+const NO_CONTROL = /^[^\u0000-\u001f\u007f]*$/;
+const BIO_TEXT = /^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]*$/;
+
+/**
+ * 역할별 프로필 값(학생: 학교·학년·반·번호, 교사: 학교·담당 과목·소개). 빈칸은 지움(null).
+ * role이 'student'|'teacher'가 아니면 아무것도 보내지 않는다(서버가 아직 준비되지 않은 경우).
+ */
+export function roleProfileChanges(role, input) {
+  const changes = {};
+  const fieldErrors = {};
+  if (role !== 'student' && role !== 'teacher') return { changes, fieldErrors };
+  const text = (name, max, label, pattern = NO_CONTROL) => {
+    const value = typeof input[name] === 'string' ? input[name].trim() : '';
+    if (!value) { changes[name] = null; return; }
+    if (value.length > max || !pattern.test(value)) { fieldErrors[name] = `${label}은(는) ${max}자 이하로 입력하세요.`; return; }
+    changes[name] = value;
+  };
+  const number = (name, min, max, label) => {
+    const raw = typeof input[name] === 'string' ? input[name].trim() : String(input[name] ?? '').trim();
+    if (!raw) { changes[name] = null; return; }
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < min || value > max) { fieldErrors[name] = `${label}은(는) ${min}~${max} 사이 숫자로 입력하세요.`; return; }
+    changes[name] = value;
+  };
+  text('schoolName', 100, '학교·기관');
+  if (role === 'student') {
+    number('gradeLevel', 1, 12, '학년');
+    text('className', 20, '반');
+    number('studentNumber', 1, 999, '번호');
+  } else {
+    text('subject', 60, '담당 과목');
+    text('bio', 500, '소개', BIO_TEXT);
+  }
+  return { changes, fieldErrors };
+}
+
 /** 프로필 표시 이름·언어 수정(If-Match 낙관적 잠금). */
 export async function submitProfileUpdate({ accountApi, input, revision }) {
   const displayName = typeof input.displayName === 'string' ? input.displayName.trim() : '';
@@ -155,8 +193,10 @@ export async function submitProfileUpdate({ accountApi, input, revision }) {
     displayName: displayName.length >= 1 && displayName.length <= 100 ? '' : '표시 이름은 1~100자로 입력하세요.',
     locale: /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,3}$/.test(locale) ? '' : '언어 코드 형식을 확인하세요. 예: ko-KR',
   };
+  const role = roleProfileChanges(input.role, input);
+  Object.assign(fieldErrors, role.fieldErrors);
   if (hasErrors(fieldErrors)) return { ok: false, fieldErrors };
-  const result = await accountApi.updateProfile({ displayName, locale, revision });
+  const result = await accountApi.updateProfile({ displayName, locale, revision, ...role.changes });
   if (!result.ok) return { ok: false, error: describeError(result.error) };
   return { ok: true, data: result.data };
 }

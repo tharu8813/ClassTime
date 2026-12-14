@@ -23,7 +23,9 @@ test('잘못된 링크는 이유와 함께 invalid로 분류한다', () => {
   assert.equal(classify('?token_hash=short&type=signup').reason, 'malformed_token');
   assert.equal(classify(`?token_hash=${'x'.repeat(300)}&type=signup`).reason, 'malformed_token');
   assert.equal(classify(`?token_hash=${VALID_HASH}&type=invite`).reason, 'unsupported_type');
-  assert.equal(classify(`?token_hash=${VALID_HASH}&type=magiclink`).reason, 'unsupported_type');
+  // magiclink: 프로그램이 여는 일회용 웹 로그인(next는 정해진 이름만).
+  assert.deepEqual(classify(`?token_hash=${VALID_HASH}&type=magiclink&next=support`), { kind: 'verify', tokenHash: VALID_HASH, type: 'magiclink', linkType: 'magiclink', next: 'support' });
+  assert.equal(classify(`?token_hash=${VALID_HASH}&type=magiclink&next=https://evil.example`).next, '');
   assert.equal(classify(`?token_hash=${VALID_HASH}`).reason, 'unsupported_type');
   assert.equal(classify('?code=abc').reason, 'unsupported_link');
   assert.equal(classify('', '#access_token=x&refresh_token=y&type=recovery').reason, 'unsupported_link');

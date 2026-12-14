@@ -230,12 +230,11 @@ body[data-role="student"] .start-page.student-start-page {
   .student-start-page .start-columns, .student-start-primary { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* Online first: the lecture list leads the start screen, .classtime files follow as the offline path. */
+/* Online tab of the start screen: the lecture list (offline files are the other tab, start-mode-tabs.mjs). */
 .student-online-primary .student-online-section { padding: var(--space-4) var(--space-4) var(--space-3); border-color: var(--border-strong); }
 .student-online-section > .start-recent-row:first-child h2 { margin: 0 0 4px; color: var(--text-strong); font-size: var(--font-section); }
 .student-join-form { display: flex; gap: var(--space-2); align-items: center; }
 .student-join-form .field-input { flex: 1; min-width: 0; max-width: 320px; }
-.student-offline-files .start-actions h2, .student-offline-files .start-recent h2 { color: var(--text-dim); font-size: var(--font-label); }
 .student-online-section .start-empty > .button { align-self: flex-start; margin-top: var(--space-2); }
 
 /* Online lesson header: secondary learning actions under one "더 보기" disclosure. */

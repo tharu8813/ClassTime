@@ -55,5 +55,12 @@ describe('dev-online launcher', () => {
     const args = electronArgs('teacher', t);
     assert.ok(args.includes('--teacher') && args.includes(`--classtime-data=${t}`));
     assert.notEqual(PORTS.teacher, PORTS.student);
+    assert.ok(args.includes(`--remote-debugging-port=${PORTS.teacher}`) && args.includes('--remote-debugging-address=127.0.0.1'));
+  });
+
+  it('uses debug ports apart from the VS Code launch, so both can run at once', () => {
+    const { ports } = require('../scripts/vscode-debug-session.cjs');
+    const vscode = ['student', 'teacher'].flatMap(role => Object.values(ports(role)));
+    for (const port of Object.values(PORTS)) assert.ok(!vscode.includes(port), `port ${port} is also a VS Code debug port`);
   });
 });

@@ -150,3 +150,26 @@ test('preload는 cloud:workspace-* 채널과 onCloudWorkspaceEvent를 노출하�
     await assert.rejects(() => preview.bridge.invoke(ch, {}), /미리보기/);
   }
 });
+
+// A lock left by another window or an abnormal exit used to read '서버에서 문제가 생겼습니다'
+// although the server had answered: the lock message names the file path and was too long to pass through.
+test('cloud:workspace-open reports an edit lock as a lock, not as a server problem', async t => {
+  const { WorkspaceEditLocks } = require('../core/workspace-edit-lock.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-cloud-ws-lock-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, 'a'.repeat(120) + '.classworkspace');
+  fs.writeFileSync(target, 'x');
+  const otherWindow = new WorkspaceEditLocks(), thisWindow = new WorkspaceEditLocks();
+  otherWindow.acquire(target);
+  t.after(() => otherWindow.close());
+  const handlers = new Map();
+  registerCloudWorkspaceHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
+    engine: { openCloudWorkspace: async () => ({ targetPath: target, draftRevision: 1 }) },
+    workspaceApi: { hasOpenWorkspace: () => false, getFilename: () => null, openPath: async file => { thisWindow.acquire(file); return {}; } }
+  });
+  const res = await handlers.get('cloud:workspace-open')({}, { workspaceId: '00254788-73b4-4e25-abf6-a23116684ab6' });
+  assert.equal(res.ok, false);
+  assert.equal(res.error.code, 'workspace_locked');
+  assert.match(res.error.message, /편집 잠금/);
+  assert.doesNotMatch(res.error.message, /서버/);
+});

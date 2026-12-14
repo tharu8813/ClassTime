@@ -152,6 +152,7 @@ describe('routes ↔ openapi.yaml', () => {
       'POST /v1/me/deletion-request',
       'POST /v1/me/roles:request-teacher',
       'POST /v1/me/sessions:revoke-all',
+      'POST /v1/me/web-sign-in-link',
       'POST /v1/storage/uploads',
       'POST /v1/support/tickets',
       'POST /v1/support/tickets/{ticketId}/messages',

@@ -37,6 +37,7 @@ metadata:
 - **[미구현]:** 앱 안 회원가입 폼(웹 페이지로 연결만, Phase 2B), 실제 서버와의 연동 확인(Worker 미배포), 권한 요약(`/v1/me/entitlements`, Phase 3), 역할 부여 API(교사 승격), 이메일 인증·비밀번호 재설정 메일, 미성년자 동의 절차. Auth 제공자·메일 설정은 MCP로 읽을 수 없어 **미확인**.
 - 근거: `docs/backend/DATABASE_SCHEMA.md` 3.1, `docs/backend/DATABASE_SECURITY.md` 2장.
 - **[구현·미배포] 계정 API(Phase 3·7B):** `PATCH /v1/me/profile`(If-Match), `GET /v1/me/sessions`(`api.list_my_sessions`), `POST /v1/me/sessions:revoke-all`(`logout?scope=global`), `POST /v1/me/deletion-request`(Phase 7B, `Idempotency-Key`, `privacy_requests` 접수 전용), `GET /v1/me/privacy-requests`, `GET /v1/me/privacy-export`, 세션 생존 검사 연결. 웹 계정 페이지(`web/account/profile/`, `web/account/privacy/`, `web/account/delete/`)에 프로필·이메일/비밀번호 재인증 변경·세션·내보내기·탈퇴 신청 UI 구현(Mock 검증). 교사 역할 신청은 정책 미정으로 비활성(항상 403 `teacher_role_request_disabled`).
+- **[구현·미배포] 웹사이트 로그인·일회용 링크(2026-12-15):** 홈페이지+계정 페이지 한 사이트(`scripts/build-web-site.cjs`), 웹 세션은 그 사이트 localStorage에 유지(데스크톱은 그대로 safeStorage), 상단 계정 메뉴, 고객지원은 웹 세션 사용. 앱 [계정 관리]·[고객지원]은 `POST /v1/me/web-sign-in-link`(Auth `generate_link` magiclink, 메일 없음, 같은 사이트 확인 페이지만)로 로그인된 상태로 연다. 역할별 프로필 열(마이그레이션 20261215090000, 원격 미적용). 기준: [AUTH_ARCHITECTURE](../../../docs/backend/AUTH_ARCHITECTURE.md) 3.9, [WEB_SITE](../../../docs/WEB_SITE.md).
 
 ## 관련 시스템
 

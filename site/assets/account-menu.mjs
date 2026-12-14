@@ -1,0 +1,49 @@
+// ClassTime site — 상단 로그인·회원가입·계정 메뉴.
+// 홈페이지와 계정 페이지를 합친 ClassTime 웹사이트(scripts/build-web-site.cjs)에서는 같은 사이트의
+// /account/ 계정 모듈을 불러 로그인 상태를 보여 준다. 계정 페이지가 없는 곳(GitHub Pages 사본,
+// 로컬 미리보기)에서는 ClassTime 웹사이트의 로그인·회원가입 링크만 보인다.
+const WEBSITE = 'https://account-dev.class-time.app/';
+const slot = document.querySelector('[data-site-account]');
+
+function links(root) {
+  const login = document.createElement('a');
+  login.className = 'sa-link';
+  login.href = `${root}login/`;
+  login.textContent = '로그인';
+  const signup = document.createElement('a');
+  signup.className = 'sa-btn';
+  signup.href = `${root}signup/`;
+  signup.textContent = '회원가입';
+  slot.replaceChildren(login, signup);
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = src;
+    script.onload = resolve;
+    script.onerror = reject;
+    document.head.append(script);
+  });
+}
+
+async function mount() {
+  const sameSite = location.protocol.startsWith('http') && !location.hostname.endsWith('github.io');
+  const root = sameSite ? new URL('/account/', location.href).href : `${WEBSITE}account/`;
+  links(root);
+  if (!sameSite) return;
+  try {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = `${root}assets/site-account.css`;
+    document.head.append(css);
+    await loadScript(`${root}assets/config.js`);
+    const { mountSiteAccount } = await import(`${root}assets/js/site-account.mjs`);
+    await mountSiteAccount(slot);
+  } catch {
+    // No account pages here (local homepage preview): keep the plain links.
+    links(`${WEBSITE}account/`);
+  }
+}
+
+if (slot) void mount();

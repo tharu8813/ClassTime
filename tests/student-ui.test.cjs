@@ -102,7 +102,9 @@ test('학습 기록은 최근 10개를 표시하고 목록 밖의 같은 파일�
   assert.ok(models.every(model => model.disposed));
 });
 
-test('업데이트 종료는 학습 파일을 즉시 저장하고 저장 경고가 있으면 설치를 취소한다', async t => {
+// A pending app update is cancelled by the main process (electron/main.cjs before-quit). The window used to
+// call the removed 'app-update:cancel' here, so a save warning showed '지원하지 않는 동작입니다.' and never closed.
+test('창을 닫을 때 학습 파일을 저장하고, 저장 경고가 있으면 대기 중인 초기화만 취소한다', async t => {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
   t.after(() => Object.assign(global, original));
   t.mock.method(global, 'setTimeout', (callback, delay) => {
@@ -113,7 +115,8 @@ test('업데이트 종료는 학습 파일을 즉시 저장하고 저장 경고�
   const events = new Map(), checkpoints = [];
   const host = new Element('main');
   const session = { workspace: { title: '수업', lessons: [] }, progress: {} };
-  let canceled = false, closed = false, warning = '디스크 오류';
+  let resetPending = true, resetCanceled = false, closed = false;
+  const warning = '디스크 오류';
   global.localStorage = { getItem: () => null, setItem() {} };
   global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
     body: new Element('body'), documentElement: new Element('html'), getElementById: () => host, querySelector: () => null };
@@ -124,7 +127,7 @@ test('업데이트 종료는 학습 파일을 즉시 저장하고 저장 경고�
       if (channel === 'student:file' && payload.op === 'remembered') return { session, file: { profile: { name: '학생' } } };
       if (channel === 'student:file' && ['recent', 'legacy-list'].includes(payload.op)) return [];
       if (channel === 'app-update:status') return { version: '1.0.1', installing: true };
-      if (channel === 'app-update:cancel') { canceled = true; return true; }
+      if (channel === 'settings:reset-cancel') { const was = resetPending; resetPending = false; resetCanceled ||= was; return was; }
       if (channel === 'student:stop') return true;
       if (channel === 'student:save') { checkpoints.push(payload.checkpoint); return { session, warning }; }
       throw new Error(channel);
@@ -134,9 +137,9 @@ test('업데이트 종료는 학습 파일을 즉시 저장하고 저장 경고�
   events.get('beforeunload')({ preventDefault() {} });
   await flush();
   assert.deepEqual(checkpoints, [true]);
-  assert.equal(canceled, true);
+  assert.equal(resetCanceled, true);
   assert.equal(closed, false);
-  warning = undefined;
+  // No reset pending: the work is in the recovery copy, so the window closes.
   events.get('beforeunload')({ preventDefault() {} });
   await flush();
   assert.deepEqual(checkpoints, [true, true]);
@@ -561,4 +564,50 @@ test('학생: 채점 환경 오류는 자동 이동하지 않고 공식 결과�
   assert.equal(reads, 1, '공식 채점 이후 재조회에 의존하지 않는다');
   assert.ok(host.find(node => node.className === 'student-passed-banner'));
   assert.equal(check().disabled, true);
+});
+
+test('an online lesson shows only the account name, not placeholder grade/class/number', async () => {
+  const { studentLabel } = await import('../src/shared/student-auth.mjs');
+  assert.equal(studentLabel({ name: '홍길동', grade: '1', className: '2', number: '3' }), '1학년 2반 3번 홍길동');
+  assert.equal(studentLabel({ name: '홍길동', className: '2', number: '3' }, { nameFirst: true }), '홍길동 · 2반 3번');
+  assert.equal(studentLabel({ name: '김온라인', grade: '-', className: '-', number: '-' }), '김온라인');
+  assert.equal(studentLabel(null), '');
+});
+
+test('시작 화면은 제목 아래 탭으로 온라인 강의와 이 PC의 수업 파일을 나눈다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
+  t.after(() => Object.assign(global, original));
+  t.mock.method(global, 'setTimeout', (callback, delay) => {
+    const timer = require('node:timers').setTimeout(callback, delay);
+    if (delay > 0) timer.unref();
+    return timer;
+  });
+  const host = new Element('main');
+  global.localStorage = { getItem: () => null, setItem() {} };
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
+    body: new Element('body'), documentElement: new Element('html'), getElementById: () => host, querySelector: () => null };
+  global.window = { addEventListener() {}, removeEventListener() {}, close() {}, classTime: {
+    onAppUpdate: () => () => {}, onCloudChange: () => () => {}, onCloudEnrollmentEvent: () => () => {}, onCloudLearningEvent: () => () => {},
+    invoke: async (channel, payload) => {
+      if (channel === 'app:info') return { packaged: true };
+      if (channel === 'student:file' && payload.op === 'launch') return null;
+      if (channel === 'student:file' && ['recent', 'legacy-list'].includes(payload.op)) return [];
+      if (channel === 'cloud:auth-state') return { configured: true, signedIn: true, email: 's@example.test' };
+      if (channel === 'cloud:enrollment-list') return { ok: true, items: [] };
+      return { ok: true };
+    } } };
+  const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
+  await bootStudentWorkspace(null, host);
+  for (let i = 0; i < 5; i++) await flush();
+  const tab = mode => host.find(node => node.tag === 'button' && node.dataset.mode === mode);
+  const has = className => Boolean(host.find(node => String(node.className || '').split(' ').includes(className)));
+  // Signed in: starts on the online tab with the lecture list, without the .classtime file tiles.
+  assert.ok(tab('online') && tab('offline'));
+  assert.ok(has('student-online-primary'));
+  assert.equal(has('student-start-primary'), false);
+  // The offline tab has the file tiles and recent files, not the lecture list.
+  tab('offline').dispatchEvent(new Event('click'));
+  for (let i = 0; i < 5; i++) await flush();
+  assert.ok(has('student-start-primary'));
+  assert.equal(has('student-online-primary'), false);
 });

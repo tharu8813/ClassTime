@@ -12,7 +12,7 @@ import { SECURITY_HEADERS } from './serve.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const EXPECTED_CSP = "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' https://*.supabase.co https://*.workers.dev https://api-dev.class-time.app; object-src 'none'; base-uri 'none'; form-action 'self'";
-export const PAGES = ['index.html', 'signup/index.html', 'auth/confirm/index.html', 'recover/index.html', 'delete/index.html', 'profile/index.html', 'privacy/index.html', 'teacher/index.html'];
+export const PAGES = ['index.html', 'signup/index.html', 'auth/confirm/index.html', 'recover/index.html', 'delete/index.html', 'profile/index.html', 'privacy/index.html', 'teacher/index.html', 'login/index.html'];
 
 const SECRET_PATTERNS = [
   ['Supabase secret 키', /sb_secret_[A-Za-z0-9_-]{8,}/],
@@ -21,6 +21,8 @@ const SECRET_PATTERNS = [
   ['Resend API 키', /\bre_[A-Za-z0-9]{8,}_[A-Za-z0-9]{8,}/],
   ['Supabase 프로젝트 주소', /https:\/\/[a-z0-9]{20}\.supabase\.co/],
 ];
+
+export const STORAGE_ALLOWED = new Set(['assets/js/auth-client.mjs', 'assets/js/mock-auth.mjs']);
 
 export function listFiles(dir = ROOT, found = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -111,7 +113,10 @@ export function checkSource(file, text) {
   }
   const isBrowserCode = where.startsWith('assets/');
   if (isBrowserCode && /\bconsole\s*\.\s*[a-z]+\s*\(/.test(text)) problems.push(`${where}: 브라우저 코드에서 console 출력을 쓰지 마세요.`);
-  if (isBrowserCode && /\b(localStorage|sessionStorage|indexedDB|document\.cookie)\b/.test(text)) {
+  // 웹사이트 로그인 세션(2026-12-15 사용자 결정)만 저장소를 쓴다: auth-client.mjs는 supabase-js 세션을
+  // WEB_SESSION_KEY 하나로, mock-auth.mjs는 미리보기용 이메일을 sessionStorage에 둔다. 그 밖의 코드는 계속 금지.
+  const storageAllowed = STORAGE_ALLOWED.has(where);
+  if (isBrowserCode && !storageAllowed && /\b(localStorage|sessionStorage|indexedDB|document\.cookie)\b/.test(text)) {
     problems.push(`${where}: 브라우저 저장소에 계정 정보를 남기지 마세요.`);
   }
   return problems;

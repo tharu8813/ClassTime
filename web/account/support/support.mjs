@@ -1,4 +1,6 @@
 import { resolveConfig } from '../assets/js/config.mjs';
+import { createAuth } from '../assets/js/auth-client.mjs';
+import { maskEmail } from '../assets/js/validate.mjs';
 
 const STATUS_LABELS = {
   operational: '정상 운영 중',
@@ -17,6 +19,10 @@ const TICKET_STATUS_LABELS = {
 };
 
 let activeTicketId = null;
+// The website sign-in (auth-client.mjs). Requests go through auth.authorizedFetch, so the token never
+// reaches this page's code. Signed out: the forms ask to sign in instead.
+let auth = null;
+let signedIn = false;
 
 export function apiBaseUrl(raw = globalThis.CLASSTIME_ACCOUNT_CONFIG) {
   const config = resolveConfig(raw, { siteRoot: '' });
@@ -27,9 +33,8 @@ export function unavailableServiceStatus() {
   return { overallStatus: 'unknown', components: [], incidents: [], announcements: [] };
 }
 
-function getToken() {
-  const el = document.getElementById('support-token');
-  return el ? el.value.trim() : '';
+function isSignedIn() {
+  return signedIn;
 }
 
 function setFeedback(text) {
@@ -44,7 +49,9 @@ async function fetchJson(path, options = {}) {
   }
   const headers = { ...(options.headers || {}) };
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(`${base}${path}`, { ...options, headers });
+  const { authed, ...rest } = options;
+  const init = { ...rest, headers };
+  const res = authed && auth ? await auth.authorizedFetch(`${base}${path}`, init) : await fetch(`${base}${path}`, init);
   const json = await res.json().catch(() => null);
   if (!res.ok) {
     const msg = json?.error?.message || `요청 실패 (${res.status})`;
@@ -119,10 +126,10 @@ async function loadServiceStatus() {
 }
 
 async function loadTicketDetail(ticketId) {
-  const token = getToken();
-  if (!token) return;
+  const ready = isSignedIn();
+  if (!ready) return;
   const res = await fetchJson(`/v1/support/tickets/${ticketId}`, {
-    headers: { Authorization: `Bearer ${token}` },
+    authed: true,
   });
   const detail = res.data;
   activeTicketId = detail.ticket.id;
@@ -151,14 +158,14 @@ async function loadTicketDetail(ticketId) {
 }
 
 async function loadMyTickets() {
-  const token = getToken();
+  const ready = isSignedIn();
   const root = document.getElementById('tickets-list');
-  if (!token) {
+  if (!ready) {
     setFeedback('액세스 토큰을 입력하세요.');
     return;
   }
   const res = await fetchJson('/v1/support/tickets', {
-    headers: { Authorization: `Bearer ${token}` },
+    authed: true,
   });
   if (!root) return;
   root.replaceChildren();
@@ -192,8 +199,28 @@ async function loadMyTickets() {
   }
 }
 
+async function connectAccount() {
+  const note = document.getElementById('support-account');
+  const login = document.getElementById('support-login');
+  const reload = document.getElementById('btn-load-tickets');
+  const config = resolveConfig(globalThis.CLASSTIME_ACCOUNT_CONFIG, { siteRoot: new URL('../', import.meta.url).href });
+  const created = await createAuth(config);
+  auth = created.ok ? created.auth : null;
+  const slot = document.querySelector('[data-site-account]');
+  if (slot && auth) import('../assets/js/site-account.mjs').then((m) => m.mountSiteAccount(slot, { auth, config })).catch(() => {});
+  const info = auth ? await auth.getSessionInfo() : { signedIn: false, email: '' };
+  signedIn = info.signedIn;
+  if (note) note.textContent = signedIn
+    ? `${maskEmail(info.email)} 계정으로 문의를 등록하고 답변을 확인합니다.`
+    : '문의를 등록하고 답변을 보려면 ClassTime 계정으로 로그인하세요.';
+  if (login) login.hidden = signedIn;
+  if (reload) reload.hidden = !signedIn;
+  if (signedIn) await loadMyTickets().catch((err) => setFeedback(err.message));
+}
+
 function init() {
   loadServiceStatus();
+  connectAccount().catch(() => setFeedback('로그인 상태를 확인하지 못했습니다.'));
 
   const btnLoad = document.getElementById('btn-load-tickets');
   if (btnLoad) {
@@ -206,9 +233,9 @@ function init() {
   if (form) {
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const token = getToken();
-      if (!token) {
-        setFeedback('문의를 등록하려면 액세스 토큰을 입력하세요.');
+      const ready = isSignedIn();
+      if (!ready) {
+        setFeedback('문의를 등록하려면 먼저 로그인하세요.');
         return;
       }
       const category = document.getElementById('ticket-category')?.value || 'question';
@@ -217,8 +244,8 @@ function init() {
       try {
         await fetchJson('/v1/support/tickets', {
           method: 'POST',
+          authed: true,
           headers: {
-            Authorization: `Bearer ${token}`,
             'Idempotency-Key': crypto.randomUUID(),
           },
           body: JSON.stringify({ category, subject, body }),
@@ -237,14 +264,14 @@ function init() {
     replyForm.addEventListener('submit', async (event) => {
       event.preventDefault();
       if (!activeTicketId) return;
-      const token = getToken();
+      const ready = isSignedIn();
       const body = document.getElementById('reply-body')?.value.trim() || '';
-      if (!token || !body) return;
+      if (!ready || !body) return;
       try {
         await fetchJson(`/v1/support/tickets/${activeTicketId}/messages`, {
           method: 'POST',
+          authed: true,
           headers: {
-            Authorization: `Bearer ${token}`,
             'Idempotency-Key': crypto.randomUUID(),
           },
           body: JSON.stringify({ body }),

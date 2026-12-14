@@ -12,8 +12,14 @@ export const ACCOUNT_ORIGINS = [
 export const ADMIN_ORIGINS = ['https://admin-dev.class-time.app'];
 export const ADMIN_PATH_PREFIX = '/v1/admin/';
 
+// The public homepage (site/, GitHub Pages) reads the public status endpoint only. GitHub Pages is shared by
+// every repository of the account, so nothing beyond this anonymous GET is granted to it.
+export const SITE_ORIGINS = ['https://tharu8813.github.io'];
+export const SITE_PUBLIC_PATHS = ['/v1/service-status'];
+
 export function allowedCorsOrigin(origin: string, path: string): string | null {
   if (ACCOUNT_ORIGINS.includes(origin)) return origin;
+  if (SITE_ORIGINS.includes(origin) && SITE_PUBLIC_PATHS.includes(path)) return origin;
   if (ADMIN_ORIGINS.includes(origin) && path.startsWith(ADMIN_PATH_PREFIX)) return origin;
   return null;
 }

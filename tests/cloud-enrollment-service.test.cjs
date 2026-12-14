@@ -32,7 +32,7 @@ afterEach(async () => {
   }
 });
 
-function makeService({ server, userData, user = STUDENT_ONE, learning = null, events = [] }) {
+function makeService({ server, userData, user = STUDENT_ONE, learning = null, events = [], account = null }) {
   let activeUser = user;
   const tokens = new Map([
     [STUDENT_ONE.id, server.issue(STUDENT_ONE).access_token],
@@ -41,7 +41,8 @@ function makeService({ server, userData, user = STUDENT_ONE, learning = null, ev
   const auth = {
     getAccountId: () => activeUser?.id || null,
     getAccessToken: async () => (activeUser ? tokens.get(activeUser.id) : null),
-    handleUnauthorized: async () => null
+    handleUnauthorized: async () => null,
+    ...(account ? { publicState: () => account } : {})
   };
   const api = createApiClient({
     baseUrl: server.baseUrl,
@@ -490,5 +491,33 @@ describe('cloud enrollment service & lesson assembly', () => {
     assert.equal(fresh.workspace.lessons[0].problems[0].id, 'p-vis');
     assert.equal(fresh.workspace.lessons[0].problems[0].files[0].content, starter);
     assert.equal(fresh.workspace.lessons[0].problems[0].tests[0].expectedOutput, 'flat-5a');
+  });
+
+  // Opening an online lesson used to ask for name, grade, class, number and a password the first time.
+  it('starts a fresh online lesson as the signed-in student, without the setup dialog', async () => {
+    fake = await startFakeEnrollmentCloud();
+    fake.seedPublication({ workspaceId: crypto.randomUUID(), code: '777888', versionNumber: 1 });
+    const keyring = { available: () => true, encrypt: b => Buffer.from(b), decrypt: b => Buffer.from(b) };
+    let enrollmentId = null;
+    const open = async ({ account, canRemember = true }) => {
+      const userData = await makeTempDir();
+      const files = createStudentFiles({ userData, keyring: canRemember ? keyring : null, kdf: { N: 1 << 14, r: 8, p: 1 } });
+      const { service } = makeService({ server: fake, userData, learning: { files, allow: () => {} }, account });
+      enrollmentId ??= (await service.join({ code: '777888' })).enrollment.id;
+      return { files, opened: await service.open({ enrollmentId }) };
+    };
+
+    const { files, opened } = await open({ account: { signedIn: true, displayName: '김온라인', email: 'student@example.test' } });
+    assert.equal(opened.opened.lesson.state, 'locked');
+    assert.equal(opened.opened.lesson.remembered, true);
+    const doc = await files.openRemembered(opened.opened.path);
+    assert.deepEqual({ ...doc.profile, id: undefined }, { id: undefined, name: '김온라인', grade: '-', className: '-', number: '-' });
+    await doc.close();
+
+    // Without secure storage the random password could not be kept: the student sets the file up as before.
+    assert.equal((await open({ account: { signedIn: true, displayName: '김온라인' }, canRemember: false })).opened.opened.lesson.state, 'fresh');
+    // Signed out according to the account state, or no name: also as before.
+    assert.equal((await open({ account: { signedIn: false } })).opened.opened.lesson.state, 'fresh');
+    assert.equal((await open({ account: { signedIn: true, displayName: '', email: '' } })).opened.opened.lesson.state, 'fresh');
   });
 });

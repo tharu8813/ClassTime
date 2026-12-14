@@ -1,11 +1,15 @@
 // 인증 어댑터. 페이지 코드는 이 인터페이스만 쓴다.
 //   signUp, resend, verifyOtp, resetPasswordForEmail, updatePassword, signInWithPassword, signOut
 // 모든 메서드는 { ok: true } 또는 { ok: false, error: { code, status } }를 돌려준다.
-// 세션·토큰은 supabase-js 메모리 안에만 있고(persistSession: false) 어댑터 밖으로 내보내지 않는다.
+// 세션은 ClassTime 웹사이트 전체에서 로그인 상태를 이어가도록 이 사이트의 localStorage(WEB_SESSION_KEY)에 둔다.
+// 토큰은 어댑터 밖으로 내보내지 않는다. 페이지는 getSessionInfo()로 로그인 여부와 이메일만 읽는다.
 
 import { SUPABASE_JS } from './config.mjs';
 import { normalizeError } from './errors.mjs';
 import { createMockAuth } from './mock-auth.mjs';
+
+/** ClassTime 웹사이트 로그인 세션의 localStorage 키(같은 사이트 안에서만 공유). */
+export const WEB_SESSION_KEY = 'classtime-web-auth';
 
 async function call(run) {
   try {
@@ -30,6 +34,23 @@ export function createSupabaseAdapter(client, fetchImpl = globalThis.fetch) {
     updateEmail: ({ email, redirectTo }) => call(() => auth.updateUser({ email }, { emailRedirectTo: redirectTo })),
     signInWithPassword: ({ email, password }) => call(() => auth.signInWithPassword({ email, password })),
     signOut: () => call(() => auth.signOut({ scope: 'local' })),
+    /** 로그인 여부와 이메일만. 토큰은 돌려주지 않는다. */
+    async getSessionInfo() {
+      try {
+        const result = await auth.getSession();
+        const session = result?.data?.session;
+        return session ? { signedIn: true, email: session.user?.email || '' } : { signedIn: false, email: '' };
+      } catch {
+        return { signedIn: false, email: '' };
+      }
+    },
+    /** 다른 탭·페이지의 로그인·로그아웃을 알린다. 해제 함수를 돌려준다. */
+    onSessionChange(callback) {
+      const { data } = auth.onAuthStateChange((_event, session) => {
+        callback(session ? { signedIn: true, email: session.user?.email || '' } : { signedIn: false, email: '' });
+      });
+      return () => data?.subscription?.unsubscribe();
+    },
     // 토큰 문자열은 어댑터 클로저 안에서만 읽고 외부로 반환하지 않는다.
     async authorizedFetch(url, options = {}) {
       const result = await auth.getSession();
@@ -70,15 +91,17 @@ function loadSupabaseScript(doc, win) {
  * @returns {Promise<{ ok: true, auth: object } | { ok: false, error: { code: string } }>}
  */
 export async function createAuth(config, { doc = globalThis.document, win = globalThis.window } = {}) {
-  if (config.mode === 'mock') return { ok: true, auth: createMockAuth() };
+  if (config.mode === 'mock') return { ok: true, auth: createMockAuth({ persist: true }) };
   if (config.mode !== 'live') return { ok: false, error: { code: 'config_error', status: 0 } };
   try {
     const sdk = await loadSupabaseScript(doc, win);
     const client = sdk.createClient(config.supabaseUrl, config.publishableKey, {
       auth: {
-        // 웹 세션은 이 탭의 메모리에만 둔다. 앱으로 넘기지 않고, 저장소에 남기지 않는다.
-        persistSession: false,
-        autoRefreshToken: false,
+        // 웹사이트 어느 페이지에서나 로그인 상태가 이어지도록 이 사이트의 localStorage에만 둔다. 앱으로 넘기지 않는다.
+        persistSession: true,
+        autoRefreshToken: true,
+        storageKey: WEB_SESSION_KEY,
+        storage: win.localStorage,
         detectSessionInUrl: false,
         // 메일 링크는 token_hash + verifyOtp로 처리한다. 링크를 다른 기기·브라우저에서 열어도
         // 동작해야 하므로 PKCE code_verifier에 묶지 않는다(AUTH_ARCHITECTURE.md 3.7).

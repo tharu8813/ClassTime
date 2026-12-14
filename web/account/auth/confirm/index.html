@@ -12,6 +12,7 @@
   <link rel="icon" href="../../assets/classtime.svg" type="image/svg+xml">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" integrity="sha384-2nNKoOPayicGa+aRguOQuiZP+RqQ4G3jalfDeOgftkKD7zBM2gJXTwcFqCZltdv0" crossorigin="anonymous" referrerpolicy="no-referrer">
   <link rel="stylesheet" href="../../assets/account.css">
+  <link rel="stylesheet" href="../../assets/site-account.css">
   <script src="../../assets/config.js"></script>
   <script type="module" src="../../assets/js/pages/confirm.mjs"></script>
 </head>
@@ -23,6 +24,7 @@
       <nav aria-label="계정 메뉴">
         <a data-link="home" href="https://tharu8813.github.io/ClassTime/">ClassTime 홈페이지</a>
       </nav>
+      <div class="site-account" data-site-account aria-label="계정"></div>
     </div>
   </header>
   <div class="mode-banner" role="note" data-mode-banner hidden></div>
@@ -38,6 +40,13 @@
       <h1 class="title" id="checking-title">링크를 확인하고 있습니다</h1>
       <p class="lead">잠시만 기다려 주세요. 이 창을 닫지 마세요.</p>
     </section>
+    <section class="card stack" data-view="web-signed-in" data-title="로그인됨" hidden aria-labelledby="web-signed-in-title">
+      <div class="status-icon ok" aria-hidden="true">✓</div>
+      <h1 class="title" id="web-signed-in-title">로그인되었습니다</h1>
+      <p class="lead">ClassTime 프로그램의 계정으로 웹사이트에 로그인했습니다. 잠시 뒤 이동합니다.</p>
+      <div class="actions"><a class="btn btn-primary" data-web-next href="../../profile/">바로 이동</a></div>
+    </section>
+
     <section class="card stack" data-view="signup-done" data-title="가입 완료" hidden aria-labelledby="done-title">
       <div class="status-icon ok" aria-hidden="true">✓</div>
       <h1 class="title" id="done-title">가입이 완료되었습니다</h1>

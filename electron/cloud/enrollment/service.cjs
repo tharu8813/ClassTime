@@ -1,6 +1,7 @@
 'use strict';
 // Orchestrates student online enrollment, lesson assembly, caching, and version-preserving sync.
 const fs = require('node:fs/promises');
+const { randomBytes } = require('node:crypto');
 const classtimeFile = require('../../../core/classtime-file.cjs');
 const { updateSession } = require('../../../core/learning.cjs');
 const { CloudError } = require('../errors.cjs');
@@ -9,6 +10,10 @@ const { createEnrollmentCache } = require('./cache.cjs');
 const { buildStudentLesson } = require('./lesson-builder.cjs');
 
 const OFFLINE_ERRORS = new Set(['network_unavailable', 'network_timeout']);
+// An online lesson belongs to the signed-in account, which has only a name. The file still needs the
+// .classtime identity fields (core/learning.cjs profile), so grade/class/number hold this placeholder and
+// the Student screen shows only the name for an online lesson.
+const ACCOUNT_PLACEHOLDER = '-';
 
 function createEnrollmentService({
   auth,
@@ -178,6 +183,21 @@ function createEnrollmentService({
     }
   }
 
+  // A fresh online lesson starts as the signed-in student without asking for name and password: the file is
+  // locked with a random password that only this PC's Windows secure storage keeps (remembered login).
+  // Without secure storage the random password could not be kept, so the student sets one up as before.
+  async function setUpForAccount(cachePath, inspected) {
+    if (inspected?.state !== 'fresh' || !learning?.files?.setup || !learning.files.canRemember?.()) return inspected;
+    const account = auth.publicState?.() || {};
+    if (!account.signedIn) return inspected;
+    const name = String(account.displayName || String(account.email || '').split('@')[0] || '').trim().slice(0, 100);
+    if (!name) return inspected;
+    const identity = { name, grade: ACCOUNT_PLACEHOLDER, className: ACCOUNT_PLACEHOLDER, number: ACCOUNT_PLACEHOLDER };
+    const doc = await learning.files.setup(cachePath, { identity, password: randomBytes(32).toString('base64url'), remember: true });
+    await doc.close();
+    return inspectCachedFile(cachePath);
+  }
+
   async function open({ enrollmentId, password, name, signal } = {}) {
     const accountId = requireAccountId();
     const cachePath = cache.lessonPath(accountId, enrollmentId);
@@ -262,7 +282,7 @@ function createEnrollmentService({
     }
 
     learning?.allow?.(cachePath);
-    const inspected = await inspectCachedFile(cachePath);
+    const inspected = await setUpForAccount(cachePath, await inspectCachedFile(cachePath));
     const openedAt = new Date(now()).toISOString();
     await cache.setSyncMeta(accountId, enrollmentId, { lastOpenedAt: openedAt });
 

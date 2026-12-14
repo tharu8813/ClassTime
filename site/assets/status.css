@@ -1,0 +1,31 @@
+/* ClassTime site — 서버 상태 page (site/status/) */
+.status-wrap { max-width: 52rem; }
+.status-overall { display: flex; align-items: center; gap: 1rem; padding: 1.3rem 1.5rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+.status-overall-title, #status-title { margin: 0; font-size: 1.25rem; }
+.status-checked { margin: .15rem 0 0; color: var(--muted); font-size: .88rem; }
+.status-refresh { margin-left: auto; }
+.status-dot { flex: none; width: .95rem; height: .95rem; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 .3rem #4f566a22; }
+.status-overall[data-state="operational"] { border-color: #2f9e6a66; }
+.status-overall[data-state="operational"] .status-dot { background: #2f9e6a; box-shadow: 0 0 0 .3rem #2f9e6a26; }
+.status-overall[data-state="degraded"] .status-dot, .status-overall[data-state="maintenance"] .status-dot { background: #d08a00; box-shadow: 0 0 0 .3rem #d08a0026; }
+.status-overall[data-state="outage"] .status-dot, .status-overall[data-state="error"] .status-dot { background: var(--coral); box-shadow: 0 0 0 .3rem #ff7a5926; }
+.status-overall[data-state="loading"] .status-dot { animation: status-pulse 1.2s ease-in-out infinite; }
+@keyframes status-pulse { 50% { opacity: .35; } }
+.status-heading { margin: 2.2rem 0 .8rem; font-size: 1rem; }
+.status-list, .status-notes { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.status-item { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .95rem 1.3rem; border-top: 1px solid var(--line); background: var(--white); }
+.status-item:first-child { border-top: 0; }
+.status-name { font-weight: 700; }
+.status-badge { flex: none; padding: .15rem .7rem; border-radius: 999px; font-size: .85rem; font-weight: 800; white-space: nowrap; background: #4f566a1a; color: var(--muted); }
+.status-item[data-state="operational"] .status-badge { background: #2f9e6a1f; color: #1f7a50; }
+.status-item[data-state="degraded"] .status-badge, .status-item[data-state="maintenance"] .status-badge { background: #d08a001f; color: #8a5a00; }
+.status-item[data-state="outage"] .status-badge { background: #ff7a5926; color: #b8401f; }
+.status-note { display: grid; gap: .2rem; padding: 1rem 1.3rem; border-top: 1px solid var(--line); background: var(--white); }
+.status-note:first-child { border-top: 0; }
+.status-note p { margin: .3rem 0 0; white-space: pre-wrap; }
+.status-meta { color: var(--muted); font-size: .85rem; }
+.status-foot { margin-top: 2rem; color: var(--muted); }
+@media (max-width: 640px) {
+  .status-overall { flex-wrap: wrap; }
+  .status-refresh { margin-left: 0; }
+}

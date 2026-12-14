@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="../assets/pages.css">
   <script>document.documentElement.classList.add('js')</script>
   <script src="../assets/ct.js" defer></script>
+  <script type="module" src="../assets/account-menu.mjs"></script>
   <script src="../assets/pages.js" defer></script>
 </head>
 <body>
@@ -36,13 +37,12 @@
             <a href="../integrity/"><span class="ico ico-shield">✓</span><b>부정행위 방지</b><small>제출 서명과 원본 기준 재채점</small></a>
           </div>
         </div>
-        <a href="../free-launch/">비공개 운영 정책</a>
         <a href="../student/">학생 가이드</a>
         <a href="../teacher/">교사 가이드</a>
-        <a href="../account/">계정</a>
         <a href="../support/">고객지원</a>
         <a class="header-cta" href="../download/">다운로드</a>
       </nav>
+      <div class="site-account" data-site-account aria-label="계정"></div>
     </div>
   </header>
 
@@ -55,7 +55,6 @@
         <p class="lead">승인된 기능반 학생을 위한 비공개 온라인 강의를 운영합니다. 기존 파일 방식에 클라우드 동기화와 개별 수업 게시를 연결합니다. 승인된 설치본에서 교사·학생 로그인과 강의 참여가 동작하며, 화면 사용성은 계속 다듬고 있습니다.</p>
         <div class="fx-actions">
           <a class="btn btn-lime btn-lg" href="#flow">온라인 수업 4단계</a>
-          <a class="btn btn-ghost btn-lg" href="../free-launch/">비공개 운영 정책 보기</a>
         </div>
       </div>
     </section>
@@ -140,7 +139,8 @@
     <div class="wrap footer-grid">
       <div><a class="brand" href="../"><img src="../assets/classtime.svg" width="30" height="30" alt="">ClassTime</a><p>오프라인 코딩 수업 · 비공개 온라인 교육 운영. Windows 11 x64 · Java · Python · C# · C · C++</p></div>
       <nav class="footer-col" aria-label="기능 소개"><h4>FEATURES</h4><a href="./">온라인 수업</a><a href="../offline/">오프라인 수업</a><a href="../clio/">Clio AI</a><a href="../lens/">Clio Lens</a><a href="../integrity/">부정행위 방지</a></nav>
-      <nav class="footer-col" aria-label="가이드와 지원"><h4>GUIDES</h4><a href="../download/">다운로드</a><a href="../student/">학생 가이드</a><a href="../teacher/">교사 가이드</a><a href="../free-launch/">비공개 운영 정책</a><a href="../account/">ClassTime 계정</a><a href="../support/">고객지원 · FAQ</a></nav>
+      <nav class="footer-col" aria-label="가이드와 지원"><h4>GUIDES</h4><a href="../download/">다운로드</a><a href="../student/">학생 가이드</a><a href="../teacher/">교사 가이드</a><a href="../support/">고객지원 · FAQ</a></nav>
+      <nav class="footer-col" aria-label="서버"><h4>SERVER</h4><a href="../status/">서버 상태</a></nav>
       <nav class="footer-col" aria-label="프로젝트와 약관"><h4>PROJECT</h4><a href="https://github.com/tharu8813/ClassTime">GitHub 저장소</a><a href="https://github.com/tharu8813/ClassTime/releases">릴리스</a><a href="https://github.com/tharu8813/ClassTime/issues">오류 제보</a><a href="https://github.com/tharu8813/ClassTime/security/policy">보안 정책</a><a href="../support/#legal">약관 · 개인정보(초안)</a><a href="https://github.com/tharu8813/ClassTime/blob/main/LICENSE">MIT 라이선스</a></nav>
     </div>
     <div class="wrap footer-bottom"><span>© ClassTime · MIT License</span><span>온라인 수업</span></div>

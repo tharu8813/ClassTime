@@ -12,10 +12,15 @@ import { isoTimestamp } from '../db/upstream.ts';
 import { publicRateLimit } from '../middleware/rate-limit.ts';
 import { toServiceAnnouncement, toServiceComponent, toServiceIncident } from '../services/admin.ts';
 import { isMaintenance } from '../services/maintenance.ts';
+import { measuredComponent, mergeComponents, probeExternal, statusFromProbe } from '../services/health-probes.ts';
 
 export const serviceStatusRoutes = new Hono<AppEnv>();
 
-/** GET /v1/service-status — public component status, visible incidents and active announcements. */
+/**
+ * GET /v1/service-status — measured component status, visible incidents and active announcements.
+ * Component status is measured on the request (services/health-probes.ts), not chosen by an operator;
+ * an operator row can only mark a component as planned maintenance.
+ */
 serviceStatusRoutes.get('/v1/service-status', publicRateLimit, async (c) => {
   const sysCtx = systemDbContext(c);
   const maintenanceMode = await isMaintenance(sysCtx);
@@ -24,6 +29,9 @@ serviceStatusRoutes.get('/v1/service-status', publicRateLimit, async (c) => {
   let incidents = [] as ServiceStatusResponse['incidents'];
   let announcements = [] as ServiceStatusResponse['announcements'];
   let dbReachable = true;
+  let operatorRows = [] as ServiceStatusResponse['components'];
+  const started = Date.now();
+  const external = probeExternal(c.env, c.get('deps'));
 
   try {
     const [rawComponents, rawIncidents, rawAnnouncements] = await Promise.all([
@@ -32,7 +40,7 @@ serviceStatusRoutes.get('/v1/service-status', publicRateLimit, async (c) => {
       listActiveServiceAnnouncements(sysCtx),
     ]);
 
-    components = rawComponents.map(toServiceComponent);
+    operatorRows = rawComponents.map(toServiceComponent);
 
     const updatesByIncident = new Map<string, ServiceIncidentUpdateRow[]>();
     for (const u of rawIncidents.updates) {
@@ -53,6 +61,16 @@ serviceStatusRoutes.get('/v1/service-status', publicRateLimit, async (c) => {
   } catch {
     dbReachable = false;
   }
+  const dbMs = Date.now() - started;
+  const checkedAt = Date.now();
+  components = mergeComponents(
+    [
+      measuredComponent('api', 'operational', checkedAt),
+      measuredComponent('database', statusFromProbe(dbReachable, dbMs), checkedAt),
+      ...(await external),
+    ],
+    operatorRows,
+  );
 
   let overallStatus: ServiceStatusResponse['overallStatus'] = 'operational';
   const activeIncidents = incidents.filter((inc) => inc.status !== 'resolved');

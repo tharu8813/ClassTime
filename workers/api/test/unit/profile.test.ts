@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ErrorResponse, Me, dataEnvelope } from '../../../../packages/api-contract/src/index.ts';
 import { profileRevision } from '../../src/db/profiles.ts';
-import { fakeDb, OTHER_USER_ID } from '../helpers/fake-db.ts';
+import { fakeDb, OTHER_USER_ID, pgError } from '../helpers/fake-db.ts';
 import { bearer, makeTestApp } from '../helpers/app.ts';
 import { TEST_SESSION_ID, TEST_USER_ID, validClaims } from '../helpers/tokens.ts';
 
@@ -123,3 +123,63 @@ describe('PATCH /v1/me/profile', () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe('role profile fields (migration 20261215090000)', () => {
+  const withColumns = { school_name: null, grade_level: null, class_name: null, student_number: null, subject: null, bio: null };
+
+  it('lets a student set school, grade, class and number and returns them', async () => {
+    const db = fakeDb({ profile: { id: TEST_USER_ID, display_name: '테스트 사용자', avatar_url: null, locale: 'ko-KR', ...withColumns } as never });
+    const { res } = await patch({ schoolName: '한빛고', gradeLevel: 2, className: '3', studentNumber: 14 }, {}, db);
+    expect(res.status).toBe(200);
+    const me = dataEnvelope(Me).parse(await res.json()).data;
+    expect(me).toMatchObject({ schoolName: '한빛고', gradeLevel: 2, className: '3', studentNumber: 14, subject: null, bio: null });
+    expect(db.callsTo('PATCH', '/rest/v1/profiles')[0]?.body).toEqual({ school_name: '한빛고', grade_level: 2, class_name: '3', student_number: 14 });
+  });
+
+  it('refuses teacher fields from a student and student fields from a teacher-only account', async () => {
+    const student = await patch({ subject: '정보' });
+    expect(student.res.status).toBe(403);
+    expect(student.db.callsTo('PATCH', '/rest/v1/profiles')).toHaveLength(0);
+    const teacherDb = fakeDb({ roles: ['teacher'] });
+    const teacher = await patch({ gradeLevel: 1 }, {}, teacherDb);
+    expect(teacher.res.status).toBe(403);
+    expect(teacherDb.callsTo('PATCH', '/rest/v1/profiles')).toHaveLength(0);
+  });
+
+  it('lets a teacher set school, subject and a multi-line introduction', async () => {
+    const db = fakeDb({ roles: ['student', 'teacher'], profile: { id: TEST_USER_ID, display_name: '테스트 사용자', avatar_url: null, locale: 'ko-KR', ...withColumns } as never });
+    const { res } = await patch({ schoolName: '한빛고', subject: '정보', bio: '안녕하세요.\n정보 교사입니다.' }, {}, db);
+    expect(res.status).toBe(200);
+    const me = dataEnvelope(Me).parse(await res.json()).data;
+    expect(me).toMatchObject({ subject: '정보', bio: '안녕하세요.\n정보 교사입니다.' });
+  });
+
+  it('rejects out-of-range values before writing', async () => {
+    for (const body of [{ gradeLevel: 13 }, { studentNumber: 0 }, { className: 'x'.repeat(21) }, { bio: 'a\u0007b' }]) {
+      const { res, db } = await patch(body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(db.callsTo('PATCH', '/rest/v1/profiles')).toHaveLength(0);
+    }
+  });
+
+  it('keeps working on a server where the migration is not applied yet', async () => {
+    const missing = (call: { url: URL }) => (call.url.searchParams.get('select')?.includes('school_name')
+      ? pgError(400, '42703', 'column profiles.school_name does not exist') : undefined);
+    const db = fakeDb({}, {
+      'GET /rest/v1/profiles': (call) => missing(call) ?? Response.json([{ id: TEST_USER_ID, display_name: '테스트 사용자', avatar_url: null, locale: 'ko-KR' }]),
+      'PATCH /rest/v1/profiles': (call) => missing(call) ?? Response.json([{ id: TEST_USER_ID, display_name: '새 이름', avatar_url: null, locale: 'ko-KR' }]),
+    });
+    const { request, signer } = await makeTestApp({ fetch: db.fetch });
+    const me = await request('/v1/me', { headers: bearer(await signer.sign(validClaims())) });
+    expect(me.status).toBe(200);
+    const body = dataEnvelope(Me).parse(await me.json()).data;
+    expect(body.schoolName).toBeUndefined();
+    expect(body.revision).toBe(initialRevision);
+
+    const renamed = await patch({ displayName: '새 이름' }, {}, db);
+    expect(renamed.res.status).toBe(200);
+    const roleField = await patch({ schoolName: '한빛고' }, {}, db);
+    expect(roleField.res.status).toBe(503);
+  });
+});
+

@@ -249,6 +249,9 @@ body[data-role="teacher"] .gradebook-table-wrap:has(.gradebook-row-more[open]) {
 .cloud-manager-tab:hover { color: var(--text-strong); background: var(--bg-hover); }
 .cloud-manager-tab.active { color: var(--text-strong); background: var(--bg-active); border-color: var(--control-border); }
 .cloud-manager-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Start screen (Student and Editor): online / offline tabs under the title, same look as the manager tabs. */
+.start-mode-tabs { margin: 0 0 var(--space-3); }
+.start-mode-tab svg { width: 16px; height: 16px; flex: none; }
 
 .cloud-manager-banner {
   display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3);
