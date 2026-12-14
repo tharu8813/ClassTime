@@ -1,12 +1,15 @@
 ---
 name: classtime-database
-description: ClassTime 데이터베이스 작업 규칙. 로컬 SQLite(.classworkspace, user_version 4)의 실제 스키마와 마이그레이션 방식, 그리고 Supabase Postgres(프로젝트 ubwtikzzocuusknonxwp, 2026-12-08 확인 — 마이그레이션 34개(저장소 원본과 일치), public 표 78개·뷰 17개, 서버 전용 쓰기 설계, 앱 연동 없음)의 구조·관계·RLS·함수·재검증 절차를 다룬다. 테이블·컬럼·관계·제약 조건을 추가하거나 바꿀 때, Supabase 스키마를 확인하거나 쓸 때, 데이터 무결성 문제를 볼 때 사용한다. Use for ClassTime schema, migrations, RLS, triggers, SQLite workspace DB, Supabase schema drift.
+description: ClassTime 데이터베이스 작업 규칙. 로컬 SQLite(.classworkspace, user_version 4)의 실제 스키마와 마이그레이션 방식, 그리고 Supabase Postgres(프로젝트 ubwtikzzocuusknonxwp, 2026-12-14 확인 — 마이그레이션 54개(저장소 원본과 일치), public 표 78개·뷰 17개, 서버 전용 쓰기 설계, 앱 연동 없음)의 구조·관계·RLS·함수·재검증 절차를 다룬다. 테이블·컬럼·관계·제약 조건을 추가하거나 바꿀 때, Supabase 스키마를 확인하거나 쓸 때, 데이터 무결성 문제를 볼 때 사용한다. Use for ClassTime schema, migrations, RLS, triggers, SQLite workspace DB, Supabase schema drift.
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
   supabase-migration: "20261209140000"
   status: "local SQLite v5 implemented; Supabase 50 migrations applied to dev (Phase 6 M-06A/B/C/E/F, 20261209120000~140000); schema fingerprint refreshed 2026-12-09"
 ---
+
+> **2026-12-14 현재 상태(MCP 읽기 확인):** 원격 Supabase 마이그레이션 54개(마지막 `20261210042218`), Worker `classtime-api-dev`는 배포되어 비공개 운영 중(사용자·데이터 있음). 아래 표의 34개·사용자 0행·빈 Worker 서술은 2026-12-08 조사 기록이다. 최신 운영 경계는 [docs/roadmaps/PRIVATE_RELEASE_HANDOFF.md](../../../docs/roadmaps/PRIVATE_RELEASE_HANDOFF.md).
+
 
 # ClassTime 데이터베이스
 

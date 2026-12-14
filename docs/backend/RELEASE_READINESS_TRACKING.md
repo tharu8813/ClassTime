@@ -1,5 +1,7 @@
 # ClassTime 2.0 출시 준비 추적 (기존 무료 공개 계획 보존)
 
+> 2026-12-14: 비공개 dev 전환 완료, 최종 배포 보류. 현재 상태는 [비공개 배포 인수인계](../roadmaps/PRIVATE_RELEASE_HANDOFF.md)와 [UI/UX 전환 기록](../roadmaps/UI_UX_STABILIZATION_PLAN.md).
+
 > 2026-12-10 정책 변경: [비공개 교육 운영 정책](PRIVATE_CLASSROOM_POLICY.md), #95 및 #140이 아래 과거 공개 출시 기준보다 우선한다. 공개 prod와 상용 출시, 자동 저장소 정리는 보류한다. 현재 필수 항목은 단일 승인 교사, 학생 참여 승인, 강의 게시·동기화, 개인정보·백업·GUI·설치본 및 승인된 dev 통합 검증이다. #155/#157 병합, #154/#156 통합 검증은 최신 PR 및 #95 참조. 외부 도메인/메일 설정 및 Worker 구버전 근거는 #118과 [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](DEV_EXTERNAL_INTEGRATION_RUNBOOK.md) 참조. 아래 표는 당시 설계와 추적 ID 보존용이며 현재 실행 지시가 아니다.
 
 > 기준일: 2026-12-09 · 대상: 무료 온라인 서비스 운영(`prod`) 전환 및 출시 전 해결 필요 항목  

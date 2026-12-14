@@ -38,7 +38,9 @@ test('previous-run shape stays preliminary with each cause reported separately',
   assert.equal(checks.writeFreezeConsistency.status, 'INSUFFICIENT_EVIDENCE');
   assert.deepEqual([checks.deploymentApproval.status, checks.deploymentApproval.cause], ['NOT_RUN', 'APPROVAL']);
   assert.deepEqual(approval, { WriteFreezeVerified: false, RestoreVerified: false, CanRestore: false,
-    DeploymentAuthorized: false, BackupStatus: 'PRELIMINARY_ONLY' });
+    DeploymentAuthorized: false, BackupIntegrityVerified: false, IsolatedRestoreVerified: false,
+    ControlledFreezeVerified: false, ResidualRiskAccepted: false, CanRestoreWithAcceptedRisk: false,
+    LimitedDeploymentAuthorized: false, BackupStatus: 'PRELIMINARY_ONLY' });
 });
 
 test('registry-only rows need a source record and an explicit exception decision', () => {
@@ -82,7 +84,9 @@ test('all checks on the backup allow restore yet never authorize deployment', ()
     latestMigrations: onBackup });
   assert.equal(checks.serviceRecoverability.status, 'PASS');
   assert.deepEqual(approval, { WriteFreezeVerified: true, RestoreVerified: true, CanRestore: true,
-    DeploymentAuthorized: false, BackupStatus: 'VERIFIED' });
+    DeploymentAuthorized: false, BackupIntegrityVerified: true, IsolatedRestoreVerified: true,
+    ControlledFreezeVerified: false, ResidualRiskAccepted: false, CanRestoreWithAcceptedRisk: false,
+    LimitedDeploymentAuthorized: false, BackupStatus: 'VERIFIED' });
   const noFreeze = evaluate({ guest: clean, auth: onBackup, api: onBackup, latestMigrations: onBackup }).approval;
   assert.deepEqual([noFreeze.RestoreVerified, noFreeze.CanRestore], [false, false]);
 });

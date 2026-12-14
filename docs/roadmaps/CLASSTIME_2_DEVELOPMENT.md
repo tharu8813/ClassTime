@@ -1,6 +1,8 @@
 # ClassTime 2.0 실제 개발 로드맵
 
-> **2026-12-10 현재 기준:** [단일 교사·비공개 교육 운영 정책](../backend/PRIVATE_CLASSROOM_POLICY.md) 및 [#95](https://github.com/tharu8813/ClassTime/issues/95)가 아래 과거 공개 출시 계획보다 우선한다. 기존 Phase/파일 소유권/프롬프트는 역사적 기록으로 보존하며 대기 표시나 병렬 작업 지시를 현재 상태로 사용하지 않는다. 최신 실제 상태는 [CURRENT_DEVELOPMENT_STATUS.md](CURRENT_DEVELOPMENT_STATUS.md) 참조.
+> **2026-12-14 현재 기준:** 비공개 dev 전환 후 UI/UX 개선·최종 안정화 단계다. 순서는 [UI_UX_STABILIZATION_PLAN.md](UI_UX_STABILIZATION_PLAN.md)를 따르며 아래 순차 안정화 표는 2026-12-10 기록이다.
+
+> **2026-12-10 기준:** [단일 교사·비공개 교육 운영 정책](../backend/PRIVATE_CLASSROOM_POLICY.md) 및 [#95](https://github.com/tharu8813/ClassTime/issues/95)가 아래 과거 공개 출시 계획보다 우선한다. 기존 Phase/파일 소유권/프롬프트는 역사적 기록으로 보존하며 대기 표시나 병렬 작업 지시를 현재 상태로 사용하지 않는다. 최신 실제 상태는 [CURRENT_DEVELOPMENT_STATUS.md](CURRENT_DEVELOPMENT_STATUS.md) 참조.
 
 ## 현재 순차 안정화 계획
 
