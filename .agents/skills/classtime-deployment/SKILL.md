@@ -10,6 +10,10 @@ metadata:
 
 # ClassTime 배포와 환경
 
+백업 승인에는 [최종 판정](../../../docs/backend/BACKUP_VERIFICATION_STATUS.md)과 [동결 기준](../../../docs/backend/BACKUP_WRITE_FREEZE.md)을 적용한다. 신규 백업의 R2 34행 예외는 승인됐지만 동결 대기 60초는 300초 기준에 미달한다. summary의 자동 플래그 대신 backup-write-freeze.cjs assess 결과를 backup-verification-status.cjs에 전달한다. 배포는 별도 승인이다.
+
+신규 창은 동결 기준 v3를 기본으로 한다(v2는 그대로 보존, 실행 시 -CriteriaVersion 2). v3는 관리자 연결의 명시적 READ WRITE를 잔여 위험 adminExplicitReadWrite로 기록하며 WriteFreezeVerified를 TRUE로 만들지 않는다. 위험 수용은 백업 ID·환경 한정의 별도 사용자 결정이며 실패·미확인 경로·변경·증거 누락·복원 실패는 수용 대상이 아니다. -AccessReviewFile 없이는 비밀번호 입력 전에 멈춘다. 이하 v2 기준: 승인 파일의 backupId와 신규 폴더 및 부분 증거 ID를 일치시킨다. 존재하는 빈 스키마의 카운터만 0으로 기록하며 누락이나 NULL은 실패다. 관리형 읽기 전용 역할의 카탈로그 권한은 지원되는 접속 또는 전체 동결 입증이 아니다. run-final-backup.ps1 -PreflightOnly로 확인한다. Cron N/A에는 등록 0, 핸들러 없음, 전체 창의 미실행 로그가 모두 필요하다. 관리형 DB는 역할을 강제 변경하지 않는다. 직접·풀러 READ WRITE 우회나 미확인 경로가 있으면 중단한다. v2 최종 입력은 동일 백업 ID의 원본 writeFreeze 집계다. 과거 승인을 재사용하지 않는다.
+
 ## 언제 사용하나
 
 - Worker 배포, Supabase 마이그레이션 적용, 시크릿·환경 변수 설정을 요청받았을 때
