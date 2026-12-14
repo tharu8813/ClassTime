@@ -33,11 +33,20 @@ async function createSubmission(session, signer = null) {
     { seal: signer ? contentHash => ({ student: { id: signer.id, publicKey: signer.publicKey },
       signature: signer.sign({ contentHash, workspaceId: workspace.id, distributionId: session.distribution.id, studentId: signer.id }) }) : null });
 }
+// A missing or damaged entry must reach the teacher as a ClassTime message, not a raw SyntaxError/TypeError.
+function jsonEntry(decoded, name, message) {
+  const data = decoded.entries.get(name);
+  assert(data, message);
+  let value;
+  try { value = JSON.parse(data.toString('utf8')); } catch { throw new Error(message); }
+  assert(value && typeof value === 'object' && !Array.isArray(value), message);
+  return value;
+}
 async function readSubmission(buffer) {
   const decoded = await decodePackage(buffer, 'classtime.submission');
-  const student = profile(JSON.parse(decoded.entries.get('profile.json')?.toString('utf8')));
-  const saved = JSON.parse(decoded.entries.get('progress.json')?.toString('utf8'));
-  assert(saved.schemaVersion === 1 && saved.progress && Array.isArray(saved.missingLibraries), '학습 상태 형식 오류');
+  const student = profile(jsonEntry(decoded, 'profile.json', '제출 파일의 학생 정보가 없거나 손상되었습니다.'));
+  const saved = jsonEntry(decoded, 'progress.json', '제출 파일의 학습 상태가 없거나 손상되었습니다.');
+  assert(saved.schemaVersion === 1 && saved.progress && typeof saved.progress === 'object' && Array.isArray(saved.missingLibraries), '학습 상태 형식 오류');
   const workspace = normalizeWorkspace(saved.workspace);
   assert(workspace.id === decoded.manifest.metadata?.workspaceId && typeof decoded.manifest.metadata.distributionId === 'string' && /^[a-f0-9]{64}$/.test(decoded.manifest.metadata.distributionHash), '제출 배포 식별 정보 오류');
   assert(workspace.libraries.length === 0, '제출에 실행 라이브러리를 포함할 수 없습니다.');
@@ -61,7 +70,7 @@ async function readSubmission(buffer) {
     if (decoded.entries.has(projectKey)) {
       if (!problem.externalIde?.enabled) throw new Error('외부 IDE 문제가 아닌데 프로젝트 파일이 있습니다.');
       expected.add(projectKey);
-      session.projects[problem.id] = checkSnapshot(JSON.parse(decoded.entries.get(projectKey).toString('utf8')));
+      session.projects[problem.id] = checkSnapshot(jsonEntry(decoded, projectKey, '제출 파일의 외부 IDE 프로젝트 정보가 손상되었습니다.'));
     }
     if (Object.keys(edits).length) (session.sourceEdits ||= {})[problem.id] = edits;
     const p = saved.progress[problem.id];

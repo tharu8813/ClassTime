@@ -78,3 +78,22 @@ test('비밀번호 확인 도중 원본 리비전이 바뀌면 이전 저장본�
   changeDuringPrompt = false;
   assert.equal((await handlers.get('workspace:open')()).workspace.title, '외부 변경');
 });
+
+test('손상된 교사 비밀번호 기록은 JSON 오류 대신 손상 안내로 거부한다', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-password-damaged-'));
+  const target = path.join(dir, 'teacher.classworkspace');
+  const { updateWorkspace } = require('../core/workspace-store.cjs');
+  const handlers = new Map();
+  const api = registerWorkspaceHandlers({ handle: (name, fn) => handlers.set(name, fn) }, {
+    showSaveDialog: async () => ({ canceled: false, filePath: target }),
+    showOpenDialog: async () => ({ canceled: false, filePaths: [target] })
+  });
+  t.after(async () => { api.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  await handlers.get('workspace:create')();
+  api.close();
+  updateWorkspace(target, store => {
+    store.db.exec('CREATE TABLE IF NOT EXISTS secrets(name TEXT PRIMARY KEY, document TEXT NOT NULL) STRICT');
+    store.db.prepare('INSERT INTO secrets(name, document) VALUES (?, ?)').run('editor-password', '{not json');
+  });
+  assert.throws(() => passwordRecord(target), error => !(error instanceof SyntaxError) && /손상/.test(error.message));
+});

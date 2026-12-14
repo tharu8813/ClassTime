@@ -13,7 +13,8 @@ function readRecord(store) {
   if (!store.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'secrets'").get()) return null;
   const row = store.db.prepare('SELECT document FROM secrets WHERE name = ?').get(NAME);
   if (!row) return null;
-  const record = JSON.parse(row.document);
+  let record = null;
+  try { record = JSON.parse(row.document); } catch { /* reported as damaged below */ }
   if (record?.version !== 1 || !/^[a-f0-9]{32}$/.test(record.salt || '') || !/^[a-f0-9]{64}$/.test(record.digest || '')) {
     throw new Error('교사 비밀번호 보호 정보가 손상되었습니다.');
   }

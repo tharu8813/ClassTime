@@ -169,3 +169,19 @@ test('제출 패키지의 바이트 변조는 읽기 단계에서 거부', async
   tampered[tampered.length - 5] ^= 0xff;
   await assert.rejects(readSubmission(tampered));
 });
+
+test('손상된 제출 파일은 원문 JSON 오류 대신 ClassTime 안내 문구로 거부한다', async () => {
+  const { encodePackage } = require('../core/package-engine.cjs');
+  const profile = JSON.stringify({ id: 'student-damaged', name: '학생', className: '1반', number: '1' });
+  const cases = [
+    [[{ path: 'progress.json', data: '{}' }], /학생 정보가 없거나 손상/],
+    [[{ path: 'profile.json', data: 'not json' }, { path: 'progress.json', data: '{}' }], /학생 정보가 없거나 손상/],
+    [[{ path: 'profile.json', data: profile }], /학습 상태가 없거나 손상/],
+    [[{ path: 'profile.json', data: profile }, { path: 'progress.json', data: 'null' }], /학습 상태가 없거나 손상/],
+    [[{ path: 'profile.json', data: profile }, { path: 'progress.json', data: '[]' }], /학습 상태가 없거나 손상/]
+  ];
+  for (const [entries, message] of cases) {
+    const { buffer } = await encodePackage('classtime.submission', entries, {});
+    await assert.rejects(readSubmission(buffer), error => !(error instanceof SyntaxError) && !(error instanceof TypeError) && message.test(error.message));
+  }
+});
