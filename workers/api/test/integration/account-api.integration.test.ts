@@ -116,12 +116,43 @@ async function grantRole(userId: string, role: 'teacher' | 'admin' = 'teacher'):
   expect(res.status, 'grant test role').toBe(201);
 }
 
-async function setFreeLaunch(operatorId: string, enabled: boolean): Promise<void> {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/service_feature_flags?code=eq.free_launch_mode`, {
+function dbSql(sql: string): string {
+  const names = execFileSync(dockerBin, dockerArgs(['ps', '--filter', 'name=supabase_db_', '--format', '{{.Names}}']), { encoding: 'utf8' })
+    .trim().split('\n').filter(Boolean);
+  expect(names, 'one disposable database container').toHaveLength(1);
+  return execFileSync(dockerBin, dockerArgs(['exec', '-i', names[0]!, 'psql', '-X', '-At', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1']),
+    { input: sql, encoding: 'utf8' }).trim();
+}
+
+// The private classroom rehearsal migration narrows service administration to the single classroom owner
+// (private.is_service_admin = is_classroom_owner and admin role). On that schema the launch flag may only be
+// recorded against the configured owner, who also needs the admin role. The older CI schema has no such table.
+const classroomOwnerSchema = () => dbSql("select to_regclass('private.classroom_owner') is not null;") === 't';
+
+/** The id an owner-schema launch-flag change must record: the configured classroom owner. */
+function authorizedOperator(operatorId: string): string {
+  if (!classroomOwnerSchema()) return operatorId;
+  const ownerId = dbSql('select owner_id from private.classroom_owner where singleton;');
+  if (!ownerId) {
+    dbSql(`insert into private.classroom_owner(owner_id) values ('${operatorId}');`);
+    return operatorId;
+  }
+  dbSql(`insert into public.user_roles(user_id, role)
+    select '${ownerId}', 'admin'
+    where not exists (select 1 from public.user_roles where user_id = '${ownerId}' and role = 'admin');`);
+  return ownerId;
+}
+
+async function patchFreeLaunch(operatorId: string, enabled: boolean): Promise<Response> {
+  return fetch(`${SUPABASE_URL}/rest/v1/service_feature_flags?code=eq.free_launch_mode`, {
     method: 'PATCH',
     headers: { ...serverHeaders(), 'Content-Type': 'application/json', Prefer: 'return=representation' },
     body: JSON.stringify({ enabled, updated_by: operatorId }),
   });
+}
+
+async function setFreeLaunch(operatorId: string, enabled: boolean): Promise<void> {
+  const res = await patchFreeLaunch(operatorId, enabled);
   expect(res.status).toBe(200);
   expect(await res.json()).toMatchObject([{ code: 'free_launch_mode', enabled }]);
 }
@@ -176,8 +207,15 @@ describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 3)', () => {
     expect(ErrorResponse.parse(await disabled.json()).error.code).toBe('trial_disabled_during_free_launch');
     const operator = await createUser('operator');
     await grantRole(operator.id, 'admin');
+    let recordedBy = operator.id;
+    if (classroomOwnerSchema()) {
+      // A plain administrator (admin role, not the classroom owner) must not change the service flag.
+      const refused = await patchFreeLaunch(operator.id, false);
+      expect([400, 403], 'non-owner administrator refused').toContain(refused.status);
+      recordedBy = authorizedOperator(operator.id);
+    }
     // Exercise the legacy policy only on the disposable DB, then restore the launch default.
-    await setFreeLaunch(operator.id, false);
+    await setFreeLaunch(recordedBy, false);
     try {
       const deniedStudent = await request('/v1/billing/trial:claim', { method: 'POST', headers: auth(alice, { 'Idempotency-Key': crypto.randomUUID() }) });
       expect(deniedStudent.status).toBe(403);
@@ -206,7 +244,7 @@ describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 3)', () => {
       const bobs = dataEnvelope(Entitlements).parse(await (await request('/v1/me/entitlements', { headers: auth(bob) })).json()).data;
       expect(bobs.planCode).toBe('free');
     } finally {
-      await setFreeLaunch(operator.id, true);
+      await setFreeLaunch(recordedBy, true);
     }
   });
 
