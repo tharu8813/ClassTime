@@ -7,8 +7,19 @@ export const ACCOUNT_ORIGINS = [
   'https://classtime-account-dev.pages.dev',
 ];
 
+// The operator console (web/admin) is served only from its custom domain behind Cloudflare Access.
+// It may call the operator API alone; its pages.dev hostname is never granted.
+export const ADMIN_ORIGINS = ['https://admin-dev.class-time.app'];
+export const ADMIN_PATH_PREFIX = '/v1/admin/';
+
+export function allowedCorsOrigin(origin: string, path: string): string | null {
+  if (ACCOUNT_ORIGINS.includes(origin)) return origin;
+  if (ADMIN_ORIGINS.includes(origin) && path.startsWith(ADMIN_PATH_PREFIX)) return origin;
+  return null;
+}
+
 export const accountCors = cors({
-  origin: ACCOUNT_ORIGINS,
+  origin: (origin, c) => allowedCorsOrigin(origin, c.req.path),
   allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Authorization', 'Content-Type', 'If-Match', 'Idempotency-Key', 'X-Request-Id', 'ClassTime-Client'],
   exposeHeaders: ['X-Request-Id', 'ClassTime-Api-Version', 'X-Idempotency-Replayed', 'Idempotent-Replayed', 'Retry-After', 'ETag'],
