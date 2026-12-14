@@ -17,7 +17,7 @@ const { determineRole } = require('./role.cjs');
 const { appPageUrl } = require('./app-page.cjs');
 const { createNativeDialogs } = require('./native-dialogs.cjs');
 const { resetOptions, resetSelection, applyReset, clearManagedRuntimes } = require('./app-reset.cjs');
-const { createAppUpdater } = require('./app-update.cjs');
+const { createAppUpdater, installerArguments, INSTALLER_SPAWN_OPTIONS } = require('./app-update.cjs');
 const { createOllamaManager } = require('../core/ai/ollama.cjs');
 
 // Bind the Chromium debugger to localhost only for explicit VS Code sessions.
@@ -102,7 +102,7 @@ let localAi = null; // core/ai/ollama.cjs (embedded local AI runtime and model s
 let mainWindow = null, resetPending = null, resetClosing = false;
 const trustedTeacherContents = new WeakSet();
 const trustedAppPages = new WeakMap();
-let updater = null, updatePending = null, updatePreparing = false, updateLaunching = false;
+let updater = null, updatePending = null, updatePreparing = false, updateLaunching = false, updateStage = null;
 const resetMarker = () => path.join(app.getPath('userData'), 'app-reset.json');
 const updateRecoveryFile = () => path.join(app.getPath('userData'), 'app-update-recovery.json');
 const fromMainWindow = event => {
@@ -120,7 +120,7 @@ ipcMain.handle('app-update:status', event => {
   if (!fromMainWindow(event)) return { supported: false };
   if (!updater) return { supported: false, current: app.getVersion() };
   const state = updater.state();
-  return { ...state, supported: true, ...(updatePending ? { installing: true } : {}) };
+  return { ...state, supported: true, ...(updatePending || updateStage ? { installing: true, installStage: updateStage || 'closing' } : {}) };
 });
 ipcMain.handle('app-update:check', async event => {
   if (!fromMainWindow(event) || !updater) return null;
@@ -155,18 +155,36 @@ async function prepareAppUpdate() {
   updatePreparing = true;
   mainWindow.setEnabled(false);
   try {
+    sendInstallStage('preparing');
+    sendInstallStage('saving');
     await mainWindow.webContents.executeJavaScript('window.__classtimeFlush?.(false)', true);
     dataQuitGuard.assertIdle();
     if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 업데이트해 주세요.');
+    sendInstallStage('verifying');
     updatePending = await updater.prepareInstaller();
+    sendInstallStage('closing');
     setImmediate(() => app.quit());
   } finally {
     updatePreparing = false;
-    if (!updatePending && !mainWindow.isDestroyed()) mainWindow.setEnabled(true);
+    if (!updatePending) {
+      updateStage = null;
+      if (!mainWindow.isDestroyed()) {
+        mainWindow.setEnabled(true);
+        mainWindow.webContents.send('app-update:status', { ...updater.state(), supported: true });
+      }
+    }
   }
 }
+// The title bar names the step in progress; no percentage exists for these steps, so none is shown.
+function sendInstallStage(stage) {
+  updateStage = stage;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app-update:status', { ...updater.state(), supported: true, installing: true, installStage: stage });
+}
 ipcMain.handle('app-update:install', event => {
-  if (fromMainWindow(event)) return prepareAppUpdate();
+  if (!fromMainWindow(event)) return;
+  // A second click while saving or verifying must not start a second install.
+  if (updatePreparing || updatePending || updateLaunching) return false;
+  return prepareAppUpdate();
 });
 ipcMain.handle('window:confirm', (event, payload) => {
   require('./ipc-security.cjs').assertAppCaller(event, trustedAppPages);
@@ -678,7 +696,7 @@ app.whenReady().then(async () => {
   win.on('close', event => {
     if (dataQuitGuard.prevent(event)) {
       resetPending = null;
-      if (updatePending) { updatePending = null; updater?.cancelInstall(); }
+      if (updatePending) { updatePending = null; updateStage = null; updater?.cancelInstall(); }
       if (!win.isDestroyed()) win.setEnabled(true);
     }
   });
@@ -698,7 +716,7 @@ app.whenReady().then(async () => {
   if (app.isPackaged && process.platform === 'win32' && process.arch === 'x64'
     && require('./cloud/config.cjs').allowsPublicAppUpdates()) {
     updater = createAppUpdater({ role: ROLE, version: app.getVersion(), directory: path.join(app.getPath('userData'), 'app-updates'),
-      onChange: state => { if (!win.isDestroyed()) win.webContents.send('app-update:status', { ...state, supported: true }); } });
+      onChange: state => { if (!win.isDestroyed()) win.webContents.send('app-update:status', { ...state, supported: true, ...(updateStage ? { installing: true, installStage: updateStage } : {}) }); } });
   }
   await win.loadURL(appPageUrl(ROLE));
   // Remembered account: read from disk now, verified with the server in the background (never blocks start-up).
@@ -726,7 +744,7 @@ app.whenReady().then(async () => {
         const { response } = await dialog.showMessageBox(win, {
           type: 'warning', buttons: ['다시 시도', '나중에'], defaultId: 0, cancelId: 1,
           message: '업데이트 설치를 마치지 못했습니다.',
-          detail: `이전 버전(${recovery?.from || '알 수 없음'})으로 계속 실행합니다. 저장한 작업과 설정은 그대로 있습니다.${recovery?.failed ? `\n\n설치 프로그램: ${String(recovery.failed).slice(0, 500)}` : ''}`
+          detail: `이전 버전(${recovery?.from || '알 수 없음'})으로 계속 실행합니다. 저장한 작업과 설정은 그대로 있습니다.${recovery?.failed ? `\n\n설치 프로그램: ${String(recovery.failed).slice(0, 500)}` : ''}${typeof recovery?.log === 'string' ? `\n\n설치 기록: ${recovery.log.slice(0, 500)}` : ''}`
         });
         if (response === 0) updater.check({ manual: true }).catch(error => settingsService?.log(`업데이트 재시도 실패: ${error.message}`));
       } catch (error) { if (error.code !== 'ENOENT') settingsService?.log(`업데이트 복구 정보를 읽지 못했습니다: ${error.message}`); }
@@ -774,7 +792,7 @@ async function installUpdateOnQuit() {
 app.on('before-quit', event => {
   if (dataQuitGuard.prevent(event)) {
     quitting = false; resetPending = null;
-    if (updatePending) { updatePending = null; updater?.cancelInstall(); }
+    if (updatePending) { updatePending = null; updateStage = null; updater?.cancelInstall(); }
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setEnabled(true);
     return;
   }
@@ -798,7 +816,7 @@ app.on('before-quit', event => {
     .then(() => app.quit(), async error => {
       settingsService?.log(`종료 전 작업 저장 실패: ${error.message}`);
       if (updatePending || installOnQuit) {
-        updatePending = null;
+        updatePending = null; updateStage = null;
         updater?.cancelInstall();
       }
       if (!mainWindow || mainWindow.isDestroyed()) { app.quit(); return; }
@@ -818,20 +836,23 @@ app.on('will-quit', event => {
     updateLaunching = true;
     const installer = updatePending;
     const relaunch = updater?.settings().relaunchAfterInstall !== false;
-    const marker = { from: app.getVersion(), to: installer.version, file: installer.file, at: new Date().toISOString() };
+    const log = path.join(app.getPath('userData'), 'app-update-install.log');
+    const marker = { from: app.getVersion(), to: installer.version, file: installer.file, log, at: new Date().toISOString() };
     void (async () => {
       try {
         await writeAtomic(updateRecoveryFile(), JSON.stringify(marker));
         await installer.verify();
-        const args = ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS',
-          `/DIR=${path.dirname(process.execPath)}`, relaunch ? '/MERGETASKS=relaunch' : '/MERGETASKS=!relaunch'];
-        const child = spawn(installer.file, args, { detached: true, stdio: 'ignore', windowsHide: true });
+        // Setup shows its own progress window, which stays after this process exits (see installerArguments).
+        const args = installerArguments({ directory: path.dirname(process.execPath), relaunch, logFile: log });
+        const child = spawn(installer.file, args, INSTALLER_SPAWN_OPTIONS);
         await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
         child.unref();
       } catch (error) {
         await writeAtomic(updateRecoveryFile(), JSON.stringify({ ...marker, failed: error.message })).catch(() => {});
         settingsService?.log(`업데이트 설치를 시작하지 못했습니다: ${error.message}`);
-      } finally { updatePending = null; updateLaunching = false; app.quit(); }
+        await dialog.showMessageBox({ type: 'error', buttons: ['닫기'], message: '업데이트 설치를 시작하지 못했습니다.',
+          detail: `${error.message}\n\n현재 버전은 그대로 있습니다. ClassTime을 다시 열면 업데이트를 다시 시도할 수 있습니다.` }).catch(() => {});
+      } finally { updatePending = null; updateStage = null; updateLaunching = false; app.quit(); }
     })();
     return;
   }
