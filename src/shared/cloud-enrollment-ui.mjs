@@ -31,17 +31,17 @@ export function renderOnlineEnrollmentSection(host, {
   const header = el('div', 'start-recent-row');
   const titleWrap = el('div', '');
   titleWrap.append(
-    el('h2', '', '온라인 수업 참여'),
-    el('p', 'small-muted', '선생님이 알려준 6자리 입장 코드로 수업에 참여하고 최신 수업을 동기화할 수 있습니다.')
+    el('h2', '', '내 강의'),
+    el('p', 'small-muted', '참여한 강의를 열어 이어서 학습하거나, 선생님이 알려준 6자리 입장 코드로 새 강의에 참여합니다.')
   );
   const refreshBtn = action('새로 고침', () => { void refresh(); }, 'button subtle compact', 'refresh');
   header.append(titleWrap, refreshBtn);
 
   const authBox = el('div', 'empty-message start-empty');
   authBox.hidden = true;
-  const authMsg = el('p', 'small-muted', '온라인 수업에 참여하려면 ClassTime 계정으로 로그인하세요. 기존 .classtime 수업 파일은 로그인 없이 열 수 있습니다.');
-  const authBtn = action('ClassTime 계정 로그인', () => onOpenAccountSettings?.(), 'button primary compact', 'settings');
-  authBox.append(el('strong', '', '로그인이 필요합니다'), authMsg, authBtn);
+  const authMsg = el('p', 'small-muted', '로그인하면 참여한 강의를 열고, 작성한 코드가 자동으로 저장됩니다.');
+  const authBtn = action('로그인', () => onOpenAccountSettings?.(), 'button primary compact', 'user');
+  authBox.append(el('strong', '', '로그인하고 온라인 강의에 참여하세요'), authMsg, authBtn);
 
   const joinForm = el('form', 'start-recent-row student-join-form');
   joinForm.noValidate = true;
@@ -52,7 +52,7 @@ export function renderOnlineEnrollmentSection(host, {
   codeInput.placeholder = '6자리 입장 코드 (예: 123456)';
   codeInput.autocomplete = 'off';
   codeInput.setAttribute('aria-label', '6자리 입장 코드');
-  const joinBtn = el('button', 'button primary compact', '수업 참여');
+  const joinBtn = el('button', 'button primary compact', '강의 참여');
   joinBtn.type = 'submit';
   joinForm.append(codeInput, joinBtn);
 
@@ -60,8 +60,11 @@ export function renderOnlineEnrollmentSection(host, {
   feedback.setAttribute('role', 'alert');
   feedback.hidden = true;
 
+  const checking = el('p', 'small-muted', '계정 상태를 확인하는 중…');
+  checking.setAttribute('role', 'status');
+
   const listWrap = el('div', 'stack-gap');
-  section.append(header, authBox, joinForm, feedback, listWrap);
+  section.append(header, checking, authBox, joinForm, feedback, listWrap);
   host.append(section);
 
   function setFeedback(text = '', tone = 'error') {
@@ -77,8 +80,12 @@ export function renderOnlineEnrollmentSection(host, {
     section.hidden = !configured;
     if (!configured) return;
 
+    // account === null: not known yet. Show neither the sign-in card nor the join form, so a
+    // signed-in student never sees "로그인이 필요합니다" while the state is being read.
+    const known = account !== null;
     const signedIn = Boolean(account?.signedIn);
-    authBox.hidden = signedIn;
+    checking.hidden = known;
+    authBox.hidden = !known || signedIn;
     joinForm.hidden = !signedIn;
     refreshBtn.hidden = !signedIn;
     refreshBtn.disabled = busy;
@@ -92,8 +99,8 @@ export function renderOnlineEnrollmentSection(host, {
     if (!sorted.length) {
       const empty = el('div', 'empty-message start-empty');
       empty.append(
-        el('strong', '', '참여 중인 온라인 수업이 없습니다'),
-        el('p', 'small-muted', '위에 6자리 입장 코드를 입력하면 수업 목록에 추가됩니다.')
+        el('strong', '', '아직 참여한 강의가 없습니다'),
+        el('p', 'small-muted', '선생님이 알려준 6자리 입장 코드를 위에 입력하면 강의가 여기에 표시됩니다.')
       );
       listWrap.append(empty);
       return;
@@ -113,11 +120,8 @@ export function renderOnlineEnrollmentSection(host, {
         el('strong', '', item.lessonTitle || '온라인 수업'),
         createStatusPill(desc.label, desc.tone)
       );
-      if (item.offlineCached) {
-        titleLine.append(createStatusPill(`캐시됨${item.localVersion ? ` v${item.localVersion}` : ''}`, ''));
-      }
       if (item.hasUpdate) {
-        titleLine.append(createStatusPill(`업데이트 v${item.versionNumber}`, 'warn'));
+        titleLine.append(createStatusPill('새 내용 있음', 'warn'));
       }
       const metaText = item.lastOpenedAt
         ? `최근 열기 ${formatWhen(item.lastOpenedAt)}`
@@ -127,13 +131,13 @@ export function renderOnlineEnrollmentSection(host, {
 
       const buttons = el('div', 'row-buttons');
       if (desc.canOpen) {
-        const openLabel = item.lastOpenedAt ? '다시 열기' : '수업 열기';
+        const openLabel = item.lastOpenedAt ? '이어서 학습' : '강의 열기';
         const openBtn = action(openLabel, () => { void handleOpen(item); }, 'button primary compact', 'book');
         openBtn.disabled = busy;
         buttons.append(openBtn);
       }
       if (item.status === 'active' && item.offlineCached) {
-        const syncBtn = action('동기화', () => { void handleSync(item); }, 'button subtle compact', 'refresh');
+        const syncBtn = action('최신 내용 받기', () => { void handleSync(item); }, 'button subtle compact', 'refresh');
         syncBtn.disabled = busy;
         buttons.append(syncBtn);
       }
@@ -297,7 +301,10 @@ export function renderOnlineEnrollmentSection(host, {
   if (account || !deferInitialAccountFetch) {
     void refresh({ fetchAccount: !account });
   } else {
+    // Let the start screen paint first, then read the local sign-in state. Waiting only for a
+    // change event left the section on "로그인이 필요합니다" after a reload while signed in.
     renderList();
+    setTimeout(() => { if (!disposed && account === null) void refresh({ fetchAccount: true }); }, 0);
   }
 
   return {
@@ -312,14 +319,14 @@ export function renderOnlineEnrollmentSection(host, {
 
 export function mountOnlineLessonSyncControl(container, { cloud, onSync } = {}) {
   if (!container || !cloud) return () => {};
-  const badgeText = cloud.isLive === false
-    ? `오프라인 캐시 v${cloud.versionNumber || 1}`
-    : `온라인 수업 v${cloud.versionNumber || 1}`;
-  const pill = createStatusPill(badgeText, cloud.isLive === false ? 'warn' : 'success');
-  const syncBtn = action('수업 동기화', () => { void onSync?.(); }, 'button subtle compact', 'refresh');
-  container.append(pill, syncBtn);
+  // A live lecture needs no badge (online is the normal state); only a stopped one is called out.
+  const pill = cloud.isLive === false ? createStatusPill('게시 중지됨 · 받아 둔 내용으로 학습', 'warn') : null;
+  if (pill) pill.title = '선생님이 게시를 멈췄습니다. 이 PC에 받아 둔 수업으로 계속 학습할 수 있습니다.';
+  const syncBtn = action('최신 내용 받기', () => { void onSync?.(); }, 'button subtle compact', 'refresh');
+  syncBtn.title = `선생님이 수정한 최신 수업 내용을 받습니다. (현재 버전 ${cloud.versionNumber || 1})`;
+  container.append(...[pill, syncBtn].filter(Boolean));
   return () => {
-    pill.remove();
+    pill?.remove();
     syncBtn.remove();
   };
 }

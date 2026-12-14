@@ -33,6 +33,7 @@ import { createCloudPublishClient, describePublishStatus } from './shared/cloud-
 import { createPublishStatusBadge, openCloudPublishDialog } from './shared/cloud-publish-ui.mjs';
 import { createCloudGradingClient } from './shared/cloud-grading-client.mjs';
 import { openCloudGradingDialog } from './shared/cloud-grading-ui.mjs';
+import { openLoginScreen } from './shared/login-screen.mjs';
 
 // This view owns the new local workspace format; legacy course editing stays independent.
 let state = null, timer = null, queue = Promise.resolve(), generation = 0, historyToken = 0;
@@ -50,6 +51,15 @@ const getGradingClient = () => (gradingClient ||= createCloudGradingClient());
 let cloudMeta = null, publishMeta = null, syncState = 'saved', pendingSyncCount = 0, syncError = '', conflictInfo = null;
 let connectivity = 'unknown', authExpired = false;
 let startScreenView = 'home', disposeCloudManager = () => {}, ideRef = null;
+// Online first: a signed-in teacher starts on the online lecture list; local files are the secondary view.
+let preferOnline = false;
+const defaultStartView = () => preferOnline ? 'cloud' : 'home';
+export function setPreferOnline(value, { rerender = false } = {}) {
+  preferOnline = Boolean(value);
+  if (state) return;
+  startScreenView = defaultStartView();
+  if (rerender) rerenderWorkspace();
+}
 let cloudEventUnsub = null, publishEventUnsub = null;
 let activeReviewAccess = null;
 const invalidatedReviewAccess = new Set();
@@ -78,7 +88,7 @@ export function setOpenedWorkspace(saved) {
   cloudMeta = saved?.cloud || (activeReviewAccess ? { workspaceId: activeReviewAccess.workspaceId } : saved?.workspace?.cloudWorkspaceId ? { workspaceId: saved.workspace.cloudWorkspaceId } : null);
   publishMeta = null;
   syncState = connectivity === 'offline' ? 'offline' : 'saved';
-  pendingSyncCount = 0; syncError = ''; conflictInfo = null; startScreenView = 'home';
+  pendingSyncCount = 0; syncError = ''; conflictInfo = null; startScreenView = defaultStartView();
   void refreshPublishStatus();
   const resume = readAuthoringResume(saved.workspace);
   activeProblem = resume?.problemId || null; authoringProblem = activeProblem;
@@ -1137,7 +1147,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           clearTimeout(timer);timer=null;
           generation++;historyToken++;readinessEpoch++;
           state=null;activeReviewAccess=null;cloudMeta=null;publishMeta=null;conflictInfo=null;
-          activeProblem=null;authoringProblem=null;pendingSyncCount=0;syncError='';syncState='saved';startScreenView='home';
+          activeProblem=null;authoringProblem=null;pendingSyncCount=0;syncError='';syncState='saved';startScreenView=defaultStartView();
           disposeWorkspaceEditor();
           status('공동 관리 접근이 종료되었습니다. 마지막 저장본은 로컬에 남아 있습니다.','warn');
           workspaceStateListener?.(false);
@@ -1274,7 +1284,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       { label: '파일', items: [
         { label: '새 워크스페이스', icon: 'plus', run: () => controls.children[0].dispatchEvent(new Event('click')) },
         { label: '워크스페이스 열기', icon: 'folderOpen', run: () => controls.children[1].dispatchEvent(new Event('click')) },
-        { label: '클라우드 워크스페이스…', icon: 'cloud', run: () => { startScreenView = 'cloud'; render(); } },
+        { label: '온라인 강의…', icon: 'cloud', run: () => { startScreenView = 'cloud'; render(); } },
         { label: '기존 워크스페이스 가져오기…', icon: 'import', run: () => openCloudImportDialog({ client: getCloudClient(), onImported: () => { startScreenView = 'cloud'; render(); } }) },
         { label: '휴지통…', icon: 'trash', run: () => { startScreenView = 'trash'; render(); } },
         { separator: true },
@@ -1305,7 +1315,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     else ide.sidebarHeading(state ? '수업과 문제' : '워크스페이스');
     for (const [channel, label] of [['workspace:create', '새 워크스페이스'], ['workspace:open', '워크스페이스 열기']]) {
       controls.append(action(label, () => withWorkspaceSwitch(async () => {
-        const loaded = channel === 'workspace:create' ? await createWorkspaceDialog(state?.workspace.settings) : await api.invoke(channel);
+        const loaded = channel === 'workspace:create' ? await createWorkspaceDialog(state?.workspace.settings, { defaultStorage: preferOnline ? 'cloud' : 'local' }) : await api.invoke(channel);
         if (loaded) { setOpenedWorkspace(loaded); render(); }
       }), 'button primary', channel === 'workspace:create' ? 'plus' : 'folderOpen'));
     }
@@ -1335,6 +1345,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
               ? {enabled:true,invoke:(channel,payload)=>api.invoke(channel,payload)} : null,
             initialTab: startScreenView === 'trash' ? 'trash' : 'active',
             onBack: () => { startScreenView = 'home'; render(); },
+            // Online first: the way back is to the secondary local-file view, not a previous page.
+            backLabel: preferOnline ? '이 PC 파일로 작업' : '뒤로',
+            backIcon: preferOnline ? 'folderOpen' : 'back',
             onOpenWorkspace: loaded => withWorkspaceSwitch(async () => {
               if (loaded) { setOpenedWorkspace(loaded); render(); }
             }),
@@ -1342,7 +1355,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
               const loaded = await createWorkspaceDialog(state?.workspace.settings, { defaultStorage: 'cloud' });
               if (loaded) { setOpenedWorkspace(loaded); render(); }
             }),
-            onOpenAccount: () => openAppSettings({ role: 'teacher', focus: 'account' }),
+            onOpenAccount: () => openLoginScreen({ role: 'teacher' }),
             onImportLocal: () => openCloudImportDialog({
               client: getCloudClient(),
               onImported: () => { startScreenView = 'cloud'; render(); }
@@ -1379,7 +1392,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         };
         primaryActions.append(
           tile('새 워크스페이스', '클라우드 또는 로컬에 새 수업 워크스페이스를 만듭니다.', () => controls.children[0].dispatchEvent(new Event('click')), 'button primary', 'plus'),
-          tile('클라우드 워크스페이스', '계정에 저장된 온라인 워크스페이스를 열고 관리합니다.', () => { startScreenView = 'cloud'; render(); }, 'button', 'cloud'),
+          tile('온라인 강의', '계정에 저장된 강의를 열고 게시·학생 관리를 합니다.', () => { startScreenView = 'cloud'; render(); }, 'button', 'cloud'),
           tile('워크스페이스 열기', '컴퓨터에 저장된 .classworkspace 파일을 엽니다.', () => controls.children[1].dispatchEvent(new Event('click')), 'button', 'folderOpen'),
           tile('기존 워크스페이스 가져오기', '로컬 .classworkspace 파일을 클라우드로 가져옵니다.', () => openCloudImportDialog({
             client: getCloudClient(),
@@ -1695,7 +1708,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         publishBadgeSlot.append(createPublishStatusBadge(publishMeta, { onClick: () => openOnlinePublish('publish') }));
       };
       refreshPublishBadge();
-      const onlinePublishBtn = action('온라인 게시', () => openOnlinePublish('publish'), 'button subtle', 'cloud');
+      const onlinePublishBtn = action('게시·학생 관리', () => openOnlinePublish('publish'), 'button subtle', 'cloud');
+      onlinePublishBtn.title = '수업을 학생에게 게시하고 입장 코드와 참여 학생을 관리합니다.';
       // Phase 6C: online submissions and official regrading for the linked cloud workspace.
       const openOnlineGrading = async () => {
         if (!cloudMeta?.workspaceId) {
@@ -1705,8 +1719,17 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         await flushWorkspace();
         await openCloudGradingDialog({ client: getGradingClient(), cloudWorkspaceId: cloudMeta.workspaceId, workspace: w, monaco });
       };
-      const onlineGradingBtn = action('온라인 제출', openOnlineGrading, 'button subtle', 'chart');
-      actions.append(preview, publishBadgeSlot, onlinePublishBtn, onlineGradingBtn, action('학생용 수업 파일 만들기', publish, 'button primary', 'export'));
+      const onlineGradingBtn = action('학습 현황·채점', openOnlineGrading, 'button subtle', 'chart');
+      onlineGradingBtn.title = '학생의 실시간 학습 현황, 제출, 채점과 수업 공지를 관리합니다.';
+      // Online lectures lead with online actions; the .classtime file export stays as the offline
+      // path. A local workspace shows only what it can do, plus the way to bring it online.
+      const fileExport = action('학생용 수업 파일 만들기', publish, cloudMeta?.workspaceId ? 'button subtle' : 'button primary', 'export');
+      if (cloudMeta?.workspaceId) actions.append(preview, publishBadgeSlot, onlinePublishBtn, onlineGradingBtn, fileExport);
+      else {
+        const goOnline = action('온라인 강의로 올리기', () => openCloudImportDialog({ client: getCloudClient(), onImported: () => toast('온라인 강의로 올렸습니다. [온라인 강의]에서 열어 게시할 수 있습니다.', 'success') }), 'button subtle', 'cloud');
+        goOnline.title = '이 워크스페이스를 계정에 올려 학생에게 온라인으로 게시할 수 있게 합니다. 원본 파일은 그대로 남습니다.';
+        actions.append(preview, goOnline, fileExport);
+      }
       // Readiness is a status chip beside the publish button it gates, not a separate strip.
       readinessChip = el('div', 'teacher-readiness-chip');
       readinessChip.append(el('span', 'teacher-readiness-dot'), readinessSummary);

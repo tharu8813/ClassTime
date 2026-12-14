@@ -18,7 +18,7 @@ function formatBytes(bytes) {
 const toggleClass = (node, name, on) => node.classList?.toggle?.(name, on);
 const SECTION_INFO = {
   general: '앱을 열었을 때 처음 보이는 화면을 고릅니다.',
-  account: '온라인 수업과 동기화에 쓰는 선택 계정입니다. 수업 파일 비밀번호와는 별개입니다.',
+  account: '온라인 강의에 쓰는 ClassTime 계정과 서버 연결 상태입니다. 수업 파일 비밀번호와는 별개입니다.',
   appearance: '화면 색, 언어별 편집기 모양, 자동완성을 조정합니다.',
   shortcuts: '편집기에서 쓰는 단축키입니다. Ctrl+S, Shift+F5처럼 입력하세요.',
   runtime: 'Java, Python, C#, C/C++ 실행 환경을 준비하고 오프라인 실습실용 팩을 관리합니다.',

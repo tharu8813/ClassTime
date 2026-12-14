@@ -5,6 +5,7 @@
 import { api, el, action, confirmAction } from './dom.mjs';
 import { computeQuotaSummary } from './cloud-workspace-client.mjs';
 import { renderStorageQuotaCard } from './cloud-workspace-ui.mjs';
+import { openLoginScreen } from './login-screen.mjs';
 
 const ROLE_LABELS = { student: '학생', teacher: '교사', admin: '관리자' };
 const CONNECTIVITY = {
@@ -45,12 +46,10 @@ function subscribe(callback) {
 // 앱 설정 › ClassTime 계정. Returns a dispose function.
 export function renderCloudAccount(host, { role = 'student' } = {}) {
   let account = null, status = null, disposed = false, busy = false, message = null;
-  const intro = el('div', 'settings-card cloud-account-intro');
-  intro.append(el('p', 'small-muted', OFFLINE_NOTICE), el('p', 'warning-note cloud-file-password-note', FILE_PASSWORD_NOTICE));
   const connection = el('div', 'settings-card cloud-connection-card');
   const accountCard = el('div', 'settings-card cloud-account-card');
   const feedback = el('p', 'field-warning cloud-account-feedback'); feedback.setAttribute('role', 'alert'); feedback.hidden = true;
-  host.append(intro, connection, accountCard, feedback);
+  host.append(accountCard, connection, feedback);
 
   const show = (text, tone = 'error') => {
     if (disposed) return;
@@ -83,52 +82,21 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
     connection.replaceChildren(...children);
   }
 
-  // Built once and updated in place, so a status event never clears what the user is typing.
-  let signedOutView = null;
-  function buildSignedOut() {
-    const root = el('div', 'cloud-signed-out');
-    const reason = el('p', 'warning-note cloud-account-reason'); reason.hidden = true;
-    const form = el('form', 'cloud-sign-in');
-    form.noValidate = true;
-    const field = (label, input) => { const wrap = el('label', 'field'); wrap.append(el('span', 'field-label', label), input); form.append(wrap); return input; };
-    const email = field('이메일', el('input', 'field-input cloud-email'));
-    email.type = 'email'; email.autocomplete = 'username'; email.spellcheck = false; email.maxLength = 254;
-    email.setAttribute('aria-label', 'ClassTime 계정 이메일');
-    const password = field('ClassTime 계정 비밀번호', el('input', 'field-input cloud-password'));
-    password.type = 'password'; password.autocomplete = 'current-password'; password.maxLength = 1024;
-    password.setAttribute('aria-label', 'ClassTime 계정 비밀번호');
-    const submit = async () => {
-      const credentials = { email: String(email.value || '').trim(), password: String(password.value || '') };
-      password.value = ''; // never kept in the page after an attempt
-      if (!credentials.email || !credentials.password) { show('이메일과 ClassTime 계정 비밀번호를 입력하세요.'); return; }
-      await run(async () => {
-        const result = await invoke('cloud:auth-sign-in', credentials);
-        if (fail(result)) return;
-        account = result.account;
-        show('로그인했습니다.', 'info');
-      });
-    };
-    form.addEventListener('submit', event => { event.preventDefault?.(); void submit(); });
-    const signIn = action('로그인', submit, 'button primary compact cloud-sign-in-button');
-    const signup = action('계정 만들기', () => openWeb('signup'), 'button subtle compact', 'link');
-    const recover = action('비밀번호를 잊었어요', () => openWeb('recover'), 'button subtle compact');
-    const buttons = el('div', 'row-buttons');
-    buttons.append(signIn, signup, recover);
-    form.append(buttons);
-    const webNote = el('p', 'small-muted', '계정 만들기와 비밀번호 재설정 웹페이지는 아직 준비 중입니다.');
-    const remember = el('p', 'warning-note', '이 PC에서는 로그인 상태를 기억할 수 없습니다. 앱을 닫으면 다시 로그인해야 합니다.');
-    root.append(el('h4', 'settings-card-title', 'ClassTime 계정 로그인'), reason, form, webNote,
-      el('p', 'small-muted', '계정 만들기와 ClassTime 계정 비밀번호 재설정은 브라우저에서 진행합니다. 교사가 학생 수업 파일 비밀번호를 바꾸는 기능과는 다릅니다.'), remember);
-    return { root, reason, email, password, signIn, signup, recover, webNote, remember };
+  // Signing in happens on the full-window sign-in screen (login-screen.mjs), not in the settings
+  // dialog: this card only explains the state and opens that screen.
+  function openSignIn() {
+    accountCard.closest?.('dialog')?.close?.();
+    void openLoginScreen({ role, account });
   }
   function paintSignedOut() {
-    const view = signedOutView ||= buildSignedOut();
-    view.reason.textContent = account.reason?.message || ''; view.reason.hidden = !account.reason?.message;
-    view.email.disabled = view.password.disabled = view.signIn.disabled = busy;
-    view.signup.disabled = view.recover.disabled = busy || !account.webConfigured;
-    view.webNote.hidden = Boolean(account.webConfigured);
-    view.remember.hidden = account.rememberAvailable !== false;
-    if (accountCard.children?.[0] !== view.root && accountCard.firstChild !== view.root) accountCard.replaceChildren(view.root);
+    const children = [el('h4', 'settings-card-title', 'ClassTime 계정')];
+    if (account.reason?.message) children.push(el('p', 'warning-note cloud-account-reason', account.reason.message));
+    children.push(el('p', 'small-muted', '로그인하지 않았습니다. 로그인하면 온라인 강의를 바로 열고 작업이 자동으로 저장됩니다.'));
+    const signIn = action('로그인', openSignIn, 'button primary compact cloud-sign-in-button', 'user');
+    signIn.disabled = busy;
+    const buttons = el('div', 'row-buttons'); buttons.append(signIn);
+    children.push(buttons, el('p', 'small-muted', OFFLINE_NOTICE));
+    accountCard.replaceChildren(...children);
   }
 
   function paintSignedIn() {
@@ -156,6 +124,7 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
       const result = await invoke('cloud:auth-sign-out', { scope: 'local' });
       if (fail(result)) return;
       account = result.account; show('이 PC에서 로그아웃했습니다.', 'info');
+      openSignIn();
     }), 'button compact');
     const signOutAll = action('모든 기기에서 로그아웃', async () => {
       if (!await confirmAction('모든 기기에서 ClassTime 계정을 로그아웃할까요?', '모든 기기에서 로그아웃', { detail: '다른 PC와 브라우저의 로그인도 끝납니다. 수업 파일과 오프라인 작업은 그대로 남습니다.' })) return;
@@ -164,6 +133,7 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
         if (fail(result)) return;
         account = result.account;
         show(result.remote === 'done' ? '모든 기기에서 로그아웃했습니다.' : '이 PC에서는 로그아웃했지만 서버에 연결하지 못해 다른 기기의 로그아웃은 확인하지 못했습니다.', result.remote === 'done' ? 'info' : 'error');
+        if (result.remote === 'done') openSignIn();
       }, { keepMessage: false });
     }, 'button subtle compact');
     signOut.disabled = signOutAll.disabled = busy;
@@ -213,7 +183,7 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
     if (!account) { accountCard.replaceChildren(el('p', 'small-muted', '계정 정보를 확인하고 있습니다…')); return; }
     if (!account.configured) {
       accountCard.replaceChildren(el('h4', 'settings-card-title', 'ClassTime 계정'),
-        el('p', 'small-muted', '이 버전에서는 아직 온라인 계정을 사용할 수 없습니다. 수업 파일과 오프라인 기능은 그대로 사용할 수 있습니다.'));
+        el('p', 'small-muted', '이 버전에서는 아직 온라인 계정을 사용할 수 없습니다.'), el('p', 'small-muted', OFFLINE_NOTICE));
       return;
     }
     if (account.signedIn) paintSignedIn(); else paintSignedOut();
@@ -242,7 +212,10 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
 export function mountCloudAccountButton(host, { onOpen } = {}) {
   if (typeof api.invoke !== 'function') return () => {};
   let account = null, status = null, disposed = false;
-  const button = action('', () => onOpen?.(), 'button subtle compact cloud-account-chip', 'user');
+  const button = action('', () => {
+    if (account?.configured && !account.signedIn) void openLoginScreen({ account });
+    else onOpen?.();
+  }, 'button subtle compact cloud-account-chip', 'user');
   const dot = el('span', 'cloud-status-dot'); dot.setAttribute('aria-hidden', 'true');
   const label = el('span', 'cloud-account-label');
   button.append(label, dot);

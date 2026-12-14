@@ -17,6 +17,7 @@ import { isQuiz, QUIZ_LABEL, problemFormat, answerFileId, parseAnswer, answerCon
 import { problemListStatus, PROBLEM_STATUS_LABEL } from './shared/problem-list-status.mjs';
 import { mountAppUpdateButton } from './shared/app-update.mjs';
 import { mountCloudAccountButton } from './shared/cloud-account.mjs';
+import { openLoginScreen } from './shared/login-screen.mjs';
 import { createCloudEnrollmentClient, formatEnrollmentError } from './shared/cloud-enrollment-client.mjs';
 import { renderOnlineEnrollmentSection, mountOnlineLessonSyncControl } from './shared/cloud-enrollment-ui.mjs';
 import { createCloudLearningClient, formatLearningError } from './shared/cloud-learning-client.mjs';
@@ -437,6 +438,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     try { return await run; }
     finally { if (recoveryScan?.run === run) recoveryScan = null; }
   }
+  // Signing in or choosing offline on the sign-in screen re-lays the start screen (online first).
+  window.addEventListener('classtime:login-screen', () => { if (!session && !preview) void home().catch(showError); });
   window.addEventListener('online', () => {
     if (activeCloudEnrollment && session) void syncCloudProgressOnOpen(activeCloudEnrollment.enrollmentId).catch(() => {});
   });
@@ -626,20 +629,27 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const layout = renderShell(), page = el('main', 'results-page start-page student-start-page'); layout.append(page);
     // Same start-screen anatomy as the teacher program: hero, action tiles, recent files, then the overview.
     const card = el('section', 'start-card learning-home student-start-shell view-enter'); page.append(card);
+    // Online first: a signed-in student starts from the lecture list; .classtime files are the
+    // secondary, offline path below it. Without an account the file path leads as before.
+    const account = lastCloudAccount || (enrollmentClient && !preview ? await api.invoke('cloud:auth-state').catch(() => null) : null);
+    const online = Boolean(account?.configured && account.signedIn);
     const heading = el('header', 'start-heading student-start-hero');
     const heroCopy = el('div', 'student-start-hero-copy');
     heroCopy.append(el('span', 'student-start-eyebrow', '학생용 · 문제 풀이와 제출'), el('h1', '', '내 학습 공간'),
-      el('p', 'student-start-lead', '선생님께 받은 .classtime 파일 하나에 내 코드와 정답 확인 기록이 모두 저장됩니다. 처음 열 때 이름·학년·반·번호와 비밀번호를 정합니다.'));
+      el('p', 'student-start-lead', online
+        ? '참여한 강의를 열어 이어서 학습하세요. 작성한 코드는 자동으로 저장되어 선생님 화면에도 반영됩니다.'
+        : '선생님께 받은 .classtime 파일 하나에 내 코드와 정답 확인 기록이 모두 저장됩니다. 처음 열 때 이름·학년·반·번호와 비밀번호를 정합니다.'));
     heading.append(svgIcon('book', 'start-heading-icon'), heroCopy);
-    const columns = el('div', 'start-columns');
-    const onlineHost = el('div', '');
-    card.append(heading, columns, onlineHost, renderWorkflowSteps('student', { onHelp: () => openUsageGuide('student') }));
+    const columns = el('div', online ? 'start-columns student-offline-files' : 'start-columns');
+    const onlineHost = el('div', online ? 'student-online-primary' : '');
+    if (online) card.append(heading, onlineHost, columns);
+    else card.append(heading, columns, onlineHost, renderWorkflowSteps('student', { onHelp: () => openUsageGuide('student') }));
     if (!preview && enrollmentClient) {
       stopHomeEnrollment = renderOnlineEnrollmentSection(onlineHost, {
         client: enrollmentClient,
-        initialAccount: lastCloudAccount,
+        initialAccount: account,
         deferInitialAccountFetch: true,
-        onOpenAccountSettings: () => openAppSettings({ role: 'student', focus: 'account' }),
+        onOpenAccountSettings: () => openLoginScreen({ role: 'student' }),
         onOpenLesson: openCloudEnrollment
       });
     }
@@ -653,9 +663,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     };
     const primaryActions = el('div', 'student-start-primary');
     primaryActions.append(
-      tile('수업 파일 열기', '선생님이 준 .classtime 파일을 열고 이어서 풉니다.', chooseLesson, 'button primary', 'import'),
+      tile('수업 파일 열기', '선생님이 준 .classtime 파일을 열고 이어서 풉니다.', chooseLesson, online ? 'button' : 'button primary', 'import'),
       tile('실행 환경 관리', 'Java·Python·C# 등 코드 실행에 필요한 환경을 확인합니다.', () => openAppSettings({ role: 'student', focus: 'runtime' }), 'button', 'settings'));
-    startColumn.append(el('h2', '', '수업 시작'), primaryActions,
+    startColumn.append(el('h2', '', online ? '이 PC의 수업 파일 (오프라인)' : '수업 시작'), primaryActions,
       el('p', 'small-muted student-start-drop-hint', '파일을 이 창에 끌어다 놓아도 열 수 있습니다.'));
     // Work saved by an older ClassTime on this PC (learning.sqlite): carried into .classtime files on request.
     fileOp('legacy-list').then(list => {
@@ -1598,8 +1608,12 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     layoutGroup.setAttribute('aria-label', '화면 배치');
     layoutGroup.append(focusButton, dockButton, statementButton);
     learningActions.append(layoutGroup);
-    if (!preview) learningActions.append(submit);
+    // Offline lessons submit with the .classresult file; online lessons submit online and keep the file
+    // as a secondary "더 보기" item.
+    if (!preview && !activeCloudEnrollment) learningActions.append(submit);
     if (!preview && activeCloudEnrollment) {
+      submit.className = 'button subtle compact';
+      submit.title = '온라인 제출과 별도로 .classresult 제출 파일을 만듭니다. 네트워크가 안 될 때 선생님께 파일로 전달할 수 있습니다.';
       learningActions.classList.add('student-online-actions');
       stopWorkspaceSync?.();
       stopWorkspaceSync = mountOnlineLessonSyncControl(learningActions, {
@@ -1638,6 +1652,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
           toast(`대기열 처리 완료: ${res.processed}건 (남은 항목 ${res.remaining}건)`, res.remaining ? 'warning' : 'success');
         },
         onOpenConflicts: () => openPendingConflictsDialog(),
+        extraMenuItems: [submit],
         onRetrySave: async () => {
           const res = await flushCloudDraft({ reason: 'manual', problemId: selected });
           if (!res?.ok && res?.error) toast(formatLearningError(res.error), 'error');

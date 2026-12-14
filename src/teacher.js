@@ -4,7 +4,7 @@ import { createIdeShell } from './shared/ide-shell.mjs';
 import './workspace.css';
 import './shared/context-menu.css';
 import { renderTeacherWorkspace, flushWorkspace, withWorkspaceSwitch, disposeWorkspaceEditor, hasOpenWorkspace, onWorkspaceStateChange, aiWorkspaceContext, applyAiWorkspace,
-  saveAiWorkspace, restoreAiWorkspace, checkAiWorkspaceTarget, revealAiWorkspaceTarget, setOpenedWorkspace } from './teacher-workspace.mjs';
+  saveAiWorkspace, restoreAiWorkspace, checkAiWorkspaceTarget, revealAiWorkspaceTarget, setOpenedWorkspace, setPreferOnline } from './teacher-workspace.mjs';
 import { createAiAssistant } from './shared/ai-assistant.mjs';
 import { renderGradebook, disposeGradebook, GRADEBOOK_PAGES } from './teacher-gradebook.mjs';
 import { renderReviewWindow } from './teacher-review.mjs';
@@ -13,6 +13,7 @@ import { applySyntaxTheme } from './shared/editor-style.mjs';
 import { openAppSettings } from './shared/app-settings.mjs';
 import { renderRuntimePack } from './shared/runtime-settings.mjs';
 import { showFirstRunWizard } from './shared/startup-wizard.mjs';
+import { startLoginGate } from './shared/login-screen.mjs';
 import { enableFileDrop } from './shared/file-drop.mjs';
 const { monaco, javaLsp, csharpLsp } = initializeEditor(api);
 applySyntaxTheme(monaco, readIdeSettings());
@@ -121,6 +122,8 @@ window.addEventListener('keydown', event => {
   if (event.key === 'j') { event.preventDefault(); ide.togglePanel(); }
 });
 window.addEventListener('classtime:settings', event => { applySyntaxTheme(monaco, event.detail.settings); });
+// Signing in later (title-bar badge, settings) or choosing offline switches the start screen.
+window.addEventListener('classtime:login-screen', event => { setPreferOnline(event.detail?.mode === 'online', { rerender: true }); });
 // 과제 확인 window (opened by the gradebook): one submission in the same IDE frame students use.
 const reviewId = /^#review=(.+)$/.exec(location.hash)?.[1];
 if (reviewId) {
@@ -143,6 +146,9 @@ if (reviewId) {
     openSettings: () => openAppSettings({ role: 'teacher', focus: 'ai' }) });
   const saved = readIdeSettings().teacherStart;
   const launch = await api.invoke?.('teacher:launch-file').catch(error => { showError(error); return null; });
+  // Online first: sign in (or choose offline use) before the start screen, unless a file was opened directly.
+  const access = launch ? 'offline' : await startLoginGate('teacher');
+  setPreferOnline(access === 'online');
   // A saved gradebook start cannot be honoured before a workspace is open; the tab is
   // disabled in that state, so land on the workspace instead.
   mode = saved === 'gradebook' && !hasOpenWorkspace() ? 'workspace' : saved;

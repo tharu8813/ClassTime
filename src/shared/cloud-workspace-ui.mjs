@@ -98,10 +98,8 @@ export function renderStorageQuotaCard(host, quotaInput, { compact = false, onRe
   const top = el('div', 'cloud-quota-head');
   const titleWrap = el('div', 'cloud-quota-title-wrap');
   if (quota.isFreeLaunch) {
-    titleWrap.append(
-      el('strong', 'cloud-quota-plan', '무료 교육 정책'),
-      createPill('결제 없이 이용 가능', 'success')
-    );
+    // Private classroom use: storage is a working limit, not a plan to buy.
+    titleWrap.append(el('strong', 'cloud-quota-plan', '저장 공간'));
   } else {
     titleWrap.append(
       el('strong', 'cloud-quota-plan', `${quota.planLabel} 플랜`),
@@ -489,6 +487,8 @@ export function renderCloudWorkspaceManager(host, {
   onBack,
   onOpenAccount,
   onImportLocal,
+  backLabel = '뒤로',
+  backIcon = 'back',
   collaborationReview = null
 } = {}) {
   clear(host);
@@ -524,19 +524,19 @@ export function renderCloudWorkspaceManager(host, {
   }
 
   const container = el('section', 'cloud-manager view-enter');
-  container.setAttribute('aria-label', '클라우드 워크스페이스 관리');
+  container.setAttribute('aria-label', '온라인 강의 관리');
 
   // Header
   const header = el('header', 'cloud-manager-header');
   const titleGroup = el('div', 'cloud-manager-title-group');
   if (typeof onBack === 'function') {
-    titleGroup.append(action('뒤로', onBack, 'button subtle compact', 'back'));
+    titleGroup.append(action(backLabel, onBack, 'button subtle compact', backIcon));
   }
-  titleGroup.append(el('h1', '', '클라우드 워크스페이스'));
+  titleGroup.append(el('h1', '', '온라인 강의'));
 
   const headerActions = el('div', 'row-buttons cloud-manager-actions');
-  const createBtn = action('새 워크스페이스', () => onCreateNew?.(), 'button primary compact', 'plus');
-  const importBtn = action('로컬 가져오기', () => {
+  const createBtn = action('새 강의', () => onCreateNew?.(), 'button primary compact', 'plus');
+  const importBtn = action('PC 파일 가져오기', () => {
     if (typeof onImportLocal === 'function') onImportLocal();
     else openCloudImportDialog({ client, onImported: () => void load() });
   }, 'button subtle compact', 'import');
@@ -547,8 +547,8 @@ export function renderCloudWorkspaceManager(host, {
   // Tabs (내 워크스페이스 / 휴지통)
   const tabBar = el('div', 'cloud-manager-tabs');
   tabBar.setAttribute('role', 'tablist');
-  tabBar.setAttribute('aria-label', '클라우드 워크스페이스 보기');
-  const activeTabBtn = el('button', 'cloud-manager-tab', '내 워크스페이스');
+  tabBar.setAttribute('aria-label', '온라인 강의 보기');
+  const activeTabBtn = el('button', 'cloud-manager-tab', '내 강의');
   activeTabBtn.type = 'button';
   activeTabBtn.setAttribute('role', 'tab');
   const trashTabBtn = el('button', 'cloud-manager-tab', '휴지통');
@@ -569,8 +569,8 @@ export function renderCloudWorkspaceManager(host, {
   const searchWrap = el('div', 'cloud-manager-search-wrap');
   const searchInput = el('input', 'field-input cloud-manager-search');
   searchInput.type = 'search';
-  searchInput.placeholder = '워크스페이스 검색…';
-  searchInput.setAttribute('aria-label', '클라우드 워크스페이스 검색');
+  searchInput.placeholder = '강의 검색…';
+  searchInput.setAttribute('aria-label', '온라인 강의 검색');
   searchInput.addEventListener('input', () => {
     query = searchInput.value;
     paintList();
@@ -625,7 +625,7 @@ export function renderCloudWorkspaceManager(host, {
       bannerHost.hidden = false;
       bannerHost.append(
         svgIcon('cloudOff'),
-        el('span', '', '현재 오프라인 상태입니다. 클라우드 목록을 새로 가져오지 못할 수 있으며, 로컬 워크스페이스 편집은 계속 사용할 수 있습니다.')
+        el('span', '', '현재 오프라인 상태입니다. 강의 목록을 새로 가져오지 못할 수 있으며, 열려 있는 강의 편집은 계속 저장됩니다.')
       );
       return;
     }
@@ -663,7 +663,7 @@ export function renderCloudWorkspaceManager(host, {
     if (loading) {
       const loadingBox = el('div', 'empty-message cloud-manager-loading');
       loadingBox.setAttribute('role', 'status');
-      loadingBox.append(el('strong', '', '클라우드 워크스페이스를 불러오는 중…'),
+      loadingBox.append(el('strong', '', '온라인 강의를 불러오는 중…'),
         el('p', 'small-muted', '잠시만 기다려 주세요.'));
       listHost.append(loadingBox);
       return;
@@ -682,7 +682,7 @@ export function renderCloudWorkspaceManager(host, {
     if (authState && !authState.signedIn) {
       const box = el('div', 'empty-message cloud-manager-empty');
       box.append(
-        el('strong', '', 'ClassTime 계정에 로그인하면 클라우드 워크스페이스를 관리할 수 있습니다'),
+        el('strong', '', 'ClassTime 계정에 로그인하면 온라인 강의를 만들고 관리할 수 있습니다'),
         el('p', 'small-muted', '로그인하지 않아도 로컬 파일로 수업을 만들고 학생에게 배포할 수 있습니다.'),
         ...(typeof onOpenAccount === 'function'
           ? [action('ClassTime 계정 로그인', onOpenAccount, 'button primary', 'user')]
@@ -696,7 +696,7 @@ export function renderCloudWorkspaceManager(host, {
       const errBox = el('div', 'empty-message cloud-manager-error');
       errBox.setAttribute('role', 'alert');
       errBox.append(
-        el('strong', '', '클라우드 목록을 불러오지 못했습니다'),
+        el('strong', '', '온라인 강의 목록을 불러오지 못했습니다'),
         el('p', 'small-muted', loadError),
         action('다시 시도', () => void load({ checkStatus: true }), 'button primary compact', 'refresh')
       );
@@ -722,12 +722,12 @@ export function renderCloudWorkspaceManager(host, {
       } else if (activeTab === 'trash') {
         empty.append(
           el('strong', '', '휴지통이 비어 있습니다'),
-          el('p', 'small-muted', '삭제한 클라우드 워크스페이스는 휴지통에 보관되며 여기에서 복구할 수 있습니다.')
+          el('p', 'small-muted', '삭제한 강의는 휴지통에 보관되며 여기에서 복구할 수 있습니다.')
         );
       } else {
         empty.append(
-          el('strong', '', '아직 클라우드 워크스페이스가 없습니다'),
-          el('p', 'small-muted', '새 클라우드 워크스페이스를 만들거나 기존 .classworkspace 파일을 가져와 보세요.')
+          el('strong', '', '아직 온라인 강의가 없습니다'),
+          el('p', 'small-muted', '[새 강의]로 강의를 만들거나, 이 PC의 .classworkspace 파일을 가져와 온라인 강의로 바꿀 수 있습니다.')
         );
       }
       listHost.append(empty);
@@ -743,10 +743,8 @@ export function renderCloudWorkspaceManager(host, {
 
       const main = el('div', 'cloud-workspace-row-main');
       const titleRow = el('div', 'cloud-workspace-row-title');
-      titleRow.append(
-        createPill('클라우드', 'info', 'cloud'),
-        el('h3', '', item.title || '제목 없는 워크스페이스')
-      );
+      // Every row here is an online lecture; no per-row "클라우드" badge.
+      titleRow.append(el('h3', '', item.title || '제목 없는 강의'));
       if (activeTab === 'active') {
         if (cap) titleRow.append(createPill(cap.label,cap.scope==='unknown'?'warn':'info'));
         const sync = describeSyncState(item.syncState || 'saved', {
@@ -839,7 +837,17 @@ export function renderCloudWorkspaceManager(host, {
           exportBtn.disabled ||= !cap.export;
           delBtn.disabled ||= !cap.remove;
         }
-        rowActions.append(openBtn, renameBtn, dupBtn, exportBtn, delBtn);
+        // One primary action per row; the rest sit in a keyboard-reachable disclosure.
+        const more = el('details', 'cloud-row-more');
+        const moreSummary = el('summary', 'button subtle compact', '더 보기');
+        moreSummary.setAttribute('aria-label', `${item.title || '강의'} 작업 더 보기`);
+        const moreMenu = el('div', 'cloud-row-more-menu');
+        moreMenu.append(renameBtn, dupBtn, exportBtn, delBtn);
+        more.append(moreSummary, moreMenu);
+        moreMenu.addEventListener('click', () => { more.open = false; });
+        more.addEventListener('focusout', event => { if (!more.contains?.(event.relatedTarget)) more.open = false; });
+        more.addEventListener('keydown', event => { if (event.key === 'Escape' && more.open) { more.open = false; moreSummary.focus?.(); } });
+        rowActions.append(openBtn, more);
         const rowDialogs=dialogs();
         if (cap?.invite && typeof rowDialogs?.onInvite === 'function') {
           const inviteBtn = action('교사 초대',()=>runRowAction(item,()=>rowDialogs.onInvite({workspaceId:item.id,title:item.title})),'button subtle compact');

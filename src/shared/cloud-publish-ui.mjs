@@ -80,9 +80,9 @@ export async function openCloudPublishDialog({
     const shell = el('div', 'lesson-settings-form cloud-publish-shell');
 
     const header = el('header', 'add-problem-head');
-    const title = el('h2', '', '온라인 게시 및 수강생 관리');
+    const title = el('h2', '', '게시·학생 관리');
     title.id = 'cloud-publish-title';
-    const subtitle = el('p', 'small-muted', workspace?.title ? `「${workspace.title}」` : '클라우드 워크스페이스');
+    const subtitle = el('p', 'small-muted', workspace?.title ? `「${workspace.title}」` : '온라인 강의');
     header.append(title, subtitle);
 
     const errorBanner = el('div', 'test-card field-warning cloud-publish-error-banner');
@@ -326,19 +326,17 @@ export async function openCloudPublishDialog({
 
       const statusCard = el('section', 'test-card cloud-publish-status-card');
       const statusRow = el('div', 'row-buttons');
+      // Plain state, not revision numbers: has the latest edit reached students or not.
       statusRow.append(
         createStatusPill(statusMeta.label, statusMeta.tone, statusMeta.icon),
-        el('span', 'small-muted', pub?.publishedDraftRevision != null
-          ? `게시 스냅샷 초안 v${pub.publishedDraftRevision}`
-          : '게시된 스냅샷 없음'),
-        el('span', 'small-muted', pub?.currentDraftRevision != null
-          ? `현재 초안 v${pub.currentDraftRevision}`
-          : '')
+        el('span', 'small-muted', pub?.publishedDraftRevision == null
+          ? '아직 게시한 적이 없습니다'
+          : statusMeta.hasUnpublishedChanges ? '게시 후 수정한 내용이 있습니다' : '게시된 내용이 최신입니다')
       );
       statusCard.append(statusRow, el('p', 'small-muted', statusMeta.detail));
 
       if (statusMeta.hasUnpublishedChanges) {
-        const notice = el('p', 'field-warning', '초안이 마지막 게시 이후 변경되었습니다. 최신 초안으로 재게시하면 학생에게 반영됩니다.');
+        const notice = el('p', 'field-warning', '마지막 게시 이후 수업을 수정했습니다. 다시 게시하면 학생 화면에 반영됩니다.');
         notice.setAttribute('role', 'status');
         statusCard.append(notice);
       }
@@ -376,7 +374,7 @@ export async function openCloudPublishDialog({
       const valCard = el('section', 'test-card cloud-publish-validation-card');
       const valHead = el('div', 'row-buttons');
       valHead.append(
-        el('strong', '', '전체 초안 유효성 검사 (참고)'),
+        el('strong', '', '게시 전 점검'),
         action('다시 검사', async () => {
           clearError();
           const res = await client.validate(cloudWorkspaceId);
@@ -384,13 +382,13 @@ export async function openCloudPublishDialog({
           else showPublishError(res?.error);
         }, 'button subtle compact', 'refresh')
       );
-      valCard.append(valHead, el('p', 'small-muted', '전체 초안 검사 결과입니다. 선택 게시 요청은 선택한 수업만 별도로 검사합니다.'));
+      valCard.append(valHead, el('p', 'small-muted', '강의 전체를 점검한 결과입니다. 게시할 때는 선택한 수업만 다시 점검합니다.'));
       if (!state.validation) {
-        valCard.append(el('p', 'small-muted', '유효성을 확인하는 중…'));
+        valCard.append(el('p', 'small-muted', '점검하는 중…'));
       } else {
         const { valid, issues = [], summary = {} } = state.validation;
         valCard.append(el('p', 'small-muted',
-          `수업 ${summary.lessonsCount ?? 0}개 · 문제 ${summary.problemsCount ?? 0}개 · 비공개 공식 테스트 ${summary.hiddenTestsCount ?? 0}개`));
+          `수업 ${summary.lessonsCount ?? 0}개 · 문제 ${summary.problemsCount ?? 0}개 · 학생에게 숨긴 채점 테스트 ${summary.hiddenTestsCount ?? 0}개`));
         if (!issues.length) {
           valCard.append(createStatusPill('게시 가능 · 문제 없음', 'ok', 'checkCircle'));
         } else {

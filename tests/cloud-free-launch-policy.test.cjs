@@ -164,8 +164,8 @@ test('renderStorageQuotaCard hides subscription/upgrade/org UI in free_open_laun
   renderStorageQuotaCard(host, summary, { compact: false });
   const text = host.text();
 
-  assert.ok(text.includes('무료 교육 정책'));
-  assert.ok(text.includes('결제 없이 이용 가능'));
+  assert.ok(text.includes('저장 공간'));
+  assert.equal(text.includes('결제'), false, 'no billing wording in private classroom use');
   assert.ok(text.includes('동시 게시 5개'));
   assert.ok(text.includes('수업당 학생 40명'));
   assert.ok(text.includes('무료 교육 정책 공지입니다.'));

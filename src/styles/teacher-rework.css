@@ -70,10 +70,11 @@ body[data-role="teacher"] .teacher-add-lesson:hover { color: var(--text-strong);
 
 /* ---------- Problem header: title, readiness chip, publish ---------- */
 body[data-role="teacher"] .workspace-quick-actions {
-  flex-wrap: nowrap; gap: 14px; padding: 12px 20px 12px 22px;
+  /* Wrap by available width (the editor area, not the window): the title keeps a readable width. */
+  flex-wrap: wrap; gap: 10px 14px; padding: 12px 20px 12px 22px;
   background: var(--bg); border-bottom: 1px solid var(--border);
 }
-body[data-role="teacher"] .workspace-heading { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; }
+body[data-role="teacher"] .workspace-heading { display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; min-width: 200px; }
 /* DOM order stays [title, lesson]; the lesson reads as a breadcrumb above the title. */
 body[data-role="teacher"] .workspace-heading > p {
   order: -1; display: flex; align-items: center; gap: 6px;
@@ -344,3 +345,23 @@ body[data-role="teacher"] .gradebook-table-wrap:has(.gradebook-row-more[open]) {
 }
 :root[data-reduced-motion='true'] .cloud-workspace-row,
 :root[data-reduced-motion='true'] .cloud-quota-meter-fill { transition: none; }
+
+/* Online lecture rows: one primary action, the rest under "더 보기". */
+.cloud-row-more { position: relative; }
+.cloud-row-more > summary { list-style: none; cursor: pointer; }
+.cloud-row-more > summary::-webkit-details-marker { display: none; }
+.cloud-row-more-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 20; display: flex; flex-direction: column; gap: 2px; min-width: 160px; padding: var(--menu-padding); border: var(--border-width) solid var(--border-strong); border-radius: var(--menu-radius); background: var(--bg-raised); box-shadow: var(--menu-shadow); }
+.cloud-row-more-menu .button { justify-content: flex-start; width: 100%; border-color: transparent; background: transparent; }
+.cloud-row-more-menu .button:hover:not(:disabled) { background: var(--bg-hover); }
+
+/* Publish / grading dialogs: tabs read as tabs (underline), not as a row of action buttons. */
+.cloud-publish-tabs { gap: 2px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding: 0; margin-bottom: var(--space-2); }
+.cloud-publish-tabs > [role="tab"] { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--text-muted); padding: 8px 12px; margin-bottom: -1px; box-shadow: none; }
+.cloud-publish-tabs > [role="tab"]:hover:not(:disabled) { color: var(--text-strong); background: var(--bg-hover); }
+.cloud-publish-tabs > [role="tab"][aria-selected="true"] { color: var(--text-strong); border-bottom-color: var(--accent); background: transparent; font-weight: 600; }
+
+/* Publish / grading dialogs hold tables and lists: give them working width, and keep filters on one line. */
+.app-settings-dialog.cloud-publish-dialog { width: min(960px, calc(100vw - 40px)); }
+.cloud-publish-filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.cloud-publish-filter-bar > input { flex: 1 1 220px; width: auto; min-width: 0; }
+.cloud-publish-filter-bar > select { flex: 0 1 170px; width: auto; min-width: 0; }

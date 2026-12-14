@@ -62,62 +62,100 @@ test('not configured: the panel explains that offline features are unaffected an
   assert.deepEqual([...new Set(calls)].sort(), ['cloud:auth-state', 'cloud:status']);
 });
 
-test('sign-in form: separate from the file password, keeps typing across status events, clears the password', async t => {
+test('sign-in screen: keeps typing across status events, clears the password, resolves online', async t => {
   const requests = [];
   let account = { configured: true, apiConfigured: true, webConfigured: false, signedIn: false, rememberAvailable: false, reason: { code: 'session_expired', message: '로그인이 만료되었습니다. 다시 로그인하세요.' } };
   const dom = installDom(t, async (channel, payload) => {
     requests.push([channel, payload && { ...payload }]);
     if (channel === 'cloud:auth-state') return account;
-    if (channel === 'cloud:status') return { connectivity: payload?.check ? 'online' : 'unknown' };
     if (channel === 'cloud:auth-sign-in') {
       if (payload.password !== 'right') return { ok: false, error: { code: 'invalid_credentials', message: '이메일 또는 비밀번호가 올바르지 않습니다.' } };
-      account = { ...account, signedIn: true, email: payload.email, displayName: '김교사', roles: ['teacher'], verified: true, profileStatus: 'loaded', remembered: true, rememberAvailable: true, reason: null };
+      account = { ...account, signedIn: true, email: payload.email, roles: ['teacher'], reason: null };
       return { ok: true, account };
     }
-    if (channel === 'cloud:auth-sign-out') { account = { ...account, signedIn: false, reason: null }; return { ok: true, remote: 'done', account }; }
     throw new Error(channel);
   });
-  const { renderCloudAccount, FILE_PASSWORD_NOTICE } = await import('../src/shared/cloud-account.mjs');
+  const app = new Element('div');
+  document.getElementById = id => (id === 'app' ? app : null);
+  const { openLoginScreen } = await import('../src/shared/login-screen.mjs');
+  const pending = openLoginScreen({ role: 'teacher' });
+  await tick(); await tick();
+  const screen = document.body.find(node => node.className?.startsWith?.('login-screen'));
+  assert.ok(screen, 'a full-window screen, not a settings section');
+  assert.equal(app.inert, true, 'the app behind it is not reachable');
+  assert.ok(screen.text().includes('ClassTime Editor'));
+  assert.ok(screen.text().includes('로그인이 만료되었습니다'));
+  assert.ok(visible(screen.find(node => node.className?.includes?.('login-remember'))));
+  const email = screen.find(node => node.attributes['aria-label'] === 'ClassTime 계정 이메일');
+  const password = screen.find(node => node.attributes['aria-label'] === 'ClassTime 계정 비밀번호');
+  assert.equal(password.type, 'password');
+  assert.equal(password.autocomplete, 'current-password');
+  assert.equal(screen.find(node => node.tag === 'button' && node.textContent === '계정 만들기').disabled, true, 'web pages are not ready yet');
+  email.value = 'teacher@example.test';
+  dom.emit({ status: { connectivity: 'offline' } });
+  assert.equal(email.value, 'teacher@example.test', 'a status event does not clear the form');
+  const form = screen.find(node => node.tag === 'form');
+  password.value = 'wrong';
+  form.dispatchEvent(new Event('submit'));
+  await tick(); await tick();
+  assert.equal(password.value, '');
+  assert.equal(screen.find(node => node.attributes.role === 'alert').textContent, '이메일 또는 비밀번호가 올바르지 않습니다.');
+  password.value = 'right';
+  form.dispatchEvent(new Event('submit'));
+  assert.equal(await pending, 'online');
+  assert.equal(password.value, '');
+  assert.equal(screen.isConnected, false);
+  assert.equal(app.inert, false);
+  assert.deepEqual(requests.filter(([channel]) => channel === 'cloud:auth-sign-in').map(([, payload]) => payload), [
+    { email: 'teacher@example.test', password: 'wrong' }, { email: 'teacher@example.test', password: 'right' }]);
+});
+
+test('sign-in screen: offline use is a secondary choice', async t => {
+  installDom(t, async channel => (channel === 'cloud:auth-state' ? { configured: true, signedIn: false } : null));
+  document.getElementById = () => null;
+  const { openLoginScreen } = await import('../src/shared/login-screen.mjs');
+  const pending = openLoginScreen({ role: 'student' });
+  await tick(); await tick();
+  const screen = document.body.find(node => node.className?.startsWith?.('login-screen'));
+  assert.ok(screen.text().includes('.classtime 수업 파일'));
+  screen.find(node => node.tag === 'button' && node.textContent === '오프라인으로 계속').dispatchEvent(new Event('click'));
+  assert.equal(await pending, 'offline');
+});
+
+test('settings account card: no sign-in form; shows the account and signs out', async t => {
+  let account = { configured: true, apiConfigured: true, webConfigured: false, signedIn: false, reason: { code: 'session_expired', message: '로그인이 만료되었습니다. 다시 로그인하세요.' } };
+  const requests = [];
+  installDom(t, async (channel, payload) => {
+    requests.push(channel);
+    if (channel === 'cloud:auth-state') return account;
+    if (channel === 'cloud:status') return { connectivity: payload?.check ? 'online' : 'unknown' };
+    if (channel === 'cloud:auth-sign-out') { account = { ...account, signedIn: false, reason: null }; return { ok: true, remote: 'done', account }; }
+    if (channel === 'cloud:entitlements' || channel === 'cloud:workspace-quota') return { ok: false };
+    throw new Error(channel);
+  });
+  document.getElementById = () => null;
+  const { renderCloudAccount } = await import('../src/shared/cloud-account.mjs');
   const host = new Element('section');
   renderCloudAccount(host, { role: 'teacher' });
   await tick();
-  assert.ok(host.text().includes(FILE_PASSWORD_NOTICE));
   assert.ok(host.text().includes('로그인이 만료되었습니다'));
-  assert.ok(host.text().includes('로그인 상태를 기억할 수 없습니다'));
-  const email = host.find(node => node.attributes['aria-label'] === 'ClassTime 계정 이메일');
-  const password = host.find(node => node.attributes['aria-label'] === 'ClassTime 계정 비밀번호');
-  assert.equal(password.type, 'password');
-  assert.equal(password.autocomplete, 'current-password');
-  const signup = host.find(node => node.tag === 'button' && node.textContent === '계정 만들기');
-  assert.equal(signup.disabled, true, 'web pages are not ready yet');
-  email.value = 'teacher@example.test';
-  dom.emit({ status: { connectivity: 'offline' } });
-  assert.equal(host.find(node => node.attributes['aria-label'] === 'ClassTime 계정 이메일'), email);
-  assert.equal(email.value, 'teacher@example.test', 'a status event does not clear the form');
-  assert.ok(host.text().includes('오프라인'));
-  password.value = 'wrong';
-  host.find(node => node.textContent === '로그인' && node.tag === 'button').dispatchEvent(new Event('click'));
+  assert.equal(host.find(node => node.tag === 'input'), undefined, 'signing in happens on the sign-in screen');
+  assert.ok(host.find(node => node.tag === 'button' && node.textContent === '로그인'));
+
+  account = { configured: true, signedIn: true, email: 'teacher@example.test', displayName: '김교사', roles: ['teacher'], verified: true, profileStatus: 'loaded', remembered: true };
+  const host2 = new Element('section');
+  renderCloudAccount(host2, { role: 'teacher' });
   await tick(); await tick();
-  assert.equal(password.value, '');
-  const feedback = host.find(node => node.attributes.role === 'alert');
-  assert.equal(feedback.textContent, '이메일 또는 비밀번호가 올바르지 않습니다.');
-  password.value = 'right';
-  host.find(node => node.tag === 'form').dispatchEvent(new Event('submit'));
-  await tick(); await tick();
-  assert.deepEqual(requests.filter(([channel]) => channel === 'cloud:auth-sign-in').map(([, payload]) => payload), [
-    { email: 'teacher@example.test', password: 'wrong' }, { email: 'teacher@example.test', password: 'right' }]);
-  assert.equal(password.value, '');
-  const text = host.text();
+  const text = host2.text();
   assert.ok(text.includes('김교사') && text.includes('교사') && text.includes('teacher@example.test'));
   assert.ok(text.includes('이 PC에 안전하게 기억합니다'));
-  assert.ok(!text.includes('right'), 'the password is not shown anywhere');
-  host.find(node => node.tag === 'button' && node.textContent === '로그아웃').dispatchEvent(new Event('click'));
+  host2.find(node => node.tag === 'button' && node.textContent === '로그아웃').dispatchEvent(new Event('click'));
   await tick(); await tick();
-  assert.ok(host.text().includes('이 PC에서 로그아웃했습니다'));
-  assert.ok(visible(host.find(node => node.attributes['aria-label'] === 'ClassTime 계정 이메일')));
-  host.find(node => node.tag === 'button' && node.textContent === '연결 확인').dispatchEvent(new Event('click'));
+  assert.ok(host2.text().includes('이 PC에서 로그아웃했습니다'));
+  assert.ok(requests.includes('cloud:auth-sign-out'));
+  host2.find(node => node.tag === 'button' && node.textContent === '연결 확인').dispatchEvent(new Event('click'));
   await tick(); await tick();
-  assert.deepEqual(requests.find(([channel, payload]) => channel === 'cloud:status' && payload?.check), ['cloud:status', { check: true }]);
+  assert.ok(document.body.find(node => node.className?.startsWith?.('login-screen')), 'signing out returns to the sign-in screen');
 });
 
 test('title-bar badge follows account changes and opens the account settings', async t => {

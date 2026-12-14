@@ -27,7 +27,9 @@ export function mountCloudLearningControls(container, {
   onOpenAnnouncements,
   onRetryQueue,
   onOpenConflicts,
-  onRetrySave
+  onRetrySave,
+  // Secondary actions (e.g. the offline submission file) go into the "더 보기" menu with the history.
+  extraMenuItems = []
 } = {}) {
   if (!container) return { update: () => {}, dispose: () => {} };
 
@@ -36,7 +38,7 @@ export function mountCloudLearningControls(container, {
   conflictBtn.hidden = true;
   const retrySaveBtn = action('다시 저장', () => { void onRetrySave?.(); }, 'button subtle compact', 'refresh');
   retrySaveBtn.hidden = true;
-  const submitBtn = action('온라인 제출', async () => {
+  const submitBtn = action('제출', async () => {
     if (submitBtn.disabled) return;
     submitBtn.disabled = true;
     const children = [...submitBtn.childNodes];
@@ -47,13 +49,23 @@ export function mountCloudLearningControls(container, {
       submitBtn.disabled = false;
     }
   }, 'button primary compact', 'export');
-  submitBtn.title = '문제를 선택해 온라인으로 제출하고 로컬 .classresult 백업도 함께 저장합니다.';
-  const historyBtn = action('내 제출 기록', () => { void onOpenHistory?.(); }, 'button subtle compact', 'history');
+  submitBtn.title = '선생님께 답안을 제출합니다. 이 PC에도 제출 파일 백업을 함께 저장합니다.';
+  const historyBtn = action('제출 기록과 채점 결과', () => { void onOpenHistory?.(); }, 'button subtle compact', 'history');
   const announceBtn = action('공지', () => { void onOpenAnnouncements?.(); }, 'button subtle compact', 'book');
-  const retryBtn = action('대기열 재전송', () => { void onRetryQueue?.(); }, 'button subtle compact', 'refresh');
+  const retryBtn = action('보내지 못한 기록 보내기', () => { void onRetryQueue?.(); }, 'button subtle compact', 'refresh');
   retryBtn.hidden = true;
+  // One primary action (제출) and the notices stay visible; the rest is one disclosure away.
+  const more = el('details', 'student-more-actions');
+  const moreSummary = el('summary', 'button subtle compact', '더 보기');
+  moreSummary.setAttribute('aria-label', '학습 작업 더 보기');
+  const moreMenu = el('div', 'student-more-menu');
+  moreMenu.append(historyBtn, ...extraMenuItems.filter(Boolean));
+  more.append(moreSummary, moreMenu);
+  moreMenu.addEventListener('click', () => { more.open = false; });
+  more.addEventListener('focusout', event => { if (!more.contains?.(event.relatedTarget)) more.open = false; });
+  more.addEventListener('keydown', event => { if (event.key === 'Escape' && more.open) { more.open = false; moreSummary.focus?.(); } });
 
-  container.append(statusPill, conflictBtn, retrySaveBtn, retryBtn, submitBtn, historyBtn, announceBtn);
+  container.append(statusPill, conflictBtn, retrySaveBtn, retryBtn, submitBtn, announceBtn, more);
 
   function update(state = {}) {
     const desc = describeAutosaveState(state);
@@ -68,7 +80,7 @@ export function mountCloudLearningControls(container, {
     const pending = Number.isSafeInteger(state.pending) ? state.pending : 0;
     retryBtn.hidden = pending <= 0;
     if (pending > 0) {
-      retryBtn.textContent = `대기열 재전송 (${pending})`;
+      retryBtn.textContent = `보내지 못한 기록 보내기 (${pending})`;
     }
   }
 
@@ -80,8 +92,8 @@ export function mountCloudLearningControls(container, {
       retrySaveBtn.remove();
       retryBtn.remove();
       submitBtn.remove();
-      historyBtn.remove();
       announceBtn.remove();
+      more.remove();
     }
   };
 }
