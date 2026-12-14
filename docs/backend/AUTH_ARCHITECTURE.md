@@ -156,4 +156,5 @@
 - **시작 시**: 파일만 읽고(네트워크 없음), 창이 뜬 뒤 백그라운드에서 갱신·`/v1/me`를 확인한다. 오프라인이면 로그인 상태를 유지하고 "서버 확인 대기"를 표시한다.
 - **웹 계정 페이지 경로**(Phase 2B와 맞출 것): 웹 루트 기준 `account/signup`, `account/recover`, `account`. 이 세 경로 외에는 열지 않는다.
 - **`cloud:status`**: `GET /v1/client-compat`(공개)로 연결·점검·최소 버전을 확인하고, 동기화 대기열(Phase 4C) 전까지 `queue: { available: false, pending: 0 }`을 돌려준다. 앱 시작 때는 호출하지 않고 계정 화면에서 요청할 때만(10초에 한 번) 호출한다.
-- **테스트**: `tests/cloud-api-client.test.cjs`, `tests/cloud-auth.test.cjs`, `tests/cloud-ipc.test.cjs`, `tests/cloud-account-ui.test.cjs`(가짜 서버 `tests/helpers/cloud-fake-server.cjs`). 실제 Supabase·Worker로는 검증하지 않았다.
+- **오프라인 판정**: 실제 요청의 네트워크 오류는 즉시 오프라인이다. Windows의 네트워크 감지(`net.isOnline()`)가 "연결 없음"이라고 해도 최근 30초 안에 서버가 실제로 응답했으면 오프라인으로 보지 않는다. Hyper-V·WSL·VirtualBox 가상 어댑터가 있는 PC에서 이 신호가 잠깐 바뀌어 연결 상태가 깜박이고 동기화·토큰 갱신이 건너뛰어지는 문제를 막기 위해서다. 상태가 바뀔 때마다 원인과 함께 진단 로그에 `[cloud] 연결 상태 A → B (원인)`을 남긴다.
+- **테스트**: `tests/cloud-status.test.cjs`, `tests/cloud-api-client.test.cjs`, `tests/cloud-auth.test.cjs`, `tests/cloud-ipc.test.cjs`, `tests/cloud-account-ui.test.cjs`(가짜 서버 `tests/helpers/cloud-fake-server.cjs`). 실제 Supabase·Worker로는 검증하지 않았다.

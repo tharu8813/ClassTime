@@ -179,3 +179,26 @@ test('title-bar badge follows account changes and opens the account settings', a
   assert.equal(dom.listeners.length, 0);
   assert.equal(bar.children.length, 0);
 });
+
+test('settings account card: repaints on cloud events reuse usage and entitlements instead of new requests', async t => {
+  const account = { configured: true, apiConfigured: true, signedIn: true, email: 'teacher@example.test', displayName: '김교사', roles: ['teacher'], verified: true, profileStatus: 'loaded', remembered: true };
+  const counts = {};
+  const dom = installDom(t, async channel => {
+    counts[channel] = (counts[channel] || 0) + 1;
+    if (channel === 'cloud:auth-state') return account;
+    if (channel === 'cloud:status') return { connectivity: 'online' };
+    if (channel === 'cloud:entitlements') return { ok: true, entitlements: { serviceMode: 'free_open_launch' } };
+    if (channel === 'cloud:workspace-quota') return { ok: true, usage: { usedBytes: 0 } };
+    throw new Error(channel);
+  });
+  const { renderCloudAccount } = await import('../src/shared/cloud-account.mjs');
+  renderCloudAccount(new Element('section'), { role: 'teacher' });
+  await tick(); await tick();
+  for (let i = 0; i < 8; i++) { dom.emit({ account, status: { connectivity: i % 2 ? 'online' : 'unknown' } }); await tick(); }
+  assert.equal(counts['cloud:entitlements'], 1);
+  assert.equal(counts['cloud:workspace-quota'], 1);
+  // Another account reads its own values.
+  dom.emit({ account: { ...account, email: 'other@example.test' }, status: { connectivity: 'online' } });
+  await tick(); await tick();
+  assert.equal(counts['cloud:entitlements'], 2);
+});

@@ -21,7 +21,7 @@ function createCloudServices({ role, version, packaged, userData, safeStorage, f
   const store = createSessionStore({ userData, safeStorage, log });
   let auth = null;
   const emit = () => { if (auth) { try { notify({ account: auth.publicState(), status: status.snapshot() }); } catch { /* ignore */ } } };
-  const status = createCloudStatus({ config, isOnline, now, onChange: emit });
+  const status = createCloudStatus({ config, isOnline, now, onChange: emit, log });
   auth = createCloudAuth({ config, fetch, store, status, log, now, onChange: emit });
   const api = config.apiConfigured
     ? createApiClient({ baseUrl: config.apiBaseUrl, fetch, role, version, auth, status, log, now })

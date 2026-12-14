@@ -4,17 +4,27 @@
 // The app makes no network call at start-up; check() runs only when the account panel asks for it.
 const CONNECTIVITY = Object.freeze(['unknown', 'online', 'offline', 'not_configured', 'maintenance', 'upgrade_required']);
 
-function createCloudStatus({ config, isOnline = () => true, now = Date.now, onChange = () => {} } = {}) {
+// Windows can briefly report "no network" (Chromium's network-change signal, often with Hyper-V, WSL or
+// VirtualBox adapters) while the server answers normally. That alone made the state flip between online and
+// offline and made sync skip its uploads. A real server answer this recent outranks the OS signal; a real
+// network failure clears it at once, so a genuine outage is still reported immediately.
+const REACHED_TRUST_MS = 30_000;
+
+function createCloudStatus({ config, isOnline = () => true, now = Date.now, onChange = () => {}, log = () => {} } = {}) {
   let state = config?.authConfigured || config?.apiConfigured ? 'unknown' : 'not_configured';
-  let lastError = null, checkedAt = null, checking = null, compat = null;
+  let lastError = null, checkedAt = null, checking = null, compat = null, reachedAt = 0, shown = null;
   const queueProviders = new Map();
+  // Connection changes are logged with their cause: the next report of a flapping state can be explained.
+  const note = message => { try { log(`[cloud] ${message}`); } catch { /* logging never breaks status */ } };
   const set = (next, error = null) => {
     if (state === 'not_configured') return;
     const changed = next !== state || error !== lastError;
+    if (next !== state) note(`연결 상태 ${state} → ${next}${error ? ` (${error})` : ''}`);
     state = next; lastError = error; checkedAt = new Date(now()).toISOString();
     if (changed) { try { onChange(snapshot()); } catch { /* ignore */ } }
   };
-  const systemOffline = () => { try { return isOnline() === false; } catch { return false; } };
+  const osOffline = () => { try { return isOnline() === false; } catch { return false; } };
+  const systemOffline = () => osOffline() && !(reachedAt && now() - reachedAt < REACHED_TRUST_MS);
   function readQueueSnapshot() {
     if (!queueProviders.size) return { available: false, pending: 0 };
     let available = false;
@@ -33,7 +43,13 @@ function createCloudStatus({ config, isOnline = () => true, now = Date.now, onCh
     return { available, pending };
   }
   function snapshot() {
-    return { connectivity: systemOffline() && state !== 'not_configured' ? 'offline' : state, lastError, checkedAt,
+    const connectivity = systemOffline() && state !== 'not_configured' ? 'offline' : state;
+    // The OS signal bypasses set(): record when it alone changes what is shown.
+    if (connectivity !== shown) {
+      if (shown !== null && connectivity !== state) note(`연결 상태 ${shown} → ${connectivity} (Windows 네트워크 감지)`);
+      shown = connectivity;
+    }
+    return { connectivity, lastError, checkedAt,
       maintenance: compat?.maintenance === true, upgradeRequired: compat?.upgradeRequired === true,
       queue: readQueueSnapshot() };
   }
@@ -47,6 +63,7 @@ function createCloudStatus({ config, isOnline = () => true, now = Date.now, onCh
         const result = await api.request('GET', '/v1/client-compat', { auth: false, retry: false });
         const data = result.data || {};
         compat = { maintenance: data.maintenance === true, upgradeRequired: data.upgradeRequired === true };
+        reachedAt = now();
         set(compat.maintenance ? 'maintenance' : compat.upgradeRequired ? 'upgrade_required' : 'online');
       } catch (error) {
         const code = error?.code || 'internal';
@@ -61,8 +78,8 @@ function createCloudStatus({ config, isOnline = () => true, now = Date.now, onCh
   }
   return {
     snapshot, check, systemOffline,
-    reportOnline: () => { if (!['maintenance', 'upgrade_required'].includes(state)) set('online'); },
-    reportOffline: code => set('offline', code || 'network_unavailable'),
+    reportOnline: () => { reachedAt = now(); if (!['maintenance', 'upgrade_required'].includes(state)) set('online'); },
+    reportOffline: code => { reachedAt = 0; set('offline', code || 'network_unavailable'); },
     setQueueProvider: provider => {
       if (typeof provider === 'function') queueProviders.set('default', provider);
       else queueProviders.delete('default');
@@ -75,4 +92,4 @@ function createCloudStatus({ config, isOnline = () => true, now = Date.now, onCh
     }
   };
 }
-module.exports = { createCloudStatus, CONNECTIVITY };
+module.exports = { createCloudStatus, CONNECTIVITY, REACHED_TRUST_MS };

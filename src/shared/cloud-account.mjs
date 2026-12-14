@@ -99,6 +99,25 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
     accountCard.replaceChildren(...children);
   }
 
+  // Every account or connection event repaints this card. Usage and entitlements are read once per
+  // signed-in account and reused, instead of two more server requests on each repaint.
+  let extras = null, extrasKey = null;
+  function accountExtras() {
+    const key = `${account?.email || ''}|${account?.roles?.join(',') || ''}`;
+    if (!extras || extrasKey !== key) {
+      extrasKey = key;
+      extras = Promise.all([
+        invoke('cloud:entitlements').catch(() => null),
+        role === 'teacher' ? invoke('cloud:workspace-quota').catch(() => null) : null
+      ]);
+      // A failed read is not kept: the next repaint asks again.
+      const pending = extras;
+      pending.then(([entRes, quotaRes]) => {
+        if (extras === pending && (entRes?.ok !== true || (role === 'teacher' && quotaRes?.ok !== true))) extras = null;
+      });
+    }
+    return extras;
+  }
   function paintSignedIn() {
     const info = el('dl', 'settings-info cloud-account-info');
     const add = (label, value) => info.append(el('dt', '', label), el('dd', '', value));
@@ -147,10 +166,7 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
       const quotaSection = el('div', 'cloud-subscription-card');
       quotaSection.hidden = true;
       children.push(quotaSection);
-      Promise.all([
-        invoke('cloud:entitlements').catch(() => null),
-        invoke('cloud:workspace-quota').catch(() => null)
-      ]).then(([entRes, quotaRes]) => {
+      accountExtras().then(([entRes, quotaRes]) => {
         if (disposed || !quotaSection.isConnected) return;
         const entitlements = entRes?.ok === true ? entRes.entitlements : null;
         if (entitlements?.serviceMode === 'free_open_launch') {
@@ -164,7 +180,7 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
         renderStorageQuotaCard(quotaSection, computeQuotaSummary(entitlements, usage));
       });
     } else {
-      invoke('cloud:entitlements').catch(() => null).then(entRes => {
+      accountExtras().then(([entRes]) => {
         if (disposed || !launchBanner.isConnected) return;
         const entitlements = entRes?.ok === true ? entRes.entitlements : null;
         if (entitlements?.serviceMode === 'free_open_launch') {
