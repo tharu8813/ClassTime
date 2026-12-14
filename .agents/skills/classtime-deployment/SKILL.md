@@ -1,12 +1,15 @@
 ---
 name: classtime-deployment
-description: ClassTime 배포·환경 관리 안내. 현재 원격 리소스는 개발용뿐(Worker classtime-api-dev, R2 classtime-dev, Supabase 프로젝트 하나 — 원격 마이그레이션 34개, 저장소 supabase/migrations에 원본 보관)이고 운영 환경·Worker 소스가 없다는 사실, 개발/운영 환경 분리 원칙, Workers 배포, Supabase 마이그레이션 적용, 환경 변수·시크릿 관리, 배포 전 점검, 롤백 절차, 데스크톱 앱(Windows 설치 파일·GitHub Releases) 릴리스를 다룬다. 배포, 릴리스, 환경 변수, 시크릿, 롤백 작업에 사용한다. Use for ClassTime deploy, release, environments, secrets, rollback.
+description: ClassTime 배포·환경 관리 안내. 현재 원격 리소스는 개발용뿐(Worker classtime-api-dev, R2 classtime-dev, Supabase 프로젝트 하나 — 원격 마이그레이션 54개(2026-12-14 확인), 저장소 supabase/migrations에 원본 보관)이고 운영 환경·Worker 소스가 없다는 사실, 개발/운영 환경 분리 원칙, Workers 배포, Supabase 마이그레이션 적용, 환경 변수·시크릿 관리, 배포 전 점검, 롤백 절차, 데스크톱 앱(Windows 설치 파일·GitHub Releases) 릴리스를 다룬다. 배포, 릴리스, 환경 변수, 시크릿, 롤백 작업에 사용한다. Use for ClassTime deploy, release, environments, secrets, rollback.
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
   supabase-migration: "20261209140000"
   status: "desktop release implemented; dev backend deployed (Supabase 41 migrations, classtime-api-dev Worker, classtime-dev R2, classtime-account-dev Pages), no prod"
 ---
+
+> **2026-12-14 배포 상태(MCP 읽기 확인):** dev 원격이 비공개 운영 환경이며 Supabase 마이그레이션 54개(마지막 `20261210042218`), Worker `classtime-api-dev`는 배포되어 비공개 운영 중(사용자·데이터 있음). 아래 표의 34개·사용자 0행·빈 Worker 서술은 2026-12-08 조사 기록이다. 최신 운영 경계는 [docs/roadmaps/PRIVATE_RELEASE_HANDOFF.md](../../../docs/roadmaps/PRIVATE_RELEASE_HANDOFF.md).
+
 
 # ClassTime 배포와 환경
 
