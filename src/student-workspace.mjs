@@ -265,8 +265,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       client: learningClient,
       enrollmentId,
       onResolveOne: async (problemId, resolution) => {
-        if (resolution === 'use-cloud') usedCloud = true;
         await resolveOneCloudConflict(enrollmentId, problemId, resolution);
+        if (resolution === 'use-cloud') usedCloud = true;
       },
       onClose: () => {
         conflictDialogOpen = false;
@@ -286,7 +286,6 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       localSavedAt
     });
     updateConflictStatus();
-    openPendingConflictsDialog();
   }
   async function flushCloudDraft({ reason = 'flush', problemId = selected } = {}) {
     if (preview || !activeCloudEnrollment || !learningClient || !problemId || !session) return null;
@@ -295,6 +294,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const current = () => view === cloudViewGeneration && activeCloudEnrollment?.enrollmentId === enrollmentId && !!session;
     await flush();
     if (!current()) return null;
+    if (pendingConflicts.has(problemId)) return { ok: true, saved: false, conflict: pendingConflicts.get(problemId) };
     const res = await learningClient.saveDraft(enrollmentId, problemId, { reason });
     if (!current()) return res;
     if (res?.ok && res.saved) {
@@ -351,7 +351,6 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         });
       }
       updateConflictStatus();
-      openPendingConflictsDialog();
       // Only recover active, locally modified, conflict-free drafts. The main process rechecks the revision.
       for (const item of res.items) {
         if (!current()) return;
@@ -1510,6 +1509,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     learningActions.append(layoutGroup);
     if (!preview) learningActions.append(submit);
     if (!preview && activeCloudEnrollment) {
+      learningActions.classList.add('student-online-actions');
       stopWorkspaceSync?.();
       stopWorkspaceSync = mountOnlineLessonSyncControl(learningActions, {
         cloud: activeCloudEnrollment,
@@ -1519,6 +1519,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       stopCloudLearningControls = mountCloudLearningControls(learningActions, {
         onOpenSubmit: async () => {
           await flushCloudDraft({ reason: 'flush', problemId: selected }).catch(() => {});
+          if (pendingConflicts.has(selected)) return openPendingConflictsDialog();
           await openOnlineSubmitDialog({
             client: learningClient,
             enrollmentId: activeCloudEnrollment.enrollmentId,
