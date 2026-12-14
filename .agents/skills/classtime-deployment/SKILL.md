@@ -1,6 +1,6 @@
 ---
 name: classtime-deployment
-description: ClassTime 배포·환경 관리 안내. 현재 원격 리소스는 개발용뿐(Worker classtime-api-dev, R2 classtime-dev, Supabase 프로젝트 하나 — 원격 마이그레이션 34개, 저장소 supabase/migrations에 원본 보관)이고 운영 환경·Worker 소스가 없다는 사실, 개발/운영 환경 분리 원칙, Workers 배포, Supabase 마이그레이션 적용, 환경 변수·시크릿 관리, 배포 전 점검, 롤백 절차, 데스크톱 앱(Windows 설치 파일·GitHub Releases) 릴리스를 다룬다. 배포, 릴리스, 환경 변수, 시크릿, 롤백 작업에 사용한다. Use for ClassTime deploy, release, environments, secrets, rollback.
+description: ClassTime 배포·환경 관리 안내. 현재 원격 리소스는 개발용뿐(Worker classtime-api-dev, R2 classtime-dev, Supabase 프로젝트 하나 — 원격 마이그레이션 54개(2026-12-14 확인), 저장소 supabase/migrations에 원본 보관)이고 운영 환경·Worker 소스가 없다는 사실, 개발/운영 환경 분리 원칙, Workers 배포, Supabase 마이그레이션 적용, 환경 변수·시크릿 관리, 배포 전 점검, 롤백 절차, 데스크톱 앱(Windows 설치 파일·GitHub Releases) 릴리스를 다룬다. 배포, 릴리스, 환경 변수, 시크릿, 롤백 작업에 사용한다. Use for ClassTime deploy, release, environments, secrets, rollback.
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
@@ -8,7 +8,14 @@ metadata:
   status: "desktop release implemented; dev backend deployed (Supabase 41 migrations, classtime-api-dev Worker, classtime-dev R2, classtime-account-dev Pages), no prod"
 ---
 
+> **2026-12-14 배포 상태(MCP 읽기 확인):** dev 원격이 비공개 운영 환경이며 Supabase 마이그레이션 54개(마지막 `20261210042218`), Worker `classtime-api-dev`는 배포되어 비공개 운영 중(사용자·데이터 있음). 아래 표의 34개·사용자 0행·빈 Worker 서술은 2026-12-08 조사 기록이다. 최신 운영 경계는 [docs/roadmaps/PRIVATE_RELEASE_HANDOFF.md](../../../docs/roadmaps/PRIVATE_RELEASE_HANDOFF.md).
+
+
 # ClassTime 배포와 환경
+
+백업 승인에는 [최종 판정](../../../docs/backend/BACKUP_VERIFICATION_STATUS.md)과 [동결 기준](../../../docs/backend/BACKUP_WRITE_FREEZE.md)을 적용한다. 신규 백업의 R2 34행 예외는 승인됐지만 동결 대기 60초는 300초 기준에 미달한다. summary의 자동 플래그 대신 backup-write-freeze.cjs assess 결과를 backup-verification-status.cjs에 전달한다. 배포는 별도 승인이다.
+
+신규 창은 동결 기준 v3를 기본으로 한다(v2는 그대로 보존, 실행 시 -CriteriaVersion 2). v3는 관리자 연결의 명시적 READ WRITE를 잔여 위험 adminExplicitReadWrite로 기록하며 WriteFreezeVerified를 TRUE로 만들지 않는다. 위험 수용은 백업 ID·환경 한정의 별도 사용자 결정이며 실패·미확인 경로·변경·증거 누락·복원 실패는 수용 대상이 아니다. -AccessReviewFile 없이는 비밀번호 입력 전에 멈춘다. 이하 v2 기준: 승인 파일의 backupId와 신규 폴더 및 부분 증거 ID를 일치시킨다. 존재하는 빈 스키마의 카운터만 0으로 기록하며 누락이나 NULL은 실패다. 관리형 읽기 전용 역할의 카탈로그 권한은 지원되는 접속 또는 전체 동결 입증이 아니다. run-final-backup.ps1 -PreflightOnly로 확인한다. Cron N/A에는 등록 0, 핸들러 없음, 전체 창의 미실행 로그가 모두 필요하다. 관리형 DB는 역할을 강제 변경하지 않는다. 직접·풀러 READ WRITE 우회나 미확인 경로가 있으면 중단한다. v2 최종 입력은 동일 백업 ID의 원본 writeFreeze 집계다. 과거 승인을 재사용하지 않는다.
 
 ## 언제 사용하나
 

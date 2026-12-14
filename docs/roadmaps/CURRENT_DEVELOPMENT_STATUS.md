@@ -91,3 +91,18 @@
 ### STEP 16 최종 통합 검토 후보 (2026-12-13)
 
 #362~365의 개별 CI는 각각 5/5, 2/2, 6/6, 5/5 성공했다. #365 c5adb76은 #361 이후 30개 커밋, 16개 파일 변경이며 기존 main 0b7b4144의 모든 커밋을 포함한다. 새 통합 Draft 후보 chore/step16-final-integration에 누적 이력을 유지한다. 신규 HEAD 전체 CI 및 Windows 설치본 검증은 미확인이다. 기존 PR은 닫거나 병합하지 않는다. 후속 개발은 실제 차단 이슈 또는 승인된 전환 준비로 제한하고, 운영 권한/데이터/메일/배포/병합 승인은 별도로 둔다. [운영 전환 조건](../backend/STEP16_OPERATIONS.md). 기존 15/21 유지, DEVFLOW_STOP.
+
+## 6. 비공개 dev 전환과 UI/UX 단계 전환 (2026-12-14)
+
+조회 기준 main `4a5be5ac`(#390 병합). 이전 절은 역사적 기록이다.
+
+| 항목 | 상태 | 근거·남은 조건 |
+|---|---|---|
+| 원격 DB | 마이그레이션 54개 | 2026-12-14 Supabase MCP 읽기 조회. #388 마이그레이션은 미적용 |
+| 비공개 전환 | dev 환경에서 완료, 최종 배포 보류 | [제한 승인 기록](../backend/PRIVATE_CLASSROOM_LIMITED_CUTOVER_APPROVAL.md), [비공개 배포 인수인계](PRIVATE_RELEASE_HANDOFF.md) |
+| 백업·복원 | 격리 복원 PASS, 쓰기 동결 FAIL | 엄격한 플래그 유지: `WriteFreezeVerified=false`, `FullDeploymentAuthorized=false`. [백업 검증 상태](../backend/BACKUP_VERIFICATION_STATUS.md) |
+| 실제 프로그램 | 서버 연결·교사/학생 로그인 확인 | 사용자 확인. 학생 온라인 학습 충돌 창·버튼 지연 남음 |
+| #389 업데이트 진행 창 | 최신 main 통합, CI 재실행 | 실제 Windows 업데이트 시험 필요 |
+| #388 실시간 모니터링 | 최신 main 통합, CI 재실행 | 실제 GUI·서버 통합 검증, 원격 마이그레이션·Worker 배포 별도 승인 |
+
+다음 단계: [UI/UX 전환 기록](UI_UX_STABILIZATION_PLAN.md).

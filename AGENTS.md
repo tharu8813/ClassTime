@@ -20,7 +20,7 @@ Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, Grok 등 모든 코딩 �
 - 프로그램은 두 개이며 **같은 코드베이스와 공통 엔진**을 씁니다.
   - **ClassTime Student** (`--student`, `src/student.*`): `.classtime` 수업 파일을 열고 실행·정답 확인·제출 파일(`.classresult`) 생성.
   - **ClassTime Editor** (교사, `--teacher`, `src/teacher*.*`): `.classworkspace`(SQLite)에서 문제 작성, 학생용 파일 배포, 제출 재채점·성적표.
-- 클라우드 백엔드(Supabase·Cloudflare Workers·R2·Resend)는 Phase 1~6E 개발 환경 검증 기록이 있으며, 이후 이메일·계정·안정화 구현이 main에 병합되었습니다. 최신 원격 배포/실동작과 설치본 검증은 별도입니다. 현재 운영 방향은 [비공개 운영 정책](docs/backend/PRIVATE_CLASSROOM_POLICY.md), 최신 상태는 [개발 현황](docs/roadmaps/CURRENT_DEVELOPMENT_STATUS.md) 및 [인수인계](docs/roadmaps/DEVELOPMENT_HANDOFF.md)를 따릅니다.
+- 클라우드 백엔드(Supabase·Cloudflare Workers·R2·Resend)는 Phase 1~6E 개발 환경 검증 기록이 있으며, 이후 이메일·계정·안정화 구현이 main에 병합되었습니다. 2026-12-14 dev 이름의 유일한 원격 환경으로 비공개 전환을 마쳤고 실제 설치본의 서버 연결·로그인이 확인되어, 서버 구축 중심 개발을 끝내고 데스크톱 UI/UX 개선·최종 안정화 단계로 전환했습니다([전환 기록](docs/roadmaps/UI_UX_STABILIZATION_PLAN.md)). 현재 운영 방향은 [비공개 운영 정책](docs/backend/PRIVATE_CLASSROOM_POLICY.md), 최신 상태는 [개발 현황](docs/roadmaps/CURRENT_DEVELOPMENT_STATUS.md) 및 [인수인계](docs/roadmaps/DEVELOPMENT_HANDOFF.md)를 따릅니다.
 - 2026-12-10 후속 사용자 결정(#201): [관리자 승인형 다중 교사 및 강의 공동 관리](docs/backend/MULTI_TEACHER_CLASSROOM_DESIGN.md)를 새 목표로 합니다. 공개 출시·구독·결제·기관 운영은 계속 보류합니다. 기존 단일 교사 권한은 새 권한 모델의 검증 및 승인된 전환 전까지 그대로 유지합니다. 기존 코드/데이터/보존 브랜치를 건드리지 않습니다.
 
 ### 공통 엔진 규칙
