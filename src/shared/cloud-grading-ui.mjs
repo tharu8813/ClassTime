@@ -70,7 +70,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
     const dialog = createDialog('app-settings-dialog cloud-publish-dialog cloud-grading-dialog', { labelledBy: 'cloud-grading-title' });
     const shell = el('div', 'lesson-settings-form cloud-publish-shell');
     const header = el('header', 'add-problem-head');
-    const title = el('h2', '', '온라인 제출 · 공식 채점');
+    const title = el('h2', '', '학습 현황·채점');
     title.id = 'cloud-grading-title';
     header.append(title, el('p', 'small-muted', workspace?.title ? `「${workspace.title}」` : '온라인 수업'));
     const errorBanner = el('div', 'test-card field-warning cloud-publish-error-banner');
@@ -313,7 +313,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
         action('선택 채점', () => gradeBatch([...state.selected]), 'button subtle compact', 'play'),
         action('목록 전체 채점', () => gradeBatch(gradable.map(r => r.id)), 'button primary compact', 'play')
       );
-      card.append(actions, el('p', 'small-muted', '공식 채점은 이 PC의 공통 채점 엔진과 격리 실행 환경(ClassTimeSandbox)으로 교사 원본 테스트를 다시 실행합니다. 학생 PC의 정답 확인 점수는 공식 성적에 반영하지 않습니다.'));
+      card.append(actions, el('p', 'small-muted', '채점하면 이 PC의 안전한 실행 환경에서 선생님의 채점 테스트를 다시 실행해 공식 점수를 정합니다. 학생이 정답 확인에서 받은 점수는 공식 성적에 반영되지 않습니다.'));
       const { wrap, body: rows } = table(['', '학생', '문제', '회차', '제출 시각', '상태', '공식 점수', '']);
       for (const row of state.rows) {
         const tr = el('tr');

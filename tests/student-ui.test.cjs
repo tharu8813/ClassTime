@@ -207,7 +207,8 @@ test('학생 앱은 수업 파일 열기 화면으로 시작하고, 처음 연 �
   assert.equal(document.body.find(node => node.tag === 'dialog'), undefined, '시작할 때 로그인 창을 띄우지 않음');
   assert.deepEqual(calls.slice(0, 2), ['app:info', 'student:file:launch']);
   // The ClassTime account badge reads the main-process snapshot only (no server call, no file sign-in change).
-  assert.deepEqual(calls.slice(2).sort(), ['app:info', 'cloud:auth-state', 'cloud:status', 'student:file:legacy-list', 'student:file:recent']);
+  // The start screen may read the local sign-in snapshot more than once (layout, lecture list, badge).
+  assert.deepEqual([...new Set(calls.slice(2))].sort(), ['app:info', 'cloud:auth-state', 'cloud:status', 'student:file:legacy-list', 'student:file:recent']);
   assert.equal(document.body.find(node => node.tag === 'dialog'), undefined, '계정 배지가 로그인 창을 띄우지 않음');
 
   const info = { path: 'C:/수업/lesson.classtime', title: '자료구조', state: 'fresh', canRemember: true };
@@ -252,7 +253,7 @@ test('학생 앱은 수업 파일 열기 화면으로 시작하고, 처음 연 �
   assert.equal(await retry, null);
 
   await bootStudentWorkspace(null, host);
-  assert.deepEqual(listeners, ['online', 'beforeunload', 'keydown'], '학습 공간을 다시 그려도 전역 리스너는 한 번만 등록');
+  assert.deepEqual(listeners, ['classtime:login-screen', 'online', 'beforeunload', 'keydown'], '학습 공간을 다시 그려도 전역 리스너는 한 번만 등록');
 });
 
 test('학생: 일반 문제의 문제 도구에 제한과 실행·정답 확인이 있다', async t => {

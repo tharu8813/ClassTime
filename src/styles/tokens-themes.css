@@ -1,4 +1,6 @@
 /* ClassTime IDE theme. Tokens first, then the IDE frame, then the shared widgets. */
+/* The hidden attribute always wins over a component's display rule (e.g. .start-empty { display: flex }). */
+[hidden] { display: none !important; }
 :root {
   --bg: #171b24;
   --bg-deep: #121620;

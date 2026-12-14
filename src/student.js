@@ -4,8 +4,11 @@ import './workspace.css';
 import './shared/context-menu.css';
 import { bootStudentWorkspace } from './student-workspace.mjs';
 import { showFirstRunWizard } from './shared/startup-wizard.mjs';
+import { startLoginGate } from './shared/login-screen.mjs';
 
 const { monaco, javaLsp, csharpLsp } = initializeEditor(api);
 const appRoot = document.getElementById('app');
 
-bootStudentWorkspace(monaco, appRoot, () => showFirstRunWizard('student'), javaLsp, csharpLsp).catch(showError);
+// Online first: after the first-run wizard, sign in (or choose offline use) before the start screen.
+const beforeStart = () => showFirstRunWizard('student').then(() => startLoginGate('student'));
+bootStudentWorkspace(monaco, appRoot, beforeStart, javaLsp, csharpLsp).catch(showError);

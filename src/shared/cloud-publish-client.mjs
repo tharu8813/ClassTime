@@ -46,7 +46,7 @@ export function describePublishStatus(publication) {
       shortLabel: '게시 중',
       tone: 'ok',
       icon: 'checkCircle',
-      detail: '현재 게시본에 포함된 수업을 학생이 이용할 수 있습니다. 게시할 수업은 게시 관리에서 확인하세요.',
+      detail: '게시한 수업을 학생이 입장 코드로 참여해 학습할 수 있습니다. 아래에서 게시할 수업을 고를 수 있습니다.',
       hasUnpublishedChanges: false
     };
   }

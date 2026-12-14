@@ -77,6 +77,41 @@ describe('cloud learning renderer client helpers and student workspace integrati
     assert.equal(filtered[0].testRef, 'pub');
   });
 
+  it('online lesson header: one submit, notices visible, history and the file export under 더 보기', async t => {
+    const { mountCloudLearningControls } = await import('../src/shared/cloud-learning-ui.mjs');
+    const { mountOnlineLessonSyncControl } = await import('../src/shared/cloud-enrollment-ui.mjs');
+    class Element extends EventTarget {
+      children = []; attributes = {}; hidden = false; className = ''; textContent = '';
+      constructor(tag) { super(); this.tag = tag; this.classList = { add: () => {}, remove: () => {}, toggle: () => {} }; }
+      append(...nodes) { this.children.push(...nodes.filter(n => typeof n === 'object')); }
+      replaceChildren(...nodes) { this.children = nodes; }
+      get childNodes() { return this.children; }
+      setAttribute(name, value) { this.attributes[name] = value; }
+      remove() {}
+      all() { return [this, ...this.children.flatMap(n => n.all ? n.all() : [])]; }
+      label() { return [this.textContent, ...this.children.map(n => n.label ? n.label() : '')].join(''); }
+    }
+    const previous = global.document;
+    t.after(() => { if (previous) global.document = previous; else delete global.document; });
+    global.document = { body: new Element('body'), createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag) };
+    const bar = new Element('div');
+    const fileExport = new Element('button'); fileExport.textContent = '제출 파일 만들기';
+    mountOnlineLessonSyncControl(bar, { cloud: { isLive: true, versionNumber: 3 }, onSync: () => {} });
+    const controls = mountCloudLearningControls(bar, { onOpenSubmit() {}, onOpenHistory() {}, onOpenAnnouncements() {}, onRetryQueue() {}, extraMenuItems: [fileExport] });
+    const top = bar.children.filter(n => !n.hidden).map(n => n.tag === 'details' ? 'details' : n.label().trim());
+    assert.equal(top.some(text => /온라인 수업 v|오프라인 캐시 v/.test(text)), false, 'no version badge while the lecture is live');
+    assert.deepEqual(top.filter(text => text.includes('제출')), ['제출'], 'exactly one submit button in the header');
+    assert.ok(top.includes('공지'));
+    const more = bar.children.find(n => n.tag === 'details');
+    const menuLabels = more.all().filter(n => n.tag === 'button').map(n => n.label().trim());
+    assert.deepEqual(menuLabels, ['제출 기록과 채점 결과', '제출 파일 만들기']);
+    controls.update({ status: 'saved', pending: 2 });
+    assert.ok(bar.children.some(n => !n.hidden && n.label().includes('보내지 못한 기록 보내기 (2)')));
+    const stopped = new Element('div');
+    mountOnlineLessonSyncControl(stopped, { cloud: { isLive: false, versionNumber: 3 }, onSync: () => {} });
+    assert.ok(stopped.children[0].label().includes('게시 중지됨'), 'a stopped lecture is still called out');
+  });
+
   it('keeps student.html CSP connect-src self untouched and wires cloud-learning in student-workspace.mjs', () => {
     const html = fs.readFileSync(path.resolve(__dirname, '../src/student.html'), 'utf8');
     assert.ok(html.includes("connect-src 'self'"));

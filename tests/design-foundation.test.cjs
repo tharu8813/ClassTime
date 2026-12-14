@@ -19,6 +19,12 @@ test('shared CSS entry imports all modules exactly once in cascade order', () =>
   assert.ok(styles.includes('prefers-reduced-motion: reduce'));
 });
 
+test('the hidden attribute is not overridden by component display rules', () => {
+  // .start-empty { display: flex } kept the signed-out login card visible after login.
+  const tokens = fs.readFileSync(path.join(src, 'styles', 'tokens-themes.css'), 'utf8');
+  assert.match(tokens, /^\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/m);
+});
+
 test('status colors and micro labels use the canonical theme tokens', () => {
   const styles = fs.readdirSync(path.join(src, 'styles')).filter(name => name.endsWith('.css'))
     .map(name => fs.readFileSync(path.join(src, 'styles', name), 'utf8')).join('\n');

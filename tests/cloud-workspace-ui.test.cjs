@@ -484,7 +484,7 @@ test('start screen, offline UX, session expiry preservation, and status bar sync
   // Start screen shows cloud/local actions, trash, import, and recent badges
   const startText = ide.editorArea.text();
   assert.ok(startText.includes('새 워크스페이스'));
-  assert.ok(startText.includes('클라우드 워크스페이스'));
+  assert.ok(startText.includes('온라인 강의'));
   assert.ok(startText.includes('워크스페이스 열기'));
   assert.ok(startText.includes('기존 워크스페이스 가져오기'));
   assert.ok(startText.includes('휴지통'));
