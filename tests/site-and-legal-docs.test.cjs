@@ -175,7 +175,9 @@ test('private classroom guidance distinguishes approved education from public av
   const home = fs.readFileSync(path.join(SITE_DIR, 'index.html'), 'utf8');
   assert.match(home, /비공개 무료 환경/);
   assert.match(home, /교사의 승인을 받은 뒤/);
-  assert.match(home, /실제 Windows 앱/);
+  assert.match(home, /승인된 설치본/);
+  assert.match(home, /공개 설치 파일만으로는 참여할 수 없습니다/);
+  assert.doesNotMatch(home, /아직 비공개 사용을 개시하지 않았습니다/);
   const policy = fs.readFileSync(path.join(SITE_DIR, 'free-launch', 'index.html'), 'utf8');
   assert.match(policy, /단일 지정 교사/);
   assert.match(policy, /필수 교사 승인/);
