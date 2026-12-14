@@ -284,21 +284,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   }
   async function resolveOneCloudConflict(enrollmentId, problemId, resolution) {
     await flush({ checkpoint: true });
-    if (resolution === 'use-cloud' && file?.remembered) {
-      const targetPath = file.path;
-      await fileOp('close');
-      const res = await learningClient.resolveConflict(enrollmentId, problemId, resolution);
-      const reopened = await fileOp('remembered', { path: targetPath });
-      if (reopened) {
-        session = reopened.session;
-        file = reopened.file;
-        pending = {};
-      }
-      if (!res?.ok) throw res?.error || new Error('충돌을 해결하지 못했습니다.');
-      pendingConflicts.delete(problemId);
-      updateConflictStatus();
-      return;
-    }
+    // The main process applies the result to the open lesson file itself, remembered login or not.
     const res = await learningClient.resolveConflict(enrollmentId, problemId, resolution);
     if (!res?.ok) throw res?.error || new Error('충돌을 해결하지 못했습니다.');
     if (resolution === 'use-cloud') {
@@ -317,6 +303,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       conflicts,
       client: learningClient,
       enrollmentId,
+      monaco,
       onResolveOne: async (problemId, resolution) => {
         await resolveOneCloudConflict(enrollmentId, problemId, resolution);
         if (resolution === 'use-cloud') usedCloud = true;

@@ -59,7 +59,7 @@ async function createLockedLessonDoc({ userData, accountId, enrollmentId, worksp
   return { cachePath, openDocument };
 }
 
-function buildContext(fakeServer, { userData, openDocument, idleDebounceMs = 20, minIntervalMs = 50, now = Date.now, fetchImpl = fetch } = {}) {
+function buildContext(fakeServer, { userData, openDocument, learning, idleDebounceMs = 20, minIntervalMs = 50, now = Date.now, fetchImpl = fetch } = {}) {
   const issued = fakeServer.issue(STUDENT_ONE);
   const auth = {
     getAccountId: () => STUDENT_ONE.id,
@@ -79,6 +79,7 @@ function buildContext(fakeServer, { userData, openDocument, idleDebounceMs = 20,
     api,
     userData,
     openDocument,
+    learning,
     idleDebounceMs,
     minIntervalMs,
     now,
@@ -1074,5 +1075,61 @@ describe('cloud learning service: autosave, conflict backup, offline queue, subm
     const docAfter = await openDocument(cachePath);
     assert.match(docAfter.get(docAfter.profile.id, docAfter.workspaceId).codes.f1, /preserved = 1/);
     await docAfter.close();
+  });
+});
+
+describe('cloud learning service with the app wiring (no injected openDocument)', () => {
+  it('compares and resolves conflicts on a lesson opened without remembering the login', async () => {
+    fake = await startFakeLearningCloud();
+    const userDataA = await fsp.mkdtemp(path.join(os.tmpdir(), 'classtime-active-pcA-'));
+    const userDataB = await fsp.mkdtemp(path.join(os.tmpdir(), 'classtime-active-pcB-'));
+    tempDirs.push(userDataA, userDataB);
+    const enrollmentId = crypto.randomUUID(), workspaceId = crypto.randomUUID(), snapshotId = crypto.randomUUID();
+    const probs = [crypto.randomUUID(), crypto.randomUUID()];
+    fake.seedEnrollment({ enrollmentId, workspaceId, snapshotId, problems: probs.map(problemId => ({ problemId, visible: true, dueAt: null, attemptLimit: 3 })) });
+    const problemDefs = probs.map((id, i) => ({ id, title: `문제 ${i + 1}`, description: '', type: 'console', points: 100,
+      settings: { language: 'java', attemptLimit: 3 },
+      files: [{ id: `main-${i}`, path: 'Main.java', content: `class Main { int x = ${i}; }`, readOnly: false }],
+      tests: [{ id: `t-${i}`, type: 'console', input: '', expectedOutput: 'ok', weight: 1, required: true }] }));
+
+    const pcA = await createLockedLessonDoc({ userData: userDataA, accountId: STUDENT_ONE.id, enrollmentId, workspaceId, snapshotId, problems: problemDefs });
+    const { service: svcA } = buildContext(fake, { userData: userDataA, openDocument: pcA.openDocument });
+    for (const [i, problemId] of probs.entries()) {
+      const doc = await pcA.openDocument(pcA.cachePath);
+      doc.mutate(doc.profile.id, doc.workspaceId, s => { s.codes[`main-${i}`] = `// PC A ${i}`; });
+      await doc.flush(); await doc.close();
+      await svcA.saveDraft({ enrollmentId, problemId, reason: 'manual' });
+    }
+
+    // PC B: the student opened the lesson with the password and did not tick "이 PC에 로그인 정보 저장".
+    const pcB = await createLockedLessonDoc({ userData: userDataB, accountId: STUDENT_ONE.id, enrollmentId, workspaceId, snapshotId, problems: problemDefs });
+    const open = await pcB.openDocument(pcB.cachePath);
+    try {
+      open.mutate(open.profile.id, open.workspaceId, s => { s.codes['main-0'] = '// PC B 0'; s.codes['main-1'] = '// PC B 1'; });
+      await open.flush();
+      const files = createStudentFiles({ userData: userDataB, kdf: classtimeFile.FAST });
+      const learning = { files, activeDocument: filename => (path.resolve(filename) === path.resolve(open.filename) ? open : null) };
+      const { service: svcB } = buildContext(fake, { userData: userDataB, learning });
+
+      const sync = await svcB.syncProgress({ enrollmentId });
+      assert.equal(sync.items.filter(item => item.hasConflict).length, 2);
+      const cmp = await svcB.compareConflict({ enrollmentId, problemId: probs[0] });
+      assert.match(cmp.files[0].localContent, /PC B 0/);
+      assert.match(cmp.files[0].cloudContent, /PC A 0/);
+
+      const used = await svcB.resolveConflict({ enrollmentId, problemId: probs[0], resolution: 'use-cloud' });
+      assert.equal(used.backupSnapshotCreated, true);
+      const kept = await svcB.resolveConflict({ enrollmentId, problemId: probs[1], resolution: 'keep-local' });
+      assert.equal(kept.applied, true);
+      // The open document (what the Student window shows) has the result, and the file on disk agrees.
+      const session = open.get(open.profile.id, open.workspaceId);
+      assert.match(session.codes['main-0'], /PC A 0/);
+      assert.match(session.codes['main-1'], /PC B 1/);
+      assert.ok(open.data.snapshots.some(sn => sn.reason === 'cloud-conflict-backup'));
+    } finally {
+      await open.close();
+    }
+    const reread = await pcB.openDocument(pcB.cachePath);
+    try { assert.match(reread.get(reread.profile.id, reread.workspaceId).codes['main-0'], /PC A 0/); } finally { await reread.close(); }
   });
 });

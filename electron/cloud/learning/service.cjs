@@ -138,6 +138,11 @@ function createLearningService({
 
   async function withLessonDocument(accountId, enrollmentId, callback) {
     const cachePath = enrollmentCache.lessonPath(accountId, enrollmentId);
+    // Use the lesson the student has open first. A lesson opened without "이 PC에 로그인 정보 저장" (the
+    // default) cannot be reopened from the remembered key, so drafts, comparison and conflict resolution
+    // all failed for it. Sharing the open document also keeps its in-memory state and the file in step.
+    const active = learning?.activeDocument?.(cachePath) || null;
+    if (active) return callback(active, cachePath);
     let doc = null;
     if (typeof openDocument === 'function') {
       doc = await openDocument(cachePath, { accountId, enrollmentId });

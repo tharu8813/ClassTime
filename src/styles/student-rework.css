@@ -65,6 +65,40 @@ body[data-role="student"] .student-learning-actions.student-online-actions { fle
 .student-cloud-dialog .start-recent-row { flex-wrap: wrap; }
 .student-cloud-dialog .row-buttons { flex-wrap: wrap; }
 .student-cloud-dialog .button { white-space: nowrap; }
+/* Cloud conflict: problems on the left, 클라우드 | 내 PC code side by side on the right. */
+.app-settings-dialog.cloud-conflict-dialog { width: min(1120px, calc(100vw - 40px)); max-height: 90vh; overflow: hidden; }
+.cloud-conflict-dialog[open] { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.cloud-conflict-dialog > h2, .cloud-conflict-dialog > p { margin: 0; }
+.cloud-conflict-layout { display: grid; grid-template-columns: minmax(200px, 250px) minmax(0, 1fr); gap: var(--space-4); min-height: 0; }
+.cloud-conflict-layout.single { grid-template-columns: minmax(0, 1fr); }
+.cloud-conflict-list { display: grid; align-content: start; gap: var(--space-1); overflow-y: auto; min-height: 0; padding-right: var(--space-1); }
+.cloud-conflict-item { display: grid; gap: 2px; width: 100%; padding: var(--space-2) var(--space-2-5); text-align: left; color: var(--text); background: transparent; border: var(--border-width) solid var(--border); border-radius: var(--radius); cursor: pointer; }
+.cloud-conflict-item:hover { background: var(--bg-hover); }
+.cloud-conflict-item.selected { background: var(--bg-active); border-color: var(--accent); }
+.cloud-conflict-item:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 1px; }
+.cloud-conflict-item-title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.cloud-conflict-item-title > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloud-conflict-item > .small-muted { margin: 0; font-size: var(--font-caption); }
+.cloud-conflict-compare { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; min-height: 0; }
+.cloud-conflict-compare-header { display: flex; align-items: center; gap: var(--space-2); }
+.cloud-conflict-compare-header > h3 { margin: 0; color: var(--text-strong); }
+.cloud-conflict-sides { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); font-size: var(--font-caption); color: var(--text-dim); }
+.cloud-conflict-sides > span { padding: var(--space-1) var(--space-2); background: var(--bg-deep); border: var(--border-width) solid var(--border); border-radius: var(--radius-small); }
+.cloud-conflict-sides > span:last-child { color: var(--text-strong); border-color: var(--accent); }
+.cloud-conflict-files { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.cloud-conflict-files:empty, .cloud-conflict-message:empty { display: none; }
+.cloud-conflict-files > .button.selected { background: var(--bg-active); border-color: var(--accent); }
+.cloud-conflict-files > .button > .pill { margin-left: var(--space-1); }
+.cloud-conflict-message > p { margin: 0 0 var(--space-1); }
+.cloud-conflict-diff { flex: 1 1 auto; min-height: 280px; height: clamp(280px, 48vh, 560px); border: var(--border-width) solid var(--border); border-radius: var(--radius-small); overflow: hidden; }
+.cloud-conflict-diff[hidden] { display: none; }
+.cloud-conflict-diff-editor { width: 100%; height: 100%; }
+.cloud-conflict-plain { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; height: 100%; background: var(--border); }
+.cloud-conflict-plain > pre { margin: 0; height: 100%; max-height: none; overflow: auto; border-radius: 0; }
+.cloud-conflict-compare > .small-muted { margin: 0; }
+.cloud-conflict-choice { justify-content: flex-end; }
+.cloud-conflict-footer { align-items: center; padding-top: var(--space-3); border-top: var(--border-width) solid var(--border); }
+.cloud-conflict-spacer { flex: 1 1 auto; }
 .student-problem-heading { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-width: 120px; }
 .student-problem-heading > p {
   order: -1; display: flex; align-items: center; gap: 6px; margin: 0; min-width: 0;

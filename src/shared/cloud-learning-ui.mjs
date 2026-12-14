@@ -161,89 +161,259 @@ export function openConflictResolveDialog({
 }
 
 const DIFF_STATUS_META = Object.freeze({
-  same: { label: '동일', tone: '' },
-  modified: { label: '변경됨', tone: 'warn' },
-  local_only: { label: '로컬 전용', tone: 'info' },
-  cloud_only: { label: '클라우드 전용', tone: 'info' }
+  same: { label: '같음', tone: '' },
+  modified: { label: '다름', tone: 'warn' },
+  local_only: { label: '내 PC에만 있음', tone: 'info' },
+  cloud_only: { label: '클라우드에만 있음', tone: 'info' }
 });
+// Monaco language ids by file extension (the same ids as editor-style.mjs, which cannot load outside the app).
+const CODE_LANGUAGES = Object.freeze({ java: 'java', py: 'python', cs: 'csharp', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', sql: 'sql' });
+const isResolved = item => item.status === 'keep-local' || item.status === 'use-cloud';
+const RESOLVED_LABEL = { 'keep-local': '내 PC 코드 유지함', 'use-cloud': '클라우드 코드 적용함' };
 
+/**
+ * Cloud conflict dialog: problems on the left, the selected problem's code side by side on the right
+ * (클라우드 | 내 PC, changed lines highlighted by the Monaco diff editor), and the choice under the code.
+ */
 export function openMultiConflictResolveDialog({
   conflicts = [],
   client = null,
   enrollmentId = null,
+  monaco = null,
   onResolveOne,
   onClose
 } = {}) {
   const previous = document.activeElement;
-  const dialog = createDialog('app-settings-dialog student-cloud-dialog', { label: '클라우드 답안 비교' });
-  const heading = el('h2', '', `저장할 답안을 선택하세요 (${conflicts.length}개 문제)`);
-  const intro = el(
-    'p',
-    'small-muted',
-    '내 PC와 클라우드의 코드를 비교하세요. 클라우드 적용 전에는 내 PC의 답안을 백업합니다. 나중에 결정하려면 상단의 ‘충돌 해결’에서 다시 열 수 있습니다.'
-  );
+  const dialog = createDialog('app-settings-dialog student-cloud-dialog cloud-conflict-dialog', { label: '클라우드 답안 비교' });
+  const heading = el('h2', '', conflicts.length > 1 ? `다른 PC와 답안이 다른 문제 ${conflicts.length}개` : '다른 PC와 답안이 다릅니다');
+  const intro = el('p', 'small-muted', '문제마다 남길 코드를 고르세요. 클라우드 코드를 적용하면 지금 내 PC 코드는 먼저 백업됩니다.');
 
   const items = conflicts.map(c => ({
     ...c,
     status: 'pending', // 'pending' | 'keep-local' | 'use-cloud' | 'error'
     errorMessage: '',
     comparison: null,
-    diffOpen: false
+    compareError: '',
+    loading: null,
+    fileIndex: 0
   }));
+  let selected = 0, busy = false, closed = false;
+  // Models replaced in the diff editor are disposed only after its next diff is ready: disposing them while a
+  // diff is still being computed makes Monaco throw "no diff result available".
+  let diffEditor = null, diffModels = [], retiredModels = [];
+  const canCompare = Boolean(client?.compareConflict && enrollmentId);
+
+  const listHost = el('div', 'cloud-conflict-list');
+  listHost.setAttribute('role', 'list');
+  const compareHost = el('section', 'cloud-conflict-compare');
+  const layout = el('div', items.length > 1 ? 'cloud-conflict-layout' : 'cloud-conflict-layout single');
+  layout.append(...(items.length > 1 ? [listHost] : []), compareHost);
+
+  // The compare panel keeps one Monaco diff editor; only its contents change between problems and files.
+  const compareTitle = el('h3', '');
+  const compareStatus = el('span', 'pill');
+  const compareHeader = el('div', 'cloud-conflict-compare-header');
+  compareHeader.append(compareTitle, compareStatus);
+  const sides = el('div', 'cloud-conflict-sides');
+  const cloudSide = el('span', '');
+  const localSide = el('span', '');
+  sides.append(cloudSide, localSide);
+  const fileTabs = el('div', 'cloud-conflict-files');
+  const diffHost = el('div', 'cloud-conflict-diff');
+  const message = el('div', 'cloud-conflict-message');
+  const note = el('p', 'small-muted');
+  const choiceRow = el('div', 'row-buttons cloud-conflict-choice');
+  const localBtn = action('내 PC 코드 유지', () => { void resolveSingle(items[selected], 'keep-local'); }, 'button subtle');
+  const cloudBtn = action('클라우드 코드 적용', () => { void resolveSingle(items[selected], 'use-cloud'); }, 'button primary');
+  choiceRow.append(localBtn, cloudBtn);
+  compareHost.append(compareHeader, sides, fileTabs, message, diffHost, note, choiceRow);
 
   const summaryPill = makePill(`미해결 ${items.length}건`, 'warn');
-  const batchRow = el('div', 'row-buttons');
-  const batchLocalBtn = action('남은 문제 모두 로컬 유지', () => { void resolveRemaining('keep-local'); }, 'button subtle');
-  const batchCloudBtn = action('남은 문제 모두 클라우드 적용 (백업 후)', () => { void resolveRemaining('use-cloud'); }, 'button primary');
-  const laterBtn = action('나중에 결정', () => {
-    if (busy) return;
-    const remaining = items.filter(i => i.status === 'pending' || i.status === 'error');
+  summaryPill.setAttribute('role', 'status');
+  const batchLocalBtn = action('남은 문제 모두 내 PC 코드 유지', () => { void resolveRemaining('keep-local'); }, 'button subtle');
+  const batchCloudBtn = action('남은 문제 모두 클라우드 적용', () => { void resolveRemaining('use-cloud'); }, 'button subtle');
+  const laterBtn = action('나중에 결정', () => { if (!busy) close(); }, 'button subtle');
+  const footer = el('div', 'row-buttons cloud-conflict-footer');
+  footer.append(summaryPill, el('span', 'cloud-conflict-spacer'));
+  if (items.length > 1) footer.append(batchLocalBtn, batchCloudBtn);
+  footer.append(laterBtn);
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    disposeDiff();
+    const remaining = items.filter(i => !isResolved(i));
     removeDialog(dialog, previous);
     onClose?.(remaining);
-  }, 'button subtle');
+  }
 
-  summaryPill.setAttribute('role', 'status');
-  batchRow.append(summaryPill);
-  if (items.length > 1) batchRow.append(batchLocalBtn, batchCloudBtn);
-  batchRow.append(laterBtn);
+  function disposeRetired() {
+    for (const model of retiredModels) model.dispose?.();
+    retiredModels = [];
+  }
 
-  const listHost = el('div', 'stack-gap');
-  const diffHost = el('div', 'stack-gap');
-  let busy = false;
+  function disposeDiff() {
+    diffEditor?.dispose?.();
+    diffEditor = null;
+    retiredModels.push(...diffModels);
+    diffModels = [];
+    disposeRetired();
+  }
 
-  function setBusy(nextBusy) {
-    busy = nextBusy;
-    if (busy) {
-      for (const item of items) item.diffOpen = false;
-      clear(diffHost);
-    }
-    listHost.setAttribute('aria-busy', String(busy));
-    batchLocalBtn.disabled = nextBusy;
-    batchCloudBtn.disabled = nextBusy;
-    laterBtn.disabled = nextBusy;
-    renderList();
+  function statusPill(item) {
+    if (isResolved(item)) return ['완료', 'success'];
+    if (item.status === 'error') return ['오류', 'err'];
+    return ['미해결', 'warn'];
+  }
+
+  function renderList() {
+    clear(listHost);
+    items.forEach((item, index) => {
+      const row = el('button', `cloud-conflict-item${index === selected ? ' selected' : ''}`);
+      row.type = 'button';
+      row.setAttribute('role', 'listitem');
+      if (index === selected) row.setAttribute('aria-current', 'true');
+      const [label, tone] = statusPill(item);
+      const top = el('span', 'cloud-conflict-item-title');
+      top.append(el('strong', '', item.problemTitle || item.problemId), makePill(label, tone));
+      row.append(top, el('span', 'small-muted', item.serverUpdatedAt ? `클라우드 저장 ${formatWhen(item.serverUpdatedAt)}` : '클라우드에 새 코드'));
+      row.addEventListener('click', () => select(index));
+      listHost.append(row);
+    });
   }
 
   function updateSummary() {
+    const unresolved = items.filter(i => !isResolved(i)).length;
     if (busy) {
       summaryPill.textContent = '답안 동기화 중…';
-      return;
-    }
-    const unresolved = items.filter(i => i.status === 'pending' || i.status === 'error').length;
-    if (unresolved === 0) {
-      summaryPill.textContent = '모든 충돌 해결됨';
+    } else if (unresolved === 0) {
+      summaryPill.textContent = '모든 문제 해결됨';
       summaryPill.className = 'pill success';
-      batchLocalBtn.disabled = true;
-      batchCloudBtn.disabled = true;
       laterBtn.textContent = '닫기';
     } else {
       summaryPill.textContent = `미해결 ${unresolved}건`;
       summaryPill.className = 'pill warn';
     }
+    batchLocalBtn.disabled = batchCloudBtn.disabled = busy || unresolved === 0;
+    laterBtn.disabled = busy;
+  }
+
+  function showDiff(original, modified, filePath) {
+    const language = CODE_LANGUAGES[String(filePath || '').split('.').at(-1).toLowerCase()] || 'plaintext';
+    if (monaco?.editor?.createDiffEditor) {
+      if (!diffEditor) {
+        clear(diffHost);
+        const editorHost = el('div', 'cloud-conflict-diff-editor');
+        diffHost.append(editorHost);
+        diffEditor = monaco.editor.createDiffEditor(editorHost, {
+          readOnly: true, originalEditable: false, automaticLayout: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false, renderIndicators: true,
+          ignoreTrimWhitespace: false, diffWordWrap: 'on', originalAriaLabel: '클라우드 코드', modifiedAriaLabel: '내 PC 코드',
+          minimap: { enabled: false }, lineNumbersMinChars: 3, fontSize: 13, scrollBeyondLastLine: false,
+          renderMarginRevertIcon: false, renderGutterMenu: false, renderOverviewRuler: false, stickyScroll: { enabled: false }
+        });
+        diffEditor.onDidUpdateDiff?.(disposeRetired);
+      }
+      const next = [monaco.editor.createModel(original, language), monaco.editor.createModel(modified, language)];
+      diffEditor.setModel({ original: next[0], modified: next[1] });
+      retiredModels.push(...diffModels);
+      diffModels = next;
+      return;
+    }
+    // Without Monaco: the two versions side by side as plain text.
+    clear(diffHost);
+    const grid = el('div', 'cloud-conflict-plain');
+    grid.append(el('pre', 'code-preview', original), el('pre', 'code-preview', modified));
+    diffHost.append(grid);
+  }
+
+  function renderCompare() {
+    const item = items[selected];
+    if (!item) return;
+    compareTitle.textContent = item.problemTitle || item.problemId;
+    const [label, tone] = statusPill(item);
+    compareStatus.textContent = isResolved(item) ? RESOLVED_LABEL[item.status] : label;
+    compareStatus.className = `pill ${tone}`;
+    const comp = item.comparison;
+    const cloudAt = comp?.serverUpdatedAt || item.serverUpdatedAt;
+    const localAt = comp?.localSavedAt || item.localSavedAt;
+    cloudSide.textContent = `클라우드 · 다른 PC에서 저장${cloudAt ? ` ${formatWhen(cloudAt)}` : ''}`;
+    localSide.textContent = `내 PC${localAt ? ` · 마지막 동기화 ${formatWhen(localAt)}` : ''}`;
+    clear(fileTabs);
+    clear(message);
+    note.textContent = '';
+    diffHost.hidden = true;
+
+    if (item.errorMessage) message.append(el('p', 'field-warning', item.errorMessage));
+    if (!canCompare) {
+      message.append(el('p', 'small-muted', '이 수업에서는 코드 비교를 열 수 없습니다. 남길 코드를 바로 고르세요.'));
+    } else if (item.compareError) {
+      message.append(el('p', 'field-warning', item.compareError), action('다시 불러오기', () => { item.compareError = ''; void loadComparison(item); }, 'button subtle compact'));
+    } else if (!comp) {
+      message.append(el('p', 'small-muted', '두 코드를 불러오는 중…'));
+      void loadComparison(item);
+    } else {
+      const files = Array.isArray(comp.files) ? comp.files : [];
+      const changed = files.filter(f => f.status !== 'same');
+      const same = files.length - changed.length;
+      if (!changed.length) {
+        message.append(el('p', 'small-muted', '두 코드의 내용이 같습니다. 어느 쪽을 골라도 코드는 바뀌지 않습니다.'));
+      } else {
+        item.fileIndex = Math.min(item.fileIndex, changed.length - 1);
+        if (changed.length > 1) {
+          changed.forEach((file, index) => {
+            const meta = DIFF_STATUS_META[file.status] || { label: file.status, tone: '' };
+            const tab = action(file.path, () => { item.fileIndex = index; renderCompare(); }, `button subtle compact${index === item.fileIndex ? ' selected' : ''}`);
+            tab.setAttribute('aria-pressed', String(index === item.fileIndex));
+            tab.append(makePill(meta.label, meta.tone));
+            fileTabs.append(tab);
+          });
+        }
+        const file = changed[item.fileIndex];
+        const meta = DIFF_STATUS_META[file.status] || { label: file.status, tone: '' };
+        diffHost.hidden = false;
+        showDiff(file.cloudContent ?? '', file.localContent ?? '', file.path);
+        note.textContent = [
+          `${file.path} · ${meta.label}`,
+          same ? `같은 파일 ${same}개는 생략했습니다` : ''
+        ].filter(Boolean).join(' · ');
+      }
+    }
+    const resolved = isResolved(item);
+    localBtn.disabled = cloudBtn.disabled = busy || resolved;
+  }
+
+  async function loadComparison(item) {
+    if (!canCompare || item.comparison || item.loading) return item.loading;
+    item.loading = client.compareConflict(enrollmentId, item.problemId).catch(error => ({ ok: false, error }));
+    const res = await item.loading;
+    item.loading = null;
+    if (closed) return;
+    if (res?.ok) item.comparison = res;
+    else item.compareError = formatLearningError(res?.error);
+    if (items[selected] === item) renderCompare();
+  }
+
+  function select(index) {
+    if (index === selected || !items[index]) return;
+    selected = index;
+    renderList();
+    renderCompare();
+  }
+
+  function render() {
+    renderList();
+    renderCompare();
+    updateSummary();
+  }
+
+  function setBusy(nextBusy) {
+    busy = nextBusy;
+    listHost.setAttribute('aria-busy', String(busy));
+    render();
   }
 
   async function resolveOne(item, resolution) {
-    if (item.status === 'keep-local' || item.status === 'use-cloud') return true;
+    if (isResolved(item)) return true;
     try {
       await onResolveOne?.(item.problemId, resolution);
       item.status = resolution;
@@ -257,15 +427,19 @@ export function openMultiConflictResolveDialog({
     }
   }
 
+  function selectNextUnresolved() {
+    const next = items.findIndex((item, index) => index > selected && !isResolved(item));
+    const any = next >= 0 ? next : items.findIndex(item => !isResolved(item));
+    if (any >= 0) selected = any;
+  }
+
   async function resolveSingle(item, resolution) {
-    if (busy) return;
+    if (busy || !item || isResolved(item)) return;
     setBusy(true);
     try {
       const ok = await resolveOne(item, resolution);
-      updateSummary();
-      if (ok && items.every(i => i.status === 'keep-local' || i.status === 'use-cloud')) {
-        toast('모든 문제의 충돌을 해결했습니다.', 'success');
-      }
+      if (ok) selectNextUnresolved();
+      if (ok && items.every(isResolved)) toast('모든 문제의 충돌을 해결했습니다.', 'success');
     } finally {
       setBusy(false);
     }
@@ -273,21 +447,16 @@ export function openMultiConflictResolveDialog({
 
   async function resolveRemaining(resolution) {
     if (busy) return;
-    const targets = items.filter(i => i.status === 'pending' || i.status === 'error');
+    const targets = items.filter(i => !isResolved(i));
     if (!targets.length) return;
     setBusy(true);
     let succeeded = 0;
     try {
-      for (const item of targets) {
-        const ok = await resolveOne(item, resolution);
-        if (ok) succeeded++;
-      }
-      updateSummary();
-      const remaining = items.filter(i => i.status === 'pending' || i.status === 'error').length;
+      for (const item of targets) if (await resolveOne(item, resolution)) succeeded++;
+      selectNextUnresolved();
+      const remaining = items.filter(i => !isResolved(i)).length;
       toast(
-        remaining === 0
-          ? `${succeeded}개 문제의 충돌을 모두 해결했습니다.`
-          : `${succeeded}건 해결, ${remaining}건은 오류가 있어 남아 있습니다.`,
+        remaining === 0 ? `${succeeded}개 문제의 충돌을 모두 해결했습니다.` : `${succeeded}건 해결, ${remaining}건은 오류가 있어 남아 있습니다.`,
         remaining === 0 ? 'success' : 'warning'
       );
     } finally {
@@ -295,122 +464,13 @@ export function openMultiConflictResolveDialog({
     }
   }
 
-  async function toggleCompare(item) {
-    if (busy) return;
-    if (item.diffOpen) {
-      item.diffOpen = false;
-      renderList();
-      renderDiff(null);
-      return;
-    }
-    for (const it of items) it.diffOpen = false;
-    item.diffOpen = true;
-    renderList();
-    if (!item.comparison && client?.compareConflict && enrollmentId) {
-      clear(diffHost);
-      diffHost.append(el('p', 'small-muted', `「${item.problemTitle || '문제'}」 코드 차이를 불러오는 중…`));
-      const res = await client.compareConflict(enrollmentId, item.problemId).catch(error => ({ ok: false, error }));
-      if (!item.diffOpen || busy || !dialog.open) return;
-      if (!res?.ok) {
-        clear(diffHost);
-        diffHost.append(el('p', 'field-warning', formatLearningError(res?.error)));
-        return;
-      }
-      item.comparison = res;
-    }
-    renderDiff(item);
-  }
-
-  function renderDiff(item) {
-    clear(diffHost);
-    if (!item || !item.comparison) return;
-    const comp = item.comparison;
-    const box = el('section', 'answer-card');
-    const title = el('h3', '', `코드 비교 · ${comp.problemTitle || item.problemTitle || '문제'}`);
-    const meta = el(
-      'p',
-      'small-muted',
-      `로컬(r${comp.localRevision ?? 0}${comp.localSavedAt ? `, ${formatWhen(comp.localSavedAt)}` : ''}) ↔ 클라우드(r${comp.serverRevision ?? '?'}${comp.serverUpdatedAt ? `, ${formatWhen(comp.serverUpdatedAt)}` : ''})`
-    );
-    box.append(title, meta);
-
-    const files = Array.isArray(comp.files) ? comp.files : [];
-    if (!files.length) {
-      box.append(el('p', 'small-muted', '비교할 파일이 없습니다.'));
-    } else {
-      for (const file of files) {
-        const fileCard = el('div', 'test-card');
-        const statusMeta = DIFF_STATUS_META[file.status] || { label: file.status, tone: '' };
-        const fileHeader = el('div', 'row-buttons');
-        fileHeader.append(el('strong', '', file.path), makePill(statusMeta.label, statusMeta.tone));
-        fileCard.append(fileHeader);
-
-        if (file.status !== 'same') {
-          if (file.localContent !== null && file.localContent !== undefined) {
-            fileCard.append(el('p', 'small-muted', `내 로컬 코드 (${file.localBytes ?? 0} B)`));
-            fileCard.append(el('pre', 'code-preview', file.localContent));
-          }
-          if (file.cloudContent !== null && file.cloudContent !== undefined) {
-            fileCard.append(el('p', 'small-muted', `클라우드 코드 (${file.cloudBytes ?? 0} B)`));
-            fileCard.append(el('pre', 'code-preview', file.cloudContent));
-          }
-        }
-        box.append(fileCard);
-      }
-    }
-    diffHost.append(box);
-  }
-
-  function renderList() {
-    clear(listHost);
-    for (const item of items) {
-      const card = el('section', 'test-card');
-      const top = el('div', 'start-recent-row');
-      const info = el('div', 'stack-gap');
-      const titleRow = el('div', 'row-buttons');
-      titleRow.append(el('strong', '', item.problemTitle || item.problemId));
-
-      if (item.status === 'keep-local') titleRow.append(makePill('로컬 유지 완료', 'success'));
-      else if (item.status === 'use-cloud') titleRow.append(makePill('클라우드 적용 완료', 'success'));
-      else if (item.status === 'error') titleRow.append(makePill('오류', 'err'));
-      else titleRow.append(makePill('미해결', 'warn'));
-
-      const subText = `서버 리비전 ${item.serverRevision ?? '?'}${item.serverUpdatedAt ? ` (${formatWhen(item.serverUpdatedAt)})` : ''}${item.localSavedAt ? ` · 로컬 저장 ${formatWhen(item.localSavedAt)}` : ''}`;
-      info.append(titleRow, el('p', 'small-muted', subText));
-      if (item.errorMessage) info.append(el('p', 'field-warning', item.errorMessage));
-
-      const btns = el('div', 'row-buttons');
-      if (client?.compareConflict && enrollmentId) {
-        const cmpBtn = action(item.diffOpen ? '비교 닫기' : '코드 비교', () => { void toggleCompare(item); }, 'button subtle compact');
-        cmpBtn.disabled = busy;
-        btns.append(cmpBtn);
-      }
-      const resolved = item.status === 'keep-local' || item.status === 'use-cloud';
-      const localBtn = action('내 로컬 유지', () => { void resolveSingle(item, 'keep-local'); }, 'button subtle compact');
-      const cloudBtn = action('클라우드 적용', () => { void resolveSingle(item, 'use-cloud'); }, 'button primary compact');
-      localBtn.disabled = busy || resolved;
-      cloudBtn.disabled = busy || resolved;
-      btns.append(localBtn, cloudBtn);
-
-      top.append(info, btns);
-      card.append(top);
-      listHost.append(card);
-    }
-    updateSummary();
-  }
-
-  dialog.append(heading, intro, batchRow, listHost, diffHost);
+  dialog.append(heading, intro, layout, footer);
   dialog.addEventListener('cancel', event => {
-    if (busy) {
-      event.preventDefault();
-      return;
-    }
-    const remaining = items.filter(i => i.status === 'pending' || i.status === 'error');
-    removeDialog(dialog, previous);
-    onClose?.(remaining);
+    event.preventDefault?.();
+    if (!busy) close();
   });
   document.body.append(dialog);
-  renderList();
+  render();
   dialog.showModal();
   return dialog;
 }

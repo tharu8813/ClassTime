@@ -26,7 +26,7 @@ describe('cloud learning renderer client helpers and student workspace integrati
       onResolveOne: () => { calls++; return wait.promise; },
       onClose: items => { remaining = items; }
     });
-    const local = dialog.find('내 로컬 유지');
+    const local = dialog.find('내 PC 코드 유지');
     local.dispatchEvent(new Event('click'));
     local.dispatchEvent(new Event('click'));
     await Promise.resolve();
@@ -40,6 +40,46 @@ describe('cloud learning renderer client helpers and student workspace integrati
     await Promise.resolve();
     assert.deepEqual(remaining.map(item => item.problemId), ['p2']);
     assert.equal(dialog.open, false);
+  });
+
+  it('opens the comparison at once, shows only changed files side by side, and moves to the next problem', async t => {
+    const { openMultiConflictResolveDialog } = await import('../src/shared/cloud-learning-ui.mjs');
+    class Element extends EventTarget {
+      children = [];
+      append(...nodes) { this.children.push(...nodes); }
+      replaceChildren(...nodes) { this.children = nodes; }
+      setAttribute(name, value) { this[name] = value; }
+      showModal() { this.open = true; }
+      remove() { this.open = false; }
+      all() { return [this, ...this.children.filter(n => typeof n === 'object').flatMap(n => n.all())]; }
+      find(text) { return this.all().find(n => n.textContent === text); }
+    }
+    const previous = global.document;
+    t.after(() => { if (previous) global.document = previous; else delete global.document; });
+    global.document = { body: new Element(), createElement: tag => Object.assign(new Element(), { tag }) };
+    const compared = [];
+    const client = { compareConflict: async (_e, problemId) => {
+      compared.push(problemId);
+      return { ok: true, serverUpdatedAt: '2026-12-14T10:40:00Z', files: [
+        { path: 'Main.java', status: 'modified', localContent: 'mine', cloudContent: 'theirs' },
+        { path: 'Util.java', status: 'same', localContent: 'x', cloudContent: 'x' }] };
+    } };
+    const resolved = [];
+    const dialog = openMultiConflictResolveDialog({
+      conflicts: [{ problemId: 'p1', problemTitle: '첫 문제' }, { problemId: 'p2', problemTitle: '둘째 문제' }],
+      client, enrollmentId: 'e1', onResolveOne: async (id, how) => { resolved.push([id, how]); }, onClose: () => {}
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(compared, ['p1'], 'the first problem is compared without pressing a button');
+    const codes = dialog.all().filter(n => n.tag === 'pre').map(n => n.textContent);
+    assert.deepEqual(codes, ['theirs', 'mine'], 'cloud on the left, this PC on the right');
+    assert.ok(dialog.find('Main.java · 다름 · 같은 파일 1개는 생략했습니다'));
+    dialog.find('클라우드 코드 적용').dispatchEvent(new Event('click'));
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(resolved, [['p1', 'use-cloud']]);
+    assert.deepEqual(compared, ['p1', 'p2'], 'after a choice the next unresolved problem opens');
+    assert.ok(dialog.all().some(n => n.tag === 'h3' && n.textContent === '둘째 문제'));
   });
 
   it('formats errors, autosave states, submission status, and filters hidden tests', async () => {

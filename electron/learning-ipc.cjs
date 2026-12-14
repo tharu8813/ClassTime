@@ -844,7 +844,9 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       doc = null;
       await closing?.close();
     },
-    syncProject, runs, files
+    syncProject, runs, files,
+    /** The open lesson document when it is this file, else null. The caller must not close it. */
+    activeDocument: filename => (doc && sameFile(doc.filename, filename) ? doc : null)
   };
 }
 module.exports = { registerLearningHandlers, readLesson };
