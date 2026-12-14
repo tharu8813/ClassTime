@@ -163,3 +163,50 @@ test('student view: several results at once, current problem card + ack, other p
   assert.deepEqual(acks.at(-1), ['p1', '4']);
   assert.ok(!nav.p1.button.classList.contains('live-unread'));
 });
+
+test('a server without the live learning routes is reported as unavailable, not as lost access', async () => {
+  const clock = fakeClock(); const events = []; let sent = 0;
+  const client = { putPresence: async () => { sent++; throw new CloudError('not_found'); }, listLiveGrades: async () => [] };
+  const p = createPresenceTracker({ client, store: memoryStore(), getAccountId: () => 'acc', emit: e => events.push(e), ...clock });
+  await p.update({ enrollmentId: EN, problemId: 'p1' });
+  assert.equal(events.at(-1).connection, 'unavailable');
+  const before = sent;
+  await clock.advance(100_000);
+  assert.equal(sent, before, 'stops sending heartbeats');
+});
+
+test('not_found after a successful heartbeat still means the enrollment access changed', async () => {
+  const clock = fakeClock(); const events = []; let fail = false;
+  const client = {
+    putPresence: async () => { if (fail) throw new CloudError('not_found'); return { accepted: true, otherSessionActive: false, lastSeenAt: 'x', heartbeatSeconds: 25, latestLiveGradeId: null }; },
+    listLiveGrades: async () => []
+  };
+  const p = createPresenceTracker({ client, store: memoryStore(), getAccountId: () => 'acc', emit: e => events.push(e), ...clock });
+  await p.update({ enrollmentId: EN, problemId: 'p1' });
+  assert.equal(events.at(-1).connection, 'online');
+  fail = true;
+  await clock.advance(25_000);
+  assert.equal(events.at(-1).connection, 'access_changed');
+});
+
+test('student status text hides the live indicator when the server lacks the feature', async () => {
+  const { liveStatusText } = await import('../src/shared/live-grade-ui.mjs');
+  assert.equal(liveStatusText({ connection: 'unavailable' }), '');
+});
+
+test('teacher live tab shows one notice and stops polling when the server lacks the feature', async () => {
+  const { createLiveLearningTab, LIVE_UNAVAILABLE_TEXT } = await import('../src/shared/live-learning-ui.mjs');
+  let calls = 0, errors = 0, renders = 0;
+  const tab = createLiveLearningTab({
+    client: { getLiveOverview: async () => { calls++; return { ok: false, error: { code: 'not_found' } }; } },
+    cloudWorkspaceId: 'w', rerender: () => { renders++; }, isActive: () => true, showError: () => { errors++; }
+  });
+  tab.start();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(calls, 1);
+  assert.equal(errors, 0, 'no error toast');
+  assert.ok(renders >= 1);
+  assert.ok(LIVE_UNAVAILABLE_TEXT.includes('아직 적용되지 않았습니다'));
+  tab.stop();
+});

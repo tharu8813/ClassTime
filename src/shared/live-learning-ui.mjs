@@ -50,12 +50,14 @@ function table(headers) {
   return { wrap, body };
 }
 
+export const LIVE_UNAVAILABLE_TEXT = '연결된 서버에 실시간 학습 현황 기능이 아직 적용되지 않았습니다. 서버가 갱신되면 이 탭을 다시 여세요.';
+
 export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isActive, showError, monaco = null }) {
   const state = {
     overview: null, filters: { search: '', online: 'all', sort: 'name' },
     enrollmentId: null, detail: null, problemId: null, code: null, codeKey: null,
     // viewing: 채점 이력에서 연 과거 리비전 { gradeId, revision, objectId, sha256, code }. null이면 현재 초안.
-    viewing: null, paused: false,
+    viewing: null, paused: false, unavailable: false,
     history: null, form: { passed: null, score: '', reason: '', feedback: '' }, saving: false
   };
   let timer = null, stopped = true, token = 0, viewer = null;
@@ -74,7 +76,12 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
     const my = ++token;
     const res = await client.getLiveOverview(cloudWorkspaceId);
     if (stopped || my !== token) return;
-    if (res?.ok) state.overview = res; else showError(res?.error);
+    if (res?.ok) state.overview = res;
+    else if (!state.overview && res?.error?.code === 'not_found') {
+      // The server does not have the live learning routes yet: say so once and stop polling.
+      state.unavailable = true; stopped = true; rerender();
+      return;
+    } else showError(res?.error);
     if (state.enrollmentId) await loadDetail({ quiet: true });
     if (!stopped && isActive()) rerender({ auto: true });
     if (!stopped && !state.paused) timer = setTimeout(poll, LIVE_POLL_MS);
@@ -171,6 +178,7 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
       sel([['all', '전체'], ['online', '온라인'], ['offline', '오프라인']], 'online', '접속 상태'),
       sel([['name', '이름순'], ['progress', '진행률순'], ['pending', '채점 대기순'], ['recent', '최근 접속순']], 'sort', '정렬'));
     wrap.append(bar);
+    if (state.unavailable) { wrap.append(el('p', 'field-warning', LIVE_UNAVAILABLE_TEXT)); return wrap; }
     if (!state.overview) { wrap.append(el('p', 'small-muted', '학습 현황을 불러오는 중…')); return wrap; }
     wrap.append(el('p', 'small-muted', `서버 기준 ${formatDateTime(state.overview.serverTime)} · ${state.paused ? '자동 갱신 일시 중지됨' : `${LIVE_POLL_MS / 1000}초마다 자동 갱신`} · ${state.overview.offlineAfterSeconds}초 이상 신호가 없으면 오프라인`));
     const rows = filterLiveStudents(state.overview.items, state.filters);
@@ -299,7 +307,7 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
 
   return {
     render() { return state.enrollmentId ? renderDetail() : renderList(); },
-    start() { if (!stopped) return; stopped = false; void poll(); },
+    start() { if (!stopped) return; stopped = false; state.unavailable = false; void poll(); },
     stop() { stopped = true; token++; clearTimeout(timer); timer = null; },
     dispose() { this.stop(); resetProblemView(); },
     // 교사가 코드 뷰어 안에 포커스를 둔 동안에는 화면 전체를 다시 그리지 않고 뷰어 내용만 제자리에서 바꾼다.

@@ -39,6 +39,9 @@ function createPresenceTracker({
   let pendingSend = false;
   const markers = new Map(); // `${accountId}:${enrollmentId}` -> latestLiveGradeId seen from heartbeat
   let lastStatus = null;
+  // A server without the live learning routes answers not_found before any heartbeat succeeds.
+  // That is "feature not deployed", not a lost enrollment, so the app stays quiet and stops.
+  let reachedOnce = false;
 
   const keyOf = (accountId, enrollmentId) => `${accountId}:${enrollmentId}`;
 
@@ -64,6 +67,7 @@ function createPresenceTracker({
       try {
         const res = await client.putPresence({ enrollmentId: target.enrollmentId, sessionId, problemId: target.problemId });
         if (current !== target && current?.enrollmentId !== target.enrollmentId) return res;
+        reachedOnce = true;
         setStatus({ enrollmentId: target.enrollmentId, connection: 'online', lastSeenAt: res.lastSeenAt, otherSessionActive: res.otherSessionActive });
         const key = keyOf(target.accountId, target.enrollmentId);
         if (res.latestLiveGradeId && res.latestLiveGradeId !== markers.get(key)) {
@@ -75,7 +79,8 @@ function createPresenceTracker({
       } catch (error) {
         const code = error instanceof CloudError ? error.code : 'internal';
         if (ACCESS_CODES.has(code)) {
-          setStatus({ enrollmentId: target.enrollmentId, connection: 'access_changed', code });
+          const unavailable = code === 'not_found' && !reachedOnce;
+          setStatus({ enrollmentId: target.enrollmentId, connection: unavailable ? 'unavailable' : 'access_changed', code });
           if (current === target) { current = null; if (timer) clearTimer(timer); timer = null; }
           return null;
         }
