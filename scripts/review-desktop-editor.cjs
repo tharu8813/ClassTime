@@ -40,7 +40,12 @@ async function run(win) {
     rendered = await win.webContents.executeJavaScript(`(() => {
       const skip = document.querySelector('.startup-wizard[data-first-run][open] .startup-wizard-footer > button');
       if (skip && !skip.disabled) skip.click();
-      return Boolean(document.querySelector(${JSON.stringify(selector)}));
+      // The online-first startup gate is a user-visible choice. Enter the
+      // workbench via its normal offline button; the fixture signs in later
+      // through the real auth IPC using disposable test accounts.
+      const offline = document.querySelector('.login-screen .login-offline > button');
+      if (offline && !offline.disabled) offline.click();
+      return !document.querySelector('.login-screen') && Boolean(document.querySelector(${JSON.stringify(selector)}));
     })()`);
     if (!rendered) await new Promise(done => setTimeout(done, 100));
   }

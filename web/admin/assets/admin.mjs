@@ -1,21 +1,130 @@
-let activeTicketId = null;
+import { AUTH_MESSAGES, createAdminAuth } from './admin-auth.mjs';
+
+// ClassTime 운영자 콘솔. 화면 상태(잠금·확인)는 서버 검사를 따라 하는 보조일 뿐 권한 경계가 아니다.
+// 로그인 세션(액세스 토큰)은 admin-auth.mjs의 메모리에만 있고 어떤 저장소·로그에도 쓰지 않는다.
+
+const LABELS = {
+  componentStatus: { unknown: '확인 전', operational: '정상', degraded: '지연', outage: '중단', maintenance: '점검' },
+  incidentStatus: { investigating: '조사 중', identified: '원인 확인', monitoring: '지켜보는 중', resolved: '해결' },
+  severity: { minor: '경미', major: '주요', critical: '심각' },
+  announcementKind: { general: '일반', release: '업데이트', maintenance: '점검', security: '보안' },
+  announcementAudience: { all: '전체', student: '학생', teacher: '교사', institution: '기관' },
+  announcementStatus: { draft: '초안', published: '게시 중', withdrawn: '철회' },
+  ticketStatus: { open: '새 문의', in_progress: '처리 중', waiting_user: '답변 대기', resolved: '해결됨', closed: '종료' },
+  ticketCategory: { question: '질문', bug: '오류', feature: '기능 제안', billing: '결제', account: '계정', security: '보안', other: '기타' },
+  sender: { requester: '사용자', admin: '운영자', ai: 'AI', system: '시스템' },
+  visibility: { customer: '공개 답변', internal: '내부 메모' },
+  privacyKind: { access: '열람', correction: '정정', deletion: '삭제(탈퇴)', restriction: '처리 제한', withdrawal: '동의 철회' },
+  privacyStatus: { received: '접수', verified: '본인 확인', processing: '처리 중', completed: '완료', denied: '거절', withdrawn: '취소' },
+  budgetStatus: { no_data: '수집 전', normal: '정상', warning: '경고', exceeded: '초과' },
+  alertSeverity: { info: '정보', warning: '경고', critical: '심각' },
+  auditResult: { success: '성공', denied: '거부', failure: '실패' },
+  errorSource: { automation_run: '자동 작업', email_delivery: '메일 발송', audit_log: '감사' },
+  role: { admin: '운영자', teacher: '교사', student: '학생' },
+};
+
+const TONES = {
+  componentStatus: { operational: 'ok', degraded: 'warn', maintenance: 'info', outage: 'err' },
+  incidentStatus: { resolved: 'ok', monitoring: 'info', identified: 'warn', investigating: 'err' },
+  severity: { minor: 'warn', major: 'err', critical: 'err' },
+  announcementStatus: { published: 'ok', draft: 'info' },
+  ticketStatus: { open: 'err', in_progress: 'warn', waiting_user: 'info', resolved: 'ok' },
+  privacyStatus: { received: 'err', verified: 'warn', processing: 'warn', completed: 'ok' },
+  budgetStatus: { normal: 'ok', warning: 'warn', exceeded: 'err' },
+  alertSeverity: { info: 'info', warning: 'warn', critical: 'err' },
+  auditResult: { success: 'ok', denied: 'warn', failure: 'err' },
+};
+
+const FLAG_NAMES = {
+  maintenance_mode: '점검 모드',
+  ai_support: 'AI 도움',
+  email_dispatch: '메일 발송',
+  automatic_storage_cleanup: '저장소 자동 정리',
+  payment_checkout: '결제',
+  free_launch_mode: '무료 출시 모드',
+};
+
+// 켜거나 끄기 전에 한 번 더 묻는 플래그
+const CONFIRM_FLAGS = new Set(['maintenance_mode', 'email_dispatch', 'automatic_storage_cleanup']);
+
+// 다음 단계로만 진행하는 개인정보 요청 처리. 완료·거절은 실제 처리 절차를 마친 뒤 별도로 기록한다.
+const PRIVACY_NEXT = {
+  received: { status: 'verified', label: '본인 확인 완료' },
+  verified: { status: 'processing', label: '처리 시작' },
+};
+
+const state = {
+  activeTicketId: null,
+  auditCursor: null,
+  connected: false,
+};
+
+function label(group, value) {
+  return LABELS[group]?.[value] ?? String(value ?? '-');
+}
+
+function tone(group, value) {
+  return TONES[group]?.[value] ?? '';
+}
 
 function apiBaseUrl() {
   const cfg = globalThis.CLASSTIME_ADMIN_CONFIG || {};
   return typeof cfg.apiBaseUrl === 'string' ? cfg.apiBaseUrl.replace(/\/+$/, '') : '';
 }
 
+function environmentLabel(base) {
+  if (!base) return 'API 미설정';
+  try {
+    const host = new URL(base).host;
+    return /(^|[-.])dev([-.]|$)/.test(host) ? `개발 환경 · ${host}` : host;
+  } catch {
+    return 'API 주소 오류';
+  }
+}
+
+let auth = null;
+let expiryTimer = null;
+
+class AdminApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const SESSION_EXPIRED = '세션이 만료되었습니다. 다시 로그인하세요.';
+const NOT_OPERATOR = '운영자 권한이 없는 계정입니다. 이 콘솔은 ClassTime 운영자만 쓸 수 있습니다.';
+
+// 비밀번호 재설정은 계정 페이지의 기존 흐름을 쓴다(https 주소만).
+function passwordResetUrl(cfg) {
+  try {
+    const u = new URL(String(cfg?.passwordResetUrl || ''));
+    return u.protocol === 'https:' && !u.username && !u.password ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+
 function getToken() {
-  const el = document.getElementById('admin-token');
-  return el ? el.value.trim() : '';
+  return auth?.getToken() || '';
 }
 
-function setStatus(text) {
+function setStatus(text, kind = '') {
   const el = document.getElementById('ops-status-msg');
-  if (el) el.textContent = text;
+  if (!el) return;
+  el.textContent = text;
+  if (kind) el.dataset.tone = kind;
+  else delete el.dataset.tone;
 }
 
-// UI mirrors the server guard; it is not an authorization boundary.
+function setConnection(stateName, text) {
+  const el = document.getElementById('ops-conn');
+  if (!el) return;
+  el.dataset.state = stateName;
+  el.textContent = text;
+}
+
+// 운영 정책상 잠금. 서버도 같은 규칙으로 거부한다.
 function featureFlagAction(flag) {
   if (flag.code === 'payment_checkout' || flag.code === 'free_launch_mode') {
     return { disabled: true, label: '잠금 (운영 정책)' };
@@ -34,404 +143,794 @@ function formatBytes(bytes) {
   return `${n} B`;
 }
 
+function formatDateTime(value) {
+  if (!value) return '-';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '-';
+  return new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
+}
+
+function shortId(id) {
+  return typeof id === 'string' && id.length > 8 ? `${id.slice(0, 8)}…` : String(id ?? '-');
+}
+
 async function adminFetch(path, options = {}) {
   const base = apiBaseUrl();
-  if (!base) throw new Error('API 엔드포인트가 설정되지 않았습니다.');
+  if (!base) throw new Error('API 주소가 설정되지 않았습니다. 배포 설정(config.js)을 확인하세요.');
   const token = getToken();
-  if (!token) throw new Error('운영자 액세스 토큰을 입력하세요.');
+  if (!token) {
+    endSession({ message: SESSION_EXPIRED });
+    throw new AdminApiError(SESSION_EXPIRED, 401);
+  }
   const headers = {
     Authorization: `Bearer ${token}`,
     ...(options.headers || {}),
   };
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(`${base}${path}`, { ...options, headers });
+  let res;
+  try {
+    res = await fetch(`${base}${path}`, { ...options, headers, cache: 'no-store', credentials: 'omit' });
+  } catch {
+    throw new Error('서버에 연결하지 못했습니다. 네트워크와 API 주소를 확인하세요.');
+  }
   const json = await res.json().catch(() => null);
   if (!res.ok) {
-    throw new Error(json?.error?.message || `요청 실패 (${res.status})`);
+    if (res.status === 401) {
+      endSession({ message: SESSION_EXPIRED });
+      throw new AdminApiError(SESSION_EXPIRED, 401);
+    }
+    if (res.status === 403) throw new AdminApiError(NOT_OPERATOR, 403);
+    throw new AdminApiError(json?.error?.message || `요청 실패 (${res.status})`, res.status);
   }
   return json;
 }
 
-function makeItemCard(titleText, subText, actions = []) {
-  const card = document.createElement('div');
-  card.className = 'ops-card-sub ops-row ops-between';
-  const left = document.createElement('div');
-  const title = document.createElement('strong');
-  title.textContent = titleText;
-  const sub = document.createElement('div');
-  sub.className = 'ops-muted';
-  sub.textContent = subText;
-  left.append(title, sub);
-  const right = document.createElement('div');
-  right.className = 'ops-row';
-  for (const act of actions) right.append(act);
-  card.append(left, right);
+// 버튼을 잠근 채 요청하고, 성공하면 onDone을 부른다. 같은 버튼의 중복 요청을 막는다.
+function runAction(button, task, { confirmText, onDone, success } = {}) {
+  if (confirmText && !globalThis.confirm(confirmText)) return;
+  if (button) button.disabled = true;
+  Promise.resolve()
+    .then(task)
+    .then(async (result) => {
+      if (success) setStatus(success, 'ok');
+      if (onDone) await onDone(result);
+    })
+    .catch((err) => setStatus(err.message, 'error'))
+    .finally(() => {
+      if (button && button.isConnected) button.disabled = false;
+    });
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function pill(text, toneName) {
+  const node = el('span', 'ops-pill', text);
+  if (toneName) node.dataset.tone = toneName;
+  return node;
+}
+
+function button(text, onClick, variant = '') {
+  const node = el('button', variant ? `ops-btn ${variant}` : 'ops-btn', text);
+  node.type = 'button';
+  node.addEventListener('click', () => onClick(node));
+  return node;
+}
+
+function makeItem({ title, pills = [], sub, body, actions = [] }) {
+  const card = el('div', 'ops-card-sub ops-item');
+  const main = el('div', 'ops-item-main');
+  const head = el('div', 'ops-item-title');
+  head.append(el('span', '', title), ...pills);
+  main.append(head);
+  if (sub) main.append(el('div', 'ops-muted', sub));
+  if (body) main.append(el('p', 'ops-body', body));
+  card.append(main);
+  if (actions.length) {
+    const right = el('div', 'ops-item-actions');
+    right.append(...actions);
+    card.append(right);
+  }
   return card;
 }
 
+function fill(rootId, nodes, emptyText) {
+  const root = document.getElementById(rootId);
+  if (!root) return;
+  root.replaceChildren(...nodes);
+  if (nodes.length === 0) root.append(el('p', 'ops-empty', emptyText));
+}
+
+function setCount(id, value) {
+  const node = document.getElementById(id);
+  if (!node) return;
+  node.textContent = String(value);
+  node.hidden = !(value > 0);
+}
+
 function renderOverview(data) {
-  const metricsRoot = document.getElementById('overview-metrics');
-  if (metricsRoot) {
-    metricsRoot.replaceChildren();
-    const entries = [
-      ['가입 사용자', `${data.metrics.registeredUsers}명`],
-      ['최근 활성 사용자(30일)', `${data.metrics.recentActiveUsers}명`],
-      ['게시 수업 수', `${data.metrics.publishedWorkspaces}개`],
-      ['R2 저장소 사용량', formatBytes(data.metrics.totalStorageBytes)],
-      ['대기 문의', `${data.queues.supportPending}건`],
-      ['활성 장애', `${data.queues.activeIncidents}건`],
-    ];
-    for (const [label, value] of entries) {
-      const box = document.createElement('div');
-      box.className = 'ops-card-sub';
-      const k = document.createElement('div');
-      k.className = 'ops-muted';
-      k.textContent = label;
-      const v = document.createElement('strong');
-      v.textContent = value;
-      box.append(k, v);
-      metricsRoot.append(box);
-    }
-  }
+  const q = data.queues || {};
+  const metrics = [
+    ['가입 사용자', `${data.metrics.registeredUsers}명`],
+    ['최근 30일 활성', `${data.metrics.recentActiveUsers}명`],
+    ['게시 수업', `${data.metrics.publishedWorkspaces}개`],
+    ['R2 사용량', formatBytes(data.metrics.totalStorageBytes)],
+    ['답변할 문의', `${q.supportPending ?? 0}건`, q.supportPending > 0 ? 'warn' : ''],
+    ['활성 장애', `${q.activeIncidents ?? 0}건`, q.activeIncidents > 0 ? 'err' : ''],
+    ['메일 대기', `${q.emailPending ?? 0}건`, q.emailStaleSends > 0 ? 'warn' : ''],
+    ['멈춘 작업', `${q.staleJobs ?? 0}건`, q.staleJobs > 0 ? 'warn' : ''],
+  ];
+  fill(
+    'overview-metrics',
+    metrics.map(([k, v, t]) => {
+      const box = el('div', 'ops-metric');
+      if (t) box.dataset.tone = t;
+      box.append(el('span', 'ops-muted', k), el('strong', '', v));
+      return box;
+    }),
+    '',
+  );
 
-  const alertsRoot = document.getElementById('overview-alerts');
-  if (alertsRoot) {
-    alertsRoot.replaceChildren();
-    if (!data.abuseIndicators || data.abuseIndicators.length === 0) {
-      const p = document.createElement('p');
-      p.className = 'ops-muted';
-      p.textContent = '감지된 비정상 요청이나 한도 경보가 없습니다.';
-      alertsRoot.append(p);
-    } else {
-      for (const ind of data.abuseIndicators) {
-        alertsRoot.append(makeItemCard(`[${ind.severity}] ${ind.code}`, `${ind.message} (${ind.count})`));
-      }
-    }
-  }
+  fill(
+    'overview-alerts',
+    (data.abuseIndicators || []).map((ind) =>
+      makeItem({
+        title: ind.message,
+        pills: [pill(label('alertSeverity', ind.severity), tone('alertSeverity', ind.severity))],
+        sub: `${ind.code} · ${ind.count}건`,
+      }),
+    ),
+    '감지된 경보가 없습니다.',
+  );
 
-  const budgetsRoot = document.getElementById('overview-budgets');
-  if (budgetsRoot) {
-    budgetsRoot.replaceChildren();
-    for (const b of data.budgets || []) {
-      budgetsRoot.append(
-        makeItemCard(
-          `${b.componentCode} · ${b.metric}`,
-          `상태: ${b.budgetStatus} · 관측: ${b.observedAmount ?? '-'} / 한도: ${b.limitAmount} ${b.unit}`,
+  fill(
+    'overview-budgets',
+    (data.budgets || []).map((b) =>
+      makeItem({
+        title: `${b.componentCode} · ${b.metric}`,
+        pills: [pill(label('budgetStatus', b.budgetStatus), tone('budgetStatus', b.budgetStatus))],
+        sub: `${b.observedAmount ?? '-'} / ${b.limitAmount} ${b.unit} · 수집 ${formatDateTime(b.collectedAt)}`,
+      }),
+    ),
+    '등록된 한도가 없습니다.',
+  );
+
+  setCount('count-incidents', q.activeIncidents ?? 0);
+  setCount('count-support', q.supportPending ?? 0);
+  const synced = document.getElementById('overview-synced');
+  if (synced) synced.textContent = `마지막 동기화 ${formatDateTime(new Date().toISOString())}`;
+}
+
+function renderFlags(flags) {
+  fill(
+    'flags-list',
+    flags.map((flag) => {
+      const action = featureFlagAction(flag);
+      const actions = [];
+      const btn = button(action.label, (node) =>
+        runAction(
+          node,
+          () =>
+            adminFetch(`/v1/admin/feature-flags/${encodeURIComponent(flag.code)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ enabled: !flag.enabled }),
+            }),
+          {
+            confirmText: CONFIRM_FLAGS.has(flag.code)
+              ? `${FLAG_NAMES[flag.code] || flag.code}을(를) ${flag.enabled ? '끕니다' : '켭니다'}. 계속할까요?`
+              : undefined,
+            success: `${FLAG_NAMES[flag.code] || flag.code} ${flag.enabled ? '끔' : '켬'}`,
+            onDone: loadAllPanels,
+          },
         ),
       );
-    }
-  }
+      btn.disabled = action.disabled;
+      actions.push(btn);
+      return makeItem({
+        title: FLAG_NAMES[flag.code] || flag.code,
+        pills: [pill(flag.enabled ? '켜짐' : '꺼짐', flag.enabled ? 'ok' : '')],
+        sub: `${flag.code} · ${flag.description}`,
+        actions,
+      });
+    }),
+    '플래그가 없습니다.',
+  );
+}
+
+function renderComponents(components) {
+  fill(
+    'components-admin-list',
+    components.map((comp) => {
+      const select = el('select');
+      select.setAttribute('aria-label', `${comp.name} 상태`);
+      for (const value of ['operational', 'degraded', 'maintenance', 'outage']) {
+        const opt = el('option', '', label('componentStatus', value));
+        opt.value = value;
+        opt.selected = value === comp.status;
+        select.append(opt);
+      }
+      select.addEventListener('change', () =>
+        runAction(
+          select,
+          () =>
+            adminFetch(`/v1/admin/components/${encodeURIComponent(comp.code)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ status: select.value }),
+            }),
+          { success: `${comp.name}: ${label('componentStatus', select.value)}`, onDone: loadAllPanels },
+        ),
+      );
+      const field = el('div', 'ops-field');
+      field.append(select);
+      return makeItem({
+        title: comp.name,
+        pills: [pill(label('componentStatus', comp.status), tone('componentStatus', comp.status))],
+        sub: `${comp.code} · 확인 ${formatDateTime(comp.observedAt)}`,
+        actions: [field],
+      });
+    }),
+    '구성 요소가 없습니다.',
+  );
+}
+
+function renderIncidents(incidents) {
+  const nextStatus = { investigating: 'identified', identified: 'monitoring', monitoring: 'resolved' };
+  fill(
+    'incidents-admin-list',
+    incidents.map((inc) => {
+      const actions = [];
+      const next = nextStatus[inc.status];
+      if (next) {
+        actions.push(
+          button(next === 'resolved' ? '해결 완료' : `${label('incidentStatus', next)}(으)로`, (node) =>
+            runAction(
+              node,
+              () =>
+                adminFetch(`/v1/admin/incidents/${inc.id}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ status: next }),
+                }),
+              {
+                confirmText: next === 'resolved' ? `"${inc.title}" 장애를 해결 처리할까요?` : undefined,
+                success: `장애 상태: ${label('incidentStatus', next)}`,
+                onDone: loadAllPanels,
+              },
+            ),
+          ),
+        );
+      }
+      return makeItem({
+        title: inc.title,
+        pills: [
+          pill(label('severity', inc.severity), tone('severity', inc.severity)),
+          pill(label('incidentStatus', inc.status), tone('incidentStatus', inc.status)),
+        ],
+        sub: `${inc.componentCode} · 시작 ${formatDateTime(inc.openedAt)}${inc.resolvedAt ? ` · 해결 ${formatDateTime(inc.resolvedAt)}` : ''}${inc.publicVisible ? '' : ' · 비공개'}`,
+        actions,
+      });
+    }),
+    '등록된 장애가 없습니다.',
+  );
+}
+
+function renderAnnouncements(announcements) {
+  fill(
+    'announcements-admin-list',
+    announcements.map((ann) => {
+      const actions = [];
+      if (ann.status !== 'withdrawn') {
+        actions.push(
+          button(
+            '철회',
+            (node) =>
+              runAction(
+                node,
+                () =>
+                  adminFetch(`/v1/admin/announcements/${ann.id}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ status: 'withdrawn' }),
+                  }),
+                { confirmText: `"${ann.title}" 공지를 철회할까요?`, success: '공지를 철회했습니다.', onDone: loadAllPanels },
+              ),
+            'danger',
+          ),
+        );
+      }
+      return makeItem({
+        title: ann.title,
+        pills: [
+          pill(label('announcementKind', ann.kind), ann.kind === 'security' ? 'err' : 'info'),
+          pill(label('announcementStatus', ann.status), tone('announcementStatus', ann.status)),
+        ],
+        sub: `대상 ${label('announcementAudience', ann.audience)} · ${formatDateTime(ann.startsAt)}부터`,
+        actions,
+      });
+    }),
+    '게시한 공지가 없습니다.',
+  );
+}
+
+function renderTickets(tickets) {
+  fill(
+    'support-admin-list',
+    tickets.map((t) => {
+      const item = makeItem({
+        title: t.subject,
+        pills: [pill(label('ticketStatus', t.status), tone('ticketStatus', t.status))],
+        sub: `${label('ticketCategory', t.category)} · 메시지 ${t.customerMessageCount}건 · ${formatDateTime(t.createdAt)}${t.assignedAdminId ? ' · 배정됨' : ''}`,
+        actions: [button('열기', (node) => runAction(node, () => loadAdminTicket(t.id)))],
+      });
+      item.dataset.ticketId = t.id;
+      if (t.id === state.activeTicketId) item.classList.add('is-selected');
+      return item;
+    }),
+    '해당하는 문의가 없습니다.',
+  );
+}
+
+function renderPrivacy(requests) {
+  fill(
+    'privacy-requests-list',
+    requests.map((req) => {
+      const next = PRIVACY_NEXT[req.status];
+      const actions = next
+        ? [
+            button(next.label, (node) =>
+              runAction(
+                node,
+                () =>
+                  adminFetch(`/v1/admin/privacy-requests/${req.id}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ status: next.status }),
+                  }),
+                {
+                  confirmText: `${label('privacyKind', req.kind)} 요청을 "${label('privacyStatus', next.status)}" 상태로 바꿉니다. 계속할까요?`,
+                  success: `요청 상태: ${label('privacyStatus', next.status)}`,
+                  onDone: loadAllPanels,
+                },
+              ),
+            ),
+          ]
+        : [];
+      return makeItem({
+        title: `${label('privacyKind', req.kind)} 요청`,
+        pills: [pill(label('privacyStatus', req.status), tone('privacyStatus', req.status))],
+        sub: `사용자 ${shortId(req.subjectUserId)} · 접수 ${formatDateTime(req.createdAt)}`,
+        actions,
+      });
+    }),
+    '처리할 요청이 없습니다.',
+  );
+  setCount('count-privacy', requests.filter((r) => r.status === 'received').length);
+}
+
+function renderErrors(errors) {
+  fill(
+    'errors-admin-list',
+    errors.map((err) =>
+      makeItem({
+        title: err.summary,
+        pills: [pill(label('errorSource', err.source), 'err')],
+        sub: `${err.code} · ${formatDateTime(err.occurredAt)}`,
+      }),
+    ),
+    '최근 오류가 없습니다.',
+  );
+}
+
+function auditItem(log) {
+  return makeItem({
+    title: log.action,
+    pills: [pill(label('auditResult', log.result), tone('auditResult', log.result))],
+    sub: `${log.actorKind} · ${log.targetType} · ${formatDateTime(log.createdAt)}`,
+  });
+}
+
+function renderAudit(page, append = false) {
+  const rows = (page.data || []).map(auditItem);
+  if (append) document.getElementById('audit-admin-list')?.append(...rows);
+  else fill('audit-admin-list', rows, '감사 기록이 없습니다.');
+  state.auditCursor = page.page?.nextCursor ?? null;
+  const more = document.getElementById('btn-audit-more');
+  if (more) more.hidden = !state.auditCursor;
+}
+
+function supportQuery() {
+  const status = document.getElementById('support-filter')?.value || '';
+  return status ? `?status=${encodeURIComponent(status)}` : '';
 }
 
 async function loadAllPanels() {
-  const [overview, flags, components, incidents, announcements, tickets, privacy, errors, audits] = await Promise.all([
-    adminFetch('/v1/admin/overview'),
-    adminFetch('/v1/admin/feature-flags'),
-    adminFetch('/v1/admin/components'),
-    adminFetch('/v1/admin/incidents'),
-    adminFetch('/v1/admin/announcements'),
-    adminFetch('/v1/admin/support-tickets'),
-    adminFetch('/v1/admin/privacy-requests'),
-    adminFetch('/v1/admin/errors'),
-    adminFetch('/v1/admin/audit-logs'),
-  ]);
-
-  renderOverview(overview.data);
-
-  const flagsRoot = document.getElementById('flags-list');
-  if (flagsRoot) {
-    flagsRoot.replaceChildren();
-    for (const flag of flags.data || []) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'ops-btn';
-      const action = featureFlagAction(flag);
-      btn.disabled = action.disabled;
-      btn.textContent = action.label;
-      if (!action.disabled) {
-        btn.addEventListener('click', () => {
-          adminFetch(`/v1/admin/feature-flags/${flag.code}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ enabled: !flag.enabled }),
-          })
-            .then(() => loadAllPanels())
-            .catch((err) => setStatus(err.message));
-        });
-      }
-      flagsRoot.append(makeItemCard(`${flag.code} (${flag.enabled ? 'ON' : 'OFF'})`, flag.description, [btn]));
-    }
+  setConnection('busy', '불러오는 중');
+  try {
+    const [overview, flags, components, incidents, announcements, tickets, privacy, errors, audits] = await Promise.all([
+      adminFetch('/v1/admin/overview'),
+      adminFetch('/v1/admin/feature-flags'),
+      adminFetch('/v1/admin/components'),
+      adminFetch('/v1/admin/incidents'),
+      adminFetch('/v1/admin/announcements'),
+      adminFetch(`/v1/admin/support-tickets${supportQuery()}`),
+      adminFetch('/v1/admin/privacy-requests'),
+      adminFetch('/v1/admin/errors'),
+      adminFetch('/v1/admin/audit-logs'),
+    ]);
+    renderOverview(overview.data);
+    renderFlags(flags.data || []);
+    renderComponents(components.data || []);
+    renderIncidents(incidents.data || []);
+    renderAnnouncements(announcements.data || []);
+    renderTickets(tickets.data || []);
+    renderPrivacy(privacy.data || []);
+    renderErrors(errors.data || []);
+    renderAudit(audits);
+    setConnected(true);
+    setConnection('ok', '연결됨');
+  } catch (err) {
+    setConnection('error', '연결 오류');
+    throw err;
   }
+}
 
-  const compRoot = document.getElementById('components-admin-list');
-  if (compRoot) {
-    compRoot.replaceChildren();
-    for (const comp of components.data || []) {
-      const btnDegraded = document.createElement('button');
-      btnDegraded.type = 'button';
-      btnDegraded.className = 'ops-btn';
-      btnDegraded.textContent = comp.status === 'operational' ? '지연 표시' : '정상 복구';
-      btnDegraded.addEventListener('click', () => {
-        const nextStatus = comp.status === 'operational' ? 'degraded' : 'operational';
-        adminFetch(`/v1/admin/components/${comp.code}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ status: nextStatus }),
-        })
-          .then(() => loadAllPanels())
-          .catch((err) => setStatus(err.message));
-      });
-      compRoot.append(makeItemCard(comp.name, `${comp.code} · ${comp.status}`, [btnDegraded]));
-    }
-  }
-
-  const incRoot = document.getElementById('incidents-admin-list');
-  if (incRoot) {
-    incRoot.replaceChildren();
-    for (const inc of incidents.data || []) {
-      const actions = [];
-      if (inc.status !== 'resolved') {
-        const btnResolve = document.createElement('button');
-        btnResolve.type = 'button';
-        btnResolve.className = 'ops-btn';
-        btnResolve.textContent = '해결 완료';
-        btnResolve.addEventListener('click', () => {
-          adminFetch(`/v1/admin/incidents/${inc.id}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ status: 'resolved' }),
-          })
-            .then(() => loadAllPanels())
-            .catch((err) => setStatus(err.message));
-        });
-        actions.push(btnResolve);
-      }
-      incRoot.append(makeItemCard(`[${inc.severity}] ${inc.title}`, `${inc.componentCode} · ${inc.status}`, actions));
-    }
-  }
-
-  const annRoot = document.getElementById('announcements-admin-list');
-  if (annRoot) {
-    annRoot.replaceChildren();
-    for (const ann of announcements.data || []) {
-      const actions = [];
-      if (ann.status !== 'withdrawn') {
-        const btnW = document.createElement('button');
-        btnW.type = 'button';
-        btnW.className = 'ops-btn';
-        btnW.textContent = '철회';
-        btnW.addEventListener('click', () => {
-          adminFetch(`/v1/admin/announcements/${ann.id}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ status: 'withdrawn' }),
-          })
-            .then(() => loadAllPanels())
-            .catch((err) => setStatus(err.message));
-        });
-        actions.push(btnW);
-      }
-      annRoot.append(makeItemCard(`[${ann.kind}] ${ann.title}`, `${ann.audience} · ${ann.status}`, actions));
-    }
-  }
-
-  const supportRoot = document.getElementById('support-admin-list');
-  if (supportRoot) {
-    supportRoot.replaceChildren();
-    for (const t of tickets.data || []) {
-      const btnOpen = document.createElement('button');
-      btnOpen.type = 'button';
-      btnOpen.className = 'ops-btn';
-      btnOpen.textContent = '열기';
-      btnOpen.addEventListener('click', () => loadAdminTicket(t.id).catch((err) => setStatus(err.message)));
-      supportRoot.append(makeItemCard(t.subject, `${t.category} · ${t.status} · 메시지 ${t.customerMessageCount}건`, [btnOpen]));
-    }
-  }
-
-  const privRoot = document.getElementById('privacy-requests-list');
-  if (privRoot) {
-    privRoot.replaceChildren();
-    for (const req of privacy.data || []) {
-      const actions = [];
-      if (req.status === 'received') {
-        const btnV = document.createElement('button');
-        btnV.type = 'button';
-        btnV.className = 'ops-btn';
-        btnV.textContent = '본인 확인 완료';
-        btnV.addEventListener('click', () => {
-          adminFetch(`/v1/admin/privacy-requests/${req.id}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ status: 'verified' }),
-          })
-            .then(() => loadAllPanels())
-            .catch((err) => setStatus(err.message));
-        });
-        actions.push(btnV);
-      }
-      privRoot.append(makeItemCard(`${req.kind} (${req.status})`, `대상 사용자: ${req.subjectUserId}`, actions));
-    }
-  }
-
-  const errRoot = document.getElementById('errors-admin-list');
-  if (errRoot) {
-    errRoot.replaceChildren();
-    for (const err of errors.data || []) {
-      errRoot.append(makeItemCard(`[${err.source}] ${err.code}`, `${err.summary} · ${err.occurredAt}`));
-    }
-  }
-
-  const auditRoot = document.getElementById('audit-admin-list');
-  if (auditRoot) {
-    auditRoot.replaceChildren();
-    for (const log of audits.data || []) {
-      auditRoot.append(makeItemCard(`${log.action} (${log.result})`, `${log.actorKind} · ${log.targetType} · ${log.createdAt}`));
-    }
-  }
-
-  setStatus('운영 데이터 동기화 완료');
+async function loadTickets() {
+  const res = await adminFetch(`/v1/admin/support-tickets${supportQuery()}`);
+  renderTickets(res.data || []);
 }
 
 async function loadAdminTicket(ticketId) {
   const res = await adminFetch(`/v1/admin/support-tickets/${ticketId}`);
   const detail = res.data;
-  activeTicketId = detail.ticket.id;
+  state.activeTicketId = detail.ticket.id;
   const box = document.getElementById('support-admin-detail');
   if (box) box.hidden = false;
+  const empty = document.getElementById('support-admin-empty');
+  if (empty) empty.hidden = true;
   const subj = document.getElementById('admin-ticket-subject');
-  if (subj) subj.textContent = `${detail.ticket.subject} (${detail.ticket.status})`;
-  const msgRoot = document.getElementById('admin-ticket-messages');
-  if (msgRoot) {
-    msgRoot.replaceChildren();
-    for (const msg of detail.messages || []) {
-      msgRoot.append(makeItemCard(`${msg.senderKind} · ${msg.visibility}`, msg.body));
-    }
+  if (subj) {
+    subj.replaceChildren(
+      el('span', '', `${detail.ticket.subject} `),
+      pill(label('ticketStatus', detail.ticket.status), tone('ticketStatus', detail.ticket.status)),
+    );
+  }
+  fill(
+    'admin-ticket-messages',
+    (detail.messages || []).map((msg) =>
+      makeItem({
+        title: label('sender', msg.senderKind),
+        pills: [pill(label('visibility', msg.visibility), msg.visibility === 'internal' ? 'warn' : '')],
+        sub: formatDateTime(msg.createdAt),
+        body: msg.body,
+      }),
+    ),
+    '메시지가 없습니다.',
+  );
+  for (const node of document.querySelectorAll('#support-admin-list .ops-item')) {
+    node.classList.toggle('is-selected', node.dataset.ticketId === state.activeTicketId);
   }
 }
 
 async function searchUsers(q) {
   const query = q ? `?q=${encodeURIComponent(q)}` : '';
   const res = await adminFetch(`/v1/admin/users${query}`);
-  const root = document.getElementById('users-admin-list');
-  if (!root) return;
-  root.replaceChildren();
-  for (const user of res.data || []) {
-    const btnSusp = document.createElement('button');
-    btnSusp.type = 'button';
-    btnSusp.className = 'ops-btn';
-    btnSusp.textContent = '이용 제한';
-    btnSusp.addEventListener('click', () => {
-      adminFetch(`/v1/admin/users/${user.id}:suspend`, {
-        method: 'POST',
-        body: JSON.stringify({ reason: 'operator_action' }),
-      })
-        .then(() => setStatus(`계정 제한 적용: ${user.id}`))
-        .catch((err) => setStatus(err.message));
-    });
-    const btnUnsusp = document.createElement('button');
-    btnUnsusp.type = 'button';
-    btnUnsusp.className = 'ops-btn';
-    btnUnsusp.textContent = '제한 해제';
-    btnUnsusp.addEventListener('click', () => {
-      adminFetch(`/v1/admin/users/${user.id}:unsuspend`, { method: 'POST' })
-        .then(() => setStatus(`계정 제한 해제: ${user.id}`))
-        .catch((err) => setStatus(err.message));
-    });
-    root.append(makeItemCard(`${user.displayName} (${user.roles.join(', ') || 'none'})`, user.id, [btnSusp, btnUnsusp]));
+  fill(
+    'users-admin-list',
+    (res.data || []).map((user) => {
+      const isAdmin = (user.roles || []).includes('admin');
+      const restrict = (suspend) => (node) =>
+        runAction(
+          node,
+          () =>
+            adminFetch(`/v1/admin/users/${user.id}:${suspend ? 'suspend' : 'unsuspend'}`, {
+              method: 'POST',
+              ...(suspend ? { body: JSON.stringify({ reason: 'operator_action' }) } : {}),
+            }),
+          {
+            confirmText: suspend
+              ? `${user.displayName} 계정의 이용을 제한합니다. 로그인한 세션도 끊깁니다. 계속할까요?`
+              : `${user.displayName} 계정의 제한을 해제할까요?`,
+            success: `${user.displayName}: ${suspend ? '이용 제한' : '제한 해제'}`,
+          },
+        );
+      const actions = [button('제한 해제', restrict(false))];
+      const suspendBtn = button('이용 제한', restrict(true), 'danger');
+      if (isAdmin) suspendBtn.disabled = true;
+      actions.unshift(suspendBtn);
+      return makeItem({
+        title: user.displayName,
+        pills: (user.roles || []).map((r) => pill(label('role', r), r === 'admin' ? 'info' : '')),
+        sub: `ID ${user.id} · 가입 ${formatDateTime(user.createdAt)}`,
+        actions,
+      });
+    }),
+    '검색 결과가 없습니다.',
+  );
+}
+
+function setConnected(connected) {
+  state.connected = connected;
+  const node = document.getElementById('btn-collect-usage');
+  if (node) node.disabled = !connected;
+}
+
+function showSignedIn(session) {
+  const loginForm = document.getElementById('login-form');
+  const bar = document.getElementById('session-bar');
+  const area = document.getElementById('console-area');
+  if (loginForm) loginForm.hidden = true;
+  if (bar) bar.hidden = false;
+  if (area) area.hidden = false;
+  const info = document.getElementById('session-info');
+  if (info) info.textContent = `${session.email} 로 로그인 · 세션 만료 ${formatDateTime(new Date(session.expiresAt).toISOString())}`;
+  const title = document.getElementById('auth-title');
+  if (title) title.textContent = '운영자 세션';
+  clearTimeout(expiryTimer);
+  expiryTimer = setTimeout(() => endSession({ message: SESSION_EXPIRED }), Math.max(0, session.expiresAt - Date.now()));
+}
+
+// 세션을 끝내고 화면 데이터를 지운다. signOut이면 서버 세션도 끝낸다.
+function endSession({ message = '', signOut = false } = {}) {
+  clearTimeout(expiryTimer);
+  expiryTimer = null;
+  if (signOut) auth?.signOut();
+  else auth?.clear();
+  setConnected(false);
+  resetPanels();
+  const loginForm = document.getElementById('login-form');
+  const bar = document.getElementById('session-bar');
+  const area = document.getElementById('console-area');
+  if (loginForm) loginForm.hidden = false;
+  if (bar) bar.hidden = true;
+  if (area) area.hidden = true;
+  const password = document.getElementById('login-password');
+  if (password) password.value = '';
+  const title = document.getElementById('auth-title');
+  if (title) title.textContent = '운영자 로그인';
+  setConnection('idle', '로그인 전');
+  if (message) setStatus(message, signOut ? '' : 'error');
+}
+
+async function signInAndLoad() {
+  if (!auth) throw new Error(AUTH_MESSAGES.not_configured);
+  const email = document.getElementById('login-email')?.value || '';
+  const passwordInput = document.getElementById('login-password');
+  const password = passwordInput?.value || '';
+  setConnection('busy', '로그인 중');
+  const result = await auth.signIn({ email, password });
+  if (passwordInput) passwordInput.value = '';
+  if (!result.ok) {
+    setConnection('error', '로그인 실패');
+    throw new Error(AUTH_MESSAGES[result.code] || AUTH_MESSAGES.unavailable);
   }
+  try {
+    await loadAllPanels();
+  } catch (err) {
+    // 학생·일반 계정 등 운영자가 아니면 서버가 403으로 거부한다. 세션을 바로 끝낸다.
+    const denied = err instanceof AdminApiError && err.status === 403;
+    endSession({ signOut: true });
+    setConnection('error', denied ? '권한 없음' : '연결 오류');
+    throw err;
+  }
+  showSignedIn(auth.session());
+}
+
+function resetPanels() {
+  const waiting = '로그인하면 표시됩니다.';
+  for (const id of [
+    'overview-alerts',
+    'overview-budgets',
+    'flags-list',
+    'components-admin-list',
+    'incidents-admin-list',
+    'announcements-admin-list',
+    'support-admin-list',
+    'users-admin-list',
+    'privacy-requests-list',
+    'errors-admin-list',
+    'audit-admin-list',
+  ]) {
+    fill(id, [], waiting);
+  }
+  fill('overview-metrics', [], waiting);
+  for (const id of ['count-incidents', 'count-support', 'count-privacy']) setCount(id, 0);
+  state.activeTicketId = null;
+  state.auditCursor = null;
+  const detail = document.getElementById('support-admin-detail');
+  if (detail) detail.hidden = true;
+  const empty = document.getElementById('support-admin-empty');
+  if (empty) empty.hidden = false;
+  const more = document.getElementById('btn-audit-more');
+  if (more) more.hidden = true;
+  const synced = document.getElementById('overview-synced');
+  if (synced) synced.textContent = '로그인하면 최신 값을 불러옵니다.';
 }
 
 function initTabs() {
-  const tabs = document.querySelectorAll('.ops-tab');
+  const tabs = [...document.querySelectorAll('.ops-tab')];
   const panels = document.querySelectorAll('.ops-panel');
-  for (const tab of tabs) {
-    tab.addEventListener('click', () => {
-      const target = tab.dataset.tab;
-      for (const t of tabs) t.classList.toggle('active', t === tab);
-      for (const p of panels) p.hidden = p.dataset.panel !== target;
+  const select = (tab, focus = false) => {
+    for (const t of tabs) {
+      const on = t === tab;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+    }
+    for (const p of panels) p.hidden = p.dataset.panel !== tab.dataset.tab;
+    if (focus) tab.focus();
+  };
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => select(tab));
+    tab.addEventListener('keydown', (e) => {
+      const keys = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 };
+      if (!(e.key in keys)) return;
+      e.preventDefault();
+      select(tabs[(keys[e.key] + tabs.length) % tabs.length], true);
     });
-  }
+  });
 }
 
 function init() {
   initTabs();
+  resetPanels();
+  const cfg = globalThis.CLASSTIME_ADMIN_CONFIG || {};
+  auth = createAdminAuth({ config: cfg });
+  const envLabel = document.getElementById('ops-env-label');
+  if (envLabel) envLabel.textContent = environmentLabel(apiBaseUrl());
+  if (!apiBaseUrl() || !auth) setStatus(AUTH_MESSAGES.not_configured, 'error');
+  const reset = document.getElementById('password-reset-link');
+  const resetUrl = passwordResetUrl(cfg);
+  if (reset && resetUrl) {
+    reset.href = resetUrl;
+    reset.hidden = false;
+  }
 
-  document.getElementById('btn-connect')?.addEventListener('click', () => {
-    loadAllPanels().catch((err) => setStatus(err.message));
+  document.getElementById('login-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    runAction(document.getElementById('btn-login'), signInAndLoad, { success: '로그인했습니다.' });
   });
 
-  document.getElementById('btn-collect-usage')?.addEventListener('click', () => {
-    adminFetch('/v1/admin/usage:collect', { method: 'POST' })
-      .then(() => loadAllPanels())
-      .catch((err) => setStatus(err.message));
+  document.getElementById('btn-logout')?.addEventListener('click', () => {
+    endSession({ signOut: true, message: '로그아웃했습니다.' });
+  });
+
+  document.getElementById('btn-refresh')?.addEventListener('click', (e) => {
+    runAction(e.currentTarget, loadAllPanels, { success: '새로 고쳤습니다.' });
+  });
+
+  document.getElementById('btn-collect-usage')?.addEventListener('click', (e) => {
+    runAction(e.currentTarget, () => adminFetch('/v1/admin/usage:collect', { method: 'POST' }), {
+      success: '사용량을 수집했습니다.',
+      onDone: loadAllPanels,
+    });
   });
 
   document.getElementById('incident-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    const form = e.currentTarget;
     const componentCode = document.getElementById('inc-component')?.value || 'api';
     const severity = document.getElementById('inc-severity')?.value || 'minor';
     const title = document.getElementById('inc-title')?.value.trim() || '';
     const initialMessage = document.getElementById('inc-message')?.value.trim() || undefined;
-    adminFetch('/v1/admin/incidents', {
-      method: 'POST',
-      body: JSON.stringify({ componentCode, severity, title, publicVisible: true, ...(initialMessage ? { initialMessage } : {}) }),
-    })
-      .then(() => {
-        e.target.reset();
-        return loadAllPanels();
-      })
-      .catch((err) => setStatus(err.message));
+    runAction(
+      form.querySelector('button[type="submit"]'),
+      () =>
+        adminFetch('/v1/admin/incidents', {
+          method: 'POST',
+          body: JSON.stringify({ componentCode, severity, title, publicVisible: true, ...(initialMessage ? { initialMessage } : {}) }),
+        }),
+      {
+        confirmText: `상태 페이지에 "${title}" 장애를 공개 등록합니다. 계속할까요?`,
+        success: '장애를 등록했습니다.',
+        onDone: () => {
+          form.reset();
+          return loadAllPanels();
+        },
+      },
+    );
   });
 
   document.getElementById('announcement-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    const form = e.currentTarget;
     const kind = document.getElementById('ann-kind')?.value || 'general';
     const audience = document.getElementById('ann-audience')?.value || 'all';
     const title = document.getElementById('ann-title')?.value.trim() || '';
     const body = document.getElementById('ann-body')?.value.trim() || '';
-    adminFetch('/v1/admin/announcements', {
-      method: 'POST',
-      body: JSON.stringify({ kind, audience, title, body, status: 'published' }),
-    })
-      .then(() => {
-        e.target.reset();
-        return loadAllPanels();
-      })
-      .catch((err) => setStatus(err.message));
+    runAction(
+      form.querySelector('button[type="submit"]'),
+      () =>
+        adminFetch('/v1/admin/announcements', {
+          method: 'POST',
+          body: JSON.stringify({ kind, audience, title, body, status: 'published' }),
+        }),
+      {
+        confirmText: `${label('announcementAudience', audience)} 대상으로 "${title}" 공지를 바로 게시합니다. 계속할까요?`,
+        success: '공지를 게시했습니다.',
+        onDone: () => {
+          form.reset();
+          return loadAllPanels();
+        },
+      },
+    );
+  });
+
+  document.getElementById('support-filter')?.addEventListener('change', () => {
+    if (state.connected) loadTickets().catch((err) => setStatus(err.message, 'error'));
   });
 
   document.getElementById('user-search-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const q = document.getElementById('user-search-q')?.value.trim() || '';
-    searchUsers(q).catch((err) => setStatus(err.message));
+    runAction(e.currentTarget.querySelector('button[type="submit"]'), () => searchUsers(q));
   });
 
+  document.getElementById('btn-audit-more')?.addEventListener('click', (e) => {
+    if (!state.auditCursor) return;
+    runAction(e.currentTarget, async () => {
+      const page = await adminFetch(`/v1/admin/audit-logs?cursor=${encodeURIComponent(state.auditCursor)}`);
+      renderAudit(page, true);
+    });
+  });
+
+  const ticketPatch = (body, success) => (e) => {
+    if (!state.activeTicketId) return;
+    const id = state.activeTicketId;
+    runAction(
+      e.currentTarget,
+      () => adminFetch(`/v1/admin/support-tickets/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+      {
+        success,
+        onDone: async () => {
+          await loadAdminTicket(id);
+          await loadTickets();
+        },
+      },
+    );
+  };
+  document.getElementById('btn-ticket-assign')?.addEventListener('click', ticketPatch({ assignToMe: true }, '내게 배정했습니다.'));
   for (const [btnId, status] of [
     ['btn-ticket-progress', 'in_progress'],
+    ['btn-ticket-waiting', 'waiting_user'],
     ['btn-ticket-resolve', 'resolved'],
     ['btn-ticket-close', 'closed'],
   ]) {
-    document.getElementById(btnId)?.addEventListener('click', () => {
-      if (!activeTicketId) return;
-      adminFetch(`/v1/admin/support-tickets/${activeTicketId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status }),
-      })
-        .then(() => loadAdminTicket(activeTicketId))
-        .catch((err) => setStatus(err.message));
-    });
+    document.getElementById(btnId)?.addEventListener('click', ticketPatch({ status }, `문의 상태: ${label('ticketStatus', status)}`));
   }
 
   document.getElementById('admin-reply-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
-    if (!activeTicketId) return;
+    if (!state.activeTicketId) return;
+    const form = e.currentTarget;
+    const id = state.activeTicketId;
     const visibility = document.getElementById('admin-reply-vis')?.value || 'customer';
     const body = document.getElementById('admin-reply-body')?.value.trim() || '';
-    adminFetch(`/v1/admin/support-tickets/${activeTicketId}/messages`, {
-      method: 'POST',
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
-      body: JSON.stringify({ visibility, body }),
-    })
-      .then(() => {
-        e.target.reset();
-        return loadAdminTicket(activeTicketId);
-      })
-      .catch((err) => setStatus(err.message));
+    const idempotencyKey = crypto.randomUUID();
+    runAction(
+      form.querySelector('button[type="submit"]'),
+      () =>
+        adminFetch(`/v1/admin/support-tickets/${id}/messages`, {
+          method: 'POST',
+          headers: { 'Idempotency-Key': idempotencyKey },
+          body: JSON.stringify({ visibility, body }),
+        }),
+      {
+        success: visibility === 'internal' ? '내부 메모를 남겼습니다.' : '답변을 등록했습니다.',
+        onDone: () => {
+          form.reset();
+          return loadAdminTicket(id);
+        },
+      },
+    );
   });
 }
 
@@ -439,4 +938,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('DOMContentLoaded', init);
 }
 
-export { formatBytes, featureFlagAction };
+export { formatBytes, featureFlagAction, formatDateTime, environmentLabel, label, tone, PRIVACY_NEXT, passwordResetUrl };
