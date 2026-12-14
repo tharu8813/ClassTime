@@ -2,7 +2,8 @@
 
 > **2026-12-10:** 이 목록의 Phase별 프롬프트는 과거 설계/구현 기록이다. [비공개 운영 정책](../../backend/PRIVATE_CLASSROOM_POLICY.md), [현재 로드맵](../CLASSTIME_2_DEVELOPMENT.md), [인수인계](../DEVELOPMENT_HANDOFF.md)를 우선한다. 이전 공개 출시/병렬 개발 프롬프트를 그대로 재실행하지 않는다. #101/#106/#108은 장기 보류.
 
-각 파일은 그대로 복사해 다른 에이전트 세션에 줄 수 있는 **독립 프롬프트**다. 모든 프롬프트 끝에 같은 "공통 규칙"이 붙어 있다.  
+각 파일은 과거 에이전트에게 전달했던 **독립 프롬프트의 기록**이다. 모든 프롬프트 끝에 당시의 "공통 규칙"이 붙어 있다. 현재 작업에는 그대로 재사용하지 않는다.  
+**2026-12-14 개발 방식 변경:** [AGENTS.md 8장](../../../AGENTS.md#8-git과-pr)의 로컬 main 순차 개발 / 원격 PR 분리가 각 파일의 옛 브랜치·worktree·PR 규칙보다 우선한다. 일반 로컬 UI/UX 개발에서는 별도 작업 공간 및 PR을 자동으로 만들지 않는다.  
 2026-12-09 전략 개편(구독제·결제 보류, 무료 온라인 우선 출시)에 따른 순서·의존 관계는 [../CLASSTIME_2_DEVELOPMENT.md](../CLASSTIME_2_DEVELOPMENT.md)를 따른다.
 
 ## 1. 완료된 Phase (1 ~ 6E)
@@ -41,4 +42,4 @@
 | [PHASE_9_ADMIN_OPERATIONS.md](PHASE_9_ADMIN_OPERATIONS.md) | 관리자 풀 스펙 개요 | 출시 전 8C만 구현, 나머지는 출시 이후 |
 | [PHASE_8_BILLING.md](PHASE_8_BILLING.md) | **구독제 및 결제 시스템 [보류]** | 추후 버전 재개 (`#106`, [BILLING_DEFERMENT.md](../../backend/BILLING_DEFERMENT.md)) |
 
-병렬 세션이 같은 체크아웃을 쓰지 않도록 Phase마다 별도 worktree를 쓴다([../../AGENT_COLLABORATION.md](../../AGENT_COLLABORATION.md)).
+위 표의 Phase별 worktree 사용은 과거 병렬 개발 방식이다. 현재는 사용자와 합의한 병렬·격리 작업에만 별도 worktree를 사용한다([../../AGENT_COLLABORATION.md](../../AGENT_COLLABORATION.md)).

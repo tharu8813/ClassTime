@@ -81,7 +81,7 @@ Supabase(Postgres 17, Auth) · Cloudflare Workers + R2 · Resend · GitHub Actio
 | 테스트 추가·회귀 검증 | – | `classtime-testing` |
 | 데스크톱 UI | – | [docs/UI_DESIGN_SYSTEM.md](docs/UI_DESIGN_SYSTEM.md) (Skill 없음) |
 
-백엔드·클라우드 연동 작업은 위 Skill과 함께 `docs/backend/`의 해당 설계 문서와 담당 Phase 프롬프트(`docs/roadmaps/prompts/`)를 읽고, 그 Phase의 담당 디렉터리 밖을 고치지 않습니다.
+백엔드·클라우드 연동 작업은 위 Skill과 함께 `docs/backend/`의 해당 설계 문서를 읽고 요청 범위를 지킵니다. 과거 Phase 프롬프트(`docs/roadmaps/prompts/`)는 참고 기록이며 8장의 현재 개발 방식보다 우선하지 않습니다.
 
 Skill 경로·이름은 `node scripts/classtime-skills.cjs guides`가 실제 설치 목록과 대조합니다.
 
@@ -107,7 +107,7 @@ Skill 경로·이름은 `node scripts/classtime-skills.cjs guides`가 실제 설
 
 - 기존 구조와 관례를 먼저 읽고 따릅니다. 이미 있는 기능·헬퍼를 찾은 뒤에 새로 만듭니다(중복 개발 금지).
 - 요청 범위 밖의 리팩터링·서식 변경·파일 이동을 하지 않습니다. 애플리케이션 코드는 필요한 만큼만 바꿉니다.
-- CommonJS(`.cjs`)는 `core/`·`electron/`·`scripts/`, ES 모듈(`.mjs`)은 렌더러에서 씁니다. 새 런타임 의존성은 꼭 필요할 때만 추가하고 PR에 이유를 적습니다.
+- CommonJS(`.cjs`)는 `core/`·`electron/`·`scripts/`, ES 모듈(`.mjs`)은 렌더러에서 씁니다. 새 런타임 의존성은 꼭 필요할 때만 추가하고 완료 보고(원격 개발이면 PR)에 이유를 적습니다.
 - 파일 저장은 `core/atomic-file.cjs`, 실행·채점은 공통 엔진을 거칩니다. IPC를 추가하면 `electron/ipc-security.cjs`의 역할 경계를 검토합니다.
 - 로컬 SQLite 스키마를 바꾸면 `user_version` 마이그레이션과 호환 테스트를 함께 둡니다(`classtime-database`).
 - Supabase 변경은 `supabase/migrations/`의 새 마이그레이션 파일로만 하며, 이미 적용된 마이그레이션 파일은 고치지 않습니다.
@@ -139,11 +139,16 @@ Skill 경로·이름은 `node scripts/classtime-skills.cjs guides`가 실제 설
 
 상세 절차: [docs/AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md) 3~5장.
 
-- `main`에 직접 커밋·푸시하지 않습니다. 작업마다 브랜치(가능하면 Git worktree)를 씁니다. 이름: `feat/`, `fix/`, `docs/`, `chore/`, `ui/`, `test/` + 짧은 영문 kebab-case.
-- 커밋 메시지는 영어 명령형 한 줄 요약(예: `Add paid education seat and organization regression`), 필요하면 본문에 이유.
-- **커밋·푸시·PR 생성은 사용자가 요청했을 때만** 합니다.
-- 다른 세션·사용자의 변경을 덮어쓰거나 되돌리지 않습니다. 여러 에이전트 동시 작업 규칙은 [docs/AGENT_COLLABORATION.md](docs/AGENT_COLLABORATION.md).
-- 기존 GitHub Actions 워크플로는 작업에 꼭 필요할 때만 바꾸고 PR에 이유를 적습니다.
+**2026-12-14 사용자 결정: 로컬 순차 개발과 원격 PR 개발을 분리합니다.** 이 규칙은 이전 Phase·병렬 개발 프롬프트 및 인수인계 기록의 브랜치/PR 규칙을 대체합니다.
+
+- **로컬 개발 기본:** 사용자 PC의 기존 메인 개발 폴더(`ClassTime-main`)에서 `main` 브랜치를 사용합니다. 한 번에 한 에이전트가 사용자와 화면을 확인하면서 순차적으로 수정·테스트합니다. 일반적인 UI/UX 수정, 버그 수정, 기능 개선마다 새 브랜치·worktree·PR을 만들지 않습니다. 교사·학생 개발 모드는 [docs/DEV_ONLINE.md](docs/DEV_ONLINE.md)를 따릅니다.
+- 착수 전 `git fetch origin`, `git status --short --branch`, `git branch --show-current`, `git worktree list`로 현재 경로·브랜치·미커밋 작업·다른 세션·원격과의 차이를 확인합니다. 안전한 fast-forward만 반영합니다. 로컬 변경이나 분기된 이력이 있으면 그대로 보존하고 사용자와 통합 방법을 결정합니다. 기존 작업을 초기화하거나 강제로 전환하지 않습니다.
+- 로컬 작업의 검증된 변경은 사용자가 요청한 개발 범위에서 **main에 로컬 커밋**으로 저장할 수 있습니다. 사용자가 커밋을 보류하면 그대로 둡니다. 다른 작업의 변경을 함께 커밋하지 않습니다. 로컬 커밋은 원격 푸시 또는 배포 승인이 아닙니다.
+- **원격 개발 기본:** ChatGPT/GitHub 등 사용자 PC에 직접 접근하지 못하는 에이전트는 최신 `origin/main` 기반의 별도 브랜치 및 PR로 진행합니다. 원격에서는 `main`에 직접 커밋·푸시하지 않습니다. 이미 같은 작업의 열린 PR이 있으면 이어서 사용하고 중복 PR을 만들지 않습니다. 브랜치 이름: `feat/`, `fix/`, `docs/`, `chore/`, `ui/`, `test/` + 짧은 영문 kebab-case.
+- **예외:** 실제 병렬 개발, 격리 QA·설치/복구 검증, 위험한 실험, 사용자가 명시적으로 요청한 분리 작업만 별도 브랜치/worktree를 사용합니다. 새 worktree·PR을 자동 생성하지 않으며, 필요한 경우 목적·기준 커밋·작업 범위를 사용자와 먼저 확인합니다. 동시에 같은 체크아웃을 수정하지 않습니다.
+- **원격 푸시·PR 생성·병합·종료는 사용자 요청/승인 범위에서만** 수행합니다. 로컬 main 푸시 전 diff·테스트·대상 브랜치·자동 배포 워크플로 영향을 확인하고 별도 승인받습니다. 원격 PR은 CI와 리뷰 후 사용자 승인으로 통합합니다. 브랜치 보호 규칙을 우회하지 않습니다.
+- 커밋 메시지는 영어 명령형 한 줄 요약, 필요하면 본문에 이유를 적습니다. 다른 세션·사용자의 변경을 덮어쓰거나 되돌리지 않습니다. 기존 브랜치·worktree·미커밋 작업은 보존합니다. 상세: [docs/AGENT_COLLABORATION.md](docs/AGENT_COLLABORATION.md).
+- 기존 GitHub Actions 워크플로는 작업에 꼭 필요할 때만 바꾸고 완료 보고(원격 개발이면 PR)에 이유를 적습니다. 원격 DB·Worker·Pages·DNS·R2·이메일 변경 및 배포 승인 규칙은 3장대로 유지합니다.
 
 ## 9. 문서·Skills 동기화
 
@@ -152,7 +157,7 @@ DB 스키마, API, 외부 서비스, 환경 변수·바인딩, 권한, 요금제
 
 ## 10. 작업 완료 보고
 
-작업을 마치면 사용자의 언어로 다음을 보고합니다(PR 본문도 같은 형식, `.github/pull_request_template.md`).
+작업을 마치면 사용자의 언어로 다음을 보고합니다(로컬은 채팅 보고, 원격 PR 본문도 같은 형식, `.github/pull_request_template.md`). 현재 작업 경로·브랜치·커밋·미커밋 변경·푸시 여부를 밝혀 다음 세션이 같은 로컬 main에서 이어갈 수 있게 합니다.
 
 1. **요약**: 무엇을 왜 바꿨는지 한두 문장
 2. **변경 파일**: 추가·수정·삭제 목록

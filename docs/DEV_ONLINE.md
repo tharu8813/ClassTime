@@ -2,6 +2,10 @@
 
 설치 파일을 만들지 않고, 실제 서버에 연결된 교사(Editor)·학생(Student) 프로그램을 개발 모드로 실행합니다. UI/UX를 화면에서 바로 확인하고 고칠 때 씁니다.
 
+## 0. 기본 개발 위치
+
+[AGENTS.md 8장](../AGENTS.md#8-git과-pr)에 따라 사용자 PC의 기존 `ClassTime-main` 폴더, `main` 브랜치에서 한 에이전트씩 순차 개발합니다. 작업마다 새 worktree·브랜치·PR을 만들지 않습니다. 시작 전 `git status --short --branch`, `git branch --show-current`, `git worktree list`로 경로 및 기존 변경을 확인하고 보존합니다. UI를 함께 확인한 후 검증된 변경만 로컬 main에 커밋할 수 있으며 원격 푸시·배포는 별도 승인입니다.
+
 ## 1. 한 번만 준비
 
 1. 의존성 설치: `npm.cmd ci`
