@@ -392,11 +392,17 @@ describe.skipIf(!enabled)('Database write freeze (disposable stack)', () => {
     expect(psql('select coalesce((select array_to_string(setconfig, \',\') from pg_db_role_setting where setdatabase = (select oid from pg_database where datname = \'postgres\') and setrole = 0), \'\');'))
       .not.toMatch(/default_transaction_read_only/);
     expect(psql("select count(*) from pg_db_role_setting s join pg_roles r on r.oid = s.setrole where r.rolname = 'authenticator' and array_to_string(s.setconfig, ',') like '%db_pre_request%';")).toBe('0');
-    expect(psql("select to_regprocedure('public.classtime_write_freeze_guard()') is null;")).toBe('t');
+    // v3 release keeps the guard as a no-op until PostgREST has reloaded (run-final-backup.ps1 drops it afterwards).
+    expect(psql("select to_regprocedure('public.classtime_write_freeze_guard()') is not null;")).toBe('t');
     const recovered = await until(async () => { const r = await patchProfile(user, 'After freeze'); return r.status < 300 ? r : undefined; }, 'write after release');
     expect(recovered.status).toBeLessThan(300);
     const relogin = await until(async () => { const r = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, { method: 'POST',
       headers: { apikey: PUBLISHABLE, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) }); return r.status === 200 ? r : undefined; }, 'sign-in after release');
     expect(relogin.status).toBe(200);
+    // The operator's follow-up step removes the no-op guard; writes keep working afterwards.
+    psql('drop function if exists public.classtime_write_freeze_guard();');
+    expect(psql("select to_regprocedure('public.classtime_write_freeze_guard()') is null;")).toBe('t');
+    const afterDrop = await until(async () => { const r = await patchProfile(user, 'After guard removal'); return r.status < 300 ? r : undefined; }, 'write after guard removal');
+    expect(afterDrop.status).toBeLessThan(300);
   });
 });
