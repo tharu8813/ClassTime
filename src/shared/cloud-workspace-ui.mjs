@@ -226,9 +226,9 @@ export function openCloudImportDialog({ client = createCloudWorkspaceClient(), o
     duplicateBox.hidden = true;
     const duplicateMsg = el('p', 'warning-note');
     const duplicateMode = el('select', 'field-input');
+    // Import always creates a new cloud workspace; linking to an existing one is not implemented.
     for (const [val, label] of [
-      ['create_copy', '새 이름으로 클라우드에 가져오기 (원본 유지)'],
-      ['link_existing', '기존 클라우드 워크스페이스에 연결']
+      ['create_copy', '새 이름으로 클라우드에 가져오기 (원본 유지)']
     ]) {
       const opt = el('option', '', label);
       opt.value = val;
@@ -294,10 +294,12 @@ export function openCloudImportDialog({ client = createCloudWorkspaceClient(), o
         progressBox.hidden = false;
         progressText.textContent = '워크스페이스를 검증하고 클라우드로 업로드하는 중…';
         try {
+          // Keys must match the main-process allowlist (electron/cloud/sync/ipc.cjs). An extra key such as the
+          // old `onDuplicate` made every import fail with invalid_request before anything was sent.
           const payload = {
             path: selectedPath || undefined,
             title: titleInput.input.value.trim() || undefined,
-            onDuplicate: duplicateDetected ? duplicateMode.value : 'ask'
+            ...(duplicateDetected ? { duplicateMode: duplicateMode.value } : {})
           };
           const res = await client.importLocalWorkspace(payload);
           if (!res || res.canceled) {
@@ -479,6 +481,10 @@ export function openSyncConflictDialog(conflict, { client = createCloudWorkspace
 // ---------------------------------------------------------------------------
 // Cloud Workspace Manager (STEP 3)
 // ---------------------------------------------------------------------------
+// Sync events that do not change the lecture list. An upload sends transfer_progress for every blob batch;
+// reloading the list (list + entitlements + usage) on each one used up the per-user request limit and
+// slowed or failed the upload itself.
+const LIST_NEUTRAL_EVENTS = new Set(['transfer_progress', 'queue_updated', 'transfer_cancelled']);
 export function renderCloudWorkspaceManager(host, {
   client = createCloudWorkspaceClient(),
   initialTab = 'active',
@@ -972,7 +978,7 @@ export function renderCloudWorkspaceManager(host, {
       }
       paintQuota();
       paintBanner();
-    } else if (event?.type === 'workspace' && !loading) {
+    } else if (event?.type === 'workspace' && !loading && !LIST_NEUTRAL_EVENTS.has(event.payload?.type)) {
       void load();
     }
   });

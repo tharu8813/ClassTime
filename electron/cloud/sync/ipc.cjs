@@ -252,6 +252,10 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
           };
         } finally { store.close(); }
       }
+      // Import always creates a new cloud workspace. Refuse a mode it would silently ignore.
+      if (payload?.duplicateMode !== undefined && payload.duplicateMode !== 'create_copy') {
+        throw new CloudError('invalid_request', { message: '지원하지 않는 중복 처리 방식입니다.' });
+      }
       const sourcePath = payload?.path || payload?.filePath;
       const res = await engine.importLocalFile({ sourcePath, title: payload?.title, organizationId: payload?.organizationId });
       return { ok: true, ...res };

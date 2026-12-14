@@ -393,7 +393,9 @@ test('import dialog: progress, duplicate handling, and original local file prese
   await tick(); await tick();
   const res = await promise;
   assert.equal(res.workspaceId, 'ws-imp');
-  assert.equal(payloads[1].onDuplicate, 'create_copy');
+  assert.equal(payloads[0].duplicateMode, undefined, 'no duplicate choice before the server reports one');
+  assert.equal(payloads[1].duplicateMode, 'create_copy');
+  for (const payload of payloads) assert.deepEqual(Object.keys(payload).filter(key => !['path', 'title', 'duplicateMode'].includes(key)), []);
 });
 
 test('sync conflict dialog: compares versions and resolves without auto-overwrite', async t => {
@@ -820,4 +822,80 @@ test('review invalidation closes active Editor, skips stale open response, and l
  setOpenedWorkspace({workspace:createWorkspace('Local unaffected'),revision:1});
  dom.emitWorkspace({reviewAccessInvalidated:{reviewAccessId:access.id,code:'forbidden'}});
  assert.equal(hasOpenWorkspace(),true);
+});
+
+test('lecture list reloads on list changes, not on upload progress or queue events', async t => {
+  const counts = {};
+  const dom = installDom(t, async channel => {
+    counts[channel] = (counts[channel] || 0) + 1;
+    if (channel === 'cloud:auth-state') return { configured: true, signedIn: true, email: 't@example.test' };
+    if (channel === 'cloud:status') return { connectivity: 'online' };
+    if (channel === 'cloud:entitlements') return { ok: true, entitlements: { planCode: 'pro', accessState: 'active', canWrite: true } };
+    if (channel === 'cloud:workspace-quota') return { ok: true, usage: { usedBytes: 0 } };
+    if (channel === 'cloud:workspace-list') return { ok: true, items: [] };
+    return { ok: true };
+  });
+  const { renderCloudWorkspaceManager } = await import('../src/shared/cloud-workspace-ui.mjs');
+  const manager = renderCloudWorkspaceManager(new Element('div'), { onOpen: () => {} });
+  t.after(() => manager.dispose?.());
+  await flush();
+  const listed = counts['cloud:workspace-list'];
+  for (let i = 0; i < 20; i++) {
+    dom.emitWorkspace({ type: i % 2 ? 'transfer_progress' : 'queue_updated', cloudWorkspaceId: 'ws-1', uploadedBlobs: i });
+    await flush(2);
+  }
+  assert.equal(counts['cloud:workspace-list'], listed, 'upload progress must not reload the list');
+  dom.emitWorkspace({ type: 'synced', cloudWorkspaceId: 'ws-1', draftRevision: 2 });
+  await flush();
+  assert.equal(counts['cloud:workspace-list'], listed + 1);
+});
+
+test('import dialog → real main-process handler: the payload the dialog sends is accepted and uploads', async t => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { createCloudAuth } = require('../electron/cloud/auth.cjs');
+  const { resolveCloudConfig } = require('../electron/cloud/config.cjs');
+  const { createSessionStore } = require('../electron/cloud/session-store.cjs');
+  const { createCloudStatus } = require('../electron/cloud/status.cjs');
+  const { createApiClient } = require('../electron/cloud/api-client.cjs');
+  const { createCloudWorkspaceSyncEngine } = require('../electron/cloud/sync/engine.cjs');
+  const { registerCloudWorkspaceHandlers } = require('../electron/cloud/sync/ipc.cjs');
+  const { WorkspaceStore } = require('../core/workspace-store.cjs');
+  const { startFakeWorkspaceCloud, TEACHER_USER, PUBLISHABLE_KEY } = require('./helpers/cloud-workspace-fake-server.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-import-contract-'));
+  const fake = await startFakeWorkspaceCloud();
+  t.after(async () => { await fake.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const config = resolveCloudConfig({ packaged: false, env: { CLASSTIME_SUPABASE_URL: fake.base, CLASSTIME_SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE_KEY, CLASSTIME_CLOUD_API_URL: fake.base, CLASSTIME_CLOUD_WEB_URL: fake.base } });
+  const status = createCloudStatus({ config, isOnline: () => true });
+  const store = createSessionStore({ userData: dir, safeStorage: { isEncryptionAvailable: () => true, encryptString: s => Buffer.from(s, 'utf8'), decryptString: b => b.toString('utf8') } });
+  const auth = createCloudAuth({ config, fetch: globalThis.fetch, store, status });
+  const api = createApiClient({ baseUrl: fake.base, auth, status, fetch: globalThis.fetch, version: '3.0.0', role: 'teacher', sleep: async () => {} });
+  auth.setApi(api);
+  await auth.signIn({ email: TEACHER_USER.email, password: TEACHER_USER.password });
+  const engine = createCloudWorkspaceSyncEngine({ auth, api, userData: dir });
+  t.after(() => engine.close());
+  const source = path.join(dir, 'Java_입문.classworkspace');
+  const local = new WorkspaceStore(source, { create: true });
+  local.save(createWorkspace('Java 입문: 기초 문법부터 객체지향까지'), 0, 'create'); local.close();
+  const before = fs.readFileSync(source);
+  const handlers = new Map();
+  registerCloudWorkspaceHandlers({ handle: (channel, fn) => handlers.set(channel, fn) }, {
+    engine, workspaceApi: { hasOpenWorkspace: () => false, getFilename: () => { throw new Error('none'); } },
+    dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [source] }) }
+  });
+  const dom = installDom(t, (channel, payload) => handlers.has(channel) ? handlers.get(channel)({}, payload) : Promise.resolve({ ok: true }));
+  const { openCloudImportDialog } = await import('../src/shared/cloud-workspace-ui.mjs');
+  const promise = openCloudImportDialog({ client: (await import('../src/shared/cloud-workspace-client.mjs')).createCloudWorkspaceClient() });
+  const dialog = dom.body.find(n => n.tag === 'dialog');
+  dialog.find(n => n.tag === 'button' && n.textContent === '파일 선택').dispatchEvent(new Event('click'));
+  await flush(10);
+  dialog.find(n => n.tag === 'form').dispatchEvent(new Event('submit'));
+  for (let i = 0; i < 200 && !dialog.text().includes('요청 형식') && dialog.open !== false; i++) { await new Promise(r => setTimeout(r, 10)); }
+  const result = await Promise.race([promise, new Promise(r => setTimeout(() => r({ timeout: true, text: dialog.text() }), 3000))]);
+  assert.ok(!result.timeout, `import did not finish: ${result.text}`);
+  assert.equal(result.ok, true);
+  assert.ok(result.cloudWorkspaceId);
+  assert.deepEqual(fs.readFileSync(source), before, 'the original local file is untouched');
+  const refused = await handlers.get('cloud:workspace-import-local')({}, { path: source, duplicateMode: 'link_existing' });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error.message, /지원하지 않는 중복 처리/);
 });
