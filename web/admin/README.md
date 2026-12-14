@@ -1,23 +1,37 @@
-# ClassTime 최소 운영자 콘솔 (`web/admin`)
+# ClassTime 운영자 콘솔 (`web/admin`)
 
 1인 개발자(서비스 운영자 `user_roles.role = 'admin'`) 전용 최소 운영 화면입니다.
 
 ## 포함 기능
-- **개요·모니터링**: 가입/활성 사용자 수, 게시 수업 수, R2 사용량, 구성 요소 상태, 무료 한도 경보, 비정상 요청 지표, 수동 사용량 수집
-- **장애·공지·플래그**: 구성 요소 상태 변경, 장애 등록/갱신/해결, 서비스 공지 게시/철회, 운영 플래그(`maintenance_mode`, `email_dispatch`, `automatic_storage_cleanup`, `ai_support`, `free_launch_mode`; `payment_checkout` 잠금)
-- **고객 문의**: 문의 목록·상세(내부 메모 포함)·답변·상태/담당자 변경
-- **사용자·탈퇴 요청**: 최소 계정 메타데이터 조회(표시 이름·로캘·역할), 이용 제한/해제, `privacy_requests` 상태 처리
-- **오류·감사 로그**: 비밀값·개인정보가 마스킹된 오류 로그 및 `audit_logs` 조회
+화면은 데스크톱 라이트 테마 토큰과 홈페이지 상단 바 색을 따르며, 탭은 키보드(←/→/Home/End)로 옮길 수 있습니다.
+- **개요**: 가입·활성 사용자, 게시 수업, R2 사용량, 답변할 문의·활성 장애·메일 대기·멈춘 작업, 경보, 무료 한도(80% 경고), 수동 사용량 수집
+- **장애·공지**: 구성 요소 상태 선택, 장애 등록과 단계 진행(조사 중→원인 확인→지켜보는 중→해결), 서비스 공지 게시/철회(전체·교사·학생)
+- **운영 플래그**: `maintenance_mode`, `ai_support` 켜기/끄기. `email_dispatch`, `automatic_storage_cleanup`은 끄기만, `payment_checkout`, `free_launch_mode`는 잠금
+- **고객 문의**: 상태 필터, 상세·내부 메모, 내게 배정, 상태 변경, 답변 등록
+- **사용자·탈퇴 요청**: 표시 이름·역할·ID 조회, 이용 제한/해제, 개인정보 요청 접수→본인 확인→처리 중
+- **오류·감사 로그**: 마스킹된 오류 로그, `audit_logs` 조회와 더 보기
+
+공개 등록·게시, 플래그 변경, 이용 제한, 장애 해결, 공지 철회, 개인정보 요청 진행은 한 번 더 확인을 받습니다.
 
 ## 보안 원칙
-- 액세스 토큰은 브라우저 메모리에만 유지하며 `localStorage`/`sessionStorage`/`document.cookie`에 저장하지 않습니다.
+- 기존 Supabase Auth 이메일·비밀번호로 로그인합니다(이메일 인증 필수). 운영자 여부는 Worker가 판정하고, 권한이 없으면 즉시 로그아웃합니다. 액세스 토큰은 메모리에만 두고 `localStorage`/`sessionStorage`/`document.cookie`에 저장하지 않으며, 만료·401·로그아웃 때 화면 데이터와 함께 지웁니다.
 - 학생 소스코드·제출 본문·성적 및 결제/환불 관리 기능은 제공하지 않습니다.
+- CSP `connect-src`는 `'self'`와 `https://api-dev.class-time.app`만 허용합니다. `index.html`, `_headers`, `scripts/check.mjs`가 같은 값을 가져야 합니다.
+- 콘솔 화면은 보류(#201) 중인 `teacher-review/`, `teacher-local/`로 연결하지 않습니다.
 
 ## 검증
 ```bash
 npm run check --prefix web/admin
 npm test --prefix web/admin
 ```
+
+## 배포
+배포안(Pages 프로젝트 `classtime-admin-dev`, 도메인 `admin-dev.class-time.app`, Cloudflare Access, Worker CORS 선행 조건, 롤백)은
+[docs/backend/ADMIN_CONSOLE_DEPLOYMENT.md](../../docs/backend/ADMIN_CONSOLE_DEPLOYMENT.md)를 따릅니다. 업로드 폴더는 다음으로 만듭니다(원격 작업 없음).
+```bash
+node web/admin/scripts/build-pages.mjs --api-base-url https://api-dev.class-time.app --auth-base-url https://ubwtikzzocuusknonxwp.supabase.co --publishable-key <sb_publishable_ 공개 키> --password-reset-url https://account-dev.class-time.app/recover/
+```
+실제 Pages 생성·업로드·DNS·Access 설정은 사용자 승인 후에만 합니다.
 
 ## 교사 관리 미리보기 (D2a, review only)
 

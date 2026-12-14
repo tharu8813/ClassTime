@@ -1,0 +1,2 @@
+# build-pages.mjs output (deploy upload folder with injected config.js)
+dist/

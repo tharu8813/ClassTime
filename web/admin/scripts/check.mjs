@@ -5,7 +5,26 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const EXPECTED_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'self'";
+// 운영자 콘솔은 dev API 한 곳에만 연결한다. API 주소를 바꾸면 index.html·_headers와 함께 바꾼다.
+export const EXPECTED_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://api-dev.class-time.app https://ubwtikzzocuusknonxwp.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'";
+
+export const EXPECTED_HEADERS = {
+  'Content-Security-Policy': `${EXPECTED_CSP}; frame-ancestors 'none'`,
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'X-Robots-Tag': 'noindex, nofollow',
+  'Cache-Control': 'no-store',
+};
+
+export function parseHeadersFile(text) {
+  const headers = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s+([A-Za-z-]+):\s*(.+?)\s*$/);
+    if (m) headers[m[1]] = m[2];
+  }
+  return headers;
+}
 
 const SECRET_PATTERNS = [
   ['Supabase secret 키', /sb_secret_[A-Za-z0-9_-]{8,}/],
@@ -22,7 +41,7 @@ const FORBIDDEN_ADMIN_REFS = [
 
 function listFiles(dir = ROOT, found = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name.startsWith('.')) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) listFiles(full, found);
     else found.push(full);
@@ -38,6 +57,12 @@ export function runChecks() {
   if (!csp || csp[1] !== EXPECTED_CSP) problems.push('index.html: CSP가 기준과 다릅니다.');
   if (!/<meta name="referrer" content="no-referrer">/.test(html)) problems.push('index.html: referrer meta가 없습니다.');
   if (/\son[a-z]+="/i.test(html) || /\sstyle="/i.test(html)) problems.push('index.html: 인라인 핸들러/스타일 금지.');
+
+  const pagesHeaders = parseHeadersFile(readFileSync(path.join(ROOT, '_headers'), 'utf8'));
+  for (const [name, value] of Object.entries(EXPECTED_HEADERS)) {
+    if (pagesHeaders[name] !== value) problems.push(`_headers: ${name} 값이 기준과 다릅니다.`);
+  }
+  if (/(href|src)="[^"]*teacher-(review|local)/.test(html)) problems.push('index.html: 보류(#201) 중인 교사 승인 화면으로 연결하지 않습니다.');
 
   const preview = readFileSync(path.join(ROOT, 'teacher-review/index.html'), 'utf8');
   const previewCsp = preview.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
