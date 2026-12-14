@@ -80,3 +80,24 @@ metadata:
 - `references/grading-pipeline.md`
 - `core/runtime/problem-execution.cjs`, `core/runtime/judge.cjs`, `core/runtime/grading-rules.cjs`, `core/learning.cjs`, `core/gradebook.cjs`, `core/official-security.cjs`
 - `docs/backend/DATABASE_SCHEMA.md` (3.7), `docs/backend/DATABASE_FUNCTIONS.md`
+
+
+- Editor 공식 채점은 작업을 시작한 계정과 로그인 세대를 기억한다. 전환 시 단건·일괄 실행을 취소하고 이전 결과의 추가 업로드와 IPC 반환을 차단한다. 이미 전송된 작업의 권한은 Worker와 DB에서 확인한다.
+
+
+- F3f review-only candidate (#201): manual grade replay uses a private transactional receipt with current session/scope checks and an actor/workspace/submission/request key; do not rely on Worker Cache for write deduplication. The production route is unchanged. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md) for CI evidence and the still-open revision/concurrent distinct-key gate.
+
+- F3f-1b DB candidate: the logical revision spans all submissions for a workspace/enrollment/problem, not just the selected file; the review manual write compares it under a transaction lock. Decimal-string revision 0 means ungraded. The transitional review HTTP caller is not yet strict; do not claim full concurrency protection until the displayed-snapshot client contract and individual/batch verified grading writers share the same lock and revision check. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md).
+
+- F3f-1b-2 review candidate: read the official cell score, selected submission history and decimal grade revision from the same snapshot. Manual writes require that displayed revision, never a refreshed value at save time. On revision_conflict refresh the form without automatic write retry. Non-review contracts remain unchanged. Individual/batch verified-run coordination and Windows UI evidence remain open.
+
+- F3f-1b-3a: reviewed verified runs have a candidate DB RPC using the same logical-cell lock as manual grade writes. Receipt identity covers the actor and complete request digest. A stale official run cannot persist a result; non-official evidence does not advance the grade revision. Single/batch HTTP and Electron transport must be connected before claiming complete protection. DEVFLOW_STOP.
+
+- F3f-1b-3b: review single and batch verified grading writes require the decimal expectedRevision and use durable per-run requestId receipts. Single stale writes return 409 revision_conflict; batch reports it per item without replaying a cached envelope. The existing Editor verified-run caller must be wired in the next stage; do not bypass the required revision. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md).
+
+- F3f-1b-3c: capture the grade revision before execution per submission; single UI passes its displayed revision and preserves it across limited confirmation. Never refresh the expected revision while uploading. Keep per-item batch conflict IDs and distinguish completed execution from saved results. The reviewed single response carries the exact grade for that run. No automatic stale retry. CI and actual Windows UI evidence remain separate gates.
+
+
+## 실시간 학습 현황 (2026-12-14)
+
+학생 presence heartbeat(25초, TTL 75초)와 `deferredGrading` 문제의 교사 실시간 채점은 학생 `submissions`를 만들지 않고 불변 초안 리비전 포인터(`live_review_snapshots`)와 추가 전용 결과(`live_review_grades`)에 기록한다. 오래된 리비전·동시 채점은 409 `revision_conflict`. 구현·규칙: `docs/backend/LIVE_LEARNING_MONITOR.md`. 마이그레이션 `20261214090000`은 원격 미적용.

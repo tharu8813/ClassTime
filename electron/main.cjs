@@ -17,7 +17,7 @@ const { determineRole } = require('./role.cjs');
 const { appPageUrl } = require('./app-page.cjs');
 const { createNativeDialogs } = require('./native-dialogs.cjs');
 const { resetOptions, resetSelection, applyReset, clearManagedRuntimes } = require('./app-reset.cjs');
-const { createAppUpdater } = require('./app-update.cjs');
+const { createAppUpdater, installerArguments, INSTALLER_SPAWN_OPTIONS } = require('./app-update.cjs');
 const { createOllamaManager } = require('../core/ai/ollama.cjs');
 
 // Bind the Chromium debugger to localhost only for explicit VS Code sessions.
@@ -35,6 +35,8 @@ const { blockedSwitch } = require('./packaged-guards.cjs');
 const { writeAtomic: writeAtomicFile } = require('../core/atomic-file.cjs');
 if (app.isPackaged && blockedSwitch({ hasSwitch: name => app.commandLine.hasSwitch(name), argv: process.argv })) app.exit(1);
 const ROLE = determineRole({ packaged: app.isPackaged });
+const { allowsLocalCollaborationReview, registerLocalCollaborationReview } = require('./cloud/sync/collaboration-review-bootstrap.cjs');
+let collaborationReviewIsolatedProfile = false, collaborationReviewEnabled = false;
 const APP_TITLE = ROLE === 'teacher' ? 'ClassTime Editor' : 'ClassTime Student';
 const APP_ICON = path.join(__dirname, 'icons', `${ROLE}.png`);
 app.setName(ROLE === 'teacher' ? 'ClassTime Teacher' : 'ClassTime Student');
@@ -58,6 +60,14 @@ if (!app.isPackaged) {
   if (documentsArgument) {
     const directory = path.resolve(documentsArgument.slice('--classtime-documents='.length)); fsSync.mkdirSync(directory, { recursive: true }); app.setPath('documents', directory);
   }
+}
+// A fresh profile prevents review traffic from reusing a real saved session or cache.
+// No automatic deletion: the temporary directory can be inspected after shutdown.
+if (allowsLocalCollaborationReview({packaged:app.isPackaged,role:ROLE,env:process.env,
+    config:require('./cloud/config.cjs').safeResolveCloudConfig({packaged:app.isPackaged})})) {
+  const profile = fsSync.mkdtempSync(path.join(require('node:os').tmpdir(),'classtime-teacher-review-'));
+  app.setPath('userData',profile);
+  collaborationReviewIsolatedProfile = true;
 }
 protocol.registerSchemesAsPrivileged([{
   scheme: 'classtime', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
@@ -92,7 +102,7 @@ let localAi = null; // core/ai/ollama.cjs (embedded local AI runtime and model s
 let mainWindow = null, resetPending = null, resetClosing = false;
 const trustedTeacherContents = new WeakSet();
 const trustedAppPages = new WeakMap();
-let updater = null, updatePending = null, updatePreparing = false, updateLaunching = false;
+let updater = null, updatePending = null, updatePreparing = false, updateLaunching = false, updateStage = null;
 const resetMarker = () => path.join(app.getPath('userData'), 'app-reset.json');
 const updateRecoveryFile = () => path.join(app.getPath('userData'), 'app-update-recovery.json');
 const fromMainWindow = event => {
@@ -110,7 +120,7 @@ ipcMain.handle('app-update:status', event => {
   if (!fromMainWindow(event)) return { supported: false };
   if (!updater) return { supported: false, current: app.getVersion() };
   const state = updater.state();
-  return { ...state, supported: true, ...(updatePending ? { installing: true } : {}) };
+  return { ...state, supported: true, ...(updatePending || updateStage ? { installing: true, installStage: updateStage || 'closing' } : {}) };
 });
 ipcMain.handle('app-update:check', async event => {
   if (!fromMainWindow(event) || !updater) return null;
@@ -145,18 +155,36 @@ async function prepareAppUpdate() {
   updatePreparing = true;
   mainWindow.setEnabled(false);
   try {
+    sendInstallStage('preparing');
+    sendInstallStage('saving');
     await mainWindow.webContents.executeJavaScript('window.__classtimeFlush?.(false)', true);
     dataQuitGuard.assertIdle();
     if (toolchains?.jobs.size) throw new Error('진행 중인 실행 환경 작업을 마친 뒤 업데이트해 주세요.');
+    sendInstallStage('verifying');
     updatePending = await updater.prepareInstaller();
+    sendInstallStage('closing');
     setImmediate(() => app.quit());
   } finally {
     updatePreparing = false;
-    if (!updatePending && !mainWindow.isDestroyed()) mainWindow.setEnabled(true);
+    if (!updatePending) {
+      updateStage = null;
+      if (!mainWindow.isDestroyed()) {
+        mainWindow.setEnabled(true);
+        mainWindow.webContents.send('app-update:status', { ...updater.state(), supported: true });
+      }
+    }
   }
 }
+// The title bar names the step in progress; no percentage exists for these steps, so none is shown.
+function sendInstallStage(stage) {
+  updateStage = stage;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app-update:status', { ...updater.state(), supported: true, installing: true, installStage: stage });
+}
 ipcMain.handle('app-update:install', event => {
-  if (fromMainWindow(event)) return prepareAppUpdate();
+  if (!fromMainWindow(event)) return;
+  // A second click while saving or verifying must not start a second install.
+  if (updatePreparing || updatePending || updateLaunching) return false;
+  return prepareAppUpdate();
 });
 ipcMain.handle('window:confirm', (event, payload) => {
   require('./ipc-security.cjs').assertAppCaller(event, trustedAppPages);
@@ -365,7 +393,7 @@ async function registerHandlers() {
   else for (const channel of ['toolchain:overview', 'toolchain:install', 'toolchain:import', 'toolchain:import-folder', 'toolchain:cancel', 'toolchain:activate', 'toolchain:verify', 'toolchain:remove']) {
     guardedIpc.handle(channel, () => { throw new Error('실행 환경 저장소를 열지 못했습니다. 앱 설정 > 고급의 오류 로그를 확인하세요.'); });
   }
-  guardedIpc.handle('app:info', () => ({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged }));
+  guardedIpc.handle('app:info', () => ({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged, ...(collaborationReviewEnabled ? { collaborationReview: true } : {}) }));
   guardedIpc.handle('lesson:open', () => chooseOpen('classtime', normalizeLesson));
   guardedIpc.handle('toolchains:select-jdk', async () => {
     const choice = await dialog.showOpenDialog({ properties: ['openDirectory'] });
@@ -510,12 +538,19 @@ async function registerHandlers() {
   // default session stays fully offline (configureOffline). Tokens never reach a renderer.
   const cloudSession = session.fromPartition('classtime-cloud-api', { cache: false });
   cloudSession.setPermissionRequestHandler((_w, _p, callback) => callback(false));
+  let cloudGrading, gradingLoginGeneration;
   cloudServices = require('./cloud/ipc.cjs').createCloudServices({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged,
     userData: app.getPath('userData'), safeStorage, fetch: (url, init) => cloudSession.fetch(url, init), isOnline: () => net.isOnline(),
     log: message => settingsService?.log(message),
     notify: payload => {
+      if(collaborationReviewEnabled)workspaceApi?.checkActiveCloudAccess?.({offline:payload?.status?.connectivity==='offline'});
       cloudWorkspaceSync?.handleAccountChange?.(cloudServices.auth.getAccountId?.() || null);
       cloudWorkspaceSync?.handleConnectivityChange?.(payload?.status?.connectivity);
+      const nextGradingGeneration = cloudServices.auth.getLoginGeneration();
+      if (nextGradingGeneration !== gradingLoginGeneration) {
+        gradingLoginGeneration = nextGradingGeneration;
+        cloudGrading?.service.handleAccountChange();
+      }
       cloudEnrollment?.service?.handleAccountChange?.();
       cloudLearning?.service?.handleAccountChange?.(cloudServices.auth.getAccountId?.() || null);
       cloudLearning?.service?.handleConnectivityChange?.(payload?.status?.connectivity);
@@ -523,10 +558,16 @@ async function registerHandlers() {
     } });
   require('./cloud/ipc.cjs').registerCloudHandlers(guardedIpc, { services: cloudServices, shell: require('electron').shell });
   if (ROLE === 'teacher' && workspaceApi) {
+    collaborationReviewEnabled = registerLocalCollaborationReview({
+      ipc:guardedIpc,workspaceApi,services:cloudServices,userData:app.getPath('userData'),
+      fetch:(url,init)=>cloudSession.fetch(url,init),version:app.getVersion(),
+      packaged:app.isPackaged,role:ROLE,env:process.env,isolatedProfile:collaborationReviewIsolatedProfile
+    });
     cloudWorkspaceSync = require('./cloud/sync/engine.cjs').createCloudWorkspaceSyncEngine({
       auth: cloudServices.auth,
       api: cloudServices.api,
       status: cloudServices.status,
+      collaborationReview: collaborationReviewEnabled,
       userData: app.getPath('userData'),
       log: message => settingsService?.log(message),
       onEvent: payload => {
@@ -536,36 +577,33 @@ async function registerHandlers() {
         }
       }
     });
+    if(collaborationReviewEnabled){
+      workspaceApi.setOnReviewInvalidated(payload=>{
+        if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('cloud:workspace-changed',{reviewAccessInvalidated:payload});
+      });
+      // Short-lived permission checks are local-review only. No overlapping
+      // revalidation for the same open file and no background production traffic.
+      const reviewCheck=setInterval(()=>{void workspaceApi.revalidateActiveCloudAccess().catch(()=>{});},5000);
+      reviewCheck.unref?.();
+      app.once('before-quit',()=>clearInterval(reviewCheck));
+    }
     cloudWorkspaceSync.recoverOnStartup();
     cloudServices.status.setQueueProvider(() => cloudWorkspaceSync.getQueueSummary());
     workspaceApi.setOnSaved(saved => cloudWorkspaceSync.notifyLocalSave(saved));
-    require('./cloud/sync/ipc.cjs').registerCloudWorkspaceHandlers(guardedIpc, { engine: cloudWorkspaceSync, workspaceApi, dialog: fileDialogs });
+    require('./cloud/sync/ipc.cjs').registerCloudWorkspaceHandlers(guardedIpc, { engine: cloudWorkspaceSync, workspaceApi, dialog: fileDialogs, reviewAuth: collaborationReviewEnabled ? cloudServices.auth : null });
     require('./cloud/publish/ipc.cjs').registerCloudPublishHandlers(guardedIpc, { api: cloudServices.api, auth: cloudServices.auth, syncEngine: cloudWorkspaceSync, workspaceApi, log: message => settingsService?.log(message), onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:publish-event', payload); } });
     // Phase 6C: online submission management and official regrading with the shared core/gradebook.cjs engine.
-    require('./cloud/grading/ipc.cjs').registerCloudGradingHandlers(guardedIpc, { api: cloudServices.api, auth: cloudServices.auth, syncEngine: cloudWorkspaceSync, workspaceApi, gradebookApi, getToolchains, dbService, dialog: fileDialogs, appVersion: app.getVersion(), log: message => settingsService?.log(message), onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:grading-event', payload); } });
+    cloudGrading = require('./cloud/grading/ipc.cjs').registerCloudGradingHandlers(guardedIpc, { api: cloudServices.api, auth: cloudServices.auth, syncEngine: cloudWorkspaceSync, workspaceApi, gradebookApi, getToolchains, dbService, dialog: fileDialogs, appVersion: app.getVersion(), log: message => settingsService?.log(message), onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:grading-event', payload); } });
   }
   if (ROLE === 'student' && learning) {
-    cloudEnrollment = require('./cloud/enrollment/ipc.cjs').registerCloudEnrollmentHandlers(guardedIpc, {
-      auth: cloudServices.auth,
-      api: cloudServices.api,
-      status: cloudServices.status,
+    ({ cloudEnrollment, cloudLearning } = require('./cloud/student-ipc.cjs').registerStudentCloudHandlers(guardedIpc, {
+      services: cloudServices,
       userData: app.getPath('userData'),
       learning,
       log: message => settingsService?.log(message),
-      onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:enrollment-event', payload); }
-    });
-    // Phase 6B: Student online learning sync & submissions
-    cloudLearning = require('./cloud/learning/ipc.cjs').registerCloudLearningHandlers(guardedIpc, {
-      auth: cloudServices.auth,
-      api: cloudServices.api,
-      status: cloudServices.status,
-      userData: app.getPath('userData'),
-      learning,
-      enrollmentService: cloudEnrollment.service,
-      log: message => settingsService?.log(message),
-      onEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:learning-event', payload); }
-    });
-    cloudServices.status.addQueueProvider?.('learning', () => cloudLearning.service.getQueueSummary());
+      onEnrollmentEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:enrollment-event', payload); },
+      onLearningEvent: payload => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:learning-event', payload); }
+    }));
   }
 }
 // Renderer pages stay offline. The main process handles app updates, requested toolchain downloads
@@ -658,7 +696,7 @@ app.whenReady().then(async () => {
   win.on('close', event => {
     if (dataQuitGuard.prevent(event)) {
       resetPending = null;
-      if (updatePending) { updatePending = null; updater?.cancelInstall(); }
+      if (updatePending) { updatePending = null; updateStage = null; updater?.cancelInstall(); }
       if (!win.isDestroyed()) win.setEnabled(true);
     }
   });
@@ -675,9 +713,10 @@ app.whenReady().then(async () => {
   if (javaLanguageServer) javaLanguageServer.on('diagnostics', result => {
     if (!win.isDestroyed()) win.webContents.send('java:lsp:diagnostics', result);
   });
-  if (app.isPackaged && process.platform === 'win32' && process.arch === 'x64') {
+  if (app.isPackaged && process.platform === 'win32' && process.arch === 'x64'
+    && require('./cloud/config.cjs').allowsPublicAppUpdates()) {
     updater = createAppUpdater({ role: ROLE, version: app.getVersion(), directory: path.join(app.getPath('userData'), 'app-updates'),
-      onChange: state => { if (!win.isDestroyed()) win.webContents.send('app-update:status', { ...state, supported: true }); } });
+      onChange: state => { if (!win.isDestroyed()) win.webContents.send('app-update:status', { ...state, supported: true, ...(updateStage ? { installing: true, installStage: updateStage } : {}) }); } });
   }
   await win.loadURL(appPageUrl(ROLE));
   // Remembered account: read from disk now, verified with the server in the background (never blocks start-up).
@@ -705,7 +744,7 @@ app.whenReady().then(async () => {
         const { response } = await dialog.showMessageBox(win, {
           type: 'warning', buttons: ['다시 시도', '나중에'], defaultId: 0, cancelId: 1,
           message: '업데이트 설치를 마치지 못했습니다.',
-          detail: `이전 버전(${recovery?.from || '알 수 없음'})으로 계속 실행합니다. 저장한 작업과 설정은 그대로 있습니다.${recovery?.failed ? `\n\n설치 프로그램: ${String(recovery.failed).slice(0, 500)}` : ''}`
+          detail: `이전 버전(${recovery?.from || '알 수 없음'})으로 계속 실행합니다. 저장한 작업과 설정은 그대로 있습니다.${recovery?.failed ? `\n\n설치 프로그램: ${String(recovery.failed).slice(0, 500)}` : ''}${typeof recovery?.log === 'string' ? `\n\n설치 기록: ${recovery.log.slice(0, 500)}` : ''}`
         });
         if (response === 0) updater.check({ manual: true }).catch(error => settingsService?.log(`업데이트 재시도 실패: ${error.message}`));
       } catch (error) { if (error.code !== 'ENOENT') settingsService?.log(`업데이트 복구 정보를 읽지 못했습니다: ${error.message}`); }
@@ -753,7 +792,7 @@ async function installUpdateOnQuit() {
 app.on('before-quit', event => {
   if (dataQuitGuard.prevent(event)) {
     quitting = false; resetPending = null;
-    if (updatePending) { updatePending = null; updater?.cancelInstall(); }
+    if (updatePending) { updatePending = null; updateStage = null; updater?.cancelInstall(); }
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setEnabled(true);
     return;
   }
@@ -777,7 +816,7 @@ app.on('before-quit', event => {
     .then(() => app.quit(), async error => {
       settingsService?.log(`종료 전 작업 저장 실패: ${error.message}`);
       if (updatePending || installOnQuit) {
-        updatePending = null;
+        updatePending = null; updateStage = null;
         updater?.cancelInstall();
       }
       if (!mainWindow || mainWindow.isDestroyed()) { app.quit(); return; }
@@ -797,20 +836,23 @@ app.on('will-quit', event => {
     updateLaunching = true;
     const installer = updatePending;
     const relaunch = updater?.settings().relaunchAfterInstall !== false;
-    const marker = { from: app.getVersion(), to: installer.version, file: installer.file, at: new Date().toISOString() };
+    const log = path.join(app.getPath('userData'), 'app-update-install.log');
+    const marker = { from: app.getVersion(), to: installer.version, file: installer.file, log, at: new Date().toISOString() };
     void (async () => {
       try {
         await writeAtomic(updateRecoveryFile(), JSON.stringify(marker));
         await installer.verify();
-        const args = ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS',
-          `/DIR=${path.dirname(process.execPath)}`, relaunch ? '/MERGETASKS=relaunch' : '/MERGETASKS=!relaunch'];
-        const child = spawn(installer.file, args, { detached: true, stdio: 'ignore', windowsHide: true });
+        // Setup shows its own progress window, which stays after this process exits (see installerArguments).
+        const args = installerArguments({ directory: path.dirname(process.execPath), relaunch, logFile: log });
+        const child = spawn(installer.file, args, INSTALLER_SPAWN_OPTIONS);
         await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
         child.unref();
       } catch (error) {
         await writeAtomic(updateRecoveryFile(), JSON.stringify({ ...marker, failed: error.message })).catch(() => {});
         settingsService?.log(`업데이트 설치를 시작하지 못했습니다: ${error.message}`);
-      } finally { updatePending = null; updateLaunching = false; app.quit(); }
+        await dialog.showMessageBox({ type: 'error', buttons: ['닫기'], message: '업데이트 설치를 시작하지 못했습니다.',
+          detail: `${error.message}\n\n현재 버전은 그대로 있습니다. ClassTime을 다시 열면 업데이트를 다시 시도할 수 있습니다.` }).catch(() => {});
+      } finally { updatePending = null; updateStage = null; updateLaunching = false; app.quit(); }
     })();
     return;
   }

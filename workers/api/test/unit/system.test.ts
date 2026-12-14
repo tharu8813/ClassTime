@@ -200,6 +200,10 @@ describe('429 rate limiting', () => {
   it('uses the real Workers Rate Limiting binding from wrangler.jsonc', async () => {
     const { createApp } = await import('../../src/app.ts');
     const app = createApp();
+    // Miniflare resets counters on epoch-aligned minute boundaries. Keep all
+    // 70 requests in one window, including when the suite starts near rollover.
+    const remaining = 60_000 - Date.now() % 60_000;
+    if (remaining <= 2000) await new Promise(resolve => setTimeout(resolve, remaining + 10));
     let limited: Response | undefined;
     for (let i = 0; i < 70 && !limited; i += 1) {
       const res = await app.request('/v1/version', { headers: { 'CF-Connecting-IP': '198.51.100.23' } }, env);

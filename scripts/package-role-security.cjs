@@ -47,7 +47,7 @@ async function verifyElectronFuses(executable,api=require(require.resolve('@elec
   }
   return true;
 }
-async function verifyUnpackedSecurity(directory,role){
+async function verifyUnpackedSecurity(directory,role,expectedCloudProfile){
   if(!['teacher','student'].includes(role))throw Error('설치본 역할 오류');
   const executable=path.join(directory,role==='teacher'?'ClassTime Editor.exe':'ClassTime Student.exe');
   const resources=path.join(directory,'resources');
@@ -60,7 +60,8 @@ async function verifyUnpackedSecurity(directory,role){
     throw Error('설치본에 대체 Electron 앱 경로가 남아 있습니다.');
   const asar=require(require.resolve('@electron/asar',{paths:[path.dirname(require.resolve('app-builder-lib'))]}));
   verifyPackagedRole(path.join(resources,'app.asar'),role,asar.extractFile);
+  const profile=require('./package-cloud-profile.cjs').verifyPackagedCloudProfile(path.join(resources,'app.asar'),asar.extractFile,expectedCloudProfile);
   await verifyElectronFuses(executable);
-  return {role,marker:true,fuses:true,requiredFiles:true};
+  return {role,profile,marker:true,fuses:true,requiredFiles:true};
 }
 module.exports={lockPackaging,verifyPackagedRole,verifyElectronFuses,verifyUnpackedSecurity,REQUIRED_FUSES};

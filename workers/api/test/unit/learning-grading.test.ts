@@ -64,6 +64,7 @@ describe('Phase 6A end-to-end learning, submission, and grading flow', () => {
     const db = fakeDb(
       { roles: ['student', 'teacher'] },
       {
+        'POST /rest/v1/rpc/classroom_owner_matches': (call) => Response.json((call.body as Record<string, unknown>)['p_actor_id'] === OTHER_USER_ID),
         'POST /rest/v1/rpc/reserve_storage_object': (call) => {
           const b = call.body as Record<string, unknown>;
           const reqId = String(b['p_request_id']);

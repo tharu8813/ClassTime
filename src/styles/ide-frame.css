@@ -85,6 +85,8 @@
 .app-update-meter { display: grid; gap: 3px; min-width: 0; }
 .app-update-progress { width: 100%; height: 3px; overflow: hidden; border-radius: 999px; background: var(--border-strong); }
 .app-update-progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--focus); transition: width var(--motion-slow) var(--ease-out); }
+.app-update-progress.is-indeterminate .app-update-progress-fill { width: 35%; animation: app-update-indeterminate 1.2s var(--ease-out) infinite; }
+@keyframes app-update-indeterminate { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 .app-update-progress-text { max-width: 250px; overflow: hidden; color: var(--text-dim); font-size: var(--font-caption); line-height: 1.2; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .ide-navigation { grid-row: 2; min-width: 0; padding: 4px 14px; background: var(--bg-deep); border-bottom: 1px solid var(--border); }
 .ide-navigation:empty { display: none; }

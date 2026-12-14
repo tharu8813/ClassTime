@@ -1,0 +1,27 @@
+name: Web admin pages
+# Static checks and synthetic-only unit tests. No deployment or credentials.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'web/admin/**'
+      - '.github/workflows/web-admin.yml'
+  pull_request:
+    paths:
+      - 'web/admin/**'
+      - '.github/workflows/web-admin.yml'
+permissions:
+  contents: read
+jobs:
+  web-admin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Static checks (CSP and secrets)
+        run: npm run check --prefix web/admin
+      - name: Synthetic-only unit tests
+        run: npm test --prefix web/admin

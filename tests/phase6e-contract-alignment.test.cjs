@@ -34,8 +34,14 @@ test('학생 문제 ID는 클라우드 UUID로 바꿔 보내고 응답은 로컬
   assert.equal((await client.listSubmissions({ enrollmentId: ENR, problemId: 'hello' })).items[0].problemId, 'hello');
   assert.deepEqual(sent, [HELLO, HELLO, HELLO, HELLO]);
   assert.equal(await client.toCloudProblemId(ENR, 'hello'), HELLO);
-  // No map for this enrollment (older cache): ids pass through unchanged.
-  assert.equal(await client.toCloudProblemId('99999999-9999-4999-8999-999999999999', 'hello'), 'hello');
+  // Older caches may still use cloud UUIDs directly, but cannot send unmapped legacy IDs.
+  const other = '99999999-9999-4999-8999-999999999999';
+  assert.equal(await client.toCloudProblemId(other, HELLO), HELLO);
+  await assert.rejects(client.toCloudProblemId(other, 'hello'), { code: 'invalid_request' });
+  await assert.rejects(client.toCloudProblemId(ENR, 'constructor'), { code: 'invalid_request' });
+  const malformed = withCloudProblemIds(inner, { problemIdMap: async () => ({ hello: 'invalid' }) });
+  await assert.rejects(malformed.toCloudProblemId(ENR, 'hello'), { code: 'invalid_request' });
+  assert.deepEqual(sent, [HELLO, HELLO, HELLO, HELLO]);
 });
 
 test('교사 제출 목록·상세·성적표는 API 계약(WorkspaceSubmissionItem 등) 필드를 읽는다', () => {

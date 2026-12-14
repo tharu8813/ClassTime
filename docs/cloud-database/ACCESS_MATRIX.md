@@ -1,5 +1,7 @@
 # ClassTime 2.0 실제 스키마 인벤토리
 
+> [#201 다중 교사 전환 설계](../backend/MULTI_TEACHER_CLASSROOM_DESIGN.md)의 권한 표는 목표이며 아래 실제 스키마 인벤토리를 변경하지 않는다. 새 교사 승인/초대 상태와 기존 workspace_shares 활성 권한의 분리, 관리자 인증 및 전환 후 검증 필요.
+
 STEP 8-6 완료 시점의 classtime-dev PostgreSQL 카탈로그에서 추출. 사용자 데이터가 아닌 구조 정보만 포함한다. 이 파일은 참고용이며 실행 가능한 마이그레이션은 `supabase/migrations/`에 있다.
 
 ## 테이블 및 View 권한
@@ -193,3 +195,10 @@ RLS는 테이블 기준, View는 security_invoker 옵션 참조. 아래 권한�
 | public.mark_renewal_payment_failed | p_invoice_id uuid | uuid | false | false | false | true |
 | public.rls_auto_enable |  | event_trigger | true | false | false | false |
 | public.verify_live_session | p_user_id uuid, p_session_id uuid | boolean | false | false | false | true |
+
+
+## 실시간 학습 현황 (2026-12-14, 원격 미적용)
+
+- `public.live_review_snapshots`, `public.live_review_grades`: RLS 활성, anon·authenticated 권한 없음, service_role은 select·insert만(수정·삭제 불가).
+- 함수 6개(`api.touch_student_presence` 등)는 service_role만 실행. 학생은 `enrollments.student_id = actor`, 교사는 `private.can_grade_workspace`로 매 호출 판정한다.
+- 데스크톱 IPC: `cloud:learning-presence`·`cloud:learning-live-grades`·`cloud:learning-ack-live-grade`(학생 전용), `cloud:grading-live-*` 5개(교사 전용). 기존 접두사 경계(`electron/ipc-security.cjs`)를 그대로 쓰며 넓히지 않았다. 상세: [LIVE_LEARNING_MONITOR.md](../backend/LIVE_LEARNING_MONITOR.md).

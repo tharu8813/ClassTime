@@ -300,4 +300,19 @@ function createAppUpdater({ directory, version, role, onChange = () => {}, fetch
   };
 }
 
-module.exports = { createAppUpdater, selectUpdate, DEFAULT_SETTINGS, CHANNELS };
+// Inno Setup command line for an in-app update. /SILENT (not /VERYSILENT) keeps Setup's own progress window on
+// screen, with its real file-copy progress, after ClassTime has quit. Message boxes are not suppressed, so a file
+// in use or a copy failure is shown to the person instead of being answered silently. /CLASSTIMEUPDATE lets the
+// installer report completion when it will not relaunch the app; /LOG keeps Setup's record for the recovery notice.
+function installerArguments({ directory, relaunch = true, logFile } = {}) {
+  if (!directory) throw new Error('설치 위치를 확인할 수 없습니다.');
+  return ['/SILENT', '/NORESTART', '/CLOSEAPPLICATIONS', '/CLASSTIMEUPDATE',
+    ...(logFile ? [`/LOG=${logFile}`] : []),
+    `/DIR=${directory}`, relaunch ? '/MERGETASKS=relaunch' : '/MERGETASKS=!relaunch'];
+}
+// Setup outlives this process (detached) and must stay visible (no windowsHide).
+const INSTALLER_SPAWN_OPTIONS = Object.freeze({ detached: true, stdio: 'ignore', windowsHide: false });
+// Steps ClassTime performs itself before Setup's window takes over, in order.
+const INSTALL_STAGES = Object.freeze(['preparing', 'saving', 'verifying', 'closing']);
+
+module.exports = { createAppUpdater, selectUpdate, installerArguments, INSTALLER_SPAWN_OPTIONS, INSTALL_STAGES, DEFAULT_SETTINGS, CHANNELS };

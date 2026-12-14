@@ -165,9 +165,14 @@ Windows 전용 테스트와 일부 실제 언어 런타임 테스트는 환경�
 - [ ] Java와 사용하려는 추가 언어 런타임의 설치 및 실행 확인
 - [ ] AI 연결 및 로컬 모델 다운로드·실행 확인(해당 기능을 사용하는 경우)
 - [ ] 기존 버전에서 업데이트한 후 사용자 설정, 수업 파일, AI 모델이 보존되는지 확인
+- [ ] 앱 안 업데이트(지금 업데이트·종료 시 업데이트)에서 상단 단계 표시 후 ClassTime이 닫혀도 Inno Setup 설치 진행 창이 보이고, 재실행 설정을 끈 경우 완료 메시지가 뜨는지 확인(설치 기록: 사용자 데이터 폴더의 `app-update-install.log`)
 - [ ] 프로그램 재실행 및 제거 동작 확인
 
 내장 JDK는 `fetch:java`로 준비됩니다. `vendor/`의 다른 런타임은 해당 파일이 준비되어 있을 때 패키징 설정에 따라 포함되며, `fetch:java`가 Python·GCC·.NET·JDT LS를 모두 다운로드하는 것은 아닙니다. 추가 실행 환경은 앱의 실행 환경 관리 기능과 [런타임 설계 문서](docs/RUNTIME_DESIGN.md)를 참고하세요.
+
+### 기존 설치가 있는 PC에서 후보 확인
+
+설치 프로그램의 `/DIR`은 설치 경로를 지정한다. AppId, HKCU 파일 연결 및 시작 메뉴 등록은 같은 Windows 계정에서 기존 제품과 공유한다. 설치본은 별도 데이터 경로와 디버깅 스위치를 제한하므로 깨끗한 Windows 계정이나 VM에서 설치·업그레이드·재실행·제거를 검증한다. 합성 수업·워크스페이스 파일로 오프라인 사용을 확인한다. 기존 형식의 `.classtime`을 열 때 새 형식 사본에는 원본과 다른 파일명을 지정한다. [F3d 후보 검증 기록](docs/roadmaps/MULTI_TEACHER_F3D_WINDOWS_QA.md)을 참고한다.
 
 ### 설치 파일 해시 확인
 
@@ -261,3 +266,49 @@ npm.cmd run dist:windows
 - [파일 형식](docs/FILE_FORMAT.md)
 - [제3자 라이선스 고지](THIRD_PARTY_NOTICES.md)
 - [MIT 라이선스](LICENSE)
+
+## 9. 비공개 교육용 설치본 후보 (Phase 9C, 승인 및 실제 검증 필요)
+
+일반 `dist:student` / `dist:teacher` / `dist:windows`는 기본 오프라인 빌드를 유지한다. 개발 환경변수는 설치본에 주입하지 않는다. #95의 비공개 운영 정책에 따라 실제 서버와 계정 설정은 승인 후에만 사용하며, 이 절차 자체는 원격 배포 또는 학생 사용 승인이 아니다.
+
+별도 승인된 비공개 후보를 만들 때만 저장소 밖 절대 경로에 JSON을 준비한다. 아래 주소와 키는 **테스트 예시**이며 실제 값이 아니다. 실제 빌드 전 #118에서 서버 버전/권한/DB/백업을 검증하고 승인된 주소 및 Supabase 공개 키로 교체한다. Secret, service_role 키, 운영자 ID, 메일 API 키 및 토큰은 입력 금지. JSON에는 다음 다섯 항목(프로필과 네 엔드포인트)만 허용한다.
+
+```json
+{
+  "profile": "private-classroom",
+  "endpoints": {
+    "apiBaseUrl": "https://api.example.test",
+    "supabaseUrl": "https://auth.example.test",
+    "webAccountUrl": "https://account.example.test",
+    "publishableKey": "sb_publishable_testfixture"
+  }
+}
+```
+
+```powershell
+# 실제 승인된 로컬 설정 파일 경로로 변경
+$profile = 'C:\\ClassTime-QA\\private-profile.json'
+node scripts/package-windows.cjs all --private-config $profile
+node scripts/verify-package-security.cjs all --private-config $profile
+Get-ChildItem .\\release\\private-windows\\*-Setup.exe | Get-FileHash -Algorithm SHA256
+Get-ChildItem .\\release\\private-windows\\*-Setup.exe | Get-AuthenticodeSignature | Select-Object Path, Status
+```
+
+- 빌드 시 고정 프로필 `electron/build-cloud.json`을 ASAR 안에 넣고 실제 ASAR의 프로필·값, 역할 및 Electron fuse를 확인한다. 일반 빌드에서는 주소/키가 비어 있어야 한다. 프로필은 빌드 종료 시 삭제한다. 이전 비정상 종료로 남은 marker가 있으면 빌드를 중단한다. 빌드가 완전히 끝났는지 확인 후 생성 marker만 정리한다. 소스에 값을 커밋하지 않는다.
+- 비공개 후보의 unpacked 앱은 `release/private/<role>/win-unpacked`, 설치 파일은 `release/private-windows/ClassTime-{Student|Teacher}-Private-<version>-x64-Setup.exe`에 생성된다. 일반 설치본과 섞어 업로드하지 않는다. 공개 GitHub Releases에 비공개 후보를 등록하지 않는다.
+- 비공개 설치본은 공개 GitHub 업데이트를 조회/다운로드/설치하지 않는다. 일반 오프라인 설치본의 stable/beta 업데이트 동작은 유지한다. 비공개 업데이트는 승인된 수동 설치본 교체로만 준비하며 별도의 자동 업데이트 배포 채널은 구현하지 않았다.
+- 역할별 기존 AppId, 설치 경로와 사용자 데이터 위치는 유지한다. 별도 병행 설치가 아니므로 실제 운영 PC에서 시험하지 않는다. 테스트 환경에서 일반판 → 비공개 후보 및 비공개 후보 → 다음 승인 후보의 수동 설치 후 데이터, safeStorage 세션(동일 승인 Auth 환경에서만), 학습/제출 큐와 파일 연결을 확인한다. 다른 Auth 환경의 기존 세션 재사용을 가정하지 않는다. 기존 일반판으로 돌아가려면 백업과 승인된 복구 절차를 사용한다.
+- 실제 설치 파일 생성, Authenticode 서명 상태와 서명자 검토, 설치/업그레이드/제거, Windows GUI, 두 PC/원격 검증은 로컬 담당자가 증적을 남겨야 한다. SHA-256은 파일 일치 확인이며 코드 서명이나 서버 승인 자체를 보장하지 않는다. ASAR 검사 범위는 역할·프로필·필수 파일·fuse이며 모든 종속성의 비밀값 검사를 대체하지 않는다.
+
+
+## GitHub 호스팅 러너 설치 리허설
+
+[Windows installer review](.github/workflows/windows-installer-review.yml)는 임시 Windows
+러너에서 PR의 정확한 HEAD로 오프라인 Student와 Editor를 빌드한다. 설치 파일과
+`candidate.json`은 CI artifact에 보관한다. 시나리오는 신규 설치·실행·재실행, 내장
+Java 기동, 고정 SHA-256으로 검증한 2.0.0에서 업그레이드, 사용자 프로필의 합성 파일 보존,
+레지스트리 파일 연결 및 제거를 검사한다. 창 핸들 검사는 Windows 화면 내용을 검증하지 않는다.
+Monaco, 앱 내부 Java 채점, 설정 UI의 저장·복원 및 수업 표시 내용은 별도의 격리 화면 검증이 필요하다.
+
+
+STEP 16 최종 통합 검토 브랜치 `chore/step16-final-integration`도 같은 저장소의 main 대상 Draft PR에서 기존 Windows installer review를 실행한다. 기존 codex 통합 후보의 허용 조건은 유지한다. 설치·업그레이드·연결·제거 및 패키지 검사이며 운영 배포가 아니다. 신규 CI 결과를 확인하기 전 검증 완료로 간주하지 않는다.

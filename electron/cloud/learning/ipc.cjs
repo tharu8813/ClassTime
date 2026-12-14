@@ -17,7 +17,11 @@ const LEARNING_CLOUD_CHANNELS = Object.freeze([
   'cloud:learning-retry-queue',
   'cloud:learning-list-submissions',
   'cloud:learning-get-submission-detail',
-  'cloud:learning-list-announcements'
+  'cloud:learning-list-announcements',
+  // 실시간 학습 현황(docs/backend/LIVE_LEARNING_MONITOR.md): 접속 상태와 본인 채점 결과만 다룬다.
+  'cloud:learning-presence',
+  'cloud:learning-live-grades',
+  'cloud:learning-ack-live-grade'
 ]);
 
 const ISSUE_RE = /^[a-z0-9_]{1,64}$/;
@@ -73,6 +77,22 @@ function assertUuid(value, message = 'ID 형식이 올바르지 않습니다.') 
   return value;
 }
 
+// Local lesson files retain the teacher's original IDs. The learning client
+// maps them to cloud UUIDs using the account-scoped enrollment cache.
+const LOCAL_PROBLEM_ID = /^[A-Za-z0-9_-]{1,100}$/;
+function assertProblemId(value) {
+  if (typeof value !== 'string' || !LOCAL_PROBLEM_ID.test(value)) {
+    throw new CloudError('invalid_request', { message: '문제 ID 형식이 올바르지 않습니다.' });
+  }
+  return value;
+}
+function assertProblemIds(values) {
+  if (!Array.isArray(values)) throw new CloudError('invalid_request');
+  const ids = Array.from(values, assertProblemId);
+  if (new Set(ids.map(id => id.toLowerCase())).size !== ids.length) throw new CloudError('invalid_request');
+  return ids;
+}
+
 function extractIssue(error) {
   if (!(error instanceof CloudError)) return null;
   if (Array.isArray(error.details) && error.details[0]?.issue && ISSUE_RE.test(error.details[0].issue)) {
@@ -109,7 +129,7 @@ function registerCloudLearningHandlers(ipc, options = {}) {
       assertKeys(payload, ['enrollmentId', 'problemId']);
       const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
       const problemId = payload?.problemId !== undefined && payload?.problemId !== null
-        ? assertUuid(payload.problemId, '문제 ID 형식이 올바르지 않습니다.')
+        ? assertProblemId(payload.problemId)
         : null;
       const result = await service.syncProgress({ enrollmentId, problemId });
       return { ok: true, ...result };
@@ -122,7 +142,7 @@ function registerCloudLearningHandlers(ipc, options = {}) {
     try {
       assertKeys(payload, ['enrollmentId', 'problemId', 'reason', 'recordVersion']);
       const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
-      const problemId = assertUuid(payload?.problemId, '문제 ID 형식이 올바르지 않습니다.');
+      const problemId = assertProblemId(payload?.problemId);
       const reason = payload?.reason ?? 'manual';
       if (!['autosave', 'manual', 'flush', 'recovery'].includes(reason)) {
         throw new CloudError('invalid_request');
@@ -143,7 +163,7 @@ function registerCloudLearningHandlers(ipc, options = {}) {
     try {
       assertKeys(payload, ['enrollmentId', 'problemId', 'resolution']);
       const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
-      const problemId = assertUuid(payload?.problemId, '문제 ID 형식이 올바르지 않습니다.');
+      const problemId = assertProblemId(payload?.problemId);
       const resolution = payload?.resolution;
       if (!['keep-local', 'use-cloud'].includes(resolution)) {
         throw new CloudError('invalid_request');
@@ -159,7 +179,7 @@ function registerCloudLearningHandlers(ipc, options = {}) {
     try {
       assertKeys(payload, ['enrollmentId', 'problemId']);
       const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
-      const problemId = assertUuid(payload?.problemId, '문제 ID 형식이 올바르지 않습니다.');
+      const problemId = assertProblemId(payload?.problemId);
       const result = await service.compareConflict({ enrollmentId, problemId });
       return { ok: true, ...result };
     } catch (error) {
@@ -171,7 +191,7 @@ function registerCloudLearningHandlers(ipc, options = {}) {
     try {
       assertKeys(payload, ['enrollmentId', 'problemId', 'outcome', 'practice', 'reportedScore', 'durationMs']);
       const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
-      const problemId = assertUuid(payload?.problemId, '문제 ID 형식이 올바르지 않습니다.');
+      const problemId = assertProblemId(payload?.problemId);
       if (typeof payload?.outcome !== 'string' || !payload.outcome.trim()) {
         throw new CloudError('invalid_request');
       }
@@ -196,7 +216,7 @@ function registerCloudLearningHandlers(ipc, options = {}) {
       let problemIds = null;
       if (payload?.problemIds !== undefined && payload?.problemIds !== null) {
         if (!Array.isArray(payload.problemIds)) throw new CloudError('invalid_request');
-        problemIds = payload.problemIds.map(id => assertUuid(id, '문제 ID 형식이 올바르지 않습니다.'));
+        problemIds = assertProblemIds(payload.problemIds);
       }
       const result = await service.prepareSubmit({ enrollmentId, problemIds });
       return { ok: true, ...result };
@@ -209,7 +229,7 @@ function registerCloudLearningHandlers(ipc, options = {}) {
     try {
       assertKeys(payload, ['enrollmentId', 'problemId', 'alsoSaveLocalResult']);
       const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
-      const problemId = assertUuid(payload?.problemId, '문제 ID 형식이 올바르지 않습니다.');
+      const problemId = assertProblemId(payload?.problemId);
       const result = await service.submitProblem({
         enrollmentId,
         problemId,
@@ -228,7 +248,7 @@ function registerCloudLearningHandlers(ipc, options = {}) {
       if (!Array.isArray(payload?.problemIds) || !payload.problemIds.length) {
         throw new CloudError('invalid_request', { message: '제출할 문제를 선택하세요.' });
       }
-      const problemIds = payload.problemIds.map(id => assertUuid(id, '문제 ID 형식이 올바르지 않습니다.'));
+      const problemIds = assertProblemIds(payload.problemIds);
       const result = await service.submitLesson({
         enrollmentId,
         problemIds,
@@ -258,7 +278,7 @@ function registerCloudLearningHandlers(ipc, options = {}) {
       assertKeys(payload, ['enrollmentId', 'problemId']);
       const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
       const problemId = payload?.problemId !== undefined && payload?.problemId !== null
-        ? assertUuid(payload.problemId, '문제 ID 형식이 올바르지 않습니다.')
+        ? assertProblemId(payload.problemId)
         : null;
       const result = await service.listSubmissions({ enrollmentId, problemId });
       return { ok: true, ...result };
@@ -285,6 +305,40 @@ function registerCloudLearningHandlers(ipc, options = {}) {
       const cloudWorkspaceId = assertUuid(payload?.cloudWorkspaceId, '워크스페이스 ID 형식이 올바르지 않습니다.');
       const result = await service.listAnnouncements({ cloudWorkspaceId });
       return { ok: true, ...result };
+    } catch (error) {
+      return failure(error);
+    }
+  });
+
+  ipc.handle('cloud:learning-presence', async (_event, payload) => {
+    try {
+      assertKeys(payload, ['enrollmentId', 'problemId', 'active']);
+      if (payload?.active === false) return { ok: true, ...(await service.stopPresence()) };
+      const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
+      const problemId = payload?.problemId === undefined || payload?.problemId === null ? null : assertProblemId(payload.problemId);
+      const result = await service.updatePresence({ enrollmentId, problemId, active: true });
+      return { ok: true, ...result };
+    } catch (error) {
+      return failure(error);
+    }
+  });
+
+  ipc.handle('cloud:learning-live-grades', async (_event, payload) => {
+    try {
+      assertKeys(payload, ['enrollmentId']);
+      const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
+      return { ok: true, ...(await service.listLiveGrades({ enrollmentId })) };
+    } catch (error) {
+      return failure(error);
+    }
+  });
+
+  ipc.handle('cloud:learning-ack-live-grade', async (_event, payload) => {
+    try {
+      assertKeys(payload, ['enrollmentId', 'problemId', 'gradeId']);
+      const enrollmentId = assertUuid(payload?.enrollmentId, '수강 ID 형식이 올바르지 않습니다.');
+      const problemId = assertProblemId(payload?.problemId);
+      return { ok: true, ...(await service.acknowledgeLiveGrade({ enrollmentId, problemId, gradeId: payload?.gradeId })) };
     } catch (error) {
       return failure(error);
     }

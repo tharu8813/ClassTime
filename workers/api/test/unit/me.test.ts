@@ -4,10 +4,13 @@ import { profileRevision } from '../../src/db/profiles.ts';
 import { bearer, fakeSupabase, makeTestApp } from '../helpers/app.ts';
 import { TEST_USER_ID, validClaims } from '../helpers/tokens.ts';
 
+// GET /v1/me checks the live session (verify_live_session); these cases exercise what comes after it.
+const live = { liveSession: { isLive: async () => true } };
+
 describe('GET /v1/me', () => {
   it('returns the profile and roles read with the caller token (RLS path)', async () => {
     const supabase = fakeSupabase({ roles: ['teacher', 'student'] });
-    const { request, signer } = await makeTestApp({ fetch: supabase.fetch });
+    const { request, signer } = await makeTestApp({ ...live, fetch: supabase.fetch });
     const token = await signer.sign(validClaims());
     const res = await request('/v1/me', { headers: { ...bearer(token), 'ClassTime-Client': 'editor/2.0.1 (win32-x64)' } });
     expect(res.status).toBe(200);
@@ -37,20 +40,20 @@ describe('GET /v1/me', () => {
   });
 
   it('drops unknown role values', async () => {
-    const { request, signer } = await makeTestApp({ fetch: fakeSupabase({ roles: ['student', 'superuser'] }).fetch });
+    const { request, signer } = await makeTestApp({ ...live, fetch: fakeSupabase({ roles: ['student', 'superuser'] }).fetch });
     const res = await request('/v1/me', { headers: bearer(await signer.sign(validClaims())) });
     expect(dataEnvelope(Me).parse(await res.json()).data.roles).toEqual(['student']);
   });
 
   it('answers 404 when RLS hides the profile', async () => {
-    const { request, signer } = await makeTestApp({ fetch: fakeSupabase({ profile: null }).fetch });
+    const { request, signer } = await makeTestApp({ ...live, fetch: fakeSupabase({ profile: null }).fetch });
     const res = await request('/v1/me', { headers: bearer(await signer.sign(validClaims())) });
     expect(res.status).toBe(404);
   });
 
   it('retries a Supabase 5xx once, then answers 502 without upstream text', async () => {
     const supabase = fakeSupabase({ status: 500 });
-    const { request, signer } = await makeTestApp({ fetch: supabase.fetch });
+    const { request, signer } = await makeTestApp({ ...live, fetch: supabase.fetch });
     const res = await request('/v1/me', { headers: bearer(await signer.sign(validClaims())) });
     expect(res.status).toBe(502);
     const text = await res.text();
@@ -60,21 +63,21 @@ describe('GET /v1/me', () => {
   });
 
   it('answers 503 when Supabase is unreachable', async () => {
-    const { request, signer } = await makeTestApp({ fetch: fakeSupabase({ networkError: true }).fetch });
+    const { request, signer } = await makeTestApp({ ...live, fetch: fakeSupabase({ networkError: true }).fetch });
     const res = await request('/v1/me', { headers: bearer(await signer.sign(validClaims())) });
     expect(res.status).toBe(503);
     expect(ErrorResponse.parse(await res.json()).error.code).toBe('upstream_unavailable');
   });
 
   it('answers 401 when Supabase rejects the token', async () => {
-    const { request, signer } = await makeTestApp({ fetch: fakeSupabase({ status: 401 }).fetch });
+    const { request, signer } = await makeTestApp({ ...live, fetch: fakeSupabase({ status: 401 }).fetch });
     const res = await request('/v1/me', { headers: bearer(await signer.sign(validClaims())) });
     expect(res.status).toBe(401);
   });
 
   it('is rate limited per user, not per IP', async () => {
     const keys: string[] = [];
-    const { request, signer } = await makeTestApp({
+    const { request, signer } = await makeTestApp({ ...live,
       rateLimit: async (_env, scope, key) => {
         keys.push(`${scope}:${key}`);
         return scope !== 'user';

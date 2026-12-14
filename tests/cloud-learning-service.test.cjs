@@ -88,6 +88,48 @@ function buildContext(fakeServer, { userData, openDocument, idleDebounceMs = 20,
 }
 
 describe('cloud learning service: autosave, conflict backup, offline queue, submission & security', () => {
+  it('maps retained local workspace and problem IDs through student IPC to cloud storage and learning API', async () => {
+    fake = await startFakeLearningCloud();
+    const userData = await fsp.mkdtemp(path.join(os.tmpdir(), 'ct-legacy-learning-'));
+    tempDirs.push(userData);
+    const enrollmentId = crypto.randomUUID(), cloudWorkspace = crypto.randomUUID(), cloudProblem = crypto.randomUUID(), snapshotId = crypto.randomUUID();
+    const workspaceId = 'local-course', problemId = 'lesson_problem-1';
+    fake.seedEnrollment({ enrollmentId, workspaceId: cloudWorkspace, snapshotId, problems: [{ problemId: cloudProblem, visible: true, attemptLimit: 3 }] });
+    const { openDocument } = await createLockedLessonDoc({ userData, accountId: STUDENT_ONE.id, enrollmentId, workspaceId, snapshotId,
+      problems: [{ id: problemId, title: '로컬 ID', description: '', type: 'console', points: 10,
+        files: [{ id: 'f1', path: 'Main.java', content: 'class Main {}', readOnly: false }],
+        tests: [{ id: 't1', type: 'console', input: '', expectedOutput: '', weight: 1, required: true }] }]
+    });
+    const cache = createEnrollmentCache({ userData });
+    await cache.setSyncMeta(STUDENT_ONE.id, enrollmentId, { cloudWorkspaceId: cloudWorkspace, problemIds: { [problemId]: cloudProblem } });
+    const { service } = buildContext(fake, { userData, openDocument });
+    const handlers = new Map();
+    require('../electron/cloud/learning/ipc.cjs').registerCloudLearningHandlers({ handle: (ch, fn) => handlers.set(ch, fn) }, { service });
+    const call = (name, payload) => handlers.get('cloud:learning-' + name)({}, { enrollmentId, ...payload });
+    const saved = await call('save-draft', { problemId, reason: 'manual' });
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    assert.equal(saved.draftRevision, 1);
+    const sync = await call('sync-progress', { problemId });
+    assert.equal(sync.ok, true);
+    assert.equal(sync.items[0].problemId, problemId);
+    assert.equal(sync.items[0].draftRevision, 1);
+    const submitted = await call('submit-problem', { problemId, alsoSaveLocalResult: false });
+    assert.equal(submitted.ok, true, JSON.stringify(submitted));
+    const server = fake.state.submissions.get(submitted.submission.id);
+    assert.equal(server.problemId, cloudProblem);
+    const manifest = JSON.parse(fake.state.objects.get(server.manifestObjectId).buffer.toString('utf8'));
+    assert.equal(manifest.workspaceId, cloudWorkspace);
+    const detail = await call('get-submission-detail', { submissionId: submitted.submission.id });
+    assert.equal(detail.ok, true);
+    assert.equal(detail.submission.problemId, problemId);
+    for (const invalid of ['../other', '', 'a'.repeat(101), null]) {
+      assert.equal((await call('save-draft', { problemId: invalid })).error.code, 'invalid_request');
+    }
+    const bad = await call('submit-lesson', { problemIds: [problemId, problemId.toUpperCase()] });
+    assert.equal(bad.error.code, 'invalid_request');
+    assert.equal(fake.state.submissions.size, 1);
+  });
+
   it('uploads only changed files (SHA-256 delta) and enforces autosave debounce + 60s cooldown + flush', async () => {
     fake = await startFakeLearningCloud();
     const userData = await fsp.mkdtemp(path.join(os.tmpdir(), 'classtime-6b-svc-'));

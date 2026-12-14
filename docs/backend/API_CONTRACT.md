@@ -100,6 +100,8 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 ### 1.11 Idempotency
 - 저장: DB의 `request_id` UNIQUE 열이 있는 리소스는 그 열을 키로 쓴다. 없는 동작은 `automation_runs` 같은 표를 쓰지 않고 Worker Cache API에 24시간 결과를 보관(최선 노력) — 부작용이 큰 동작은 반드시 DB 키가 있는 경로로 설계한다.
 - 오프라인 대기열은 처음 만든 키를 재전송 때 그대로 쓴다.
+- 비공개 운영의 `POST /v1/enrollments:join`은 캐시 hit 시 동일 키·본문 충돌 검사 이후 현재 본인의 수강 정보를 기존 읽기 RPC로 재조회한다. 이전 성공은 참여 권한 증명이 아니다. active/pending은 현재 DTO와 원래 HTTP 성공 코드, withdrawn/rejected는 현재 DTO와 200, blocked는 403, 없는 등록은 404. 최대 1000개 범위에서 찾지 못하고 페이지가 남거나 DB 조회 실패하면 stale 성공 대신 오류로 종료한다. 캐시 hit에서 재가입/쓰기 RPC를 호출하지 않는다. 캐시 miss/만료는 기존 DB join 정책을 따른다.
+- `POST /v1/enrollments/{enrollmentId}:withdraw`의 캐시 hit도 현재 본인 수강 정보를 재조회한다. withdrawn이면 현재 DTO와 200, blocked면 403, 없으면 404, 재참여 등으로 상태가 달라졌으면 409 `state_conflict` (`enrollment_status_changed`). 이전 취소를 다시 실행하지 않으며, 새로운 취소 의도는 새 키를 사용한다. 위 조회 상한 및 오류 처리 동일. 캐시 miss/만료에서 DB 자체의 영구 멱등성을 보장하지 않는다.
 
 ### 1.12 타임아웃·재시도
 | 구간 | 타임아웃 | 재시도 |
@@ -137,7 +139,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 
 | 메서드·경로 | 목적 | 역할 | DB | 요청 → 응답 | 주요 오류 | 클라이언트 | P | 선행 |
 |---|---|---|---|---|---|---|---|---|
-| GET `/v1/me` | 내 프로필·역할 | user | U `profiles`, `user_roles` | → `Me` | 401 | S, E, W | 1 | Auth 설정 확인 |
+| GET `/v1/me` | 내 프로필·역할 | user(세션 생존 확인) | U `profiles`, `user_roles` | → `Me` | 401(`session_revoked` 포함) | S, E, W | 1 | Auth 설정 확인 |
 | PATCH `/v1/me/profile` | 표시 이름·로캘·아바타 변경 | user | U(열 권한, M-02 유지) `profiles` | `ProfilePatch` + `If-Match` → `Me` | 400, 404, 409 `revision_conflict`, 412 | S, E, W | 3 | 1 |
 | GET `/v1/me/entitlements` | 요금제·기능·한도 요약 | user | S `billing_entitlements`, `licenses`, `organization_members`, `organizations` + P `plans`·`plan_features` | → `Entitlements` | 401, 503 | S, E | 3 | 1 |
 | GET `/v1/me/sessions` | 로그인된 기기 목록 | user | R `api.list_my_sessions`(M-09, 원격 미적용) | → `SessionList` | 401, 503 | E, W | 3 | M-09 |
@@ -156,7 +158,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | GET `/v1/catalog/features` | 기능 카탈로그 | public | P `features` | `FeatureList` | – | E, W | 3 | 1 |
 | GET `/v1/catalog/addons` | 추가 상품 | public | P `addons` | `AddonList` | – | W | 3 | 1 |
 | GET `/v1/billing/accounts/me` | 내 개인 결제 계정·구독 | teacher | S `billing_accounts`, `subscriptions`, `subscription_addons`, `billing_entitlements` | `BillingAccount` | 404 | E, W | 8 | 3 |
-| POST `/v1/billing/trial:claim` | Pro 체험 시작(1회) | teacher | R `public.claim_pro_trial` + S `subscriptions` (필수 `Idempotency-Key`) | → `Subscription` | 403 `role_required`, 409 `state_conflict`·`idempotency_conflict` | E, W | 3 | 3 |
+| POST `/v1/billing/trial:claim` | Pro 체험 장기 보류 | 인증 및 live session | 신청 RPC 호출 없음 (필수 `Idempotency-Key`) | 기존 응답 계약 보존 | 403 `trial_disabled_during_free_launch` (무료 한도 플래그와 무관) | E, W | 3 | 3 |
 | POST `/v1/billing/checkout` | 결제 시작(청구서·결제 의도) | teacher, org-admin | R `billing_invoices`, `payments` + 결제 어댑터 | `CheckoutRequest` → `CheckoutSession` | 403 `payment_disabled`(플래그), 409 | W | 8 | 결제사 결정 |
 | POST `/v1/billing/subscriptions/{id}:cancel` | 기간 말 해지 | 소유자 | S `subscriptions.cancel_at_period_end` | → `Subscription` | 409 | W | 8 | 8 |
 | GET `/v1/billing/invoices` | 청구서 목록 | 소유자 | S `billing_payment_summary` | → 목록 | – | W | 8 | 8 |

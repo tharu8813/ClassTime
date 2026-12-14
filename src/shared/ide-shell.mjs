@@ -938,12 +938,16 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   const statusItems = new Map();
   function setStatus(id, text, { side = 'left', tone = '', title: hint = '', run, icon } = {}) {
     let item = statusItems.get(id);
-    if (!item) {
-      item = run ? el('button', 'ide-status-item') : el('span', 'ide-status-item');
-      if (run) { item.type = 'button'; item.addEventListener('click', () => Promise.resolve().then(run).catch(showError)); }
-      statusItems.set(id, item);
-      (side === 'right' ? statusRight : statusLeft).append(item);
+    const tag = run ? 'button' : 'span';
+    if (!item || item.localName !== tag) {
+      const replacement = el(tag, 'ide-status-item');
+      if (run) replacement.type = 'button';
+      if (item) item.replaceWith(replacement);
+      else (side === 'right' ? statusRight : statusLeft).append(replacement);
+      statusItems.set(id, replacement);
+      item = replacement;
     }
+    if (run) item.onclick = () => Promise.resolve().then(run).catch(showError);
     const statusTone = normalizeStatusTone(tone);
     item.className = `ide-status-item${statusTone ? ` ${statusTone}` : ''}`;
     item.textContent = text ?? '';

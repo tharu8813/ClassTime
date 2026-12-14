@@ -9,7 +9,7 @@ const { createSubmission, readSubmission } = require('../../../core/submission.c
 const { writeAtomic } = require('../../../core/atomic-file.cjs');
 const { CloudError } = require('../errors.cjs');
 const { createEnrollmentCache } = require('../enrollment/cache.cjs');
-const { createLearningClient, filterPublicTestResults } = require('./client.cjs');
+const { createLearningClient, filterPublicTestResults, UUID_RE } = require('./client.cjs');
 const {
   extractProblemPayload,
   uploadProblemManifest,
@@ -18,7 +18,8 @@ const {
   sha256Buffer
 } = require('./manifest.cjs');
 const { createLearningStore } = require('./queue.cjs');
-const { createAutosaveScheduler, DEFAULT_IDLE_DEBOUNCE_MS, DEFAULT_MIN_INTERVAL_MS } = require('./autosave.cjs');
+const { createAutosaveScheduler, DEFAULT_IDLE_DEBOUNCE_MS, DEFAULT_MIN_INTERVAL_MS, DEFAULT_MAX_WAIT_MS } = require('./autosave.cjs');
+const { createPresenceTracker } = require('./presence.cjs');
 
 const OFFLINE_ERRORS = new Set([
   'network_unavailable',
@@ -74,6 +75,8 @@ function createLearningService({
   openDocument = null,
   idleDebounceMs = DEFAULT_IDLE_DEBOUNCE_MS,
   minIntervalMs = DEFAULT_MIN_INTERVAL_MS,
+  maxWaitMs = DEFAULT_MAX_WAIT_MS,
+  presenceHeartbeatMs = undefined,
   reconnectJitterMs = 0,
   log = () => {},
   onEvent = () => {},
@@ -153,6 +156,16 @@ function createLearningService({
     }
   }
 
+  async function cloudWorkspaceId(accountId, enrollmentId, localWorkspaceId, metadata = {}) {
+    const index = await enrollmentCache.readIndex(accountId);
+    const indexed = index.items.find(item => item.id === enrollmentId)?.workspaceId;
+    const recorded = index.syncMeta[enrollmentId]?.cloudWorkspaceId || metadata.cloudWorkspaceId;
+    if (indexed && recorded && indexed.toLowerCase() !== String(recorded).toLowerCase()) throw new CloudError('integrity_mismatch');
+    const candidate = indexed || recorded || localWorkspaceId;
+    if (typeof candidate !== 'string' || !UUID_RE.test(candidate)) throw new CloudError('state_conflict', { message: '온라인 수업 정보를 다시 동기화해 주세요.' });
+    return candidate.toLowerCase();
+  }
+
   async function readSessionForEnrollment(accountId, enrollmentId) {
     return withLessonDocument(accountId, enrollmentId, async doc => {
       const session = doc.get(doc.profile.id, doc.workspaceId);
@@ -160,7 +173,7 @@ function createLearningService({
       return {
         session,
         profile: doc.profile,
-        workspaceId: doc.workspaceId,
+        workspaceId: await cloudWorkspaceId(accountId, enrollmentId, doc.workspaceId, session.distribution?.metadata),
         snapshotId: syncMeta?.snapshotId || session.distribution?.metadata?.snapshotId || session.distribution?.id || null
       };
     });
@@ -204,7 +217,7 @@ function createLearningService({
         const buffer = await fs.readFile(replayFile(accountId, p.submissionId));
         if (sha256Buffer(buffer) !== p.replaySha256) throw Error('checksum');
         const { session } = await readSubmission(buffer);
-        info = { session, workspaceId: session.workspace.id, snapshotId: session.distribution.id };
+        info = { session, workspaceId: await cloudWorkspaceId(accountId, item.enrollmentId, session.workspace.id), snapshotId: session.distribution.id };
       } catch {
         throw new CloudError('state_conflict', { message: '대기 중인 제출 원본을 확인할 수 없습니다. 로컬 제출 기록을 보존했습니다.' });
       }
@@ -228,6 +241,7 @@ function createLearningService({
   const autosave = createAutosaveScheduler({
     idleDebounceMs,
     minIntervalMs,
+    maxWaitMs,
     now,
     onSave: async ({ enrollmentId, problemId, reason }) => saveDraft({ enrollmentId, problemId, reason })
   });
@@ -423,6 +437,7 @@ function createLearningService({
         problemId,
         status: 'saved',
         draftRevision: updated.draftRevision,
+        savedAt: updated.updatedAt || new Date(now()).toISOString(),
         uploadedFileCount: uploaded.uploadedFileCount,
         reusedFileCount: uploaded.reusedFileCount
       });
@@ -830,7 +845,7 @@ function createLearningService({
         const syncMeta = await enrollmentCache.getSyncMeta(accountId, enrollmentId);
         sessionInfo = {
           session: structuredClone(session),
-          workspaceId: doc.workspaceId,
+          workspaceId: await cloudWorkspaceId(accountId, enrollmentId, doc.workspaceId, session.distribution?.metadata),
           snapshotId: syncMeta?.snapshotId || session.distribution?.metadata?.snapshotId || session.distribution?.id || null
         };
         if (alsoSaveLocalResult !== false && !localResultPath) {
@@ -1231,6 +1246,7 @@ function createLearningService({
       }
       dirtyDrafts.clear();
       autosave.dispose();
+      presence.handleAccountChange();
       client.clearKnownObjects();
       void refreshPendingCount(nextAccountId).catch(() => {});
     }
@@ -1238,6 +1254,7 @@ function createLearningService({
 
   function handleConnectivityChange(connectivity) {
     if (connectivity !== 'online' || !auth.getAccountId?.()) return;
+    presence.handleConnectivityChange({ online: true });
     const runReconnect = () => {
       reconnectTimer = null;
       void retryQueue()
@@ -1255,6 +1272,7 @@ function createLearningService({
   }
 
   async function close() {
+    await presence.stop().catch(() => {});
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -1262,6 +1280,12 @@ function createLearningService({
     await autosave.flushAll({ reason: 'flush' }).catch(() => {});
     autosave.dispose();
   }
+
+  // 실시간 학습 현황: 접속 heartbeat와 교사 채점 결과 수신(docs/backend/LIVE_LEARNING_MONITOR.md).
+  const presence = createPresenceTracker({
+    client, store, getAccountId: () => auth.getAccountId?.() || null, emit, now, uuid, log,
+    ...(presenceHeartbeatMs ? { heartbeatMs: presenceHeartbeatMs } : {})
+  });
 
   void refreshPendingCount().catch(() => {});
 
@@ -1278,6 +1302,10 @@ function createLearningService({
     listSubmissions,
     getSubmissionDetail,
     listAnnouncements,
+    updatePresence: args => presence.update(args),
+    stopPresence: () => presence.stop(),
+    listLiveGrades: ({ enrollmentId } = {}) => presence.refreshGrades(enrollmentId),
+    acknowledgeLiveGrade: args => presence.acknowledge(args),
     autosave,
     store,
     client,
@@ -1298,7 +1326,9 @@ function withCloudProblemIds(client, { problemIdMap }) {
   const toCloud = async (enrollmentId, id) => {
     if (typeof id !== 'string' || !id) return id;
     const map = await problemIdMap(enrollmentId);
-    return (map && map[id]) || id;
+    const mapped = map && Object.hasOwn(map, id) ? map[id] : id;
+    if (typeof mapped !== 'string' || !UUID_RE.test(mapped)) throw new CloudError('invalid_request', { message: '온라인 문제 ID를 확인할 수 없습니다. 수업을 다시 동기화해 주세요.' });
+    return mapped.toLowerCase();
   };
   const toLocalFn = async enrollmentId => {
     const map = await problemIdMap(enrollmentId);
@@ -1343,6 +1373,14 @@ function withCloudProblemIds(client, { problemIdMap }) {
       const problemId = args.problemId === undefined || args.problemId === null ? args.problemId : await toCloud(args.enrollmentId, args.problemId);
       const res = await client.listSubmissions({ ...args, problemId });
       return res && Array.isArray(res.items) ? { ...res, items: res.items.map(i => mapItem(i, toLocal)) } : res;
+    },
+    async putPresence(args = {}) {
+      const problemId = args.problemId ? await toCloud(args.enrollmentId, args.problemId).catch(() => null) : null;
+      return client.putPresence({ ...args, problemId });
+    },
+    async listLiveGrades(args = {}) {
+      const toLocal = await toLocalFn(args.enrollmentId);
+      return (await client.listLiveGrades(args)).map(i => mapItem(i, toLocal));
     },
     async getSubmissionDetail(args = {}) {
       const toLocal = await toLocalFn(args.enrollmentId);

@@ -97,3 +97,180 @@ metadata:
 - 게시 포인터 변경의 `expectedSettingsRevision`은 기존 `api.set_publication_state` 행 잠금 및 `p_expected_revision`으로 원자 검사한다. JSON body에 포함해 구버전 strict 서버의 묵시적 무시 방지 및 멱등성 범위에 포함한다. 409 시 포인터 유지, 기존 전체 게시 호환 경로는 별도.
 
 - 현재 게시 수업 복원은 `GET /v1/workspaces/{wsId}/publication/lessons`로 봉인 학생 매니페스트의 UUID만 읽는다. R 권한 검사 후 S 조회는 actor(created_by)/workspace/snapshot/sealed 조건을 모두 적용한다. R2 키·해시·스냅샷 리비전 검증 실패는 502, 포인터 부재만 빈 배열이다. 전체 초안 대체 금지, 원격 적용 검증 및 UI는 후속.
+
+- 비공개 staff API는 검증된 JWT subject와 Worker owner binding 일치 이후 DB service-role-only boolean `api.classroom_owner_matches` true가 필요하다. 기존 role/ownership/live session은 유지한다. mixed storage/announcement read는 DB owner와 Worker 불일치 시 staff fallback을 차단하고 일반 학생의 DB enrollment 검사를 유지한다. 미배포/비정상 RPC 응답은 fail-closed, 요청 간 캐시 금지. 실제 원격 migration/owner/배포 승인 전 배포하지 않는다.
+
+- 비공개 수강 join의 멱등성 캐시는 이전 응답을 권한으로 사용하지 않는다. 동일 본문 replay 시 기존 actor-scoped list RPC로 현재 상태를 다시 조회하며 blocked는 403, withdrawn/rejected는 현재 상태만 반환한다. 재가입 mutation 없음. 읽기 실패/탐색 상한 초과 시 stale 성공 금지. API_CONTRACT 1.11 참고.
+
+- 수강 취소 멱등성 replay도 현재 actor-scoped 수강 상태를 재조회한다. withdrawn만 현재 200; 재참여 등 상태 변경은 409, blocked 403, missing 404. 캐시 hit에서 재취소 mutation 없음. 새 의도는 새 키. 캐시 miss/만료는 기존 DB 정책으로 별도 영구 멱등성 보장 없음.
+
+- F3e 관리자 교사 명단·상세·이메일 증명 만료 조회는 `createMultiTeacherReviewRoutes`의 루프백 검토 계약이다. 기존 단일 운영자, 현재 Auth 세션, DB 추가 인증 검사를 모두 적용한다. 공개 API 마운트와 운영 OpenAPI 승격은 별도 검토를 거친다.
+
+
+- #201 review-only grading contract: the reviewed teacher submission detail includes gradeRevision and gradeCellOfficial from a single DB snapshot; reviewed manual grade POST requires expectedRevision as a decimal bigint string and maps stale writes to revision_conflict. Keep the existing deployed API unchanged until separately approved promotion. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md).
+
+- #201 review-only verified grading single/batch endpoints use the session-scoped revision RPC and durable per-item request identities, not Worker Cache. Review schemas require decimal expectedRevision; stale single requests return revision_conflict and stale batch items return per-item failures. The batch envelope key is validated but not a durable whole-batch receipt. Deployed legacy contracts remain unchanged. DEVFLOW_STOP.
+
+- #201 reviewed single grading-run response adds the exact officialGrade (or null) for the returned run, preserving the existing non-review response. The Editor verifies grade/run identity and captures the revision before execution; see [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md).
+
+- #201 review backup list is owner/session scoped, paginated by workspace-bound timestamp/id, with no storage identifiers and explicit unverified/non-restorable state. Review backup creation remains blocked until full archive support. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md). DEVFLOW_STOP.
+
+- #201 review-only backup source capture RPC is internal and service-role only, scoped to the current owner/edit/session. Do not expose source DTO or raw keys through HTTP; verify bytes and build consistent archive provenance before enabling creation. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md). DEVFLOW_STOP.
+
+- #201 internal learning-source RPC uses the existing owner/edit/live-session gate and 17 explicitly scoped relations; no HTTP exposure, account credentials or receipt export. Keep backup POST blocked pending object closure, archive provenance and restore validation. See [promotion gates](../../../docs/backend/MULTI_TEACHER_PROMOTION_GATES.md). DEVFLOW_STOP.
+
+- #201 internal backup closure RPC (`review_capture_backup_closure_source`) reuses `review_capture_backup_learning_source`, traverses `storage_object_dependencies` recursively with cycle/workspace-scope/budget guards, and `verifyReviewBackupClosureSource` verifies all R2 stream bytes and SHA-256 digests before any future archive packaging. Keep backup POST blocked. DEVFLOW_STOP.
+
+- Closure capture edge budget is 20,000, distinct object budget 5,000. These are capture ceilings, not a Worker single-request subrequest allowance. Keep internal-only verification and no archive registration until manifest reconciliation, bounded execution and restore gates pass. DEVFLOW_STOP.
+
+- Student manifest reconciliation is internal-only: exact edge inventory plus verified R2 bytes, no external payload or raw diagnostic keys. Keep backup POST blocked until other formats, restore mapping, and bounded archival copy are verified. DEVFLOW_STOP.
+
+- Internal publication verifier checks sealed identity, problem grading revisions, public/private references and edge completeness. Legacy format and missing private pins are rejected; no new route or archival success claim. Review publication producer pin registration separately. DEVFLOW_STOP.
+
+- Isolated publication review calls review_create_publication_snapshot with verified session and separate private IDs. Legacy RPC shape remains unchanged. New RPC checks current edit scope and selected draft revision; all edges and seal succeed or roll back together. No deployment or historical rewrite. DEVFLOW_STOP.
+
+- Student history backup review: preserve each decimal bigint history revision; capture actual draft root, validate history-only manifests and exact dependencies, deduplicate reads for consistent shared roots. Separate workspace-version and grading payload/restore gates remain. CI pending. DEVFLOW_STOP.
+
+- Review version POST is owner-only, accepts label and safe server If-Match; legacy request schema unchanged. Editor review path must not upload a metadata stub. SQL capture/seal checks exact source digest and pins before retention insert. One version per revision; cache replay is not durable; canRestore remains false. CI pending. DEVFLOW_STOP.
+
+- Grading detail backup verifier is internal only. Existing Editor writes detailsObjectId=null; never fabricate an optional file. Review v1 normalized details are tested with synthetic RPC/R2 data, not a deployed producer; preserve hidden visibility and exact duration strings. CI pending. DEVFLOW_STOP.
+
+- Review backup draft identity closure: explicit draft_lessons/draft_problems allowlists in the stable learning source, exact grading revision strings, independent parent/child deletion state and snapshot membership checks. No live permissions or restore mapping generated. CI pending. DEVFLOW_STOP.
+
+- Review learning relation preflight validates all captured relation names, row counts, historical scope and unique keys, including grade-to-run and resubmission cell/order bindings. Account references never grant authority. Typed ID mapping and restore execution remain separate. CI pending. DEVFLOW_STOP.
+
+- Internal restore allocation candidate validates learning relations and closure metadata; no live writes or authority. Account references remain unresolved; numeric submission/grade identities preserve source ordering for future DB allocation. Target DB collision checks, authenticated archive binding and durable replay are required before restore. CI pending. DEVFLOW_STOP.
+
+- Internal starter-only student rewrite returns an allocation plan and separate rewritten root bytes/hashes; not a durable executable restore plan. Historical publication rewrite, complex local student metadata, account resolution, DB reference rewrites and actual restore remain blocked. CI pending. DEVFLOW_STOP.
+
+- Review student structure rewrite uses historical publication permissions, not current draft; preserves local IDs and validates normalized project metadata. Quiz keys bind the local problem ID and need separate handling. Full cross-problem identity checks, publication/DB rewrite and actual restore remain blocked. CI pending. DEVFLOW_STOP.
+
+- Quiz backup rewrite is limited to safe sealed/withheld forms. Existing builder copies quizPrompt before desktop redaction; producer/private answer retention security gate remains open. Preserve legacy quiz ID, reject unsafe sources and never infer teacher answers. CI pending. DEVFLOW_STOP.
+
+- Server quiz publication projection is shared by both route modes and fails closed on incomplete/ambiguous/pre-sealed teacher prompts. Learning hashes match core local-ID digest; assessment removes keys and AI guidance. Private quiz originals are not yet consumed by historical grading. Audit historical public objects before promotion. CI pending. DEVFLOW_STOP.
+
+- Review enrollment lesson metadata and storage download both use the public quiz read gate before 304. Explicit review router injection; default deployment unchanged. Existing account/enrollment authorization remains mandatory. CI pending; production exposure assessment and cached-client behavior remain gated. DEVFLOW_STOP.
+
+- Review external project rewrite derives language and IDE layout from historical public settings, not student claims. Verify inline extra-file bytes against pinned SHA-256/size; preserve raw files and remap opaque references. Build execution safety and actual restore remain separate gates. CI pending. DEVFLOW_STOP.
+
+- Review publication and student root rewrites share one plan. Verify public safety, typed references and per-snapshot local ID uniqueness; retain private quiz materials and map known referenceCode keys. No arbitrary text replacement or R2/DB writes. CI pending, canRestore=false. DEVFLOW_STOP.
+
+- F3f-2a-2b-3g-6: `prepareReviewWorkspaceVersionManifestRewrites` reuses the publication/student plan, validates historical version roots and remaps explicit draft and leaf references, then checks the target manifest. Unknown embedded IDs, institution authority and missing historical identities block. No route, DB writes, account resolution or actual restore. CI pending; DEVFLOW_STOP.
+
+- F3f-2a-2b-3g-7: `prepareReviewGradingDetailManifestRewrites` uses verified private grading detail v1 and the shared restore plan; maps workspace/submission/run and checks the new private object key. Preserve test_ref as an exact historical label, not a test FK; DB-only runs remain valid. No account/DB writes, archive, route or restore. CI pending; DEVFLOW_STOP.
+
+- F3f-2a-2b-3h-1: `prepareReviewRestoreTargetPreflight` is an internal evidence-consumer contract for same-account personal courses. Only a server-owned current DB reader may supply evidence; never client/archive data or JWT roles. Require exact coverage and current actor/source/target scope; no role/grant activation. Synthetic reader only; live SQL and transactional recheck remain blocked. CI pending; DEVFLOW_STOP.
+
+- F3f-2a-2b-3h-2: `api.review_restore_target_evidence` and `readReviewRestoreTargetEvidence` collect current DB evidence only in review; bind verified actor/session, require current owner/edit and personal billing, service_role only. Disposable integration coverage; no client-facing route or restore writes. CI pending; transactional recheck and full preflight composition remain gated. DEVFLOW_STOP.
+
+- F3f-2a-2b-3h-3: target evidence quota fields are exact integer strings; compare with BigInt, mirror current reservation guard (ready/reserved/delete_pending, including expired reservations), free-launch workspace/file limits. No source deletion credit. This is not a reservation or service-wide budget guarantee; CI pending. DEVFLOW_STOP.
+
+- F3f-2a-2b-3i-1: `prepareReviewBackupIntegrityBundle` accepts server-captured closure only, checks learning relations/direct draft refs/all known roots and returns internal exact serialized metadata bytes/hash and verified objects. Never expose this data via HTTP or treat it as archive authenticity or restoration permission. CI pending; DEVFLOW_STOP.
+
+- F3f-2a-2b-3i-2: server-only `createReviewBackupArchive` and `verifyReviewBackupArchive`
+  encode and independently inspect the bounded v1 course archive. Feed the inspected
+  closure and in-memory reader into the existing review plan with a separate current
+  target evidence reader. Never use SHA-256 as provenance or authorization. Keep backup
+  POST and restore gated. See [backup recovery](../../../docs/backend/PRIVATE_CLASSROOM_BACKUP_RECOVERY.md). DEVFLOW_STOP.
+
+- F3f-2a-2b-3i-3: `prepareReviewArchiveRestorePreflight` takes a server-owned sealed
+  catalog reader and a separate current target evidence reader. Validate the owner,
+  session, environment and bound checksum before interpreting archive metadata.
+  Legacy catalog rows and client evidence cannot establish provenance. DEVFLOW_STOP.
+
+- 복구 예약 재생은 신뢰된 DB의 기존 ID 할당 순서/계정/아카이브/관계/객체 증적을 사용한다. 다른 계획과 만료·해제된 예약을 거부하고 관계 해시를 재검증한다. 내부 검토 전용, HTTP 노출 및 쓰기 권한 부여 금지. CI 대기. DEVFLOW_STOP.
+
+- 내부 복구 쓰기 의도 RPC는 잠금 아래 현재 계정·카탈로그·대상·용량 및 예약 해시를 대조한다. 기존 작업에는 동일 소유권 토큰을 사용한다. 클라이언트 노출 금지, 실제 쓰기/보상/최종 트랜잭션은 후속 게이트. CI 대기, DEVFLOW_STOP.
+
+- 내부 `stageReviewRestoreObjects`는 봉인 아카이브/예약을 재현하고 각 조건부 PUT 직전 및 전체 읽기 검증 후 DB 증적을 재검사한다. 현재 격리 검토용이며 HTTP/UI/스케줄 연결 및 실제 복구 활성화 금지. 쓰기 종료/보상 및 관계 트랜잭션 미구현. CI 대기, DEVFLOW_STOP.
+
+- 복구 쓰기 종료 검토 RPC는 작업 행 잠금 아래 시도 시작과 만료 동결을 직렬화한다. 내부 서비스 역할 전용, 종료는 기존 작업/토큰/세션/시도와 결합한다. 신규 쓰기/삭제/예약 해제는 별도 게이트. CI 대기, DEVFLOW_STOP.
+
+- 복구 보상 RPC는 정리 토큰을 재발급하지 않고 정확한 부재 키 집합과 현재 충돌/종료 증적을 대조하여 예약을 해제한다. 완료 영수증 재조회는 삭제 허가가 아니다. 최종 트랜잭션과 외부 쓰기 fence, 미확정 정리 복구는 별도 게이트. CI 대기, DEVFLOW_STOP.
+
+- 복구 최종 준비는 고정된 객체 증적, 현재 권한 및 용량, 쓰기 종료를 대조하고 동결한다. private 레지스트리 전환은 공개 RPC가 아니며 후속 전체 관계 트랜잭션에만 포함한다. 현재는 격리 롤백 검증만 제공, 최종 커밋 및 완료 영수증은 별도 게이트. CI 대기, DEVFLOW_STOP.
+
+- 비공개 review_insert_restore_draft는 정확한 계획 해시 및 예약 증적, 고정 열 목록과 대상 범위를 확인하고 기존 가드로 초안 행을 삽입한다. 격리 롤백 검증만 제공하며 역사적 관계 및 최종 완료 영수증은 후속 게이트. CI 대기, DEVFLOW_STOP.
+
+- 복구 초안 리비전은 정상 자식 삽입 증가를 고려하여 초기 리비전을 계산하고 최종값을 확인한다. 게시 복구는 기존 스냅샷 생성·봉인 가드와 offline/join=false/approval=true를 유지한다. 현재와 다른 역사 스냅샷, 과거 봉인/갱신 시각 및 offline pending 수강 복원은 별도 게이트이며 가드 우회 금지. CI 대기, DEVFLOW_STOP.
+
+- 역사적 게시·수강 복원은 비공개 트랜잭션 ID/작업/연산/정확한 전체 행 증적으로만 허용한다. 서비스 역할에 증적 테이블 쓰기 권한을 부여하거나 세션 GUC를 권한으로 사용하지 않는다. 정상 가드 분기 유지, 기존 스냅샷 봉인·FK 및 오프라인/가입 차단/승인 필수, 수강 active 금지. 격리 롤백 전용, CI 대기, DEVFLOW_STOP.
+
+- 학생 역사 복구는 비공개 정확 행 증적과 오프라인/비활성 수강·봉인 스냅샷 범위로 진행/코드 버전/풀이를 삽입한다. 일반 live 가드 및 counted attempt 트리거 유지. 원본에 없는 요청 ID는 새 시도 ID로 대체하고 순서가 가드와 충돌하면 실패한다. 독립 커밋 금지, CI 대기, DEVFLOW_STOP.
+
+- 역사적 제출/채점 복구는 정확한 관계 계획 및 트랜잭션 증적에 한정한다. 제출 순서는 새 identity 순번을 원본 순서로 발급하며 시퀀스를 되감지 않는다. 일반 live/채점 권한 가드 및 배점·FK 유지. 공식 성적·검증 영수증은 후속 단계, 독립 커밋 금지, DEVFLOW_STOP.
+
+- 역사적 공식 성적은 원본 gradeSourceId 순서대로 새 identity ID를 발급하고 정확 행 증적 및 기존 verified_run 점수/통과 일치 가드를 유지한다. 피드백/재제출은 기존 대체 제출 범위 및 제약을 유지한다. 새로운 채점 영수증 발급 금지, 독립 커밋 금지, CI 대기, DEVFLOW_STOP.
+
+- 마감·가시성·공지·워크스페이스 버전 역사 삽입은 정확 행 증적 및 현재 교사/대상 범위를 유지한다. 전체 계획의 관계 테이블별 건수를 양방향 대조하고 임시 증적이 남으면 실패한다. 최종 현재 권한 및 영수증 전 독립 커밋 금지, CI 대기, DEVFLOW_STOP.
+
+- Review-only final restore authority helper rechecks live owner/edit/session/account and sealed archive/plan/object/quota evidence under transaction locks. No reusable permit, no standalone commit, no HTTP exposure. Fresh Worker JWT and R2 byte verification and final durable receipt/concurrency gates remain. CI pending. DEVFLOW_STOP.
+
+- Review-only private historical finalizer composes final authority, registry, all relation inserts and durable receipt in one DB transaction. Exact replay rechecks source/target authorization and session; no new writes or public RPC. Original publication time is receipt evidence, not a live-row override. Actual concurrency, Worker JWT/R2 and receipt-only recovery remain gated; isolated CI pending. DEVFLOW_STOP.
+
+- Review-only historical restore receipt lookup is service-role RPC with strict DB repository parsing. Verified actor/session and current source/target scope plus exact job/environment/backup/billing binding are required. Missing never authorizes a write; no plan, token, R2 or history disclosure. No public route or promotion; CI pending. DEVFLOW_STOP.
+
+- Review-only historical restore execution RPC is service-role only and delegates to the private atomic finalizer after exact scope/plan/evidence checks. Known authority errors roll back nested writes and map to statuses; unknown errors propagate. Repository disables automatic write retries and validates the completion receipt. No HTTP exposure; fresh JWT/R2 verification and race gates remain. CI pending; DEVFLOW_STOP.
+
+- Review-only prepared-to-commit Worker boundary re-verifies the signed access token, exact actor/session, strict expiry and live session before receipt lookup and after fresh physical object reads. Existing receipt returns without R2. The RPC still enforces final DB authority; no public route or automatic write retry. Orchestration/restart and race gates remain; CI pending. DEVFLOW_STOP.
+
+- Review-only historical restore orchestration connects verified identity, receipt lookup, reservation, staging, freeze/prepare and final verified commit. Completed replay does not read R2. Only unclaimed existing holds may resume at this entry; claimed/frozen/expired/released holds fail closed. Never automatically retry ambiguous writes or replace/compensate a job. Entry read is not a lock; concurrency and restart gates remain. CI pending; DEVFLOW_STOP.
+
+- Explicit review-only prepared restart reads service-role-only scoped live frozen evidence, reconstructs the exact held plan, checks two snapshots and final JWT/R2/SQL authority. Existing receipt first. No new claims, reservation, prepare, PUT, expiry extension or cleanup. Ordinary start still rejects claimed/frozen jobs. Unsettled writes remain quarantined; actual races remain gated. CI pending; DEVFLOW_STOP.
+
+- Disposable historical restore concurrency candidate uses two bounded rendezvous gates immediately before real reservation/commit RPCs. Competing allocation candidates for one job must yield one hold and one conflict; independent prepared restarts must produce the same receipt and one target/charge. Do not replace real SQL with mocks or loosen exact counts. CI pending; full ordinary-start, cleanup/policy races remain. DEVFLOW_STOP.
+
+- Review-only commit/compensation race tests overlap real live and expired prepared-job RPCs. Live commit wins with cleanup ineligible and no R2 access. Expired commit must conflict both at concurrent claim and while cleanup owns the job before DELETE; no partial rows/receipt. Preserve exact charge/count assertions and completed replay. Test-only transport gates, not proof of DB lock ordering. CI pending; DEVFLOW_STOP.
+
+- Fresh ordinary-start concurrency candidate overlaps two complete Worker restore calls at distinct reservation payloads, requiring one success and one conflict, exact charge and no losing target. Pre-execution expiry candidate expires a frozen hold only after all final byte reads; actual commit and restart must fail closed, no partial rows. No production changes; CI pending. Existing shared-reservation starts, expiry during DB lock wait and policy races remain. DEVFLOW_STOP.
+
+- Shared unclaimed reservation ordinary-start candidate tests actual overlapping conditional PUTs and single durable receipt/release/charge. Lock-wait expiry candidate uses an independent disposable psql transaction and observes pg_locks/pg_blocking_pids before and after the hold deadline; final execution must fail closed on rollback/release. Test-only deadline reset, never extend a production hold. CI pending; authority/policy gates remain. DEVFLOW_STOP.
+
+- Final authority boundary candidate changes disposable session, teacher approval, storage policy or backup retention only after final Worker JWT/R2 checks and before real execution RPC. Expect denial/quota and no partial rows/receipt, no automatic retry. Restore fixture policy in finally. CI pending; pre-RPC changes are not proof of all intra-transaction policy races. DEVFLOW_STOP.
+
+- Final restore free-launch policy fence candidate pins both seeded free_launch_mode and free_open_launch rows using FOR SHARE after namespace/account/hold locks, including inactive rows; missing rows conflict. Independent disposable sessions must prove validator-first NOWAIT rejection and writer-first real RPC wait followed by fresh quota denial. CI pending. Paid entitlement inputs and all administrator lock orders remain promotion gates; DEVFLOW_STOP.
+
+- #330 all five workflows passed; STEP 16-6 review-only 12/12 tracked gates complete. STEP 16-7 starts with real recapture of committed target, exact scoped typed row multiset comparisons across the complete restore plan, receipt history for intentional regenerated timestamps and original closure unchanged. CI pending; promotion and paid entitlement writer gates remain. DEVFLOW_STOP.
+
+- #331 passed all four triggered workflows; first-generation persisted round-trip verified. Second-generation candidate must use actual rebackup writer and new sealed archive, distinct ID/byte plan, real orchestration, same scoped typed multiset checks, no activation/join codes, receipt replay and exact usage delta. CI pending; access/use and promotion remain. DEVFLOW_STOP.
+
+- #332 all four triggered workflows passed. Both restored generations now have a read/access candidate through existing isolated HTTP routes: mapped gradebook, historical snapshot/official grade/feedback and own student history; pending lesson denied; uninvited teacher/student staff and cross-generation scopes denied. CI pending; actual writes/reactivation and promotion remain. DEVFLOW_STOP.
+
+- #333 all four triggered workflows passed. Restored write candidate edits only second-generation lesson and appends historical manual grade through actual reviewed HTTP routes with optimistic revisions, idempotency, denied actors/scope, unchanged historical snapshot and restore receipt, previous grades preserved and student-safe reads. CI pending; explicit reactivation/learning continuation remain. DEVFLOW_STOP.
+
+- #334 passed all four triggered workflows. Explicit restored learning continuation candidate requires owner republish of the existing snapshot, separate enrollment approval, visibility/deadline changes and real student progress/submission HTTP writes, checks denial before authorization, stale progress revision and submit replay, historical scoring and preserved grades. CI pending; no production activation. DEVFLOW_STOP.
+
+- #335 all four triggered workflows passed; STEP 16-7 review-only 10/10 tracked gates complete. STEP 16-8 encrypted source fault candidate uses full orchestration and actual DB scope/seal checks; ten failed source/key/stream cases must produce no target HEAD/PUT/write reservation/finalization or DB state/usage delta. CI pending; internal transport exceptions not public HTTP contract. DEVFLOW_STOP.
+
+- #336 passed all four triggered workflows. Scope/catalog candidate adds 12 actual DB authorization cases through ordinary and prepared restart plus 20 mutated real seal responses, asserting no target IO, reservation or commit; valid receipt replay stays storage-free. CI pending; no claim of security against a compromised privileged DB. DEVFLOW_STOP.
+
+- #337 all four triggered workflows passed. Prepared payload tampering candidate adds eight physical GET faults before execution and twelve actual SQL execution-body conflict cases after verified reconstruction, including recomputed forged digest. Full hold/attempt/state unchanged; existing successful same-job restart checks recovery. CI pending. DEVFLOW_STOP.
+
+- #338 passed four triggered workflows. DB transport candidate tests nine frozen-job transport failures with exact read retry/write no-retry boundaries, independent SQL proof of lost-response successful commit, and completed receipt transient retry without storage/extra RPC. CI pending; transport injection only, no hosted outage. DEVFLOW_STOP.
+
+- #339 passed four triggered workflows. R2 partial-write candidate exercises six ordinary restore failures, exact PUT attempt state and absent prepare/execute/receipt, blocks ordinary/prepared retry and retains uncertain holds after expiry. Settled partial cleanup uses real compensator; uncertain fixture deletion is test-only teardown. CI pending. DEVFLOW_STOP.
+
+- #340 passed four triggered workflows after test type fixes. Cleanup transport candidate verifies lost reservation reply reuses exact allocation; lost claim, unsent finish and committed lost finish each preserve appropriate durable state without automatic write retry. Actual SQL rejects forged absence evidence/token/environment. CI pending. DEVFLOW_STOP.
+
+- Resource-limit candidate uses exact ten objects/12M payload/10M leaf and UTF-8 12M metadata boundaries, +1 rejection before storage, archive encoder/decoder caps. Existing limits unchanged; predecessor #341 Worker/DB/runtime pass, Windows shard pending at preparation. CI required; DEVFLOW_STOP.
+
+- Final archive security regression candidate checks effective grants across tracked RPC overloads, private archive table privileges, exact owner catalog projection and disabled public archive restore paths. Internal receipt replay stays storage-free; CI pending. DEVFLOW_STOP, canRestore=false.
+
+- #343 passed all four workflows, completing tracked STEP 16-8 isolated tests. Follow-up staged-object HTTP isolation candidate retains 404 before registry transfer for all three roles. Hosted writer inventory/fencing and uncertain operation policy remain open. CI pending; DEVFLOW_STOP.
+
+## Restore review (#201)
+
+Never turn an uncertain PUT or DELETE into success from elapsed time or object presence. Use durable receipts and keep operator diagnostics private. See [restore handoff](../../../docs/backend/BACKUP_ARCHIVE_REVIEW_HANDOFF.md) for the shared lock, isolation and operator checks. DEVFLOW_STOP, canRestore=false.
+
+- The restores list and detail are confined to the loopback review router. Check live proof, operator and environment on each request. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)
+
+- 복구 관리자 환경 범위 변경 중에는 기존 조회 경로가 DB의 `denied` 응답을 403으로 처리한다. 조회가 먼저 시작하면 범위 행을 트랜잭션 종료까지 고정한다. 운영 전환 금지 유지.
+
+- 복구 운영 조회 DTO는 최초 예약량과 현재 보류량을 십진수 문자열로 분리한다. DB와 브라우저 계약 동시 갱신; 해제 상태와 보류량의 불일치를 거부한다. 신규 CI 미확인.
+
+- 저장소 전체 DB 용량 진단은 환경별 복구 목록 DTO와 구분한다. registry에 환경 ID가 없으므로 신규 전역 관리자 API를 만들지 않는다. 복구 조회 권한과 기존 API 계약 유지.
+
+
+## 실시간 학습 현황 (2026-12-14)
+
+학생 presence heartbeat(25초, TTL 75초)와 `deferredGrading` 문제의 교사 실시간 채점은 학생 `submissions`를 만들지 않고 불변 초안 리비전 포인터(`live_review_snapshots`)와 추가 전용 결과(`live_review_grades`)에 기록한다. 오래된 리비전·동시 채점은 409 `revision_conflict`. 구현·규칙: `docs/backend/LIVE_LEARNING_MONITOR.md`. 마이그레이션 `20261214090000`은 원격 미적용.

@@ -45,6 +45,9 @@ const allow = new Set([
   'cloud:workspace-version-create', 'cloud:workspace-backups', 'cloud:workspace-backup-create',
   'cloud:workspace-storage-usage', 'cloud:workspace-queue-state', 'cloud:workspace-queue-retry',
   'cloud:workspace-queue-flush', 'cloud:workspace-auto-sync',
+  // Main registers these only in a fresh, explicit local teacher review profile.
+  'cloud:workspace-collaboration-session', 'cloud:workspace-collaboration-invite', 'cloud:workspace-collaboration-inbox',
+  'cloud:workspace-collaboration-roster', 'cloud:workspace-collaboration-search', 'cloud:workspace-collaboration-respond', 'cloud:workspace-collaboration-end',
   'cloud:publish-status', 'cloud:publish-lesson-selection', 'cloud:publish-local-selection', 'cloud:publish-validate', 'cloud:publish-publish', 'cloud:publish-unpublish',
   'cloud:publish-settings', 'cloud:publish-snapshots', 'cloud:publish-join-code-issue', 'cloud:publish-join-code-revoke',
   'cloud:publish-enrollments', 'cloud:publish-enrollment-update', 'cloud:publish-visibility-set', 'cloud:publish-deadline-set',
@@ -54,6 +57,7 @@ const allow = new Set([
   'cloud:grading-record-manual-grade', 'cloud:grading-add-feedback', 'cloud:grading-request-resubmission',
   'cloud:grading-close-resubmission', 'cloud:grading-get-gradebook', 'cloud:grading-export-gradebook-csv',
   'cloud:grading-list-announcements', 'cloud:grading-create-announcement', 'cloud:grading-update-announcement', 'cloud:grading-withdraw-announcement',
+  'cloud:grading-live-overview', 'cloud:grading-live-student', 'cloud:grading-live-draft-code', 'cloud:grading-live-grades', 'cloud:grading-live-record-grade',
   'cloud:enrollment-join', 'cloud:enrollment-list', 'cloud:enrollment-withdraw',
   'cloud:enrollment-open', 'cloud:enrollment-sync', 'cloud:enrollment-status',
   // Phase 6B: Student online learning sync and submission channels
@@ -62,6 +66,7 @@ const allow = new Set([
   'cloud:learning-record-attempt', 'cloud:learning-prepare-submit', 'cloud:learning-submit-problem',
   'cloud:learning-submit-lesson', 'cloud:learning-retry-queue', 'cloud:learning-list-submissions',
   'cloud:learning-get-submission-detail', 'cloud:learning-list-announcements',
+  'cloud:learning-presence', 'cloud:learning-live-grades', 'cloud:learning-ack-live-grade',
   'ai:agent-sessions', 'ai:agent-open', 'ai:agent-usage', 'ai:agent-applied', 'ai:agent-review', 'ai:agent-steer'
 ]);
 contextBridge.exposeInMainWorld('classTime', Object.freeze({

@@ -49,6 +49,47 @@ describe('private classroom staff boundary', () => {
     expect(staffRpcCalls).toHaveLength(0);
   });
 
+  it('requires exact DB agreement before staff access and never caches a prior match', async () => {
+    const db = fakeDb({ roles: ['teacher', 'admin'], ownerAgreement: false });
+    const { request, signer } = await makeTestApp({ fetch: db.fetch });
+    const headers = bearer(await signer.sign(validClaims()));
+    for (const path of ['/v1/workspaces', '/v1/workspaces/' + WS + '/gradebook', '/v1/admin/overview']) {
+      expect((await request(path, { headers }, bindings())).status).toBe(403);
+    }
+    const calls = db.callsTo('POST', '/rest/v1/rpc/classroom_owner_matches');
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      expect(call.body).toEqual({ p_actor_id: TEST_USER_ID });
+      expect(call.headers.get('Content-Profile')).toBe('api');
+      expect(call.headers.get('apikey')).toBe('test-server-key-not-real');
+    }
+    expect(db.callsTo('GET', '/rest/v1/user_roles')).toHaveLength(0);
+    expect(db.callsTo('POST', '/rest/v1/rpc/list_workspaces')).toHaveLength(0);
+    expect((await request('/v1/me', { headers }, bindings())).status).toBe(200);
+    db.state.ownerAgreement = true;
+    // The fake lacks the downstream listing RPC, but reaches it only on agreement.
+    await request('/v1/workspaces', { headers }, bindings());
+    expect(db.callsTo('POST', '/rest/v1/rpc/list_workspaces')).toHaveLength(1);
+    db.state.ownerAgreement = false;
+    expect((await request('/v1/workspaces', { headers }, bindings())).status).toBe(403);
+    expect(db.callsTo('POST', '/rest/v1/rpc/list_workspaces')).toHaveLength(1);
+  });
+
+  it('fails closed if DB agreement is unavailable or not a boolean', async () => {
+    for (const response of [
+      () => Response.json('true'),
+      () => Response.json(null),
+      () => Response.json({ code: 'PGRST202', message: 'Missing RPC' }, { status: 404 }),
+      () => Response.json({ code: 'XX000', message: 'Unavailable' }, { status: 500 }),
+    ]) {
+      const db = fakeDb({ roles: ['teacher'] }, { 'POST /rest/v1/rpc/classroom_owner_matches': response });
+      const { request, signer } = await makeTestApp({ fetch: db.fetch });
+      const headers = bearer(await signer.sign(validClaims()));
+      expect((await request('/v1/workspaces', { headers }, bindings())).status).toBeGreaterThanOrEqual(500);
+      expect(db.callsTo('POST', '/rest/v1/rpc/list_workspaces')).toHaveLength(0);
+    }
+  });
+
   it('denies unconfigured staff access without blocking the student account endpoint', async () => {
     const db = fakeDb({ roles: ['student'] });
     const { request, signer } = await makeTestApp({ fetch: db.fetch });

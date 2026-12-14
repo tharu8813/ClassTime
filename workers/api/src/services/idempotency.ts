@@ -33,6 +33,7 @@ async function sha256Hex(text: string): Promise<string> {
 export async function withIdempotency<T>(
   input: { actorId: string; operation: string; key: string; body: string; waitUntil: WaitUntil },
   run: () => Promise<{ status: number; data: T }>,
+  refreshReplay?: (stored: Readonly<Pick<StoredResult<T>, 'status' | 'data'>>) => Promise<{ status: number; data: T }>,
 ): Promise<{ status: number; data: T; replayed: boolean }> {
   const bodyHash = await sha256Hex(input.body);
   // The key name is a hash, so actor ids never appear in cache URLs.
@@ -40,7 +41,9 @@ export async function withIdempotency<T>(
   const stored = await cacheGetJson<StoredResult<T>>(entry);
   if (stored) {
     if (stored.bodyHash !== bodyHash) throw new ApiError('idempotency_conflict');
-    return { status: stored.status, data: stored.data, replayed: true };
+    // Mutable authorization-related DTOs may need a fresh read, never a repeat mutation.
+    const result = refreshReplay ? await refreshReplay(stored) : { status: stored.status, data: stored.data };
+    return { ...result, replayed: true };
   }
   const result = await run();
   cachePutJson(entry, { bodyHash, status: result.status, data: result.data } satisfies StoredResult<T>, IDEMPOTENCY_TTL_SECONDS, input.waitUntil);

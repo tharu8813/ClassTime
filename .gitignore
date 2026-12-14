@@ -7,6 +7,7 @@ dist/
 release/
 # Written by scripts/package-windows.cjs for the role of the next build.
 electron/build-role.json
+electron/build-cloud.json
 *.log
 .DS_Store
 vendor/jdk/*

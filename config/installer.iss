@@ -28,8 +28,13 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExe}
 SetupIconFile=..\electron\icons\{#AppRole}.ico
+#ifdef PrivateClassroom
+OutputDir=..\release\private-windows
+OutputBaseFilename={#DownloadName}-Private-{#AppVersion}-x64-Setup
+#else
 OutputDir=..\release\windows
 OutputBaseFilename={#DownloadName}-{#AppVersion}-x64-Setup
+#endif
 Compression=lzma2
 ChangesAssociations=yes
 SolidCompression=yes
@@ -46,7 +51,11 @@ Name: "relaunch"; Description: "설치가 끝나면 {#AppName} 시작"; GroupDes
 
 [Files]
 ; Let Setup replace these files transactionally. Pre-deleting the installed bundle bypasses its rollback.
+#ifdef PrivateClassroom
+Source: "..\release\private\{#AppRole}\win-unpacked\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#else
 Source: "..\release\{#AppRole}\win-unpacked\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 #if AppRole == "student"
 Source: "..\electron\icons\lesson.ico"; DestDir: "{app}"; Flags: ignoreversion
@@ -78,3 +87,23 @@ Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall; Tasks: relaunch
+
+[Code]
+// In-app updates run with /SILENT /CLASSTIMEUPDATE (electron/app-update.cjs installerArguments): Setup's own progress
+// window shows the real install, and errors are shown, not suppressed. When the person turned off relaunch, nothing
+// else would tell them the install finished, so say so here. Installs without /CLASSTIMEUPDATE are unchanged.
+function IsClassTimeUpdate: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/CLASSTIMEUPDATE') = 0 then
+      Result := True;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssDone) and IsClassTimeUpdate and WizardSilent and not WizardIsTaskSelected('relaunch') then
+    MsgBox('{#AppName} 업데이트 설치를 마쳤습니다. 프로그램을 다시 열어 주세요.', mbInformation, MB_OK);
+end;

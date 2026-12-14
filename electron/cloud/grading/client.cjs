@@ -44,6 +44,17 @@ function query(params = {}) {
 const STATUS_FROM_API = Object.freeze({ unsubmitted: 'not_submitted', submitted: 'submitted', pending_grading: 'pending', graded: 'graded' });
 const STATUS_TO_API = Object.freeze({ not_submitted: 'unsubmitted', submitted: 'submitted', pending: 'pending_grading', graded: 'graded' });
 const gradeId = value => (Number.isInteger(value) && value > 0 ? value : null);
+const gradeRevision = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,18})$/.test(value) && BigInt(value) <= 9223372036854775807n;
+function reviewGradeSnapshot(raw) {
+  if (raw.gradeRevision === undefined && raw.gradeCellOfficial === undefined) return {};
+  if (!gradeRevision(raw.gradeRevision)) throw new CloudError('invalid_response');
+  const g = raw.gradeCellOfficial;
+  if (g !== null && (!g || !uuidOrNull(g.submissionId) || typeof g.score !== 'number' || !Number.isFinite(g.score) || g.score < 0 ||
+    typeof g.maxPoints !== 'number' || !Number.isFinite(g.maxPoints) || g.maxPoints < 0 || typeof g.passed !== 'boolean')) throw new CloudError('invalid_response');
+  return { gradeRevision: raw.gradeRevision, gradeCellOfficial: g === null ? null : {
+    submissionId: g.submissionId, score: g.score, maxPoints: g.maxPoints, passed: g.passed
+  } };
+}
 
 function sanitizeResubmission(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -156,6 +167,7 @@ function sanitizeDetail(raw) {
   const latest = [...gradingRuns].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
   return {
     submission: row,
+    ...reviewGradeSnapshot(raw),
     snapshotId: uuidOrNull(raw.snapshotId),
     gradingVersion: int(raw.gradingVersion),
     dueAt: iso(raw.dueAt),
@@ -267,6 +279,7 @@ function createGradingClient({ api, uuid = randomUUID } = {}) {
   }
 
   async function recordGradingRun({ workspaceId, submissionId, run, idempotencyKey = uuid(), signal } = {}) {
+    if (run?.expectedRevision !== undefined && !gradeRevision(run.expectedRevision)) throw new CloudError('invalid_request');
     const res = await api.request('POST', `${sub(workspaceId, submissionId)}/grading-runs`, { body: run, idempotencyKey, signal });
     const raw = res.data || {};
     const gradingRun = sanitizeGradingRun(raw.gradingRun || raw);
@@ -275,7 +288,10 @@ function createGradingClient({ api, uuid = randomUUID } = {}) {
 
   async function recordGradingRunsBatch({ workspaceId, items, idempotencyKey = uuid(), signal } = {}) {
     if (!Array.isArray(items) || !items.length || items.length > BATCH_LIMIT) throw new CloudError('invalid_request');
-    for (const item of items) { assertUuid(item?.submissionId); assertUuid(item?.requestId); }
+    for (const item of items) {
+      assertUuid(item?.submissionId); assertUuid(item?.requestId);
+      if (item.expectedRevision !== undefined && !gradeRevision(item.expectedRevision)) throw new CloudError('invalid_request');
+    }
     const res = await api.request('POST', `${base(workspaceId)}/grading-runs:batch`, { body: { items }, idempotencyKey, signal });
     const results = list(res.data?.results).map(r => ({
       submissionId: uuidOrNull(r?.submissionId),
@@ -287,8 +303,10 @@ function createGradingClient({ api, uuid = randomUUID } = {}) {
     return { results };
   }
 
-  async function recordManualGrade({ workspaceId, submissionId, score, passed, reason, idempotencyKey = uuid(), signal } = {}) {
-    const res = await api.request('POST', `${sub(workspaceId, submissionId)}/grades`, { body: { score, passed, reason }, idempotencyKey, signal });
+  async function recordManualGrade({ workspaceId, submissionId, score, passed, reason, expectedRevision, idempotencyKey = uuid(), signal } = {}) {
+    if (expectedRevision !== undefined && !gradeRevision(expectedRevision)) throw new CloudError('invalid_request');
+    const body = { score, passed, reason, ...(expectedRevision === undefined ? {} : { expectedRevision }) };
+    const res = await api.request('POST', `${sub(workspaceId, submissionId)}/grades`, { body, idempotencyKey, signal });
     return { officialGrade: sanitizeGrade(res.data) };
   }
 
@@ -355,14 +373,101 @@ function createGradingClient({ api, uuid = randomUUID } = {}) {
     return { announcement: sanitizeAnnouncement(res.data) };
   }
 
+  // ---- 실시간 학습 현황 (docs/backend/LIVE_LEARNING_MONITOR.md) ------------------------------------------------
+  const live = (workspaceId, enrollmentId) => `${base(workspaceId)}/live-learning${enrollmentId ? `/${assertUuid(enrollmentId)}` : ''}`;
+  const LEARNING_STATES = new Set(['not_started', 'in_progress', 'locally_passed', 'completed']);
+  const gradeIdText = value => (typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value) ? value : null);
+  function sanitizeLiveGrade(raw) {
+    if (!raw || !gradeIdText(raw.gradeId)) return null;
+    return {
+      gradeId: raw.gradeId, passed: bool(raw.passed), score: num(raw.score), maxPoints: num(raw.maxPoints),
+      reason: text(raw.reason, 2000) || '', feedback: text(raw.feedback, 20000) || '',
+      reviewedRevision: int(raw.reviewedRevision), recordedAt: iso(raw.recordedAt)
+    };
+  }
+
+  async function getLiveOverview({ workspaceId, signal } = {}) {
+    const res = await api.request('GET', live(workspaceId), { signal });
+    const data = res.data || {};
+    return {
+      serverTime: iso(data.serverTime),
+      heartbeatSeconds: int(data.heartbeatSeconds) || 25,
+      offlineAfterSeconds: int(data.offlineAfterSeconds) || 75,
+      items: list(data.items).map(raw => (uuidOrNull(raw?.enrollmentId) ? {
+        enrollmentId: raw.enrollmentId,
+        studentDisplayName: displayName(raw.studentDisplayName),
+        enrollmentStatus: raw.enrollmentStatus === 'blocked' ? 'blocked' : 'active',
+        online: bool(raw.online),
+        lastSeenAt: iso(raw.lastSeenAt),
+        connectedAt: iso(raw.connectedAt),
+        currentProblemId: uuidOrNull(raw.currentProblemId),
+        totalProblems: int(raw.totalProblems) || 0,
+        startedProblems: int(raw.startedProblems) || 0,
+        completedProblems: int(raw.completedProblems) || 0,
+        correctProblems: int(raw.correctProblems) || 0,
+        incorrectProblems: int(raw.incorrectProblems) || 0,
+        pendingReviewProblems: int(raw.pendingReviewProblems) || 0,
+        lastDraftSyncedAt: iso(raw.lastDraftSyncedAt)
+      } : null)).filter(Boolean)
+    };
+  }
+
+  async function getLiveStudentDetail({ workspaceId, enrollmentId, signal } = {}) {
+    const res = await api.request('GET', live(workspaceId, enrollmentId), { signal });
+    return {
+      enrollmentId,
+      items: list(res.data?.items).map(raw => (uuidOrNull(raw?.problemId) ? {
+        problemId: raw.problemId,
+        deferredGrading: bool(raw.deferredGrading),
+        state: LEARNING_STATES.has(raw.state) ? raw.state : 'not_started',
+        draftRevision: int(raw.draftRevision),
+        draftObjectId: opaqueOrNull(raw.draftObjectId),
+        draftSha256: shaOrNull(raw.draftSha256),
+        draftSizeBytes: int(raw.draftSizeBytes),
+        draftUpdatedAt: iso(raw.draftUpdatedAt),
+        attempts: int(raw.attempts) || 0,
+        countedAttempts: int(raw.countedAttempts) || 0,
+        maxPoints: num(raw.maxPoints),
+        officialScore: num(raw.officialScore),
+        officialPassed: typeof raw.officialPassed === 'boolean' ? raw.officialPassed : null,
+        liveGrade: sanitizeLiveGrade(raw.liveGrade),
+        liveGradeCount: int(raw.liveGradeCount) || 0
+      } : null)).filter(Boolean)
+    };
+  }
+
+  async function listLiveGrades({ workspaceId, enrollmentId, problemId, signal } = {}) {
+    const res = await api.request('GET', `${live(workspaceId, enrollmentId)}/problems/${assertUuid(problemId)}/grades`, { signal });
+    return {
+      items: list(res.data?.items).map(raw => {
+        const grade = sanitizeLiveGrade(raw);
+        if (!grade) return null;
+        return { ...grade, supersedesGradeId: gradeIdText(raw.supersedesGradeId), reviewObjectId: opaqueOrNull(raw.reviewObjectId), reviewSha256: shaOrNull(raw.reviewSha256), recordedByName: displayName(raw.recordedByName) };
+      }).filter(Boolean)
+    };
+  }
+
+  async function recordLiveGrade({ workspaceId, enrollmentId, problemId, expectedDraftRevision, expectedPreviousGradeId, passed, score, reason, feedback, idempotencyKey = uuid(), signal } = {}) {
+    if (!Number.isInteger(expectedDraftRevision) || expectedDraftRevision < 1) throw new CloudError('invalid_request');
+    if (expectedPreviousGradeId !== null && !gradeIdText(expectedPreviousGradeId)) throw new CloudError('invalid_request');
+    const body = {
+      expectedDraftRevision, expectedPreviousGradeId, passed: passed === true,
+      ...(score === null || score === undefined ? {} : { score }),
+      ...(reason ? { reason } : {}), ...(feedback ? { feedback } : {})
+    };
+    const res = await api.request('POST', `${live(workspaceId, enrollmentId)}/problems/${assertUuid(problemId)}/grades`, { body, idempotencyKey, signal });
+    return { replayed: bool(res.data?.replayed), grade: sanitizeLiveGrade(res.data?.grade) };
+  }
+
   return {
     listSubmissions, getSubmissionDetail, getManifestRef, getDraftProblemMap, getDraftProblemIndex, recordGradingRun, recordGradingRunsBatch,
     recordManualGrade, addFeedback, createResubmissionRequest, closeResubmissionRequest, getGradebook,
-    listAnnouncements, createAnnouncement, withdrawAnnouncement
+    listAnnouncements, createAnnouncement, withdrawAnnouncement,
+    getLiveOverview, getLiveStudentDetail, listLiveGrades, recordLiveGrade
   };
 }
 
 module.exports = {
   createGradingClient, sanitizeSubmissionRow, sanitizeDetail, sanitizeGradebook,
-  SUBMISSION_STATUSES, SUBMISSION_SORTS, STATUS_FROM_API, STATUS_TO_API, BATCH_LIMIT
+  SUBMISSION_STATUSES, SUBMISSION_SORTS, STATUS_FROM_API, STATUS_TO_API, BATCH_LIMIT, gradeRevision
 };

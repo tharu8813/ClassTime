@@ -8,7 +8,9 @@ import {
   lookupAuthUserEmail,
   recordEmailUsageSample,
   type EnqueueEmailRow,
+  type CompleteEmailInput,
 } from '../db/email.ts';
+import { reserveReviewEmailPermit, deferReviewOutbox, completeReviewOutbox, leaseReviewOutbox } from '../db/review-email-budget.ts';
 import { readServiceFlag } from '../db/service-flags.ts';
 import { evaluateDailyBudget } from './budget.ts';
 import { sendEmailViaResend } from './resend-client.ts';
@@ -72,6 +74,7 @@ export async function enqueueEssentialEmail(
 export async function processEmailOutbox(
   ctx: SystemDbContext,
   options: OutboxProcessOptions = {},
+  reviewSharedBudget = false,
 ): Promise<OutboxProcessResult> {
   const now = options.now ?? new Date();
   const limit = options.limit ?? 20;
@@ -110,37 +113,41 @@ export async function processEmailOutbox(
     };
   }
 
-  const leased = await leaseEmailDeliveries(ctx, {
-    limit,
-    leaseSeconds,
-    maxAttempts,
-    allowNonCritical: budget.allowNonCritical,
-  });
+  const leaseOptions = { limit, leaseSeconds, maxAttempts, allowNonCritical: budget.allowNonCritical };
+  // Review-only mode must use the provenance-aware lease RPC. Do not mix
+  // legacy reclamation with review permits or terminal failure semantics.
+  const leased = reviewSharedBudget === true
+    ? await leaseReviewOutbox(ctx, leaseOptions)
+    : await leaseEmailDeliveries(ctx, leaseOptions);
 
   let sent = 0;
   let retried = 0;
   let failed = 0;
   let cancelled = 0;
+  let deferred = 0;
 
   for (const item of leased) {
+    const complete = async (input: CompleteEmailInput): Promise<boolean> => {
+      if(reviewSharedBudget===true)return completeReviewOutbox(ctx,{...input,attempt:item.attempt_count,leaseUntil:item.lease_until});
+      await completeEmailDelivery(ctx,input);
+      return true;
+    };
     if (!isEssentialTemplateCode(item.template_code)) {
-      await completeEmailDelivery(ctx, {
+      if (await complete({
         deliveryId: item.id,
         outcome: 'cancelled',
         errorCode: 'template_disabled',
-      });
-      cancelled += 1;
+      })) cancelled += 1;
       continue;
     }
 
     const recipient = await lookupAuthUserEmail(ctx, item.recipient_user_id);
     if (!recipient.email || !recipient.emailConfirmed) {
-      await completeEmailDelivery(ctx, {
+      if (await complete({
         deliveryId: item.id,
         outcome: 'cancelled',
         errorCode: recipient.email ? 'email_not_confirmed' : 'recipient_email_missing',
-      });
-      cancelled += 1;
+      })) cancelled += 1;
       continue;
     }
 
@@ -148,6 +155,18 @@ export async function processEmailOutbox(
       ...(ctx.env.ACCOUNT_WEB_URL ? { accountWebUrl: ctx.env.ACCOUNT_WEB_URL } : {}),
     });
 
+    if(reviewSharedBudget===true){
+      const permit=await reserveReviewEmailPermit(ctx,{kind:'outbox',entityId:item.id,attempt:item.attempt_count,leaseUntil:item.lease_until,recipient:recipient.email});
+      if(permit!=='allowed'){
+        if(permit==='suppressed'||permit==='denied'){
+          if(await complete({deliveryId:item.id,outcome:'cancelled',errorCode:'recipient_'+permit}))cancelled+=1;
+        }else if(permit==='budget_exhausted'||permit==='disabled'){
+          if(await deferReviewOutbox(ctx,{deliveryId:item.id,attempt:item.attempt_count,leaseUntil:item.lease_until,reason:permit}))deferred+=1;
+        }
+        // Stale/duplicate lease: do not finish, defer or send.
+        continue;
+      }
+    }
     const outcome = await sendEmailViaResend(ctx, {
       to: recipient.email,
       subject: rendered.subject,
@@ -158,35 +177,32 @@ export async function processEmailOutbox(
     });
 
     if (outcome.ok) {
-      await completeEmailDelivery(ctx, {
+      if (await complete({
         deliveryId: item.id,
         outcome: 'sent',
         providerMessageId: outcome.providerMessageId,
-      });
-      sent += 1;
+      })) sent += 1;
       continue;
     }
 
     if (outcome.retryable && item.attempt_count < maxAttempts) {
       const nextAttemptAt = computeNextAttemptAt(item.attempt_count, now, outcome.retryAfterSeconds);
       if (nextAttemptAt) {
-        await completeEmailDelivery(ctx, {
+        if (await complete({
           deliveryId: item.id,
           outcome: 'retry',
           errorCode: outcome.errorCode,
           nextAttemptAt,
-        });
-        retried += 1;
+        })) retried += 1;
         continue;
       }
     }
 
-    await completeEmailDelivery(ctx, {
+    if (await complete({
       deliveryId: item.id,
       outcome: 'failed',
       errorCode: outcome.errorCode,
-    });
-    failed += 1;
+    })) failed += 1;
   }
 
   const totalSentToday = budget.sentToday + sent;
@@ -200,5 +216,6 @@ export async function processEmailOutbox(
     failed,
     cancelled,
     sentToday: totalSentToday,
+    ...(reviewSharedBudget===true?{deferred}:{}),
   };
 }

@@ -51,10 +51,10 @@ export interface TestApp {
  * The real app with test doubles at the edges: a local JWKS (same verification code path as production,
  * only the key source differs), fake PostgREST, and an injectable rate limiter.
  */
-export async function makeTestApp(overrides: Partial<AppDeps> = {}, signer?: TestSigner): Promise<TestApp> {
+export async function makeTestApp(overrides: Partial<AppDeps> = {}, signer?: TestSigner, factory: (overrides: Partial<AppDeps>) => Hono<AppEnv> = createApp): Promise<TestApp> {
   const usedSigner = signer ?? (await createSigner());
   const keySet = localKeySet(usedSigner);
-  const app = createApp({
+  const app = factory({
     verifyAccessToken: (token, bindings) => verifyWithKeySet(token, keySet, issuerFor(bindings.SUPABASE_URL)),
     rateLimit: async () => true,
     fetch: fakeSupabase().fetch,

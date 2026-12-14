@@ -2,6 +2,7 @@
 // Cloud Workspace Storage & Sync Engine (Main process).
 // Coordinates R2 blob storage, incremental draft sync, offline queue, cache isolation, and conflict resolution.
 const { randomUUID } = require('node:crypto');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const fs = require('node:fs');
 const path = require('node:path');
 const { normalizeWorkspace } = require('../../../core/workspace.cjs');
@@ -11,6 +12,7 @@ const { CloudError } = require('../errors.cjs');
 const { createCloudLogger } = require('../api-client.cjs');
 const { createStorageClient, sha256Hex } = require('./storage-client.cjs');
 const { createWorkspaceClient } = require('./workspace-client.cjs');
+const { assertStandaloneWorkspace } = require('./managed-file-review-policy.cjs');
 const {
   buildEntitySnapshot,
   computeDraftDiff,
@@ -31,6 +33,7 @@ function createCloudWorkspaceSyncEngine({
   now = Date.now,
   uuid = randomUUID,
   backoffOptions,
+  collaborationReview = false,
   autoSyncDefault = false,
   debounceMsDefault = 2000,
   onEvent = () => {},
@@ -42,18 +45,34 @@ function createCloudWorkspaceSyncEngine({
   const logger = createCloudLogger(log);
   const cache = createCloudCache({ userData });
   const queue = createSyncQueue({ userData, now, uuid, backoff: backoffOptions });
-  const storage = api ? createStorageClient({ api, uuid }) : null;
-  const workspaces = api ? createWorkspaceClient({ api, uuid }) : null;
+  // One account context spans every await and nested storage/workspace call
+  // of an operation. The underlying API also guards individual HTTP retries.
+  const operations = new AsyncLocalStorage();
+  function checkOperation() { operations.getStore()?.assertCurrent(); }
+  function operationCurrent() { try { checkOperation(); return !closed; } catch { return false; } }
+  const scopedApi = api ? Object.fromEntries(['request','uploadBinary','downloadBinary'].map(method => [method, async (...args) => {
+    checkOperation();
+    try {
+      const result = await api[method](...args);
+      checkOperation();
+      return result;
+    } catch(error) { checkOperation(); throw error; }
+  }])) : null;
+  const storage = scopedApi ? createStorageClient({ api: scopedApi, uuid }) : null;
+  const workspaces = scopedApi ? createWorkspaceClient({ api: scopedApi, uuid }) : null;
 
   const activeTransfers = new Map(); // transferId -> { controller, kind, cloudWorkspaceId }
   const conflicts = new Map(); // filename -> { conflict, baseWorkspace, localWorkspace, remoteWorkspace, localRevision, link }
   const debounceTimers = new Map(); // filename -> Timeout
   let autoSync = { enabled: Boolean(autoSyncDefault), debounceMs: debounceMsDefault };
   let lastAccountId = auth.getAccountId?.() || null;
+  let accountGeneration = 0;
+  let lastLoginGeneration = auth.getLoginGeneration?.();
   let flushing = false;
   let closed = false;
 
   function emit(type, payload = {}) {
+    if (!operationCurrent()) return;
     try {
       onEvent({
         type,
@@ -69,6 +88,7 @@ function createCloudWorkspaceSyncEngine({
   }
 
   function requireAccount() {
+    checkOperation();
     const accountId = auth.getAccountId?.();
     if (!accountId) throw new CloudError('unauthorized');
     return { accountId, accHash: accountIdHash(accountId) };
@@ -95,11 +115,12 @@ function createCloudWorkspaceSyncEngine({
   }
 
   function throwIfAborted(signal) {
+    checkOperation();
     if (signal?.aborted) throw new CloudError('sync_cancelled');
   }
 
   function wrapTransferError(error, signal) {
-    if (signal?.aborted || error?.name === 'AbortError' || error?.code === 'ABORT_ERR') {
+    if (!operationCurrent() || signal?.aborted || error?.name === 'AbortError' || error?.code === 'ABORT_ERR') {
       return new CloudError('sync_cancelled');
     }
     return error;
@@ -124,6 +145,7 @@ function createCloudWorkspaceSyncEngine({
 
   function makeProgressEmitter(transferId, cloudWorkspaceId, phase, totalSteps) {
     return (step, detail = {}) => {
+      if (!operationCurrent()) return;
       emit('transfer_progress', {
         transferId,
         cloudWorkspaceId,
@@ -176,6 +198,7 @@ function createCloudWorkspaceSyncEngine({
             buffer: blob.buffer,
             scope: { workspaceId: cloudWorkspaceId },
             signal: poolController.signal,
+            skipDedup: collaborationReview === true,
             onProgress: p => {
               if (!poolController.signal.aborted) {
                 onProgress?.({
@@ -188,7 +211,9 @@ function createCloudWorkspaceSyncEngine({
             }
           });
           if (poolController.signal.aborted) return;
+          checkOperation();
           await cache.putBlob(accountId, blob.sha256, blob.buffer);
+          checkOperation();
           uploadedBlobs.set(blob.sha256, res.objectId);
           if (res.alreadyStored) deduplicatedCount++;
           else uploadedCount++;
@@ -215,12 +240,15 @@ function createCloudWorkspaceSyncEngine({
 
   function makeBlobResolver(accountId) {
     return async ({ objectId, expectedSha256, signal }) => {
-      if (expectedSha256) {
+      throwIfAborted(signal);
+      if (expectedSha256 && collaborationReview !== true) {
         const cached = cache.getBlob(accountId, expectedSha256);
         if (cached) return cached;
       }
       const downloaded = await storage.downloadBlob({ objectId, expectedSha256, signal });
+      throwIfAborted(signal);
       await cache.putBlob(accountId, downloaded.sha256, downloaded.buffer);
+      throwIfAborted(signal);
       return downloaded.buffer;
     };
   }
@@ -237,6 +265,7 @@ function createCloudWorkspaceSyncEngine({
         ifMatch: currentRevision,
         signal
       });
+      throwIfAborted(signal);
       currentRevision = res.draftRevision ?? (currentRevision + 1);
       etag = res.etag || `"${currentRevision}"`;
     }
@@ -248,6 +277,7 @@ function createCloudWorkspaceSyncEngine({
     const remoteWorkspace = await reconstructWorkspaceFromDraft(remoteDraft, {
       resolveBlob: args => resolveBlob({ ...args, signal })
     });
+    throwIfAborted(signal);
     const baseSnapshot = localState.link ? cache.loadBaseSnapshot(accountId, localState.link.cloudWorkspaceId) : null;
     const baseWorkspace = baseSnapshot?.rawWorkspace || null;
     const conflict = compareWorkspaces({
@@ -269,6 +299,7 @@ function createCloudWorkspaceSyncEngine({
       remoteWorkspace,
       localRevision: localState.revision,
       localDigest: localState.digest,
+      loginGeneration: auth.getLoginGeneration?.(),
       link: localState.link
     });
     emit('conflict_detected', { cloudWorkspaceId: localState.link.cloudWorkspaceId, conflict });
@@ -285,7 +316,8 @@ function createCloudWorkspaceSyncEngine({
     const link = local?.link || null;
     const accountMismatch = Boolean(link && accHash && link.accountIdHash !== accHash);
     const hasLocalChanges = Boolean(link && local && local.digest !== link.lastSyncedDigest);
-    const activeConflict = filename ? (conflicts.get(filename)?.conflict || null) : null;
+    const candidate = filename ? conflicts.get(filename) : null;
+    const activeConflict = candidate?.link?.accountIdHash === accHash && candidate?.loginGeneration === auth.getLoginGeneration?.() ? candidate.conflict : null;
     return {
       linked: Boolean(link),
       cloudWorkspaceId: link?.cloudWorkspaceId || null,
@@ -301,15 +333,43 @@ function createCloudWorkspaceSyncEngine({
     };
   }
 
+  function captureListAccount(){
+    const { accountId } = requireAccount();
+    const generation = accountGeneration, loginGeneration = auth.getLoginGeneration?.();
+    const assertCurrent = () => {
+      if (closed || accountGeneration !== generation || auth.getAccountId?.() !== accountId ||
+          auth.getLoginGeneration?.() !== loginGeneration) throw new CloudError('sync_cancelled');
+    };
+    return { accountId, assertCurrent };
+  }
+
+  function accountOperation(fn) {
+    return async (...args) => {
+      if (operations.getStore()) { checkOperation(); return fn(...args); }
+      // Keep original configuration/authorization errors for an unconfigured client.
+      if (!auth.getAccountId?.()) return fn(...args);
+      const guard = captureListAccount();
+      return operations.run(guard, async () => {
+        try { const result = await fn(...args); guard.assertCurrent(); return result; }
+        catch(error) { guard.assertCurrent(); throw error; }
+      });
+    };
+  }
+
   async function listCloudWorkspaces({ cursor, limit } = {}) {
     requireConfigured();
-    const { accountId } = requireAccount();
+    const { accountId, assertCurrent } = captureListAccount();
     try {
       const res = await workspaces.listWorkspaces({ cursor, limit });
-      if (!cursor) await cache.saveWorkspaceList(accountId, res.items);
+      assertCurrent();
+      // Review collaboration lists must be authoritative. Never persist or
+      // replay stale membership/title/permissions from an offline cache.
+      if (collaborationReview !== true && !cursor) await cache.saveWorkspaceList(accountId, res.items);
+      assertCurrent();
       return { ...res, cached: false };
     } catch (error) {
-      if (['network_unavailable', 'network_timeout'].includes(error?.code)) {
+      assertCurrent();
+      if (collaborationReview !== true && ['network_unavailable', 'network_timeout'].includes(error?.code)) {
         const cached = cache.loadWorkspaceList(accountId);
         if (cached) return { items: cached.items, page: { nextCursor: null }, cached: true, updatedAt: cached.updatedAt };
       }
@@ -336,9 +396,11 @@ function createCloudWorkspaceSyncEngine({
         organizationId,
         signal
       });
+      throwIfAborted(signal);
       const cloudWorkspaceId = created.workspace.id;
       activeTransfers.get(transferId).cloudWorkspaceId = cloudWorkspaceId;
       await cache.writeJournal(accountId, opId, { kind: 'upload', filename, cloudWorkspaceId });
+      throwIfAborted(signal);
 
       const { snapshot, blobs } = buildEntitySnapshot(localState.workspace);
       const initialDiff = computeDraftDiff(null, snapshot, { blobs });
@@ -357,7 +419,9 @@ function createCloudWorkspaceSyncEngine({
         signal
       });
 
+      throwIfAborted(signal);
       await cache.saveBaseSnapshot(accountId, cloudWorkspaceId, { ...snapshot, rawWorkspace: localState.workspace });
+      throwIfAborted(signal);
       const link = saveCloudLink(filename, {
         cloudWorkspaceId,
         accountIdHash: accHash,
@@ -368,6 +432,7 @@ function createCloudWorkspaceSyncEngine({
         meta: { title: localState.workspace.title }
       });
       await cache.clearJournal(accountId, opId);
+      throwIfAborted(signal);
       progress(4);
       emit('synced', { transferId, cloudWorkspaceId, draftRevision: applied.draftRevision });
       return { status: 'synced', cloudWorkspaceId, draftRevision: applied.draftRevision, link };
@@ -386,6 +451,8 @@ function createCloudWorkspaceSyncEngine({
     const localState = readLocalState(filename);
     if (!localState.link) throw new CloudError('workspace_not_linked');
     if (localState.link.accountIdHash !== accHash) throw new CloudError('account_mismatch');
+    const existingConflict=conflicts.get(filename);
+    if(existingConflict && (existingConflict.link?.accountIdHash!==accHash || existingConflict.loginGeneration!==auth.getLoginGeneration?.())) conflicts.delete(filename);
     if (conflicts.has(filename) && !force) {
       return { status: 'conflict', conflict: conflicts.get(filename).conflict };
     }
@@ -400,6 +467,7 @@ function createCloudWorkspaceSyncEngine({
       if (previewDiff.changes.length === 0 && !force) {
         // Check if remote changed while local didn't.
         const remote = await workspaces.getWorkspace({ workspaceId: cloudWorkspaceId, signal });
+        throwIfAborted(signal);
         if ((remote.workspace?.draftRevision ?? localState.link.lastSyncedRevision) === localState.link.lastSyncedRevision) {
           return { status: 'up_to_date', cloudWorkspaceId, draftRevision: localState.link.lastSyncedRevision, unchangedCount: previewDiff.unchangedCount };
         }
@@ -431,7 +499,9 @@ function createCloudWorkspaceSyncEngine({
         throw error;
       }
 
+      throwIfAborted(signal);
       await cache.saveBaseSnapshot(accountId, cloudWorkspaceId, { ...snapshot, rawWorkspace: localState.workspace });
+      throwIfAborted(signal);
       const link = saveCloudLink(filename, {
         cloudWorkspaceId,
         accountIdHash: accHash,
@@ -486,6 +556,7 @@ function createCloudWorkspaceSyncEngine({
       const remoteWorkspace = await reconstructWorkspaceFromDraft(remoteRes.draft, {
         resolveBlob: args => resolveBlob({ ...args, signal })
       });
+      throwIfAborted(signal);
       const backupDir = workspaceBackupDirectory(filename, userData);
       const store = new WorkspaceStore(filename, { readOnly: false });
       let saved, link;
@@ -516,6 +587,15 @@ function createCloudWorkspaceSyncEngine({
     }
   }
 
+  async function requireReviewOwner(cloudWorkspaceId,{clone=false,signal}={}){
+    if(collaborationReview!==true)return;
+    const remote=await workspaces.getWorkspace({workspaceId:cloudWorkspaceId,signal});
+    checkOperation();
+    const row=remote.workspace,p=row?.permissions;
+    if(row?.id!==cloudWorkspaceId||row.deletedAt||!Array.isArray(p)||new Set(p).size!==p.length||
+      p.some(x=>!['owner','edit','grade','clone'].includes(x))||!p.includes('owner')||
+      !p.includes('edit')||(clone&&!p.includes('clone')))throw new CloudError('forbidden');
+  }
   async function downloadWorkspace({ cloudWorkspaceId, targetPath, linkToCloud = true, transferId: externalTransferId } = {}) {
     requireConfigured();
     const { accountId, accHash } = requireAccount();
@@ -524,11 +604,16 @@ function createCloudWorkspaceSyncEngine({
 
     const { transferId, signal } = startTransfer('download', cloudWorkspaceId, externalTransferId);
     try {
+      const internal=linkToCloud&&path.resolve(targetPath)===path.resolve(userData,'cloud-workspaces',accHash,cloudWorkspaceId+'.classworkspace');
+      if(!internal)await requireReviewOwner(cloudWorkspaceId,{signal});
       const remoteRes = await workspaces.getDraft({ workspaceId: cloudWorkspaceId, signal });
       const resolveBlob = makeBlobResolver(accountId);
       const remoteWorkspace = await reconstructWorkspaceFromDraft(remoteRes.draft, {
         resolveBlob: args => resolveBlob({ ...args, signal })
       });
+      throwIfAborted(signal);
+      if(!internal)await requireReviewOwner(cloudWorkspaceId,{signal});
+      throwIfAborted(signal);
       const remoteRevision = remoteRes.draft?.workspace?.draftRevision || 1;
       const store = new WorkspaceStore(targetPath, { create: true });
       let saved, link = null;
@@ -567,8 +652,13 @@ function createCloudWorkspaceSyncEngine({
   async function resolveConflict({ filename, strategy, copyTargetPath = null, transferId: externalTransferId } = {}) {
     const { accountId, accHash } = requireAccount();
     const entry = conflicts.get(filename);
-    if (!entry) throw new CloudError('not_found', { message: '해결할 충돌 정보가 없습니다.' });
+    if (!entry || entry.link?.accountIdHash !== accHash || entry.loginGeneration !== auth.getLoginGeneration?.()) throw new CloudError('not_found', { message: '해결할 충돌 정보가 없습니다.' });
     const cloudWorkspaceId = entry.link.cloudWorkspaceId;
+    if (collaborationReview === true) {
+      requireConfigured();
+      if(!['force_push_local_over_remote','replace_local_with_remote'].includes(strategy))throw new CloudError('forbidden');
+      await workspaces.getWorkspace({workspaceId:cloudWorkspaceId}); checkOperation();
+    }
 
     if (strategy === 'force_push_local_over_remote') {
       requireConfigured();
@@ -584,7 +674,9 @@ function createCloudWorkspaceSyncEngine({
         const applied = finalDiff.changes.length
           ? await applyDraftBatches({ cloudWorkspaceId, changes: finalDiff.changes, startingRevision: entry.conflict.remoteDraftRevision, signal })
           : { draftRevision: entry.conflict.remoteDraftRevision, etag: entry.conflict.remoteEtag };
+        throwIfAborted(signal);
         await cache.saveBaseSnapshot(accountId, cloudWorkspaceId, { ...localBuilt.snapshot, rawWorkspace: entry.localWorkspace });
+        throwIfAborted(signal);
         const link = saveCloudLink(filename, {
           cloudWorkspaceId,
           accountIdHash: accHash,
@@ -632,6 +724,7 @@ function createCloudWorkspaceSyncEngine({
 
   function unlinkWorkspace({ filename } = {}) {
     if (!filename) throw new CloudError('invalid_request');
+    if(collaborationReview===true)throw new CloudError('forbidden');
     const store = new WorkspaceStore(filename, { readOnly: false });
     try {
       const removed = store.clearCloudLink();
@@ -644,8 +737,12 @@ function createCloudWorkspaceSyncEngine({
 
   async function listCloudTrash({ cursor, limit } = {}) {
     requireConfigured();
-    requireAccount();
-    return workspaces.listTrash({ cursor, limit });
+    const { assertCurrent } = captureListAccount();
+    try {
+      const result = await workspaces.listTrash({ cursor, limit });
+      assertCurrent();
+      return result;
+    } catch (error) { assertCurrent(); throw error; }
   }
 
   function managedWorkspacePath(accHash, cloudWorkspaceId) {
@@ -676,6 +773,7 @@ function createCloudWorkspaceSyncEngine({
       settings: initialWorkspace.settings,
       sourceSchemaVersion: initialWorkspace.schemaVersion
     });
+    checkOperation();
     const cloudWorkspaceId = created.workspace.id;
     const targetPath = managedWorkspacePath(accHash, cloudWorkspaceId);
     const store = new WorkspaceStore(targetPath, { create: true });
@@ -705,15 +803,16 @@ function createCloudWorkspaceSyncEngine({
     const targetPath = managedWorkspacePath(accHash, cloudWorkspaceId);
     if (fs.existsSync(targetPath)) {
       const local = readLocalState(targetPath);
-      if (local.link && local.link.cloudWorkspaceId === cloudWorkspaceId) {
+      if (local.link && local.link.cloudWorkspaceId === cloudWorkspaceId && local.link.accountIdHash === accHash) {
         try {
           const remote = await workspaces.getWorkspace({ workspaceId: cloudWorkspaceId });
           if ((remote.workspace?.draftRevision ?? local.link.lastSyncedRevision) > local.link.lastSyncedRevision && local.link.lastSyncedDigest === local.digest) {
             await pullWorkspace({ filename: targetPath });
           }
         } catch (err) {
-          if (!['network_unavailable', 'network_timeout'].includes(err?.code)) throw err;
+          if (collaborationReview === true || !['network_unavailable', 'network_timeout'].includes(err?.code)) throw err;
         }
+        checkOperation();
         return { status: 'opened', cloudWorkspaceId, targetPath, link: readLocalState(targetPath).link };
       }
     }
@@ -727,8 +826,10 @@ function createCloudWorkspaceSyncEngine({
     const cleanTitle = String(title || '').trim();
     if (!cleanTitle || cleanTitle.length > 150) throw new CloudError('invalid_request');
     const current = await workspaces.getWorkspace({ workspaceId: cloudWorkspaceId });
+    checkOperation();
     const rev = current.workspace?.draftRevision || 1;
     const updated = await workspaces.patchWorkspace({ workspaceId: cloudWorkspaceId, title: cleanTitle, ifMatch: rev });
+    checkOperation();
     const managed = path.join(userData, 'cloud-workspaces', accHash, `${cloudWorkspaceId}.classworkspace`);
     if (fs.existsSync(managed)) {
       const local = readLocalState(managed);
@@ -748,6 +849,7 @@ function createCloudWorkspaceSyncEngine({
   async function duplicateCloudWorkspace({ cloudWorkspaceId, title } = {}) {
     requireConfigured();
     requireAccount();
+    await requireReviewOwner(cloudWorkspaceId,{clone:true});
     const res = await workspaces.cloneWorkspace({ workspaceId: cloudWorkspaceId, title });
     emit('duplicated', { sourceWorkspaceId: cloudWorkspaceId, cloudWorkspaceId: res.workspace?.id });
     return res;
@@ -759,6 +861,7 @@ function createCloudWorkspaceSyncEngine({
     if (!sourcePath || typeof sourcePath !== 'string' || !fs.existsSync(sourcePath)) {
       throw new CloudError('invalid_request', { message: '가져올 .classworkspace 파일을 찾을 수 없습니다.' });
     }
+    if(collaborationReview===true)sourcePath=assertStandaloneWorkspace(sourcePath,userData);
     const importDir = path.join(userData, 'cloud-workspaces', accHash, 'imports');
     fs.mkdirSync(importDir, { recursive: true });
     const stagedPath = path.join(importDir, `${uuid()}.classworkspace`);
@@ -767,6 +870,7 @@ function createCloudWorkspaceSyncEngine({
       const store = new WorkspaceStore(stagedPath, { readOnly: false });
       try { store.clearCloudLink(); } finally { store.close(); }
       const uploaded = await uploadWorkspace({ filename: stagedPath, title, organizationId });
+      checkOperation();
       const finalPath = managedWorkspacePath(accHash, uploaded.cloudWorkspaceId);
       if (finalPath !== stagedPath) {
         if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath);
@@ -786,7 +890,8 @@ function createCloudWorkspaceSyncEngine({
         if (candidate.link?.cloudWorkspaceId === cloudWorkspaceId) { entry = candidate; break; }
       }
     }
-    if (!entry) return null;
+    const accountId = auth.getAccountId?.();
+    if (!entry || !accountId || entry.link?.accountIdHash !== accountIdHash(accountId) || entry.loginGeneration !== auth.getLoginGeneration?.()) return null;
     const countLessons = ws => Array.isArray(ws?.lessons) ? ws.lessons.length : 0;
     const countProblems = ws => Array.isArray(ws?.lessons) ? ws.lessons.reduce((n, l) => n + (l.problems?.length || 0), 0) : 0;
     const CHANGE_MAP = {
@@ -843,6 +948,25 @@ function createCloudWorkspaceSyncEngine({
   async function createVersion({ cloudWorkspaceId, filename, label } = {}) {
     requireConfigured();
     requireAccount();
+    if (collaborationReview === true) {
+      await requireReviewOwner(cloudWorkspaceId);
+      let revision;
+      if (filename) {
+        const localState=readLocalState(filename);
+        if(localState.link?.accountIdHash!==accountIdHash(auth.getAccountId())||
+           localState.link?.cloudWorkspaceId!==cloudWorkspaceId) throw new CloudError('account_mismatch');
+        if(localState.digest!==localState.link.lastSyncedDigest) throw new CloudError('state_conflict',{message:'먼저 수업을 동기화해 주세요.'});
+        revision=localState.link.lastSyncedRevision;
+      } else {
+        const remote=await workspaces.getWorkspace({workspaceId:cloudWorkspaceId});
+        revision=remote.workspace?.draftRevision;
+      }
+      checkOperation();
+      if(!Number.isSafeInteger(revision)||revision<1) throw new CloudError('state_conflict');
+      const result=await workspaces.createVersion({workspaceId:cloudWorkspaceId,label,ifMatch:revision});
+      checkOperation();
+      return result;
+    }
     let manifestObjectId;
     let ifMatch;
     if (filename) {
@@ -856,7 +980,8 @@ function createCloudWorkspaceSyncEngine({
         revision: localState.revision,
         createdAt: new Date(now()).toISOString()
       }));
-      const stored = await storage.uploadBlob({ purpose: 'workspace_version', buffer: manifestBuf, scope: { workspaceId: cloudWorkspaceId } });
+      const stored = await storage.uploadBlob({ purpose: 'workspace_version', buffer: manifestBuf, scope: { workspaceId: cloudWorkspaceId }, skipDedup: false });
+      checkOperation();
       manifestObjectId = stored.objectId;
     }
     if (!ifMatch) {
@@ -868,12 +993,16 @@ function createCloudWorkspaceSyncEngine({
 
   async function listBackups({ cloudWorkspaceId, cursor, limit } = {}) {
     requireConfigured(); requireAccount();
+    await requireReviewOwner(cloudWorkspaceId);
     return workspaces.listBackups({ workspaceId: cloudWorkspaceId, cursor, limit });
   }
 
   async function createBackup({ cloudWorkspaceId, filename } = {}) {
     requireConfigured();
     requireAccount();
+    await requireReviewOwner(cloudWorkspaceId);
+    // Do not upload a metadata stub as if it were a recoverable archive.
+    if (collaborationReview === true) throw new CloudError('state_conflict', { message: '복구 가능한 클라우드 백업 생성은 아직 사용할 수 없습니다.' });
     let manifestObjectId;
     if (filename) {
       const localState = readLocalState(filename);
@@ -885,9 +1014,11 @@ function createCloudWorkspaceSyncEngine({
         revision: localState.revision,
         createdAt: new Date(now()).toISOString()
       }));
-      const stored = await storage.uploadBlob({ purpose: 'backup', buffer: manifestBuf, scope: { workspaceId: cloudWorkspaceId } });
+      const stored = await storage.uploadBlob({ purpose: 'backup', buffer: manifestBuf, scope: { workspaceId: cloudWorkspaceId }, skipDedup: collaborationReview === true });
+      checkOperation();
       manifestObjectId = stored.objectId;
     }
+    await requireReviewOwner(cloudWorkspaceId);
     return workspaces.createBackup({ workspaceId: cloudWorkspaceId, manifestObjectId });
   }
 
@@ -918,7 +1049,8 @@ function createCloudWorkspaceSyncEngine({
   function enqueueSync(filename, { digest = null, cloudWorkspaceId = null } = {}) {
     const { accountId } = requireAccount();
     const accHash = accountIdHash(accountId);
-    const localState = digest && cloudWorkspaceId ? { digest, link: { cloudWorkspaceId, accountIdHash: accHash } } : readLocalState(filename);
+    const localState = readLocalState(filename);
+    if ((digest && digest !== localState.digest) || (cloudWorkspaceId && cloudWorkspaceId !== localState.link?.cloudWorkspaceId)) return null;
     if (!localState.link || localState.link.accountIdHash !== accHash) return null;
     const item = queue.enqueue({
       kind: 'draft_sync',
@@ -934,7 +1066,7 @@ function createCloudWorkspaceSyncEngine({
   }
 
   function notifyLocalSave({ filename, reason } = {}) {
-    if (closed || !autoSync.enabled || !filename || reason === 'cloud-pull' || reason === 'cloud-download') return;
+    if (!operationCurrent() || !autoSync.enabled || !filename || reason === 'cloud-pull' || reason === 'cloud-download') return;
     const accountId = auth.getAccountId?.();
     if (!accountId) return;
     let localState;
@@ -943,12 +1075,14 @@ function createCloudWorkspaceSyncEngine({
     if (!localState.link || localState.link.accountIdHash !== accHash) return;
     if (localState.digest === localState.link.lastSyncedDigest) return;
 
+    const guard = captureListAccount();
     const prev = debounceTimers.get(filename);
     if (prev) clearTimeout(prev);
     const timer = setTimeout(() => {
       debounceTimers.delete(filename);
       if (closed) return;
       try {
+        guard.assertCurrent();
         enqueueSync(filename, { digest: localState.digest, cloudWorkspaceId: localState.link.cloudWorkspaceId });
         if (!status?.systemOffline?.()) void flushQueue();
       } catch (err) { logger(`자동 동기화 예약 실패: ${err.code || err.message}`); }
@@ -957,16 +1091,18 @@ function createCloudWorkspaceSyncEngine({
   }
 
   async function flushQueue() {
-    if (closed || flushing || !api || !workspaces) return { processed: 0 };
+    if (!operationCurrent() || flushing || !api || !workspaces) return { processed: 0 };
     const accountId = auth.getAccountId?.();
     if (!accountId || status?.systemOffline?.()) return { processed: 0 };
     const accHash = accountIdHash(accountId);
+    const guard = captureListAccount();
+    const current = () => { try { guard.assertCurrent(); return true; } catch { return false; } };
     flushing = true;
     let processed = 0;
     try {
       const running = new Set();
       for (;;) {
-        if (closed || auth.getAccountId?.() !== accountId || status?.systemOffline?.()) break;
+        if (!current() || status?.systemOffline?.()) break;
         const item = queue.claimNext({ accountIdHash: accHash, maxGlobal: 2 });
         if (!item) {
           if (running.size === 0) break;
@@ -979,7 +1115,8 @@ function createCloudWorkspaceSyncEngine({
               queue.markCompleted(item.id);
               return;
             }
-            const res = await syncWorkspace({ filename: item.workspacePath });
+            const res = await operations.run(guard, () => syncWorkspace({ filename: item.workspacePath }));
+            if (!current()) return;
             if (res.status === 'conflict') {
               queue.markPaused(item.id, { status: 'conflict', errorCode: 'revision_conflict', errorMessage: '원격 변경 사항과 충돌했습니다.' });
             } else {
@@ -987,6 +1124,7 @@ function createCloudWorkspaceSyncEngine({
             }
             processed++;
           } catch (error) {
+            if (!current()) return;
             const code = error?.code || 'internal';
             if (['unauthorized', 'session_expired', 'session_revoked'].includes(code)) {
               queue.pauseAccountForAuth(accHash);
@@ -996,7 +1134,7 @@ function createCloudWorkspaceSyncEngine({
               queue.markPaused(item.id, { status: 'failed', errorCode: code, errorMessage: error.message });
             }
           } finally {
-            emit('queue_updated', {});
+            if (current()) emit('queue_updated', {});
           }
         })();
         running.add(task);
@@ -1033,11 +1171,18 @@ function createCloudWorkspaceSyncEngine({
   }
 
   function handleAccountChange(nextAccountId) {
-    if (lastAccountId && lastAccountId !== nextAccountId) {
-      queue.pauseAccountForAuth(accountIdHash(lastAccountId));
+    const nextGeneration = auth.getLoginGeneration?.();
+    const changed = lastAccountId !== (nextAccountId || null) || lastLoginGeneration !== nextGeneration;
+    if (changed) {
+      accountGeneration++;
+      if (lastAccountId) queue.pauseAccountForAuth(accountIdHash(lastAccountId));
+      for (const timer of debounceTimers.values()) clearTimeout(timer);
+      debounceTimers.clear();
+      for (const entry of activeTransfers.values()) entry.controller.abort();
       conflicts.clear();
       storage?.clearKnownObjects();
     }
+    lastLoginGeneration = nextGeneration;
     if (nextAccountId) {
       queue.resumeAccountAfterAuth(accountIdHash(nextAccountId));
     }
@@ -1046,7 +1191,7 @@ function createCloudWorkspaceSyncEngine({
   }
 
   function handleConnectivityChange(connectivity) {
-    if (connectivity === 'online' && auth.getAccountId?.()) {
+    if (operationCurrent() && connectivity === 'online' && auth.getAccountId?.()) {
       void flushQueue();
     }
   }
@@ -1069,28 +1214,28 @@ function createCloudWorkspaceSyncEngine({
     getStatus,
     listCloudWorkspaces,
     listCloudTrash,
-    createCloudWorkspace,
-    openCloudWorkspace,
-    renameCloudWorkspace,
-    duplicateCloudWorkspace,
-    importLocalFile,
+    createCloudWorkspace: accountOperation(createCloudWorkspace),
+    openCloudWorkspace: accountOperation(openCloudWorkspace),
+    renameCloudWorkspace: accountOperation(renameCloudWorkspace),
+    duplicateCloudWorkspace: accountOperation(duplicateCloudWorkspace),
+    importLocalFile: accountOperation(importLocalFile),
     getConflictDetail,
-    uploadWorkspace,
-    syncWorkspace,
-    pullWorkspace,
-    downloadWorkspace,
-    exportWorkspace,
-    resolveConflict,
+    uploadWorkspace: accountOperation(uploadWorkspace),
+    syncWorkspace: accountOperation(syncWorkspace),
+    pullWorkspace: accountOperation(pullWorkspace),
+    downloadWorkspace: accountOperation(downloadWorkspace),
+    exportWorkspace: accountOperation(exportWorkspace),
+    resolveConflict: accountOperation(resolveConflict),
     cancelTransfer,
     unlinkWorkspace,
-    deleteCloudWorkspace,
-    restoreCloudWorkspace,
-    listVersions,
-    createVersion,
-    listBackups,
-    createBackup,
-    getStorageUsage,
-    deleteStorageObject,
+    deleteCloudWorkspace: accountOperation(deleteCloudWorkspace),
+    restoreCloudWorkspace: accountOperation(restoreCloudWorkspace),
+    listVersions: accountOperation(listVersions),
+    createVersion: accountOperation(createVersion),
+    listBackups: accountOperation(listBackups),
+    createBackup: accountOperation(createBackup),
+    getStorageUsage: accountOperation(getStorageUsage),
+    deleteStorageObject: accountOperation(deleteStorageObject),
     getQueueSummary,
     getQueueState,
     enqueueSync,

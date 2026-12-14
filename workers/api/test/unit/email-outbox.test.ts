@@ -28,6 +28,11 @@ interface MockState {
   suppressedUserIds: Set<string>;
   authEmails: Map<string, { email: string; confirmed: boolean }>;
   usageSamples: number[];
+  permitReplies?: string[];
+  reviewLeaseFailure?: boolean;
+  reviewLeaseMalformed?: boolean;
+  reviewLeases?: Map<string, { attempt:number; leaseUntil:string }>;
+  reviewPermits?: Set<string>;
   resendResponses: Array<
     | { ok: true; id: string }
     | { ok: false; status: number; name?: string; retryAfter?: string; throwError?: Error }
@@ -35,6 +40,9 @@ interface MockState {
 }
 
 function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.rateLimit = async () => true) {
+  const leaseCalls: string[] = [];
+  const reviewLeases = state.reviewLeases ??= new Map();
+  const reviewPermits = state.reviewPermits ??= new Set();
   const resendCalls: Array<{ idempotencyKey: string | null; to: string[]; subject: string }> = [];
 
   const fetchImpl: typeof fetch = async (input, init) => {
@@ -121,7 +129,11 @@ function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.ra
       return Response.json([{ delivery_id: row.id, status: 'queued', already_existed: false }]);
     }
 
-    if (url.pathname === '/rest/v1/rpc/lease_email_deliveries') {
+    if (url.pathname === '/rest/v1/rpc/lease_email_deliveries' || url.pathname === '/rest/v1/rpc/review_lease_outbox') {
+      const review = url.pathname.endsWith('/review_lease_outbox');
+      leaseCalls.push(review?'review':'legacy');
+      if(review&&state.reviewLeaseFailure)return Response.json({message:'unavailable'},{status:503});
+      if(review&&state.reviewLeaseMalformed)return Response.json([{id:'incomplete'}]);
       const args = JSON.parse(String(init?.body ?? '{}')) as {
         p_limit: number;
         p_lease_seconds: number;
@@ -133,10 +145,20 @@ function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.ra
       const nowMs = Date.now();
       for (const r of state.rows) {
         if (r.status === 'sending' && r.lease_until && Date.parse(r.lease_until) <= nowMs && !r.provider_message_id) {
+          const marker=reviewLeases.get(r.id);
+          const recoverable=marker?.attempt===r.attempt_count&&marker.leaseUntil===r.lease_until
+            &&!reviewPermits.has(r.id+':'+r.attempt_count);
           r.status = 'failed';
           r.lease_until = null;
-          r.last_error_code = 'lease_expired';
-          r.next_attempt_at = r.attempt_count < args.p_max_attempts ? new Date(nowMs).toISOString() : null;
+          if(review){
+            if(recoverable)r.attempt_count-=1;
+            r.last_error_code=recoverable?'review_expired_before_permit':'review_delivery_unknown';
+            r.next_attempt_at=recoverable?new Date(nowMs+5000).toISOString():null;
+            reviewLeases.delete(r.id);
+          }else{
+            r.last_error_code='lease_expired';
+            r.next_attempt_at=r.attempt_count<args.p_max_attempts?new Date(nowMs).toISOString():null;
+          }
         }
         if ((r.status === 'queued' || r.status === 'failed') && state.suppressedUserIds.has(r.recipient_user_id)) {
           r.status = 'cancelled';
@@ -149,6 +171,7 @@ function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.ra
       const eligible = state.rows
         .filter((r) => {
           if (r.status !== 'queued' && r.status !== 'failed') return false;
+          if (review && r.status==='failed' && r.next_attempt_at===null) return false;
           if (r.provider_message_id !== null) return false;
           if (r.attempt_count >= args.p_max_attempts) return false;
           if (r.next_attempt_at && Date.parse(r.next_attempt_at) > nowMs) return false;
@@ -162,13 +185,31 @@ function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.ra
         r.status = 'sending';
         r.lease_until = leaseUntil;
         r.attempt_count += 1;
+        if(review)reviewLeases.set(r.id,{attempt:r.attempt_count,leaseUntil});
       }
       return Response.json(eligible);
     }
 
-    if (url.pathname === '/rest/v1/rpc/complete_email_delivery') {
+    if(url.pathname==='/rest/v1/rpc/review_outbox_permit'){
+      const args=JSON.parse(String(init?.body)) as {p_delivery_id:string;p_attempt:number;p_lease_until:string};
+      const r=state.rows.find(x=>x.id===args.p_delivery_id);
+      if(!r||r.status!=='sending'||r.attempt_count!==args.p_attempt||r.lease_until!==args.p_lease_until)return Response.json('stale');
+      const reply=state.permitReplies?.shift()??'allowed';
+      if(reply==='allowed')reviewPermits.add(r.id+':'+r.attempt_count);
+      return Response.json(reply);
+    }
+    if(url.pathname==='/rest/v1/rpc/review_defer_outbox'){
+      const args=JSON.parse(String(init?.body)) as {p_delivery_id:string;p_attempt:number;p_lease_until:string;p_reason:string};
+      const r=state.rows.find(x=>x.id===args.p_delivery_id);
+      if(!r||r.status!=='sending'||r.attempt_count!==args.p_attempt||r.lease_until!==args.p_lease_until)return Response.json('stale');
+      r.status='failed';r.attempt_count-=1;r.lease_until=null;r.next_attempt_at=new Date(Date.now()+3600000).toISOString();r.last_error_code=args.p_reason;
+      return Response.json('deferred');
+    }
+    if (url.pathname === '/rest/v1/rpc/complete_email_delivery' || url.pathname === '/rest/v1/rpc/review_complete_outbox') {
       const args = JSON.parse(String(init?.body ?? '{}')) as {
         p_delivery_id: string;
+        p_attempt?:number;
+        p_lease_until?:string;
         p_outcome: 'sent' | 'retry' | 'failed' | 'cancelled';
         p_provider_message_id: string | null;
         p_error_code: string | null;
@@ -176,6 +217,8 @@ function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.ra
       };
       const row = state.rows.find((r) => r.id === args.p_delivery_id);
       if (!row) return Response.json([], { status: 400 });
+      const review=url.pathname.endsWith('/review_complete_outbox');
+      if(review&&(row.status!=='sending'||row.attempt_count!==args.p_attempt||row.lease_until!==args.p_lease_until))return Response.json(false);
       row.lease_until = null;
       if (args.p_outcome === 'sent') {
         row.status = 'sent';
@@ -196,6 +239,7 @@ function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.ra
         row.last_error_code = args.p_error_code;
         row.next_attempt_at = null;
       }
+      if(review)return Response.json(true);
       return Response.json([
         {
           id: row.id,
@@ -215,7 +259,7 @@ function createFakeEmailEnv(state: MockState, rateLimitFn: typeof defaultDeps.ra
     deps: { ...defaultDeps, fetch: fetchImpl, rateLimit: rateLimitFn },
   };
 
-  return { ctx, resendCalls };
+  return { ctx, resendCalls, leaseCalls };
 }
 
 const USER_1 = '11111111-1111-4111-8111-111111111111';
@@ -441,5 +485,94 @@ describe('email outbox processing and abuse protection', () => {
         requestId: 'req-rl',
       }),
     ).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe('review outbox lease-bound permit and deferral',()=>{
+  async function fixture(permitReplies:string[]){
+    const state:MockState={emailDispatchEnabled:true,rows:[],suppressedUserIds:new Set(),
+      authEmails:new Map([[USER_1,{email:'review@example.invalid',confirmed:true}]]),usageSamples:[],resendResponses:[],permitReplies};
+    const f=createFakeEmailEnv(state);
+    await enqueueEssentialEmail(f.ctx,{recipientUserId:USER_1,templateCode:'security_alert',requestId:crypto.randomUUID()});
+    return {...f,state};
+  }
+  it('budget and disabled deferral preserve attempt count, including final attempt',async()=>{
+    for(const status of ['budget_exhausted','disabled']){
+      const f=await fixture([status]);f.state.rows[0]!.attempt_count=4;
+      const r=await processEmailOutbox(f.ctx,{},true);
+      expect(r).toMatchObject({deferred:1,retried:0,sent:0,failed:0});
+      expect(f.resendCalls).toHaveLength(0);expect(f.state.rows[0]).toMatchObject({status:'failed',attempt_count:4,lease_until:null});
+      expect(f.state.rows[0]!.next_attempt_at).not.toBeNull();
+      // Simulate passage of time, then actual provider attempt.
+      f.state.rows[0]!.next_attempt_at='2020-01-01T00:00:00Z';f.state.permitReplies=['allowed'];
+      expect(await processEmailOutbox(f.ctx,{},true)).toMatchObject({sent:1,deferred:0});
+      expect(f.state.rows[0]!.attempt_count).toBe(5);
+    }
+  });
+  it('stale or duplicate permit does not send or complete another worker lease',async()=>{
+    for(const status of ['stale','duplicate']){
+      const f=await fixture([status]);const r=await processEmailOutbox(f.ctx,{},true);
+      expect(r).toMatchObject({sent:0,deferred:0,retried:0,cancelled:0});
+      expect(f.resendCalls).toHaveLength(0);
+      expect(f.state.rows[0]).toMatchObject({status:'sending',attempt_count:1});
+    }
+  });
+  it('actual provider error still consumes attempt and schedules retry',async()=>{
+    const f=await fixture(['allowed']);f.state.resendResponses=[{ok:false,status:503}];
+    expect(await processEmailOutbox(f.ctx,{},true)).toMatchObject({retried:1,deferred:0});
+    expect(f.resendCalls).toHaveLength(1);expect(f.state.rows[0]).toMatchObject({status:'failed',attempt_count:1});
+  });
+});
+
+describe('review recovery Worker wiring',()=>{
+  function setup(){
+    const state:MockState={emailDispatchEnabled:true,rows:[],suppressedUserIds:new Set(),
+      authEmails:new Map([[USER_1,{email:'review@example.invalid',confirmed:true}]]),usageSamples:[],resendResponses:[]};
+    return {...createFakeEmailEnv(state),state};
+  }
+  async function enqueue(f:ReturnType<typeof setup>){
+    await enqueueEssentialEmail(f.ctx,{recipientUserId:USER_1,templateCode:'security_alert',requestId:crypto.randomUUID()});
+    return f.state.rows.at(-1)!;
+  }
+  it('keeps legacy mode separate and fails closed on recovery RPC errors or invalid data',async()=>{
+    const f=setup();await enqueue(f);
+    f.state.reviewLeaseFailure=true;
+    await expect(processEmailOutbox(f.ctx,{},true)).rejects.toBeInstanceOf(ApiError);
+    f.state.reviewLeaseFailure=false;f.state.reviewLeaseMalformed=true;
+    await expect(processEmailOutbox(f.ctx,{},true)).rejects.toBeInstanceOf(ApiError);
+    expect(f.leaseCalls).toEqual(['review','review']);
+    expect(f.resendCalls).toHaveLength(0);
+    expect(f.state.rows[0]!.status).toBe('queued');
+    expect(await processEmailOutbox(f.ctx)).toMatchObject({sent:1});
+    expect(f.leaseCalls).toEqual(['review','review','legacy']);
+  });
+  it('does not resend unknown leases or terminal failures; only restores proven unspent attempts',async()=>{
+    const f=setup();
+    const safe=await enqueue(f),reserved=await enqueue(f),legacy=await enqueue(f);
+    const expired='2020-01-01T00:00:00Z';
+    for(const r of [safe,reserved,legacy])Object.assign(r,{status:'sending',attempt_count:1,lease_until:expired});
+    f.state.reviewLeases!.set(safe.id,{attempt:1,leaseUntil:expired});
+    f.state.reviewLeases!.set(reserved.id,{attempt:1,leaseUntil:expired});
+    f.state.reviewPermits!.add(reserved.id+':1');
+    const terminal=await enqueue(f);
+    Object.assign(terminal,{status:'failed',attempt_count:1,next_attempt_at:null,last_error_code:'resend_http_422'});
+    expect(await processEmailOutbox(f.ctx,{},true)).toMatchObject({leased:0,sent:0});
+    expect(safe).toMatchObject({status:'failed',attempt_count:0,last_error_code:'review_expired_before_permit'});
+    for(const r of [reserved,legacy])expect(r).toMatchObject({status:'failed',attempt_count:1,next_attempt_at:null,last_error_code:'review_delivery_unknown'});
+    expect(f.state.reviewPermits!.has(reserved.id+':1')).toBe(true);
+    expect(f.resendCalls).toHaveLength(0);
+    safe.next_attempt_at=expired;
+    expect(await processEmailOutbox(f.ctx,{},true)).toMatchObject({leased:1,sent:1});
+    expect(safe.attempt_count).toBe(1);
+    expect(f.resendCalls.map(x=>x.idempotencyKey)).toEqual([safe.request_id]);
+    expect(terminal.status).toBe('failed');
+  });
+  it('does not re-lease an actual permanent provider failure on the next run',async()=>{
+    const f=setup();const r=await enqueue(f);
+    f.state.resendResponses=[{ok:false,status:422}];
+    expect(await processEmailOutbox(f.ctx,{},true)).toMatchObject({failed:1});
+    expect(r.next_attempt_at).toBeNull();
+    expect(await processEmailOutbox(f.ctx,{},true)).toMatchObject({leased:0,sent:0});
+    expect(f.resendCalls).toHaveLength(1);
   });
 });

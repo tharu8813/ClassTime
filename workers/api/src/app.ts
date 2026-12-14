@@ -5,6 +5,7 @@ import { clientVersion } from './middleware/client-version.ts';
 import { accountCors } from './middleware/account-cors.ts';
 import { onError, onNotFound } from './middleware/errors.ts';
 import { requestContext } from './middleware/request-id.ts';
+import { writeFreeze } from './middleware/write-freeze.ts';
 import { billingTrialRoutes } from './routes/billing-trial.ts';
 import { catalogRoutes } from './routes/catalog.ts';
 import { enrollmentRoutes } from './routes/enrollments.ts';
@@ -13,6 +14,7 @@ import { gradingRoutes } from './routes/grading.ts';
 import { meRoutes } from './routes/me.ts';
 import { privacyRoutes } from './routes/privacy.ts';
 import { progressRoutes } from './routes/progress.ts';
+import { liveLearningRoutes } from './routes/live-learning.ts';
 import { publicationRoutes } from './routes/publications.ts';
 import { storageRoutes } from './routes/storage.ts';
 import { submissionRoutes } from './routes/submissions.ts';
@@ -29,12 +31,14 @@ import type { AppEnv } from './context.ts';
  * their own line and nothing else). Middleware order: request context → account CORS → body limit → client version.
  * Auth and rate limiting are per route.
  */
-export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
+export function createApp(overrides: Partial<AppDeps> = {}, workspaceRouter: Hono<AppEnv> = workspaceRoutes,
+  reviewRouters: Partial<{publication:Hono<AppEnv>;enrollment:Hono<AppEnv>;grading:Hono<AppEnv>;submission:Hono<AppEnv>;announcement:Hono<AppEnv>;storage:Hono<AppEnv>;admin:Hono<AppEnv>;resendWebhook:Hono<AppEnv>}> = {}): Hono<AppEnv> {
   const deps: AppDeps = { ...defaultDeps, ...overrides };
   const app = new Hono<AppEnv>({ strict: true });
 
   app.use('*', requestContext(deps));
   app.use('/v1/*', accountCors);
+  app.use('*', writeFreeze); // before body/version checks: every write is refused the same way
   app.use('*', bodyLimit());
   app.use('*', clientVersion);
 
@@ -44,20 +48,21 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   // --- routes added by later phases go below, one line each ---
   app.route('/', catalogRoutes); // Phase 3
   app.route('/', billingTrialRoutes); // Phase 3
-  app.route('/', workspaceRoutes); // Phase 4A
-  app.route('/', storageRoutes); // Phase 4A
-  app.route('/', publicationRoutes); // Phase 5A
-  app.route('/', enrollmentRoutes); // Phase 5A
+  app.route('/', workspaceRouter); // Phase 4A (default singleton; injected only for isolated review)
+  app.route('/', reviewRouters.storage ?? storageRoutes); // Phase 4A
+  app.route('/', reviewRouters.publication ?? publicationRoutes); // Phase 5A
+  app.route('/', reviewRouters.enrollment ?? enrollmentRoutes); // Phase 5A
   app.route('/', progressRoutes); // Phase 6A
-  app.route('/', submissionRoutes); // Phase 6A
-  app.route('/', gradingRoutes); // Phase 6A
-  app.route('/', announcementRoutes); // Phase 6A
-  app.route('/', resendWebhookRoutes); // Phase 7A
+  app.route('/', liveLearningRoutes); // 실시간 학습 현황 (LIVE_LEARNING_MONITOR.md)
+  app.route('/', reviewRouters.submission ?? submissionRoutes); // Phase 6A
+  app.route('/', reviewRouters.grading ?? gradingRoutes); // Phase 6A
+  app.route('/', reviewRouters.announcement ?? announcementRoutes); // Phase 6A
+  app.route('/', reviewRouters.resendWebhook ?? resendWebhookRoutes); // Phase 7A
   app.route('/', privacyRoutes); // Phase 7B
 
   app.route('/', serviceStatusRoutes); // Phase 8C
   app.route('/', supportRoutes); // Phase 8C
-  app.route('/', adminRoutes); // Phase 8C
+  app.route('/', reviewRouters.admin ?? adminRoutes); // Phase 8C
 
   app.notFound(onNotFound);
   app.onError(onError);

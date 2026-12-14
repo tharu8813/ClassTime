@@ -14,6 +14,11 @@ class Element extends EventTarget {
     const index = this.children.indexOf(next);
     this.children.splice(index < 0 ? this.children.length : index, 0, node);
   }
+  get localName() { return this.tag; }
+  replaceWith(replacement) {
+    this.parentElement?.insertBefore(replacement, this);
+    this.remove();
+  }
   replaceChildren() { this.children = []; }
   setAttribute(name, value) { this[`attr:${name}`] = value; }
   getAttribute(name) { return this[`attr:${name}`]; }

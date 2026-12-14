@@ -20,10 +20,21 @@ import type { AppEnv } from '../context.ts';
  */
 export const billingTrialRoutes = new Hono<AppEnv>();
 
+// Archived commercial behavior. Intentionally NOT mounted by createApp; retained for isolated historical regression tests.
+export const legacyBillingTrialRoutes = new Hono<AppEnv>();
+
 /** The body is optional; when sent it must be an empty object (no client-chosen plan, user or period). */
 const TrialClaimBody = z.strictObject({});
 
 billingTrialRoutes.post('/v1/billing/trial:claim', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+  parseIdempotencyKey(c.req.header('Idempotency-Key'));
+  const hasBody = c.req.raw.body !== null && c.req.header('Content-Length') !== '0';
+  if (hasBody) await readJsonBody(c, TrialClaimBody);
+  // Private classroom policy supersedes the historical quota flag. No claim RPC or cached success can run.
+  throw new ApiError('trial_disabled_during_free_launch');
+});
+
+legacyBillingTrialRoutes.post('/v1/billing/trial:claim', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
   const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
   const hasBody = c.req.raw.body !== null && c.req.header('Content-Length') !== '0';
   if (hasBody) await readJsonBody(c, TrialClaimBody);

@@ -1,6 +1,6 @@
 ---
 name: classtime-deployment
-description: ClassTime 배포·환경 관리 안내. 현재 원격 리소스는 개발용뿐(Worker classtime-api-dev, R2 classtime-dev, Supabase 프로젝트 하나 — 원격 마이그레이션 34개, 저장소 supabase/migrations에 원본 보관)이고 운영 환경·Worker 소스가 없다는 사실, 개발/운영 환경 분리 원칙, Workers 배포, Supabase 마이그레이션 적용, 환경 변수·시크릿 관리, 배포 전 점검, 롤백 절차, 데스크톱 앱(Windows 설치 파일·GitHub Releases) 릴리스를 다룬다. 배포, 릴리스, 환경 변수, 시크릿, 롤백 작업에 사용한다. Use for ClassTime deploy, release, environments, secrets, rollback.
+description: ClassTime 배포·환경 관리 안내. 현재 원격 리소스는 개발용뿐(Worker classtime-api-dev, R2 classtime-dev, Supabase 프로젝트 하나 — 원격 마이그레이션 54개(2026-12-14 확인), 저장소 supabase/migrations에 원본 보관)이고 운영 환경·Worker 소스가 없다는 사실, 개발/운영 환경 분리 원칙, Workers 배포, Supabase 마이그레이션 적용, 환경 변수·시크릿 관리, 배포 전 점검, 롤백 절차, 데스크톱 앱(Windows 설치 파일·GitHub Releases) 릴리스를 다룬다. 배포, 릴리스, 환경 변수, 시크릿, 롤백 작업에 사용한다. Use for ClassTime deploy, release, environments, secrets, rollback.
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
@@ -8,7 +8,14 @@ metadata:
   status: "desktop release implemented; dev backend deployed (Supabase 41 migrations, classtime-api-dev Worker, classtime-dev R2, classtime-account-dev Pages), no prod"
 ---
 
+> **2026-12-14 배포 상태(MCP 읽기 확인):** dev 원격이 비공개 운영 환경이며 Supabase 마이그레이션 54개(마지막 `20261210042218`), Worker `classtime-api-dev`는 배포되어 비공개 운영 중(사용자·데이터 있음). 아래 표의 34개·사용자 0행·빈 Worker 서술은 2026-12-08 조사 기록이다. 최신 운영 경계는 [docs/roadmaps/PRIVATE_RELEASE_HANDOFF.md](../../../docs/roadmaps/PRIVATE_RELEASE_HANDOFF.md).
+
+
 # ClassTime 배포와 환경
+
+백업 승인에는 [최종 판정](../../../docs/backend/BACKUP_VERIFICATION_STATUS.md)과 [동결 기준](../../../docs/backend/BACKUP_WRITE_FREEZE.md)을 적용한다. 신규 백업의 R2 34행 예외는 승인됐지만 동결 대기 60초는 300초 기준에 미달한다. summary의 자동 플래그 대신 backup-write-freeze.cjs assess 결과를 backup-verification-status.cjs에 전달한다. 배포는 별도 승인이다.
+
+신규 창은 동결 기준 v3를 기본으로 한다(v2는 그대로 보존, 실행 시 -CriteriaVersion 2). v3는 관리자 연결의 명시적 READ WRITE를 잔여 위험 adminExplicitReadWrite로 기록하며 WriteFreezeVerified를 TRUE로 만들지 않는다. 위험 수용은 백업 ID·환경 한정의 별도 사용자 결정이며 실패·미확인 경로·변경·증거 누락·복원 실패는 수용 대상이 아니다. -AccessReviewFile 없이는 비밀번호 입력 전에 멈춘다. 이하 v2 기준: 승인 파일의 backupId와 신규 폴더 및 부분 증거 ID를 일치시킨다. 존재하는 빈 스키마의 카운터만 0으로 기록하며 누락이나 NULL은 실패다. 관리형 읽기 전용 역할의 카탈로그 권한은 지원되는 접속 또는 전체 동결 입증이 아니다. run-final-backup.ps1 -PreflightOnly로 확인한다. Cron N/A에는 등록 0, 핸들러 없음, 전체 창의 미실행 로그가 모두 필요하다. 관리형 DB는 역할을 강제 변경하지 않는다. 직접·풀러 READ WRITE 우회나 미확인 경로가 있으면 중단한다. v2 최종 입력은 동일 백업 ID의 원본 writeFreeze 집계다. 과거 승인을 재사용하지 않는다.
 
 ## 언제 사용하나
 
@@ -93,3 +100,26 @@ User-reported custom domains, SMTP, eight Auth templates and Resend webhook conf
 
 - `workers/api/wrangler.jsonc`에는 `api-dev.class-time.app` custom domain route 및 `workers_dev: true`를 함께 둔다. 기존 dev 연결을 보존하기 위한 선언이며 실제 배포·DNS 변경은 승인 필요.
 - Pages 정적 배포 출력에는 `web/account/_headers`를 포함하고 `npm run check --prefix web/account`와 `npm test --prefix web/account`로 미리보기 보안 헤더 및 HTML CSP 일치를 확인한다. 실제 응답은 승인된 배포 후 확인한다. 최신 상태와 순서는 [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](../../../docs/backend/DEV_EXTERNAL_INTEGRATION_RUNBOOK.md)를 우선한다.
+
+### 비공개 교육용 설치본 후보 (#145)
+- #95의 단일 교사 비공개 교육 정책 우선. 일반 패키징은 빈 `DEFAULT_ENDPOINTS`의 오프라인 프로필을 유지한다. 승인된 비공개 후보에만 저장소 밖 JSON을 명시하는 `--private-config <absolute path>`를 사용한다. 정확히 네 공개 설정만 허용하며 secret/service_role/운영자 ID를 넣지 않는다. ASAR에 고정된 프로필을 검증하고 런타임 환경변수 무시, 비공개 후보는 별도 출력과 이름, 공개 업데이트 비활성화. 기존 AppId 및 데이터 경로 유지하므로 테스트 환경에서 업그레이드 검증. 자세한 명령과 승인/검증 조건은 [WINDOWS_BUILD.md](../../../WINDOWS_BUILD.md) 9절. 실제 빌드/서명/배포는 별도 검증·승인 전 완료 처리 금지.
+
+### 통합 후 비공개 교육 전환 게이트 (2026-12-10)
+- #188/#189/#190/#191 병합, 최신 main CI 성공. #192 사용자 리뷰 대기. #185 자동 Pages 배포 경계로 보류. 최신 [원격 전환 게이트](../../../docs/backend/PRIVATE_CLASSROOM_REMOTE_READINESS.md) 및 [Windows QA](../../../docs/roadmaps/PRIVATE_CLASSROOM_WINDOWS_QA.md)를 우선한다. Manifest 55개(이전 원격 50, baseline 1, pending 4), 실제 원격 재조회 전 적용 개수 확정 금지. DB/운영자 설정과 Worker 배포는 별도 승인. DEVFLOW_STOP 유지.
+
+
+### 최종 통합 후 백업/복구 차단 조건 (2026-12-10)
+- #192~195 main 병합 및 CI 3종 성공. #185 자동 Pages 배포는 보류. [백업·복구 계획](../../../docs/backend/PRIVATE_CLASSROOM_BACKUP_RECOVERY.md)과 [원격 전환 게이트](../../../docs/backend/PRIVATE_CLASSROOM_REMOTE_READINESS.md)를 우선한다. 무료 플랜 대안은 별도 승인된 암호화 logical export + R2 사본 + 격리 복구 리허설이며, GitHub Actions/artifact/repository에 실제 학생 백업을 올리지 않는다. 원격 DB·R2 내용 추출, 신규 토큰/리소스, 복원, 유지보수, 원격 적용은 각각 승인 필요. 실제 백업 및 복구 증거가 없으면 원격 마이그레이션 중단. DEVFLOW_STOP.
+
+### 다중 교사 F3d Windows 배포 후보
+
+[Windows 후보 보고서](../../../docs/roadmaps/MULTI_TEACHER_F3D_WINDOWS_QA.md)에서 소스 커밋, 역할별 설치 파일의 SHA-256 및 설치 검증 범위를 확인한다. 기존 AppId의 파일 연결과 제거 등록을 보존하려면 실제 설치 테스트에 별도 Windows 계정이나 VM을 사용한다. 패키지 보안 검사와 설치 후 실제 실행을 각각 기록한다. DEVFLOW_STOP 유지.
+
+
+- F3e `Windows installer review`는 GitHub 호스팅 Windows에서 오프라인 설치본의 빌드·검사·업그레이드·제거를 리허설한다. CI 산출물과 Release 발행을 구분하며 창 핸들과 실제 화면 상호작용의 근거를 구분한다.
+
+
+- STEP 16 오프라인 증거 점검 후보: scripts/check-step16-evidence.cjs는 정확한 커밋·환경과 필수 증거 항목의 구조·기한을 검토한다. 모든 증거가 완전해도 배포 권한과 canRestore는 false다. 실제 증거 진위·승인·외부 권한 검증을 대체하거나 배포 경로에 연결하지 않는다. #362 CI 5/5 통과, 신규 CI 미확인.
+
+
+- STEP 16 최종 통합 검토는 #365 이후 기존 이력을 보존하며 정확한 chore/step16-final-integration 브랜치에서 설치 검토를 실행한다. 운영 승인은 분리, DEVFLOW_STOP 유지. 새 통합 CI 미확인.

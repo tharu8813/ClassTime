@@ -67,7 +67,7 @@ Main                          Worker                          DB / R2
 - 중단된 업로드 복구: 단일 PUT(최대 25 MB)이므로 처음부터 다시 보낸다. 큰 파일이 필요해지면 R2 멀티파트(바인딩 `createMultipartUpload`) — 미완료 멀티파트는 버킷 기본 규칙이 7일 뒤 중단한다.
 
 ## 5. 다운로드
-- `GET /v1/storage/objects/{objectId}` → DB에서 객체·범위 조회 → 권한 판정 → `R2.get` 스트리밍, `ETag: "<sha256>"`, `Cache-Control: private, no-store`(학생 데이터) 또는 `private, max-age=86400, immutable`(게시본 파일).
+- `GET /v1/storage/objects/{objectId}` → DB에서 객체·범위 조회 → 권한 판정 → `R2.get` 스트리밍, `ETag: "<sha256>"`, `Cache-Control: private, no-store`(모든 인증 다운로드 및 304). 게시본 바이트는 불변이지만 학생 접근 권한은 취소될 수 있으므로 HTTP 캐시 재사용을 금지한다. 앱의 별도 오프라인 저장 및 이미 다운로드된 자료의 처리 정책은 변경하지 않는다.
 - 앱은 받은 뒤 SHA-256을 다시 계산해 비교한다(로컬 `bodyHash` 검증과 같은 방식).
 
 ### 5.1 권한 판정 (용도별)

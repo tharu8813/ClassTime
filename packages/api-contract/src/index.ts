@@ -10,4 +10,5 @@ export * from './storage.ts';
 export * from './workspace.ts';
 export * from './publication.ts';
 export * from './learning.ts';
+export * from './live-learning.ts';
 export * from './operations.ts';

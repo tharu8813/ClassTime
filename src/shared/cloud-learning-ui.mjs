@@ -36,7 +36,17 @@ export function mountCloudLearningControls(container, {
   conflictBtn.hidden = true;
   const retrySaveBtn = action('다시 저장', () => { void onRetrySave?.(); }, 'button subtle compact', 'refresh');
   retrySaveBtn.hidden = true;
-  const submitBtn = action('온라인 제출', () => { void onOpenSubmit?.(); }, 'button primary compact', 'export');
+  const submitBtn = action('온라인 제출', async () => {
+    if (submitBtn.disabled) return;
+    submitBtn.disabled = true;
+    const children = [...submitBtn.childNodes];
+    submitBtn.textContent = '제출 준비 중…';
+    try { await onOpenSubmit?.(); }
+    finally {
+      submitBtn.replaceChildren(...children);
+      submitBtn.disabled = false;
+    }
+  }, 'button primary compact', 'export');
   submitBtn.title = '문제를 선택해 온라인으로 제출하고 로컬 .classresult 백업도 함께 저장합니다.';
   const historyBtn = action('내 제출 기록', () => { void onOpenHistory?.(); }, 'button subtle compact', 'history');
   const announceBtn = action('공지', () => { void onOpenAnnouncements?.(); }, 'button subtle compact', 'book');
@@ -153,12 +163,12 @@ export function openMultiConflictResolveDialog({
   onClose
 } = {}) {
   const previous = document.activeElement;
-  const dialog = createDialog('student-cloud-dialog', { label: '다중 클라우드 충돌 해결' });
-  const heading = el('h2', '', `다른 PC와 작업 충돌이 발생했습니다 (${conflicts.length}개 문제)`);
+  const dialog = createDialog('app-settings-dialog student-cloud-dialog', { label: '클라우드 답안 비교' });
+  const heading = el('h2', '', `저장할 답안을 선택하세요 (${conflicts.length}개 문제)`);
   const intro = el(
     'p',
     'small-muted',
-    '충돌이 발생한 문제의 로컬 코드와 클라우드 코드를 비교한 뒤 유지할 버전을 선택하세요. 로컬 코드는 자동으로 덮어쓰지 않으며, 클라우드 코드를 적용해도 이전 로컬 스냅샷이 먼저 백업됩니다.'
+    '내 PC와 클라우드의 코드를 비교하세요. 클라우드 적용 전에는 내 PC의 답안을 백업합니다. 나중에 결정하려면 상단의 ‘충돌 해결’에서 다시 열 수 있습니다.'
   );
 
   const items = conflicts.map(c => ({
@@ -180,7 +190,10 @@ export function openMultiConflictResolveDialog({
     onClose?.(remaining);
   }, 'button subtle');
 
-  batchRow.append(summaryPill, batchLocalBtn, batchCloudBtn, laterBtn);
+  summaryPill.setAttribute('role', 'status');
+  batchRow.append(summaryPill);
+  if (items.length > 1) batchRow.append(batchLocalBtn, batchCloudBtn);
+  batchRow.append(laterBtn);
 
   const listHost = el('div', 'stack-gap');
   const diffHost = el('div', 'stack-gap');
@@ -188,6 +201,11 @@ export function openMultiConflictResolveDialog({
 
   function setBusy(nextBusy) {
     busy = nextBusy;
+    if (busy) {
+      for (const item of items) item.diffOpen = false;
+      clear(diffHost);
+    }
+    listHost.setAttribute('aria-busy', String(busy));
     batchLocalBtn.disabled = nextBusy;
     batchCloudBtn.disabled = nextBusy;
     laterBtn.disabled = nextBusy;
@@ -195,6 +213,10 @@ export function openMultiConflictResolveDialog({
   }
 
   function updateSummary() {
+    if (busy) {
+      summaryPill.textContent = '답안 동기화 중…';
+      return;
+    }
     const unresolved = items.filter(i => i.status === 'pending' || i.status === 'error').length;
     if (unresolved === 0) {
       summaryPill.textContent = '모든 충돌 해결됨';
@@ -262,17 +284,21 @@ export function openMultiConflictResolveDialog({
   }
 
   async function toggleCompare(item) {
+    if (busy) return;
     if (item.diffOpen) {
       item.diffOpen = false;
+      renderList();
       renderDiff(null);
       return;
     }
     for (const it of items) it.diffOpen = false;
     item.diffOpen = true;
+    renderList();
     if (!item.comparison && client?.compareConflict && enrollmentId) {
       clear(diffHost);
       diffHost.append(el('p', 'small-muted', `「${item.problemTitle || '문제'}」 코드 차이를 불러오는 중…`));
-      const res = await client.compareConflict(enrollmentId, item.problemId);
+      const res = await client.compareConflict(enrollmentId, item.problemId).catch(error => ({ ok: false, error }));
+      if (!item.diffOpen || busy || !dialog.open) return;
       if (!res?.ok) {
         clear(diffHost);
         diffHost.append(el('p', 'field-warning', formatLearningError(res?.error)));
@@ -372,8 +398,8 @@ export function openMultiConflictResolveDialog({
     onClose?.(remaining);
   });
   document.body.append(dialog);
-  dialog.showModal();
   renderList();
+  dialog.showModal();
   return dialog;
 }
 

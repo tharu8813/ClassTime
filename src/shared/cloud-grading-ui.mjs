@@ -1,12 +1,14 @@
 // Phase 6C: ClassTime Editor online submissions, read-only code viewer, official regrading and online gradebook.
-// Student code is shown only as text (textContent), never as HTML.
+// Student code is shown only as text (Monaco model values or textContent), never as HTML. See code-viewer.mjs.
 import { el, action, clear, createDialog, closeDialog, confirmAction, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { formatDateTime } from './cloud-workspace-client.mjs';
 import {
   STATUS_FILTERS, SORT_OPTIONS, describeSubmissionStatus, describeGradingError, describeTestOutcome, describeBatchProgress,
-  batchPercent, feedbackLocation, formatScore, limitedConfirmDetail, nextLineSelection, splitCodeLines
+  batchPercent, feedbackLocation, formatScore, limitedConfirmDetail
 } from './cloud-grading-client.mjs';
+import { createLiveLearningTab } from './live-learning-ui.mjs';
+import { createReadOnlyCodeViewer } from './code-viewer.mjs';
 
 const PAGE_SIZE = 50;
 
@@ -62,7 +64,7 @@ function metricGrid(items) {
   return metrics;
 }
 
-export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspace = null, initialTab = 'submissions' } = {}) {
+export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspace = null, initialTab = 'submissions', monaco = null } = {}) {
   return new Promise(resolve => {
     const previous = document.activeElement;
     const dialog = createDialog('app-settings-dialog cloud-publish-dialog cloud-grading-dialog', { labelledBy: 'cloud-grading-title' });
@@ -96,7 +98,32 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       announcementDraft: { title: '', body: '' },
       job: null
     };
-    let closed = false, searchTimer = null, listToken = 0;
+    let closed = false, searchTimer = null, listToken = 0, submissionViewer = null, feedbackTarget = null;
+    const describeTarget = () => {
+      const file = submissionViewer?.activeFile, sel = state.lineSelection;
+      return sel && file ? `${file.path} ${sel.start === sel.end ? `${sel.start}줄` : `${sel.start}–${sel.end}줄`}` : '제출 전체';
+    };
+    // 실시간 학습 현황 탭: 탭이 보일 때만 폴링한다. 자동 갱신은 교사가 입력 중이면 화면을 다시 그리지 않는다.
+    const live = createLiveLearningTab({
+      client, cloudWorkspaceId, monaco,
+      isActive: () => !closed && state.tab === 'live' && !state.detailId,
+      showError: err => showError(err),
+      rerender: ({ auto = false, keepFocus = null } = {}) => {
+        if (closed || state.tab !== 'live' || state.detailId) return;
+        const focused = document.activeElement;
+        if (auto && focused && body.contains(focused) && /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName)) {
+          if (focused.closest?.('.code-viewer')) live.refreshViewerInPlace();
+          return;
+        }
+        const caret = keepFocus?.selectionStart ?? null;
+        renderBody();
+        if (keepFocus) {
+          const next = body.querySelector('input[type="search"]');
+          next?.focus();
+          if (next && caret !== null) next.setSelectionRange(caret, caret);
+        }
+      }
+    });
 
     const unsubscribe = client.subscribe(event => {
       if (closed || !event || event.cloudWorkspaceId !== cloudWorkspaceId) return;
@@ -110,6 +137,8 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       if (closed) return;
       closed = true;
       clearTimeout(searchTimer);
+      live.dispose();
+      submissionViewer?.dispose(); submissionViewer = null;
       if (state.job?.jobId && !['done', 'cancelled'].includes(state.job.phase)) void client.cancelBatch(state.job.jobId);
       unsubscribe?.();
       closeDialog(dialog, previous);
@@ -153,10 +182,11 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
 
     function renderTabs() {
       clear(tabsNav);
-      for (const [id, label] of [['submissions', '제출 목록'], ['gradebook', '온라인 성적표'], ['announcements', '수업 공지']]) {
+      for (const [id, label] of [['submissions', '제출 목록'], ['live', '실시간 학습 현황'], ['gradebook', '온라인 성적표'], ['announcements', '수업 공지']]) {
         const btn = action(label, () => {
           state.tab = id; state.detailId = null;
           renderTabs(); renderBody();
+          if (id === 'live') live.start(); else live.stop();
           if (id === 'gradebook') void loadGradebook();
           if (id === 'announcements' && !state.announcementsLoaded) void loadAnnouncements();
         }, state.tab === id && !state.detailId ? 'button primary compact' : 'button subtle compact');
@@ -219,6 +249,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
     }
 
     async function gradeBatch(ids, confirmLimitedExternal = false) {
+      if (closed || state.busy) return;
       if (!ids.length) { toast('채점할 제출을 선택하세요.', 'info'); return; }
       const limitedEvent = { problems: [] };
       const off = client.subscribe(event => {
@@ -230,17 +261,23 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       try {
         res = await run(() => client.gradeBatch({ cloudWorkspaceId, submissionIds: ids, recordAsOfficialGrade: true, confirmLimitedExternal }));
       } finally { off?.(); }
-      if (!res) return;
+      if (!res || closed) return;
       if (!res.ok) { state.job = null; renderProgress(); showError(res.error); return; }
-      state.job = { ...(state.job || {}), jobId: res.jobId, phase: res.cancelled ? 'cancelled' : 'done', total: res.total, completed: res.completed, failed: res.failed, skipped: res.skippedLimited?.length || 0 };
+      state.job = { ...(state.job || {}), jobId: res.jobId, phase: res.cancelled ? 'cancelled' : 'done', total: res.total, completed: res.completed, uploaded: res.uploaded, failed: res.failed, skipped: res.skippedLimited?.length || 0 };
       renderProgress();
-      toast(res.cancelled ? '일괄 채점을 취소했습니다.' : `공식 채점 ${res.completed}건을 마쳤습니다.`, res.failed ? 'warning' : 'success');
+      const conflicts = new Set(res.revisionConflictIds || []);
+      toast(res.cancelled ? '일괄 채점을 취소했습니다.' : `채점 실행 ${res.completed}건 · 결과 저장 ${res.uploaded ?? 0}건 · 실패 ${res.failed}건`, res.failed ? 'warning' : 'success');
+      if (conflicts.size) toast(`성적 변경 충돌 ${conflicts.size}건은 저장하지 않았습니다. 최신 성적을 확인한 후 다시 채점하세요.`, 'warning');
       if (res.hasLocalChanges) toast('워크스페이스에 아직 동기화하지 않은 변경이 있습니다. 채점 기준이 학생 게시본과 다를 수 있습니다.', 'warning');
       if (!res.cancelled && res.skippedLimited?.length && !confirmLimitedExternal) {
         if (await confirmLimited(limitedEvent.problems)) await gradeBatch(res.skippedLimited, true);
         else toast(`제한 격리가 필요한 제출 ${res.skippedLimited.length}건은 채점 대기로 두었습니다.`, 'info');
       }
       await loadSubmissions();
+      if (!closed && conflicts.size) {
+        for (const row of state.rows) if (conflicts.has(row.id)) state.selected.add(row.id);
+        if (state.tab === 'submissions' && !state.detailId) renderBody();
+      }
       if (state.gradebook) void loadGradebook();
     }
 
@@ -313,6 +350,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
     async function openDetail(submissionId) {
       state.detailId = submissionId;
       state.detail = null; state.code = null; state.activeFile = 0; state.lineSelection = null;
+      submissionViewer?.dispose(); submissionViewer = null;
       renderTabs(); renderBody();
       const [detail, code] = await Promise.all([
         client.getSubmissionDetail({ cloudWorkspaceId, submissionId }),
@@ -325,18 +363,33 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
     }
 
     async function refreshDetail() {
-      const res = await client.getSubmissionDetail({ cloudWorkspaceId, submissionId: state.detailId });
-      if (res?.ok && !closed) { state.detail = res; renderBody(); }
+      const submissionId = state.detailId;
+      if (!submissionId) return false;
+      const res = await client.getSubmissionDetail({ cloudWorkspaceId, submissionId });
+      if (closed || state.detailId !== submissionId) return false;
+      if (res?.ok) { state.detail = res; renderBody(); return true; }
+      showError(res?.error);
+      return false;
     }
 
-    async function gradeCurrent(confirmLimitedExternal = false) {
-      const submissionId = state.detailId;
-      const res = await run(() => client.gradeSubmission({ cloudWorkspaceId, submissionId, recordAsOfficialGrade: true, confirmLimitedExternal }));
-      if (!res) return;
-      if (!res.ok) { showError(res.error); return; }
+    async function gradeCurrent(confirmLimitedExternal = false, detail = state.detail, expectedRevision = detail?.gradeRevision) {
+      const submissionId = detail?.submission?.id;
+      if (closed || !submissionId || state.detailId !== submissionId || state.detail !== detail) return;
+      const res = await run(() => client.gradeSubmission({ cloudWorkspaceId, submissionId, recordAsOfficialGrade: true, confirmLimitedExternal,
+        ...(expectedRevision === undefined ? {} : { expectedRevision }) }));
+      if (!res || closed || state.detailId !== submissionId || state.detail !== detail) return;
+      if (!res.ok) {
+        if (res.error?.code === 'revision_conflict') {
+          state.detail = null;
+          renderBody();
+          if (await refreshDetail()) toast('다른 교사가 성적을 변경했습니다. 최신 점수를 확인하고 다시 채점하세요.', 'warning');
+          else toast('성적이 변경되었습니다. 제출 목록에서 다시 열어 주세요.', 'warning');
+        } else showError(res.error);
+        return;
+      }
       if (res.requiresLimitedConfirm) {
         const problem = { title: state.detail?.submission?.problemTitle || '문제' };
-        if (await confirmLimited([problem])) await gradeCurrent(true);
+        if (await confirmLimited([problem])) await gradeCurrent(true, detail, expectedRevision ?? res.gradeRevision);
         else toast('채점 대기로 두었습니다.', 'info');
         return;
       }
@@ -371,32 +424,14 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
         section.append(el('p', '', `제출 답안: ${state.code.manifest.quizAnswer.values.join(' · ') || '(빈 답안)'}`));
       }
       if (!files.length) return section;
-      const tabs = el('div', 'row-buttons');
-      files.forEach((file, index) => tabs.append(action(file.path, () => { state.activeFile = index; state.lineSelection = null; renderBody(); },
-        index === state.activeFile ? 'button primary compact' : 'button subtle compact', file.origin === 'student' ? 'plus' : 'file')));
-      section.append(tabs);
-      const file = files[state.activeFile] || files[0];
-      const { wrap, body: lines } = table(['줄', '코드']);
-      const sel = state.lineSelection;
-      splitCodeLines(file.content).forEach((line, i) => {
-        const n = i + 1;
-        const tr = el('tr');
-        if (sel && n >= sel.start && n <= sel.end) tr.setAttribute('aria-selected', 'true');
-        const num = el('td');
-        const pick = el('button', 'button subtle compact', String(n));
-        pick.type = 'button';
-        pick.title = '피드백할 줄 선택 (Shift: 범위)';
-        pick.addEventListener('click', event => { state.lineSelection = nextLineSelection(state.lineSelection, n, event.shiftKey); renderBody(); });
-        num.append(pick);
-        const code = el('td');
-        const text = el('code', '', line);
-        text.style.whiteSpace = 'pre';
-        if (sel && n >= sel.start && n <= sel.end) text.style.fontWeight = '600';
-        code.append(text);
-        tr.append(num, code);
-        lines.append(tr);
+      // 공통 읽기 전용 뷰어. 같은 노드를 다시 붙여 Monaco 상태(스크롤·선택)를 유지한다.
+      // 줄 선택은 화면 전체를 다시 그리지 않고 피드백 대상 문구만 바꾼다.
+      submissionViewer ||= createReadOnlyCodeViewer({
+        monaco, label: '제출 코드 (읽기 전용)',
+        onSelectLines: sel => { state.lineSelection = sel; if (feedbackTarget) feedbackTarget.textContent = `새 피드백 · ${describeTarget()}`; }
       });
-      section.append(wrap);
+      submissionViewer.setFiles(files, `submission:${state.detailId}:${state.code.manifest?.sha256 || ''}`);
+      section.append(submissionViewer.element);
       return section;
     }
 
@@ -404,9 +439,14 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       const section = el('section', 'test-card');
       section.append(el('h3', '', '공식 성적'));
       const current = detail.grades?.[0] || null;
-      section.append(el('p', '', current ? `현재 공식 점수 ${formatScore(current.score, current.maxPoints ?? detail.submission.maxPoints)} · ${current.source === 'manual' ? '수동 수정' : '교사 PC 채점'} · ${formatDateTime(current.createdAt)}` : '아직 공식 성적이 없습니다.'));
+      const hasRevision = typeof detail.gradeRevision === 'string';
+      if (hasRevision) {
+        const official = detail.gradeCellOfficial;
+        section.append(el('p', '', official ? `학생·문제 공식 점수 ${formatScore(official.score, official.maxPoints)}${official.submissionId !== detail.submission.id ? ' (다른 제출물)' : ''}` : '아직 공식 성적이 없습니다.'));
+      }
+      section.append(el('p', '', current ? `${hasRevision ? '이 제출물의 최근 점수' : '현재 공식 점수'} ${formatScore(current.score, current.maxPoints ?? detail.submission.maxPoints)} · ${current.source === 'manual' ? '수동 수정' : '교사 PC 채점'} · ${formatDateTime(current.createdAt)}` : (hasRevision ? '이 제출물에는 성적 이력이 없습니다.' : '아직 공식 성적이 없습니다.')));
       const buttons = el('div', 'row-buttons');
-      buttons.append(action('공식 채점 실행', () => gradeCurrent(false), 'button primary compact', 'play'));
+      buttons.append(action('공식 채점 실행', () => gradeCurrent(false, detail), 'button primary compact', 'play'));
       section.append(buttons);
 
       const score = el('input', 'field-input'); score.type = 'number'; score.min = '0'; score.step = '0.5';
@@ -420,9 +460,21 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
         const value = Number(score.value);
         if (score.value === '' || !Number.isFinite(value) || value < 0) { toast('점수를 입력하세요.', 'warning'); return; }
         if (!reason.value.trim()) { toast('성적을 수정하는 사유를 입력하세요.', 'warning'); reason.focus(); return; }
-        const res = await run(() => client.recordManualGrade({ cloudWorkspaceId, submissionId: state.detailId, score: value, passed: passed.checked, reason: reason.value.trim() }));
-        if (!res) return;
-        if (!res.ok) { showError(res.error); return; }
+        const submissionId = detail.submission.id;
+        if (closed || state.detailId !== submissionId || state.detail !== detail) return;
+        const res = await run(() => client.recordManualGrade({ cloudWorkspaceId, submissionId, score: value, passed: passed.checked, reason: reason.value.trim(),
+          ...(hasRevision ? { expectedRevision: detail.gradeRevision } : {}) }));
+        if (!res || closed || state.detailId !== submissionId || state.detail !== detail) return;
+        if (!res.ok) {
+          if (res.error?.code === 'revision_conflict') {
+            // Invalidate the stale form before any refresh. No automatic retry.
+            state.detail = null;
+            renderBody();
+            if (await refreshDetail()) toast('다른 교사가 성적을 변경했습니다. 최신 점수를 확인하고 다시 입력하세요.', 'warning');
+            else toast('성적이 변경되었습니다. 제출 목록에서 다시 열어 주세요.', 'warning');
+          } else showError(res.error);
+          return;
+        }
         toast('수동 성적을 기록했습니다. 사유와 변경 이력이 남습니다.', 'success');
         await refreshDetail();
       }, 'button subtle compact', 'edit'));
@@ -459,21 +511,24 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
         item.append(el('strong', '', feedbackLocation(fb)), el('p', '', fb.body), el('span', 'small-muted', formatDateTime(fb.createdAt)));
         section.append(item);
       }
-      const file = state.code?.files?.[state.activeFile];
-      const sel = state.lineSelection;
-      const target = sel && file ? `${file.path} ${sel.start === sel.end ? `${sel.start}줄` : `${sel.start}–${sel.end}줄`}` : '제출 전체';
       const text = el('textarea', 'field-input'); text.rows = 3; text.maxLength = 5000;
       text.placeholder = '학생에게 보낼 피드백을 입력하세요.';
-      section.append(field(`새 피드백 · ${target}`, text), el('p', 'small-muted', '코드의 줄 번호를 누르면 그 줄에, Shift를 누른 채 누르면 범위에 피드백을 남깁니다.'));
+      const targetField = field(`새 피드백 · ${describeTarget()}`, text);
+      feedbackTarget = targetField.children?.[0] || targetField.firstElementChild || null; // field(): <label><span 라벨>…
+      section.append(targetField, el('p', 'small-muted', submissionViewer?.usesMonaco
+        ? '코드에서 줄을 선택하면 그 줄(범위)에 피드백을 남깁니다. Ctrl+F로 코드를 검색합니다.'
+        : '코드의 줄 번호를 누르면 그 줄에, Shift를 누른 채 누르면 범위에 피드백을 남깁니다.'));
       section.append(action('피드백 남기기', async () => {
         if (!text.value.trim()) { toast('피드백 내용을 입력하세요.', 'warning'); return; }
         const payload = { cloudWorkspaceId, submissionId: state.detailId, body: text.value.trim() };
+        const sel = state.lineSelection, file = submissionViewer?.activeFile;
         if (sel && file) Object.assign(payload, { filePath: file.path, lineStart: sel.start, lineEnd: sel.end });
         const res = await run(() => client.addFeedback(payload));
         if (!res) return;
         if (!res.ok) { showError(res.error); return; }
         toast('피드백을 남겼습니다.', 'success');
         state.lineSelection = null;
+        submissionViewer?.clearSelection();
         await refreshDetail();
       }, 'button subtle compact', 'edit'));
       return section;
@@ -674,6 +729,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       if (closed) return;
       clear(body);
       if (state.detailId) body.append(renderDetail());
+      else if (state.tab === 'live') body.append(live.render());
       else if (state.tab === 'gradebook') body.append(renderGradebookTab());
       else if (state.tab === 'announcements') body.append(renderAnnouncementsTab());
       else body.append(renderSubmissionsTab());
@@ -686,6 +742,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
     else dialog.open = true;
     renderTabs();
     renderBody();
+    if (state.tab === 'live') live.start();
     void loadSubmissions();
     void loadGradebook();
   });

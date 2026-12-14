@@ -71,7 +71,7 @@
 ### 2.3 학생의 게시본 파일 다운로드 권한 (`GET /v1/storage/objects/{objectId}`)
 
 Phase 4A의 `GET /v1/storage/objects/{objectId}`는 교사 편집/채점 권한만 검사한다. Phase 5A에서는 다음 읽기 권한을 추가한다:
-- `purpose = 'publication_student'`: 해당 `snapshot_id`가 `public.publication_status.is_live = true`인 게시에 연결되어 있고, 호출자가 `enrollments.status = 'active'`인 활성 수강생이면 스트리밍 허용 (`Cache-Control: private, max-age=86400, immutable`, `ETag: "<sha256>"`).
+- `purpose = 'publication_student'`: 해당 `snapshot_id`가 `public.publication_status.is_live = true`인 게시에 연결되어 있고, 호출자가 `enrollments.status = 'active'`인 활성 수강생이면 스트리밍 허용 (`Cache-Control: private, no-store`, `ETag: "<sha256>"`).
 - `purpose IN ('workspace_file', 'library')`: 해당 객체가 `public.publication_snapshots.student_manifest_key`의 `storage_object_dependencies` 또는 활성 스냅샷 문제 노드에 연결되어 있고, 호출자가 `private.learning_context_ok(workspace_id, enrollment_id, problem_id, snapshot_id)`를 만족할 때만 허용.
 - `purpose IN ('private_material', 'test', 'publication_private')`: 학생 요청은 예외 없이 거부(`404 not_found`).
 

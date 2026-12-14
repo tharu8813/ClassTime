@@ -23,7 +23,7 @@ metadata:
 - **설계 확정(STEP 10):** Worker는 Vitest(workers pool)·계약 테스트, DB는 CI 일회용 Supabase 스택의 SQL 회귀, 데스크톱 클라우드 모듈은 `node:test` + 가짜 HTTP 서버. 원격 dev DB는 테스트에 쓰지 않는다: [docs/backend/TEST_STRATEGY.md](../../../docs/backend/TEST_STRATEGY.md).
 - **[구현]:** `tests/*.test.cjs`, `scripts/run-tests.cjs`(Windows 및 GitHub Actions 직렬, 그 외 로컬 동시 2), CI 5개 워크플로. 지도: [references/test-map.md](references/test-map.md)
 - **[구현] Skills·DB 문서 검사:** `tests/classtime-skills.test.cjs`가 Skills 구조, 저장소 drift, `docs/backend` 문서·스냅샷 일관성, 원격 지문 비교 로직을 오프라인으로 검사한다.
-- **[구현] DB 재구축 회귀:** `supabase/tests/`의 SQL 4개(`schema_contract.sql`, 결제·기관·학습 권한 회귀)를 CI `cloud-database-replay.yml`이 새 로컬 스택(`supabase@2.79.0`, Docker)에 마이그레이션을 다시 적용한 뒤 실행한다. pgTAP는 쓰지 않는다.
+- **[구현] DB 재구축 회귀:** `supabase/tests/`의 SQL 4개(`schema_contract.sql`, 결제·기관·학습 권한 회귀)를 CI `cloud-database-replay.yml`이 새 로컬 스택(`supabase@2.79.0`, Docker)에 마이그레이션을 다시 적용한 뒤 실행한다. pgTAP는 쓰지 않는다. 지정 교사 전환(`20261210042218`)과 그보다 뒤인 마이그레이션은 이전 단계 회귀 동안 함께 빼 두었다가 `migration up`으로 함께 적용하고, 이후 단계 회귀(`workspace_storage`, `learning_phase6_security`, `live_learning_monitor`)를 다시 실행한다. 회귀 fixture는 지정 교사 표가 있는 단계에서만 지정 교사를 설정한다 — 보안 조건을 약하게 만들지 않는다.
 - **[구현] 백엔드 도구 검사:** `tests/backend-env.test.cjs`가 CLI 버전 고정, 마이그레이션 원본 MD5, 출력 비밀값 가림, 점검 스크립트에 원격 변경 명령이 없음을 오프라인으로 검사한다. 로컬 점검은 `npm.cmd run backend:check`.
 - **[구현]** Worker API 테스트(Phase 1): `npm.cmd test --prefix workers/api` = Redocly lint + Vitest `workers`(workerd, `@cloudflare/vitest-plugin`) + `contract`(라우트·`x-status`·Zod ↔ `openapi.yaml`). CI `worker-api.yml`. 데스크톱 `npm test`와 분리.
 - **[구현]** 웹 계정 페이지 테스트(Phase 2B): `npm.cmd run check --prefix web/account`(정적 검사: CSP·SRI·접근성 기본·비밀값·console·브라우저 저장소) + `npm.cmd test --prefix web/account`(node:test, Mock Auth로 가입·링크 처리·재설정·삭제 요청, 링크 매개변수 제거, 미리보기 서버). CI `web-account.yml`. 의존성 없음, 데스크톱 `npm test`와 분리.
@@ -85,3 +85,14 @@ metadata:
 
 - `references/test-map.md`
 - `scripts/run-tests.cjs`, `.github/workflows/ci.yml`, `tests/helpers/`
+
+- 레거시 `core/multi-runner.cjs` C# 임시 MSBuild 프로젝트는 persistent build servers, Roslyn shared compilation, MSBuild node reuse를 비활성화한다. Windows 30초 timeout 회귀를 줄이되 실제 제한/테스트를 완화하지 않는다. 호출 계약 테스트와 기존 실제 실행·채점 테스트 모두 유지한다.
+- F3d Windows 검증에서 실제 Electron 개발 UI와 루프백 합성 API를 함께 쓸 수 있다. [Windows 후보 보고서](../../../docs/roadmaps/MULTI_TEACHER_F3D_WINDOWS_QA.md)의 일회용 Auth·DB·Worker 연결 근거 및 설치 검증과 환경별로 기록한다. 로컬 런타임으로 건너뜀을 재확인할 때 세션 범위의 PATH 및 전용 테스트 환경변수를 사용한다.
+
+- F3f-2a-2b-3i-2: `backup-learning-relations.test.ts` exercises archive round trips and
+  rejects damaged envelopes, malformed metadata and unsupported manifests.
+  `multi-teacher.integration.test.ts` verifies the archive-to-preflight path with
+  disposable DB evidence and a test R2 bucket. Keep archive bytes out of CI artifacts.
+
+
+- #362~365의 경로별 CI는 각각 5/5, 2/2, 6/6, 5/5 통과했다. 최종 통합 후보의 Windows 설치 검토 및 전체 CI는 새 HEAD 기준으로 재확인한다. 과거 CI를 현재 HEAD의 통과로 간주하지 않는다.

@@ -54,3 +54,7 @@ See [template inventory and backup procedure](../auth-email-templates/README.md)
 ## Local rescue follow-up (repository only)
 
 The dev custom domain route and `workers_dev: true` are declared together in `workers/api/wrangler.jsonc`. The Pages `_headers` file preserves the current API-capable CSP (rather than the older Supabase-only snapshot) and matches preview security headers, including global `Cache-Control: no-store`. Include `_headers` in the static deployment artifact and verify headers on both account hostnames after separately approved deployment. Existing exact-origin CORS stays in place; negative preflight coverage is extended. No remote deployment, binding, DNS, database or mail operation was performed as part of this recovery.
+
+## 최신 비공개 운영 점검 (2026-12-10)
+
+[읽기 전용 인프라 점검](PRIVATE_CLASSROOM_REMOTE_READINESS.md)을 기존 관찰보다 우선한다. 원격 50개 migration 이력은 manifest와 일치하며 3개 pending과 별도 DB 승인/owner 전환이 남아 있다. 현재 Worker owner binding 없음 및 DB approval 기본 false는 실제 학생 사용 차단 조건이다. 기존 runbook의 Phase 8A 공개 출시 방향은 #95의 비공개 정책으로 대체되며, 승인 전 원격 적용/배포하지 않는다.

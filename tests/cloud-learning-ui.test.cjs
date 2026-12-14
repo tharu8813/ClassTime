@@ -5,6 +5,43 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 describe('cloud learning renderer client helpers and student workspace integration', () => {
+  it('shows immediate conflict feedback, blocks duplicate writes and permits deferral', async t => {
+    const { openMultiConflictResolveDialog } = await import('../src/shared/cloud-learning-ui.mjs');
+    class Element extends EventTarget {
+      children = [];
+      append(...nodes) { this.children.push(...nodes); }
+      replaceChildren(...nodes) { this.children = nodes; }
+      setAttribute(name, value) { this[name] = value; }
+      showModal() { this.open = true; }
+      remove() { this.open = false; }
+      find(text) { return this.textContent === text ? this : this.children.map(n => n.find(text)).find(Boolean); }
+    }
+    const previous = global.document;
+    t.after(() => { if (previous) global.document = previous; else delete global.document; });
+    global.document = { body: new Element(), createElement: () => new Element() };
+    let calls = 0, remaining;
+    const wait = Promise.withResolvers();
+    const dialog = openMultiConflictResolveDialog({
+      conflicts: [{ problemId: 'p1' }, { problemId: 'p2' }],
+      onResolveOne: () => { calls++; return wait.promise; },
+      onClose: items => { remaining = items; }
+    });
+    const local = dialog.find('내 로컬 유지');
+    local.dispatchEvent(new Event('click'));
+    local.dispatchEvent(new Event('click'));
+    await Promise.resolve();
+    assert.equal(calls, 1);
+    assert.ok(dialog.find('답안 동기화 중…'));
+    assert.equal(dialog.find('나중에 결정').disabled, true);
+    wait.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(dialog.find('미해결 1건'));
+    dialog.find('나중에 결정').dispatchEvent(new Event('click'));
+    await Promise.resolve();
+    assert.deepEqual(remaining.map(item => item.problemId), ['p2']);
+    assert.equal(dialog.open, false);
+  });
+
   it('formats errors, autosave states, submission status, and filters hidden tests', async () => {
     const mod = await import('../src/shared/cloud-learning-client.mjs');
 

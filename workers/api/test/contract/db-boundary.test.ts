@@ -41,7 +41,7 @@ describe('privileged client boundary', () => {
   });
 
   it('repository functions in privileged modules take a context first (no free-standing actor ids)', () => {
-    for (const f of files.filter((file) => /^db\/(entitlements|billing|sessions|service-flags|workspaces|storage|publications|enrollments|progress|submissions|grading|announcements|privacy|service-status|support|admin)\.ts$/.test(file.rel))) {
+    for (const f of files.filter((file) => /^db\/(entitlements|billing|sessions|service-flags|workspaces|storage|publications|enrollments|progress|submissions|grading|announcements|privacy|service-status|support|admin|classroom-owner)\.ts$/.test(file.rel))) {
       const exported = [...f.text.matchAll(/export async function (\w+)\(([^)]*)\)/g)];
       expect(exported.length, f.rel).toBeGreaterThan(0);
       for (const [, name, params] of exported) expect(params, `${f.rel} ${name}`).toMatch(/^ctx: (DbContext|SystemDbContext)\b/);

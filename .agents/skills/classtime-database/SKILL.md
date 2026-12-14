@@ -1,12 +1,15 @@
 ---
 name: classtime-database
-description: ClassTime 데이터베이스 작업 규칙. 로컬 SQLite(.classworkspace, user_version 4)의 실제 스키마와 마이그레이션 방식, 그리고 Supabase Postgres(프로젝트 ubwtikzzocuusknonxwp, 2026-12-08 확인 — 마이그레이션 34개(저장소 원본과 일치), public 표 78개·뷰 17개, 서버 전용 쓰기 설계, 앱 연동 없음)의 구조·관계·RLS·함수·재검증 절차를 다룬다. 테이블·컬럼·관계·제약 조건을 추가하거나 바꿀 때, Supabase 스키마를 확인하거나 쓸 때, 데이터 무결성 문제를 볼 때 사용한다. Use for ClassTime schema, migrations, RLS, triggers, SQLite workspace DB, Supabase schema drift.
+description: ClassTime 데이터베이스 작업 규칙. 로컬 SQLite(.classworkspace, user_version 4)의 실제 스키마와 마이그레이션 방식, 그리고 Supabase Postgres(프로젝트 ubwtikzzocuusknonxwp, 2026-12-14 확인 — 마이그레이션 54개(저장소 원본과 일치), public 표 78개·뷰 17개, 서버 전용 쓰기 설계, 앱 연동 없음)의 구조·관계·RLS·함수·재검증 절차를 다룬다. 테이블·컬럼·관계·제약 조건을 추가하거나 바꿀 때, Supabase 스키마를 확인하거나 쓸 때, 데이터 무결성 문제를 볼 때 사용한다. Use for ClassTime schema, migrations, RLS, triggers, SQLite workspace DB, Supabase schema drift.
 metadata:
   owner: classtime
   surveyed: "2026-12-08"
   supabase-migration: "20261209140000"
   status: "local SQLite v5 implemented; Supabase 50 migrations applied to dev (Phase 6 M-06A/B/C/E/F, 20261209120000~140000); schema fingerprint refreshed 2026-12-09"
 ---
+
+> **2026-12-14 현재 상태(MCP 읽기 확인):** 원격 Supabase 마이그레이션 54개(마지막 `20261210042218`), Worker `classtime-api-dev`는 배포되어 비공개 운영 중(사용자·데이터 있음). 아래 표의 34개·사용자 0행·빈 Worker 서술은 2026-12-08 조사 기록이다. 최신 운영 경계는 [docs/roadmaps/PRIVATE_RELEASE_HANDOFF.md](../../../docs/roadmaps/PRIVATE_RELEASE_HANDOFF.md).
+
 
 # ClassTime 데이터베이스
 
@@ -88,3 +91,24 @@ metadata:
 - `docs/backend/DATABASE_MIGRATIONS.md`, `docs/backend/supabase-snapshot.json`, `docs/backend/sql/schema-fingerprint.sql`
 - `core/workspace-store.cjs`, `core/workspace-database.cjs`, `core/workspace-integrity.cjs`
 - `../classtime-architecture/assets/survey.json`
+
+- 비공개 운영 DB 전환: Cloud database replay의 disposable CI에서 기존 54개 SQL 및 기존 회귀를 먼저 실행하고 고정 Supabase CLI로 신규 승인/owner 결합 리허설 파일을 생성한다. 기존 데이터 보존 rollback 검증 후 local migration up, 신규 owner 미설정/설정·학생 승인·격리 회귀와 local ledger 검증. 생성 SQL은 CI artifact이며 정식 pending migration/원격 배포가 아니다. [전환 계획](../../../docs/backend/PRIVATE_CLASSROOM_DB_TRANSITION.md)을 따른다. 실제 owner ID 및 원격 설정은 별도 승인 전 변경 금지.
+
+- CLI 생성 리허설 파일은 명시적 BEGIN/COMMIT으로 LOCK TABLE과 전환을 함께 수행한다. legacy fixture의 외부 rollback에 넣을 때 검증된 첫/마지막 트랜잭션 경계만 제거한다. `api.classroom_owner_matches(uuid)` 검토본은 service_role 전용 boolean 응답이며 운영자 UUID를 반환하지 않는다. Worker 연동 및 실제 원격 적용은 별도 작업이다.
+
+- #188 성공한 CLI 생성 SQL `20261210042218_classtime_private_classroom_rehearsal.sql`을 동일 SHA-256으로 복원해 pending 등록. 역사적 54개 SQL 회귀 후 정확한 파일을 복원하고 local migration up 및 비공개 회귀를 검증한다. 원격 이력/owner는 변경하지 않는다.
+
+
+- F3e 승격 승인 게이트 후보는 `supabase/review/promotion-candidates/`에 보관하고 일회용 복구 DB에서 배포 승인 일치, ACL 및 철회와 롤백을 검증한다. 기존 마이그레이션 파일은 그대로 보존한다.
+
+## Restore review (#201)
+
+Keep request_id in both target evidence and the shared identity trigger for attempts, submissions and grading. Storage identity is already immutable. See [restore handoff](../../../docs/backend/BACKUP_ARCHIVE_REVIEW_HANDOFF.md) for the shared lock, isolation and operator checks. DEVFLOW_STOP, canRestore=false.
+
+- Keep the operator scope empty outside disposable fixtures. Do not grant direct access to review_restore_operations. [STEP 16](../../../docs/backend/STEP16_OPERATIONS.md)
+
+- 복구 운영 검토: 환경 매핑의 `FOR SHARE NOWAIT`로 조회와 조사 확인을 범위 변경과 직렬화한다. 충돌 시 거부하며 조회/확인 경합 회귀를 추가했다. #361 기준 CI 성공, 후속 CI 미확인.
+
+- 복구 검토 조회는 released_at 기준 heldBytes를 계산하고 역사적 reservedBytes를 유지한다. 기존 환경 범위, ACL 및 세션 확인 유지. 검토 SQL만 변경, 실제 마이그레이션 없음.
+
+- `private.review_storage_capacity_accounting`은 검토용 security_invoker 집계 뷰이며 anon/authenticated/service_role ACL을 모두 회수한다. 전체 DB 원장 수치이고 환경별 권한을 확장하지 않는다. 기존 migration 변경 없음. 신규 CI 미확인.

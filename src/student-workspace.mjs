@@ -20,6 +20,7 @@ import { mountCloudAccountButton } from './shared/cloud-account.mjs';
 import { createCloudEnrollmentClient, formatEnrollmentError } from './shared/cloud-enrollment-client.mjs';
 import { renderOnlineEnrollmentSection, mountOnlineLessonSyncControl } from './shared/cloud-enrollment-ui.mjs';
 import { createCloudLearningClient, formatLearningError } from './shared/cloud-learning-client.mjs';
+import { createLiveGradeView, liveStatusText, LIVE_SYNC_NOTICE } from './shared/live-grade-ui.mjs';
 import {
   mountCloudLearningControls,
   openMultiConflictResolveDialog,
@@ -27,6 +28,7 @@ import {
   openSubmissionHistoryDialog,
   openAnnouncementsDialog
 } from './shared/cloud-learning-ui.mjs';
+import { planCloudProgress } from './shared/cloud-progress-plan.mjs';
 import { createAiTutor } from './shared/ai-tutor.mjs';
 import { renderWorkflowSteps, openUsageGuide } from './shared/usage-guide.mjs';
 import { createProjectTree, classSource, projectFilePermissions } from './shared/project-tree.mjs';
@@ -69,10 +71,46 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   let recoveryScan = null;
   const pendingConflicts = new Map(); // problemId -> { problemId, problemTitle, serverRevision, serverUpdatedAt, localSavedAt }
   let conflictDialogOpen = false;
+  const cloudEditedProblems = new Set(); // problems edited while a progress check is in flight
   const CLOUD_AUTOSAVE_IDLE_MS = 20_000;
   const CLOUD_AUTOSAVE_MIN_INTERVAL_MS = 60_000;
   const enrollmentClient = preview ? null : createCloudEnrollmentClient(api);
   const learningClient = preview ? null : createCloudLearningClient(api);
+  // 실시간 학습 현황: 교사 채점 결과(문제별 최신)와 접속 상태. 다른 문제를 풀고 있을 때는 목록만 갱신한다.
+  const liveNoticeShown = new Set();
+  const navButtons = new Map(); // problemId -> { button, deferredGrading, started }
+  let liveResultHost = null, liveConnection = { connection: null, lastSyncedAt: null, otherSessionActive: false };
+  function updateLiveStatus() {
+    if (!ide || !activeCloudEnrollment) return;
+    const text = liveStatusText(liveConnection);
+    ide.setStatus('live', text || null, { side: 'right', title: `${text}\n${LIVE_SYNC_NOTICE}`, tone: liveConnection.connection === 'online' ? '' : 'warn' });
+  }
+  // 현재 문제의 결과만 결과 카드로 즉시 보여 준다(포커스·편집기·실행 상태는 건드리지 않음). 읽음은 문제별로 저장된다.
+  const liveView = createLiveGradeView({
+    getSelected: () => selected,
+    getNav: id => navButtons.get(id),
+    getResultHost: () => liveResultHost,
+    acknowledge: (problemId, grade) => {
+      if (!activeCloudEnrollment || !learningClient) return;
+      void learningClient.acknowledgeLiveGrade(activeCloudEnrollment.enrollmentId, problemId, grade.gradeId).catch(() => {});
+    }
+  });
+  const applyLiveGrades = items => liveView.apply(items);
+  function startLivePresence(enrollmentId) {
+    if (preview || !learningClient || !enrollmentId) return;
+    if (!liveNoticeShown.has(enrollmentId)) { liveNoticeShown.add(enrollmentId); toast(LIVE_SYNC_NOTICE, 'info'); }
+    void learningClient.updatePresence(enrollmentId, selected).catch(() => {});
+    void learningClient.listLiveGrades(enrollmentId).then(res => {
+      if (res?.ok && activeCloudEnrollment?.enrollmentId === enrollmentId) applyLiveGrades(res.items);
+    }).catch(() => {});
+  }
+  function stopLivePresence() {
+    if (!activeCloudEnrollment || !learningClient) return;
+    void learningClient.stopPresence().catch(() => {});
+    liveView.clear();
+    liveConnection = { connection: null, lastSyncedAt: null, otherSessionActive: false };
+    ide?.setStatus?.('live', null);
+  }
   if (!preview) {
     api.onCloudChange?.(payload => {
       if (payload?.account) lastCloudAccount = payload.account;
@@ -85,6 +123,19 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     });
     learningClient?.onEvent?.(payload => {
       if (!activeCloudEnrollment || (payload?.enrollmentId && payload.enrollmentId !== activeCloudEnrollment.enrollmentId)) return;
+      if (payload.type === 'live_grades') {
+        applyLiveGrades(payload.items);
+        return;
+      }
+      if (payload.type === 'presence_status') {
+        liveConnection = { ...liveConnection, connection: payload.connection || null, otherSessionActive: payload.otherSessionActive === true };
+        updateLiveStatus();
+        return;
+      }
+      if (payload.type === 'autosave_status' && payload.status === 'saved' && payload.savedAt) {
+        liveConnection = { ...liveConnection, lastSyncedAt: payload.savedAt };
+        updateLiveStatus();
+      }
       if (payload.type === 'autosave_status') {
         cloudLearningState = {
           ...cloudLearningState,
@@ -218,6 +269,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (!['warn', 'err'].includes(saveState.tone)) status('변경됨 · 자동 저장 대기');
     refreshCheck?.();
     clearTimeout(timer); timer = setTimeout(() => { timer = null; save().catch(showError); }, 500);
+    cloudEditedProblems.add(selected);
     scheduleCloudAutosave(selected);
     scheduleLive?.();
   }
@@ -265,8 +317,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       client: learningClient,
       enrollmentId,
       onResolveOne: async (problemId, resolution) => {
-        if (resolution === 'use-cloud') usedCloud = true;
         await resolveOneCloudConflict(enrollmentId, problemId, resolution);
+        if (resolution === 'use-cloud') usedCloud = true;
       },
       onClose: () => {
         conflictDialogOpen = false;
@@ -286,7 +338,6 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       localSavedAt
     });
     updateConflictStatus();
-    openPendingConflictsDialog();
   }
   async function flushCloudDraft({ reason = 'flush', problemId = selected } = {}) {
     if (preview || !activeCloudEnrollment || !learningClient || !problemId || !session) return null;
@@ -295,6 +346,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const current = () => view === cloudViewGeneration && activeCloudEnrollment?.enrollmentId === enrollmentId && !!session;
     await flush();
     if (!current()) return null;
+    if (pendingConflicts.has(problemId)) return { ok: true, saved: false, conflict: pendingConflicts.get(problemId) };
     const res = await learningClient.saveDraft(enrollmentId, problemId, { reason });
     if (!current()) return res;
     if (res?.ok && res.saved) {
@@ -338,24 +390,46 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const run = (async () => {
       await flush();
       if (!current()) return;
+      startLivePresence(enrollmentId);
+      cloudEditedProblems.clear();
       const res = await learningClient.syncProgress(enrollmentId).catch(() => null);
       if (!current() || !res?.ok || !Array.isArray(res.items)) return;
-      const conflictItems = res.items.filter(item => item.hasConflict || item.remoteNewer);
-      for (const item of conflictItems) {
-        const problem = session.workspace?.lessons?.flatMap(l => l.problems || []).find(p => p.id === item.problemId);
-        if (!problem) continue;
+      const problemsById = new Map((session.workspace?.lessons || []).flatMap(l => l.problems || []).map(p => [p.id, p]));
+      const plan = planCloudProgress(res.items, { editedSince: cloudEditedProblems, knownConflicts: new Set(pendingConflicts.keys()) });
+      const markConflict = item => {
+        const problem = problemsById.get(item.problemId);
+        if (!problem) return;
         pendingConflicts.set(item.problemId, {
           problemId: item.problemId, problemTitle: problem.title || '문제',
           serverRevision: item.draftRevision, serverUpdatedAt: item.serverUpdatedAt || null,
           localSavedAt: item.localSavedAt || null
         });
+      };
+      for (const item of plan.conflicts) markConflict(item);
+      updateConflictStatus();
+      // Only the cloud changed: take it without asking. The main process backs up the local snapshot first.
+      let applied = 0;
+      for (const item of plan.fastForward) {
+        if (!current()) return;
+        if (!problemsById.has(item.problemId) || pendingConflicts.has(item.problemId)) continue;
+        if (cloudEditedProblems.has(item.problemId)) { markConflict(item); continue; }
+        try {
+          await resolveOneCloudConflict(enrollmentId, item.problemId, 'use-cloud');
+          applied += 1;
+        } catch {
+          // A cloud draft this app cannot read stays visible as a choice instead of retrying on every sync.
+          markConflict(item);
+        }
       }
       updateConflictStatus();
-      openPendingConflictsDialog();
+      if (applied > 0 && current()) {
+        workspace();
+        toast(`다른 PC에서 저장한 최신 답안을 불러왔습니다(${applied}개 문제). 이 PC의 이전 답안은 백업했습니다.`, 'success');
+      }
       // Only recover active, locally modified, conflict-free drafts. The main process rechecks the revision.
-      for (const item of res.items) {
+      for (const item of plan.recover) {
         if (!current()) return;
-        if (!item.needsUpload || item.hasConflict || item.remoteNewer || pendingConflicts.has(item.problemId)) continue;
+        if (pendingConflicts.has(item.problemId)) continue;
         await flushCloudDraft({ reason: 'recovery', problemId: item.problemId }).catch(() => {});
       }
     })();
@@ -443,6 +517,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (busy) return;
     const info = await fileOp('choose');
     if (info) {
+      stopLivePresence();
       activeCloudEnrollment = null;
       await openInfo(info);
     }
@@ -528,8 +603,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (ideEditing) return;
     try {
       if (busy || runConsole?.running) { toast('실행 또는 정답 확인이 끝난 뒤 파일을 다시 열어 주세요.', 'error'); return; }
+      stopLivePresence();
       activeCloudEnrollment = null;
-      await openInfo(await fileOp('inspect', { path }));
+      await openInfo(await fileOp('launch', { path }));
     } catch (error) { showError(error); }
   });
   api.onFileStatus?.(state => {
@@ -544,6 +620,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   });
   async function home() {
     if (session) await closeFile();
+    stopLivePresence();
     session = file = null; pending = {}; selected = lastSaved = null; activeCloudEnrollment = null;
     resetLearningView();
     const layout = renderShell(), page = el('main', 'results-page start-page student-start-page'); layout.append(page);
@@ -706,6 +783,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         await flushCloudDraft({ reason: 'flush', problemId: selected }).catch(() => {});
         selected = target.id;
         workspace({ highlightFiles: true, focusProblem });
+        if (activeCloudEnrollment && learningClient) void learningClient.updatePresence(activeCloudEnrollment.enrollmentId, selected).catch(() => {});
       });
     }
     const projectFiles = (session.projects?.[problemId]?.files || []).map(file => ({ ...file, id: `project:${file.path}`, readOnly: true }));
@@ -787,6 +865,11 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         button.disabled = !state.unlocked;
         bindContextMenu(button, () => [buttonMenuAction(button, '문제 열기'), copyMenuAction('문제 이름 복사', item.title), copyMenuAction('문제 상태 복사', button.title)]);
         if (item.id === selected) selectedButton = button;
+        if (activeCloudEnrollment) {
+          const nav = { button, deferredGrading: !!item.deferredGrading, started: !!(state.used || state.needsCheck || pending[item.id]) };
+          navButtons.set(item.id, nav);
+          liveView.decorate(item.id, nav);
+        }
         list.append(button);
       }
     }
@@ -802,6 +885,13 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     properties.append(el('h3', '', problem.title));
     const attemptInfo = el('p', 'attempt-count');
     properties.append(attemptInfo);
+    liveResultHost = null;
+    if (activeCloudEnrollment) {
+      liveResultHost = el('div', 'live-result-host');
+      properties.append(liveResultHost);
+      liveView.showCurrent();
+      updateLiveStatus();
+    }
     const tools = el('section', 'test-card problem-tools');
     const facts = el('dl', 'problem-facts');
     const fact = (label, value) => {
@@ -1510,6 +1600,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     learningActions.append(layoutGroup);
     if (!preview) learningActions.append(submit);
     if (!preview && activeCloudEnrollment) {
+      learningActions.classList.add('student-online-actions');
       stopWorkspaceSync?.();
       stopWorkspaceSync = mountOnlineLessonSyncControl(learningActions, {
         cloud: activeCloudEnrollment,
@@ -1519,6 +1610,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       stopCloudLearningControls = mountCloudLearningControls(learningActions, {
         onOpenSubmit: async () => {
           await flushCloudDraft({ reason: 'flush', problemId: selected }).catch(() => {});
+          if (pendingConflicts.has(selected)) return openPendingConflictsDialog();
           await openOnlineSubmitDialog({
             client: learningClient,
             enrollmentId: activeCloudEnrollment.enrollmentId,

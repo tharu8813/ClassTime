@@ -18,6 +18,8 @@ export interface DbContext {
 
 /** For public or system reads that have no actor (catalog, service flags). Never touches user rows. */
 export interface SystemDbContext {
+  /** Supplied only by isolated fixtures. Neither request context factory grants physical deletion. */
+  readonly isolatedDelete?: (bucket: Pick<R2Bucket, 'delete'>, key: string) => Promise<void>;
   readonly requestId: string;
   readonly env: Env;
   readonly deps: AppDeps;

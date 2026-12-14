@@ -1,0 +1,23 @@
+name: Synthetic PostgreSQL backup recovery
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/backup-db-rehearsal.yml'
+      - 'scripts/backup-db-rehearsal.sh'
+      - 'tests/fixtures/backup-db/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: backup-db-rehearsal-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  synthetic-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Backup and restore independent disposable PostgreSQL databases
+        run: bash scripts/backup-db-rehearsal.sh

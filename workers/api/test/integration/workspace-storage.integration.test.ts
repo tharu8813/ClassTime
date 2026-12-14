@@ -1,4 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { dockerArgs, dockerBin } from './docker.ts';
+import { execFileSync } from 'node:child_process';
 import {
   DraftSyncResult,
   ErrorResponse,
@@ -64,11 +66,16 @@ function memoryR2Bucket() {
     async delete(key: string) {
       objects.delete(key);
     },
+    /** Test-only inventory for the registry/R2 consistency check. */
+    keys() {
+      return [...objects.keys()].sort();
+    },
   };
 }
 
+const storage = memoryR2Bucket();
 const bindings = {
-  CLASSTIME_STORAGE: memoryR2Bucket(),
+  CLASSTIME_STORAGE: storage,
   SUPABASE_URL,
   SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE,
   SUPABASE_SECRET_KEY: SECRET,
@@ -166,6 +173,13 @@ describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 4A)', () => {
     await grantTeacher(teacherA.id);
     await grantTeacher(teacherB.id);
     bindings.PRIVATE_CLASSROOM_OWNER_ID = teacherA.id;
+    // Only the single disposable CI container; never a hosted project.
+    const containers = execFileSync(dockerBin, dockerArgs(['ps', '--filter', 'name=supabase_db_', '--format', '{{.Names}}']), { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
+    expect(containers).toHaveLength(1);
+    expect(teacherA.id).toMatch(/^[0-9a-f-]{36}$/);
+    execFileSync(dockerBin, dockerArgs(['exec', '-i', containers[0]!, 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1']), {
+      input: `insert into private.classroom_owner(owner_id) values ('${teacherA.id}'::uuid);`,
+    });
   });
 
   it('enforces student block, cross-teacher isolation, CRUD, storage upload/download, draft sync, clone, trash & restore', async () => {
@@ -182,11 +196,13 @@ describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 4A)', () => {
     // Only the configured teacher can access teacher routes, even if B still holds a teacher role.
     expect((await request('/v1/workspaces', { headers: auth(teacherB) })).status).toBe(403);
     expect((await request(`/v1/workspaces/${ws.id}`, { headers: auth(teacherB) })).status).toBe(403);
-    // Exercise the existing DB role/ownership boundary in a separate test configuration.
-    // Changing the binding is test harness only, never a request-controlled production switch.
-    const bList = pageEnvelope(Workspace).parse(await (await request('/v1/workspaces', { headers: auth(teacherB) }, teacherB.id)).json());
-    expect(bList.data.map((w) => w.id)).not.toContain(ws.id);
-    expect((await request(`/v1/workspaces/${ws.id}`, { headers: auth(teacherB) }, teacherB.id)).status).toBe(404);
+    // A matching Worker binding alone cannot authorize a different DB owner.
+    const mismatch = await request('/v1/workspaces', { headers: auth(teacherB) }, teacherB.id);
+    expect(mismatch.status).toBe(403);
+    expect(ErrorResponse.parse(await mismatch.json()).error.code).toBe('role_required');
+    expect((await request(`/v1/workspaces/${ws.id}`, { headers: auth(teacherB) }, teacherB.id)).status).toBe(403);
+    const aList = pageEnvelope(Workspace).parse(await (await request('/v1/workspaces', { headers: auth(teacherA) })).json());
+    expect(aList.data.map((w) => w.id)).toContain(ws.id);
     const studentAsOwner = await request('/v1/workspaces', { headers: auth(student) }, student.id);
     expect(studentAsOwner.status).toBe(403);
     expect(ErrorResponse.parse(await studentAsOwner.json()).error.code).toBe('role_required');
@@ -262,5 +278,21 @@ describe.skipIf(!enabled)('Worker ↔ disposable Supabase (Phase 4A)', () => {
 
     const restored = dataEnvelope(Workspace).parse(await (await request(`/v1/workspaces/${cloned.workspace.id}:restore`, { method: 'POST', headers: auth(teacherA, { 'Idempotency-Key': crypto.randomUUID() }) })).json()).data;
     expect(restored.deletedAt).toBeNull();
+  });
+
+  // E2E cleanup once deleted R2 objects directly and left their rows ready (34 rows, 2026-12-08). The registry and
+  // the bucket must agree after every flow: each ready row has its object and each object has a registry row.
+  it('leaves the storage registry and the R2 bucket consistent', () => {
+    const containers = execFileSync(dockerBin, dockerArgs(['ps', '--filter', 'name=supabase_db_', '--format', '{{.Names}}']), { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
+    expect(containers).toHaveLength(1);
+    const sql = (query: string) => execFileSync(dockerBin, dockerArgs(['exec', '-i', containers[0]!, 'psql', '-X', '-At', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1']), { input: query, encoding: 'utf8' })
+      .trim().split('\n').filter(Boolean).sort();
+    const scope = `workspace_id in (select id from public.workspaces where created_by in ('${teacherA.id}'::uuid, '${teacherB.id}'::uuid))`;
+    const ready = sql(`select object_key from public.storage_objects where status = 'ready' and ${scope};`);
+    const registered = new Set(sql(`select object_key from public.storage_objects where status <> 'deleted' and ${scope};`));
+    const bucket = storage.keys();
+    expect(ready.length).toBeGreaterThan(0);
+    expect(ready.filter((key) => !bucket.includes(key))).toEqual([]);
+    expect(bucket.filter((key) => !registered.has(key))).toEqual([]);
   });
 });

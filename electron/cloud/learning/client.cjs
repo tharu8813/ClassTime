@@ -355,6 +355,42 @@ function createLearningClient({ api, uuid = randomUUID } = {}) {
     return { items, page };
   }
 
+  // ---- 실시간 학습 현황 (docs/backend/LIVE_LEARNING_MONITOR.md) ---------------------------------------------
+  // 접속 상태는 수강 ID·세션 ID·현재 문제 ID만 보낸다. 키 입력·화면·다른 프로그램 정보는 보내지 않는다.
+  async function putPresence({ enrollmentId, sessionId, problemId = null, closing = false, signal } = {}) {
+    const eId = assertUuid(enrollmentId, '수강 ID');
+    const body = { sessionId: assertUuid(sessionId, '세션 ID'), problemId: problemId ? assertUuid(problemId, '문제 ID') : null, ...(closing ? { closing: true } : {}) };
+    const res = await api.request('PUT', `/v1/enrollments/${encodeURIComponent(eId)}/presence`, { body, signal });
+    const data = res.data || {};
+    const marker = typeof data.latestLiveGradeId === 'string' && /^[1-9][0-9]{0,18}$/.test(data.latestLiveGradeId) ? data.latestLiveGradeId : null;
+    return {
+      accepted: data.accepted === true,
+      otherSessionActive: data.otherSessionActive === true,
+      lastSeenAt: typeof data.lastSeenAt === 'string' ? data.lastSeenAt : null,
+      heartbeatSeconds: Number.isInteger(data.heartbeatSeconds) ? data.heartbeatSeconds : 25,
+      offlineAfterSeconds: Number.isInteger(data.offlineAfterSeconds) ? data.offlineAfterSeconds : 75,
+      latestLiveGradeId: marker
+    };
+  }
+
+  async function listLiveGrades({ enrollmentId, signal } = {}) {
+    const eId = assertUuid(enrollmentId, '수강 ID');
+    const res = await api.request('GET', `/v1/enrollments/${encodeURIComponent(eId)}/live-grades`, { signal });
+    const items = Array.isArray(res.data?.items) ? res.data.items : [];
+    return items.filter(item => item && UUID_RE.test(item.problemId || '') && /^[1-9][0-9]{0,18}$/.test(item.gradeId || '')).map(item => ({
+      problemId: item.problemId,
+      gradeId: item.gradeId,
+      passed: item.passed === true,
+      score: Number.isFinite(item.score) ? item.score : 0,
+      maxPoints: Number.isFinite(item.maxPoints) ? item.maxPoints : null,
+      reason: typeof item.reason === 'string' ? item.reason.slice(0, 2000) : '',
+      feedback: typeof item.feedback === 'string' ? item.feedback.slice(0, 20000) : '',
+      reviewedRevision: Number.isInteger(item.reviewedRevision) ? item.reviewedRevision : null,
+      currentRevision: Number.isInteger(item.currentRevision) ? item.currentRevision : null,
+      recordedAt: typeof item.recordedAt === 'string' ? item.recordedAt : null
+    }));
+  }
+
   function clearKnownObjects() {
     knownObjects.clear();
   }
@@ -370,6 +406,8 @@ function createLearningClient({ api, uuid = randomUUID } = {}) {
     listSubmissions,
     getSubmissionDetail,
     listAnnouncements,
+    putPresence,
+    listLiveGrades,
     clearKnownObjects
   };
 }

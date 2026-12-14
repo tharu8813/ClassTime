@@ -257,11 +257,13 @@ async function buildStudentLesson({ studentLesson, manifestBuffer, downloadObjec
     : (Number.isSafeInteger(manifest.versionNumber) && manifest.versionNumber > 0 ? manifest.versionNumber : 1);
 
   const contentHash = sha256Hex(Buffer.from(JSON.stringify(normalized), 'utf8'));
+  const cloudWorkspaceId = [manifest.meta?.workspaceId, manifest.workspace?.id, manifest.workspaceId].find(id => typeof id === 'string' && UUID_RE.test(id)) || null;
   const distribution = {
     id: studentLesson.snapshotId,
     contentHash,
     metadata: {
       workspaceId: normalized.id,
+      ...(cloudWorkspaceId ? { cloudWorkspaceId } : {}),
       contentVersion: versionNumber,
       snapshotId: studentLesson.snapshotId,
       enrollmentId: studentLesson.enrollmentId,
@@ -274,7 +276,7 @@ async function buildStudentLesson({ studentLesson, manifestBuffer, downloadObjec
   // The .classtime keeps the teacher local problem ids; Phase 6 learning APIs need the cloud problem UUIDs.
   const problemIds = {};
   for (const p of Array.isArray(manifest.problems) ? manifest.problems : []) {
-    if (p && typeof p.legacyId === 'string' && p.legacyId && typeof p.id === 'string' && UUID_RE.test(p.id)) problemIds[p.legacyId] = p.id.toLowerCase();
+    if (p && typeof p.legacyId === 'string' && p.legacyId && typeof p.id === 'string' && UUID_RE.test(p.id)) Object.defineProperty(problemIds, p.legacyId, { value: p.id.toLowerCase(), enumerable: true, configurable: true, writable: true });
   }
 
   return {

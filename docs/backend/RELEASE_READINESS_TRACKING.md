@@ -1,5 +1,7 @@
 # ClassTime 2.0 출시 준비 추적 (기존 무료 공개 계획 보존)
 
+> 2026-12-14: 비공개 dev 전환 완료, 최종 배포 보류. 현재 상태는 [비공개 배포 인수인계](../roadmaps/PRIVATE_RELEASE_HANDOFF.md)와 [UI/UX 전환 기록](../roadmaps/UI_UX_STABILIZATION_PLAN.md).
+
 > 2026-12-10 정책 변경: [비공개 교육 운영 정책](PRIVATE_CLASSROOM_POLICY.md), #95 및 #140이 아래 과거 공개 출시 기준보다 우선한다. 공개 prod와 상용 출시, 자동 저장소 정리는 보류한다. 현재 필수 항목은 단일 승인 교사, 학생 참여 승인, 강의 게시·동기화, 개인정보·백업·GUI·설치본 및 승인된 dev 통합 검증이다. #155/#157 병합, #154/#156 통합 검증은 최신 PR 및 #95 참조. 외부 도메인/메일 설정 및 Worker 구버전 근거는 #118과 [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](DEV_EXTERNAL_INTEGRATION_RUNBOOK.md) 참조. 아래 표는 당시 설계와 추적 ID 보존용이며 현재 실행 지시가 아니다.
 
 > 기준일: 2026-12-09 · 대상: 무료 온라인 서비스 운영(`prod`) 전환 및 출시 전 해결 필요 항목  
@@ -14,8 +16,8 @@
 
 | ID | 영역 | 항목 | 현재 상태 | 담당 Phase / 주체 |
 |---|---|---|---|---|
-| **REL-01** | 이메일 | 실제 외부 이메일함(가입 인증·비밀번호 재설정·보안 알림) 수신 검증 | 미검증 (`generate_link`로만 대체 검증) | Phase 7A + 사용자 |
-| **REL-02** | 이메일 | Resend 발송 도메인 등록·DNS(DKIM/SPF/DMARC) + Supabase Custom SMTP 연결 | 미등록 (도메인 0개, 기본 메일 시간당 2건) | **사용자 직접 설정** |
+| **REL-01** | 이메일 | 실제 외부 이메일함(가입 인증·비밀번호 재설정·보안 알림) 수신 검증 | 사용자 보고: 가입·재설정·보안 알림 수신 확인; 이번 읽기 전용 점검에서는 재발송 미실행 | Phase 7A + 사용자 |
+| **REL-02** | 이메일 | Resend 발송 도메인 등록·DNS(DKIM/SPF/DMARC) + Supabase Custom SMTP 연결 | Resend 두 도메인 verified 확인; SMTP 설정은 사용자 보고, 재검증 필요 | **사용자 직접 설정** |
 | **REL-03** | 설치본 | `electron/cloud/config.cjs` `DEFAULT_ENDPOINTS`에 운영 URL 설정 | 빈 값 유지 | Phase 9C / Phase 10 |
 | **REL-04** | 저장소·Auth | `automatic_storage_cleanup` 보존 정리 정책 활성화 + 운영 Auth 설정(Site URL/Redirect/Leaked Password Protection) | 플래그 꺼짐, Auth 보호 WARN 1건 | Phase 8A / Phase 10 |
 | **REL-05** | 인프라 분리 | 운영(`prod`) Supabase·Cloudflare Worker(`classtime-api`)·R2(`classtime-prod`)·Pages·서비스 도메인·HTTPS·Secrets 구축 | dev만 존재, prod 미생성 | Phase 10 + **사용자** |
@@ -26,7 +28,7 @@
 | **REL-10** | Phase 6 후속 | Student 다중 문제 충돌 해결 UI 개선(현재 첫 번째 충돌만 처리) | 미구현 | Phase 8B |
 | **REL-11** | Phase 6 후속 | Editor 수업 공지 작성 및 관리 UI 추가(API·학생 표시만 존재) | 미구현 | Phase 8B |
 | **REL-12** | Phase 6 후속 | 마감 시간 변경에 따른 지각 제출 판정 정책 정리(제출 시점 스냅샷 vs 현재 마감 기준) | 미정 | Phase 8B + 사용자 결정 |
-| **REL-13** | 품질 검증 | 실제 Windows 데스크톱 교사·학생 GUI E2E 검증, 기존 오프라인 기능 전체 회귀, 네트워크 단절·재연결 안정성 | 단위·원격 API E2E만 완료, GUI E2E 미실행 | Phase 9A |
+| **REL-13** | 품질 검증 | 실제 Windows 데스크톱 교사·학생 GUI E2E 검증, 기존 오프라인 기능 전체 회귀, 네트워크 단절·재연결 안정성 | 이전 단위·원격 API E2E 및 #181까지 통합 CI; 실제 전체 GUI E2E 미실행. [Windows 검증 체크리스트](../roadmaps/PRIVATE_CLASSROOM_WINDOWS_QA.md) 참조 | Phase 9A |
 | **REL-14** | 릴리스·지원 | 홈페이지(`site/`) 개편, 사용자 가이드·FAQ, 고객 문의/오류 제보 경로, Windows 설치 프로그램·자동 업데이트 확인 | 기존 v2.0.1 기준(온라인 안내 부재) | Phase 8C / 9B / 9C |
 
 ### 1.2 출시 후 개선 및 보류 항목 (Post-Launch / Deferred — 출시를 막지 않음)
@@ -90,3 +92,7 @@
 ## Dev external integration checkpoint (2026-12-10 KST)
 
 User-reported custom domains, SMTP, eight Auth templates and Resend webhook configuration are recorded in [DEV_EXTERNAL_INTEGRATION_RUNBOOK.md](DEV_EXTERNAL_INTEGRATION_RUNBOOK.md). This checkpoint supersedes older domain-not-configured statements; deployment identity, remote DB migration status, signed webhook/outbox and desktop login E2E remain unverified. No remote deployment, mail dispatch or secret changes authorized by this checkpoint.
+
+## 최신 dev 비공개 운영 차단 조건 (2026-12-10)
+
+[PRIVATE_CLASSROOM_REMOTE_READINESS.md](PRIVATE_CLASSROOM_REMOTE_READINESS.md) 참조. 원격 이력 50/50 일치, pending 3개, 별도 승인 및 단일 운영자 정식 migration 필요. Worker owner binding 누락 및 DB approval 기본 false로 실제 학생 사용 불가. email_dispatch/automatic_storage_cleanup/payment_checkout 모두 false 유지. BUILD_COMMIT=dev라 최신 소스 SHA 증명 불가. #184 검증 절차 main 병합, #185 홈페이지 변경 별도 배포 승인 필요, #186 비공개 설치본 후보 재검증 중. 실제 설치 및 GUI·원격 검증은 미실행. 공개 prod 및 상용화 장기 보류.

@@ -9,6 +9,7 @@ import {
 import { dbContext } from '../db/context.ts';
 import {
   getStudentLesson,
+  findMyEnrollmentForReplay,
   joinPublication,
   listMyEnrollments,
   withdrawEnrollment,
@@ -31,11 +32,14 @@ import { hmacJoinCode } from '../services/publications.ts';
 import { waitUntilFor } from '../services/wait-until.ts';
 import { uuidToOpaqueId } from '../storage/opaque-id.ts';
 import type { AppEnv } from '../context.ts';
+import { reviewStorageLookup } from '../db/storage.ts';
+import { readReviewSafePublicPublication } from '../services/publication-read-gate.ts';
 
 /**
  * `/v1/enrollments*` (PUBLICATION_ENROLLMENT_API_CONTRACT.md §1.2).
  */
-export const enrollmentRoutes = new Hono<AppEnv>();
+export function createEnrollmentRoutes(review=false):Hono<AppEnv>{
+const enrollmentRoutes = new Hono<AppEnv>();
 
 const EnrollmentCursor = z.strictObject({ requestedAt: z.string(), id: Uuid });
 
@@ -66,7 +70,7 @@ enrollmentRoutes.post(
     const body = await readJsonBody(c, JoinWithCodeRequest);
     const codeDigest = await hmacJoinCode(c.env.JOIN_CODE_HMAC_SECRET, body.code);
 
-    const { status, data } = await withIdempotency(
+    const { status, data } = await withIdempotency<Enrollment>(
       {
         actorId: c.get('auth').actorId,
         operation: 'enrollment-join',
@@ -86,6 +90,13 @@ enrollmentRoutes.post(
           status: result.outcome === 'existing' ? 200 : 201,
           data: toEnrollmentDto(result.enrollment),
         };
+      },
+      async (stored) => {
+        // The cached result is a receipt, not current authorization. Do not reapply a withdrawn/rejected join.
+        const row = await findMyEnrollmentForReplay(dbContext(c), Enrollment.parse(stored.data).id);
+        if (!row) throw new ApiError('not_found');
+        if (row.status === 'blocked') throw new ApiError('forbidden', { details: [{ issue: 'enrollment_blocked' }] });
+        return { status: row.status === 'active' || row.status === 'pending' ? stored.status : 200, data: toEnrollmentDto(row) };
       },
     );
 
@@ -136,6 +147,17 @@ enrollmentRoutes.post('/v1/enrollments/:enrollmentId:withdraw', requireAuth({ li
       const row = await withdrawEnrollment(dbContext(c), enrollmentId);
       return { status: 200, data: toEnrollmentDto(row) };
     },
+    async () => {
+      // A retry of the old withdrawal must not withdraw a later re-enrollment
+      // or tell the desktop that a currently active enrollment was cancelled.
+      const row = await findMyEnrollmentForReplay(dbContext(c), enrollmentId);
+      if (!row) throw new ApiError('not_found');
+      if (row.status === 'blocked') throw new ApiError('forbidden', { details: [{ issue: 'enrollment_blocked' }] });
+      if (row.status !== 'withdrawn') {
+        throw new ApiError('state_conflict', { details: [{ issue: 'enrollment_status_changed' }] });
+      }
+      return { status: 200, data: toEnrollmentDto(row) };
+    },
   );
 
   return c.json({ data }, status as 200);
@@ -149,6 +171,17 @@ enrollmentRoutes.get('/v1/enrollments/:enrollmentId/lesson', requireAuth({ liveS
     throw new ApiError('not_found');
   }
 
+  if(review===true){
+    c.header('Cache-Control','private, no-store');
+    const record=await reviewStorageLookup(dbContext(c),row.manifest_request_id,false);
+    if(!record||record.status!=='ready'||record.purpose!=='publication_student'||
+      record.workspace_id!==row.workspace_id||record.request_id!==row.manifest_request_id||
+      record.sha256!==row.manifest_sha256||record.object_key.split('/')[2]!==row.snapshot_id)
+      throw new ApiError('not_found');
+    const bucket=c.env.CLASSTIME_STORAGE;
+    if(!bucket)throw new ApiError('upstream_unavailable');
+    await readReviewSafePublicPublication(bucket,record);
+  }
   if (matchesIfNoneMatch(c.req.header('If-None-Match'), row.manifest_sha256)) {
     return c.body(null, 304, { ETag: `"${row.manifest_sha256}"` });
   }
@@ -171,3 +204,7 @@ enrollmentRoutes.get('/v1/enrollments/:enrollmentId/lesson', requireAuth({ liveS
 
   return c.json({ data }, 200, { ETag: `"${row.manifest_sha256}"` });
 });
+
+return enrollmentRoutes;
+}
+export const enrollmentRoutes=createEnrollmentRoutes();
