@@ -420,6 +420,27 @@
       "bytes": 2533,
       "md5": "2423d5be9fa2ee8a3c63042609099971",
       "path": "supabase/migrations/20261215090000_classtime_role_profile_fields.sql"
+    },
+    {
+      "version": "20261215090001",
+      "name": "classtime_publication_batch_lookup",
+      "bytes": 1300,
+      "md5": "54ae2b876f8038b549b9257a8a8ad5fd",
+      "path": "supabase/migrations/20261215090001_classtime_publication_batch_lookup.sql"
+    },
+    {
+      "version": "20261215090002",
+      "name": "classtime_workspace_purge",
+      "bytes": 13335,
+      "md5": "3a080a5a0774ab87d13916c7f38cab14",
+      "path": "supabase/migrations/20261215090002_classtime_workspace_purge.sql"
+    },
+    {
+      "version": "20261215090003",
+      "name": "classtime_lecture_languages",
+      "bytes": 2850,
+      "md5": "d744168e984d06c3cf5d48a9d4f84fbb",
+      "path": "supabase/migrations/20261215090003_classtime_lecture_languages.sql"
     }
   ]
 }

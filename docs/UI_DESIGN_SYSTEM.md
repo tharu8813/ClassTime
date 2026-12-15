@@ -26,6 +26,7 @@
 | `execution.css` | 실행 강조와 오류 위치 링크 |
 | `student-learning-layout.css` | Phase 2 학생 집중 모드, 반응형 패널 및 복습 배너 |
 | `teacher-workflow.css` | Phase 3 교사 개요, 배포 준비 상태 및 성적 관리 |
+| `online-rework.css` | 온라인 강의 화면과 대화상자의 공통 틀(로그인, 내 강의, 게시, 채점, 올리기) |
 
 ## 공통 규격
 
@@ -33,7 +34,10 @@
 - 여백: 4/8/12/16/24/32px의 `--space-*` 규격. 새 컴포넌트는 우선 토큰을 사용한다.
 - 버튼: `action()`, `iconButton()`을 우선 사용한다. 기본/primary/subtle/green/danger 계열을 유지한다. 기본 크기는 32px, compact는 26px. 아이콘만 있는 버튼은 접근 가능한 이름을 제공한다.
 - 글자: `--font-ui`, `--font-label`, `--font-control`, `--font-caption`, `--font-section`, `--font-heading`, `--font-reading`. 설정의 화면 글자 크기는 작게/기본/크게이며 코드 글자 크기와 별개로 저장된다. 아직 모든 전용 UI의 고정 px 글자 크기를 전환하지 않았다.
-- 알림: `toast(message, type)` (info/success/warning/error), `createToastHost()`. 오류는 alert, 나머지는 status. 확인은 기존 `confirmAction()` IPC 사용. 별도 custom dialog를 전부 교체하지 않는다.
+- 알림: `toast(message, type)` (info/success/warning/error), `createToastHost()`. 오류는 alert, 나머지는 status. 짧은 결과는 토스트, 결정이 필요한 질문은 아래 앱 안 팝업을 쓴다.
+- 앱 안 팝업: 확인·안내는 Windows 기본 알림창을 띄우지 않는다. 화면은 `confirmAction()`, 메인 프로세스는 `main.cjs`가 넘겨주는 `dialog.showMessageBox`를 쓰며 둘 다 `electron/app-dialogs.cjs`가 창 위 별도 화면(`src/dialog.html`, `src/shared/message-box.mjs`)에 그린다. `window.confirm`·`alert`·OS `Notification`은 쓰지 않는다. 팝업을 그리지 못할 때만 Windows 창으로 대신 묻고, 파일 열기·저장 선택 창은 Windows 것을 그대로 쓴다.
+- 팝업 버튼: [취소/닫기]가 왼쪽, 주 작업이 맨 오른쪽이다. 드물게 쓰거나 되돌릴 수 없는 별도 작업은 왼쪽 끝(`.dialog-actions-start`)에 둔다. 앱 안 대화상자도 `.dialog-actions`로 같은 순서를 지킨다. 작업을 지우거나 버리는 질문은 `warning: true`로 물어 기본 선택을 취소에 두고 버튼을 danger로 표시한다.
+- 작업 색: 실행은 primary, 정답 확인·채점과 통과 뒤 [다음 문제]는 green, 삭제·초기화는 danger. 코드 문제와 퀴즈가 같은 색을 쓴다.
 - 메뉴: 기존 우클릭 `bindContextMenu()`, IDE 메뉴와 공통 메뉴 패딩·모서리·그림자·글꼴을 공유한다. Monaco의 자체 메뉴는 유지한다.
 - 용어: 학생 점수 반영 작업은 '정답 확인'으로 표현한다. 추후 채점 문제에서는 해당 메뉴 명령을 비활성화한다. 다른 명령 및 모든 문구를 아우르는 상태 사전은 후속 작업이다.
 - 모션: 기존 Windows 접근성 및 앱 모션 감소 설정을 유지한다. AI 반복 강조의 전체 정리는 후속 단계에서 진행한다.
@@ -44,6 +48,13 @@
 - **시작 화면**: 로그인한 학생은 "내 강의"가 맨 위, 이 PC의 수업 파일은 아래 "오프라인" 구역이다. 로그인한 교사는 온라인 강의 목록으로 시작하고 "이 PC 파일로 작업"으로 로컬 시작 화면에 간다.
 - **용어**: 사용자 화면에서는 "온라인 강의", "게시·학생 관리", "학습 현황·채점", "최신 내용 받기"를 쓴다. 클라우드 워크스페이스, 스냅샷, 초안 v, 대기열, ClassTimeSandbox 같은 내부 용어와 결제·플랜 문구를 노출하지 않는다.
 - **작업 버튼**: 목록 행과 학생 문제 머리글은 주 작업 하나만 보이고 나머지는 `<details>` 기반 "더 보기"(`.cloud-row-more`, `.student-more-actions`)에 둔다. 온라인 강의의 학생 머리글에는 [제출] 하나만 두고 .classresult 제출 파일은 "더 보기"로 옮긴다. 로컬 워크스페이스에는 게시·채점 버튼 대신 "온라인 강의로 올리기"를 보인다.
+- **공통 부품(2026-12-15)**: 온라인 강의 창은 모두 `src/shared/online-ui.mjs`의 `createOnlineDialog()`(제목·한 줄 설명·탭·오류 상자·본문·바닥 버튼)를 쓰고 스타일은 `src/styles/online-rework.css`에 둔다. 목록은 `.online-list > .online-row`, 표는 `table()`, 상태 표시는 `pill()`, 비었을 때·오류는 `emptyState()`, 불러오는 중은 `loadingState()`, 행의 나머지 작업은 `moreMenu()`다. 새 창을 만들 때 머리글·바닥글을 따로 그리지 않는다.
+- **여러 항목 선택**: 강의 목록은 행마다 체크박스를 두고 목록 위 `.cloud-selection-bar`에 전체 선택과 일괄 작업을 모은다. 선택은 화면에 보이는 행에만 적용하고, 묶음마다 한 번만 확인하며, 실패한 행은 선택된 채로 남긴다. 되돌릴 수 없는 작업의 확인 창에는 함께 지워지는 것을 쓴다.
+- **강의 언어**: 교사·학생 목록은 `src/shared/language-bar.mjs`의 `languageBar()`로 아이콘과 이름을 보이고, 언어가 둘 이상이면 코드 문제 수의 비율 막대와 %를 더한다. 색은 `online-rework.css`의 `--language` 한 곳에서 정한다.
+- **바닥 버튼**: 왼쪽은 상태와 드문 작업, 오른쪽은 [닫기]와 주 작업 하나다. 버튼이 [닫기] 하나뿐이면 테두리를 둔다.
+- **상태 표시**: 정상 상태(온라인에 저장됨)는 목록에 표시하지 않고 확인이 필요한 것(온라인 저장 대기, 저장하지 못함, 온라인 내용과 다름)만 표시한다. 저장 상태 문구는 `describeSyncState()` 한 곳에서 정한다.
+- **내용이 서로 다를 때**: "이 PC의 내용"과 "온라인에 저장된 내용"으로 부르고, 고르면 무엇이 바뀌는지 각 선택 옆에 쓴다. 사본 없이 온라인 내용을 바꾸는 선택은 한 번 더 묻는다.
+- **학생 입장**: 온라인 강의는 로그인한 계정의 이름으로 바로 열리고 파일 비밀번호를 묻지 않는다. 예전에 비밀번호를 정한 강의만 한 번 확인한다.
 - **탭**: 게시·채점 대화상자의 탭은 `.cloud-publish-tabs > [role="tab"]` 밑줄 탭이며 버튼 모양을 쓰지 않는다.
 - **hidden**: `[hidden]`은 `tokens-themes.css`에서 `display: none !important`로 고정한다. 컴포넌트의 `display` 규칙이 숨김을 이기지 못한다.
 

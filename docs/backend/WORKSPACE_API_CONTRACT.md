@@ -23,10 +23,15 @@
 | `POST /v1/workspaces/{wsId}:clone` | 워크스페이스 복제(수업·문제·메타데이터 포함, 저장 객체 제외 안내) | 읽기(`owner`/`edit`/`grade`/`clone`) + 대상 계정 쓰기 | `Idempotency-Key` | `201 WorkspaceCloneResult` + `ETag` |
 | `DELETE /v1/workspaces/{wsId}` | 소프트 삭제(휴지통 이동, 게시 중이면 자동 `offline`) | 소유자(개인 소유자 또는 기관 관리자/생성자) | `If-Match`(선택) | `200 WorkspaceTrashEntry` |
 | `POST /v1/workspaces/{wsId}:restore` | 휴지통에서 복구(보존 기간 내) | 소유자 | `Idempotency-Key` | `200 WorkspaceDetail` + `ETag` |
+| `POST /v1/workspaces/{wsId}:purge` | 휴지통의 워크스페이스 영구 삭제(아래 설명) | 소유자 | `Idempotency-Key` | `200 WorkspacePurgeResult` |
 | `GET /v1/workspaces/{wsId}/draft` | 초안 전체 조회(수업·문제·노드·테스트·라이브러리·교사 비공개 자료) | 읽기(`owner`/`edit`/`grade`/`clone`) | `If-None-Match`(선택) | `200 WorkspaceDraft` + `ETag` / `304` |
 | `PATCH /v1/workspaces/{wsId}/draft` | 초안 변경 묶음 원자적 적용(최대 1 MiB, 500개 변경) | 편집(`owner`/`edit`) | `If-Match`, `Idempotency-Key` | `200 DraftSyncResult` + `ETag` |
 | `GET /v1/workspaces/{wsId}/versions` | 초안 버전 스냅샷 목록(페이지네이션) | 읽기(`owner`/`edit`/`grade`/`clone`) | `Authorization` | `200 WorkspaceVersionPage` |
 | `POST /v1/workspaces/{wsId}/versions` | 현재 `draftRevision`의 버전 스냅샷 저장 | 편집(`owner`/`edit`) | `If-Match`, `Idempotency-Key` | `201 WorkspaceVersion` |
+
+**영구 삭제(`:purge`, 20261215090002, 원격 미적용)**: 휴지통에 있는 워크스페이스만 지울 수 있고 되돌릴 수 없다. 수업·문제·비공개 자료, 게시본, 수강·진행·제출·채점·성적·피드백, 버전·백업 기록을 한 트랜잭션에서 삭제한다. `workspaces` 행은 제목·설명·설정을 비운 채 남는다(`storage_objects`가 참조). R2 파일은 참조가 없어져 기존 보존 정리의 대상이 되며, `automatic_storage_cleanup` 플래그가 꺼져 있으면 파일과 사용량은 줄지 않는다. 휴지통에 없거나 이미 지운 워크스페이스는 `404`다.
+
+**목록의 `languages`(20261215090003, 원격 미적용)**: `GET /v1/workspaces`의 각 항목에 언어별 코드 문제 수 `[{ language, problems }]`가 많은 순으로 붙는다. 읽지 못하면 필드를 빼고 목록은 그대로 응답한다.
 
 ### 1.2 저장소·사용량 (5개)
 

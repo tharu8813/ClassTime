@@ -27,7 +27,7 @@ metadata:
 - **설계 확정(STEP 10):** 용도 14종의 객체 키 규칙, Worker 경유 업로드 + R2 `sha256` 검증, 내부 매니페스트(사용자 파일 형식 아님), 정리 절차는 [docs/backend/STORAGE_ARCHITECTURE.md](../../../docs/backend/STORAGE_ARCHITECTURE.md)와 ADR-0006이 기준이다.
 - **[구현] 로컬:**
   - 원자적 쓰기: `core/atomic-file.cjs` (`writeAtomic`, `writeIfUnchanged`), 새 파일 공개: `core/publish-new-file.cjs`
-  - 워크스페이스 이력 80개(`revisions`), 자동 백업(`workspace-backups`, 최근 16 + 날짜별 14), 암호화 백업(`core/portable-workspace-backup.cjs`), 증분 백업 64KiB 블록(`core/incremental-workspace-backup.cjs`), 복구(`core/workspace-recovery.cjs`), 편집 잠금 `.ct-edit-lock`(`core/workspace-edit-lock.cjs`)
+  - 워크스페이스 이력 80개(`revisions`), 자동 백업(`workspace-backups`, 최근 16 + 날짜별 14), 암호화 백업(`core/portable-workspace-backup.cjs`), 증분 백업 64KiB 블록(`core/incremental-workspace-backup.cjs`), 복구(`core/workspace-recovery.cjs`), 편집 잠금 `.ct-edit-lock`(`core/workspace-edit-lock.cjs`, 남은 잠금은 이 PC의 `workspace-edit-locks` 기록으로 이전 앱 종료가 확인되고 사용자가 동의할 때만 해제)
   - 학생 파일 복구 폴더(학생·수업별 5개), 본문 스냅샷 10개
   - 세부 규칙: `docs/FILE_FORMAT.md` "저장과 복구", "USB 및 외장 저장장치 백업"
 - **[DB만] 객체 등록부(Supabase):** `public.storage_objects`(키·결제 계정·워크스페이스·용도 14종·상태 reserved→ready→delete_pending→deleted·예약 바이트·SHA-256), `public.storage_object_dependencies`(매니페스트→하위 객체 고정), 보존 표 `public.workspace_versions`·`public.student_code_versions`·`public.workspace_backups`·`public.workspace_trash`, 뷰 `public.storage_usage`·`public.storage_live_references`·`public.storage_cleanup_candidates`·`public.storage_retention_status`. 트리거가 용량 한도(요금제·추가 상품), 해시·크기·용도 일치, 보존 기한 전 삭제 금지를 강제한다.

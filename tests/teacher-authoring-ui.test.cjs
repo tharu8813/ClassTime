@@ -137,7 +137,10 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.equal(propertyScroll().scrollTop, 87);
 
   await flushWorkspace();
-  setOpenedWorkspace({ workspace, revision }); renderTeacherWorkspace(ide, monaco);
+  setOpenedWorkspace({ workspace, revision });
+  // A cancelled open (password or leftover edit lock) must keep the open workspace.
+  for (const cancelled of [null, { ok: true, cloud: { workspaceId: 'w', draftRevision: 1 } }]) assert.equal(setOpenedWorkspace(cancelled), false);
+  renderTeacherWorkspace(ide, monaco);
   assert.equal(editorArea.find(node => node.textContent === '이어서 작업하기'), undefined);
   assert.equal(category('ai').hidden, false);
   assert.equal(lessonBody('lesson-1').hidden, true, '접기 상태는 다시 열어도 유지');
@@ -383,11 +386,12 @@ test('배포 검토는 권장 사항과 예정된 검증을 구분하며 취소 
   global.window = { addEventListener() {}, classTime: { invoke: async () => { throw new Error('검토 화면에서 IPC를 호출하면 안 됨'); } } };
   global.document = { createElement: tag => new Element(tag), body: root };
   const { reviewPublication } = await import('../src/teacher-workspace.mjs?publish-review-test');
-  const workspace = { title: '수업', lessons: [{ problems: [{ description: '', deferredGrading: true }, { description: '설명', assessmentMode: 'assessment' }] }] };
+  const workspace = { title: '수업', lessons: [{ problems: [{ description: '', deferredGrading: true }, { title: '빈 출력', description: '설명', assessmentMode: 'assessment', tests: [{ type: 'console', expectedOutput: '' }] }] }] };
   const check = { revision: 7, lessonCount: 1, problemCount: 2, referenceCheck: { automatic: 0, databaseChecks: 0, skipped: [{ label: '문제 1', reason: '별도 확인' }] } };
   const before = JSON.stringify(workspace);
   let pending = reviewPublication(workspace, check);
   let dialog = root.find(node => node.tag === 'dialog' && node.open);
+  assert.ok(dialog.find(node => node.className === 'warning-note' && node.textContent.startsWith('예상 출력이 빈 콘솔 테스트가 있습니다: 빈 출력.')));
   assert.ok(dialog.find(node => node.textContent === '배포 시 검증 예정'));
   assert.ok(dialog.find(node => node.textContent === '문제 1 · 별도 확인'));
   assert.ok(dialog.find(node => node.textContent === '권장 사항: 문제 설명 미작성 1개 (배포를 막지 않습니다.)'));
@@ -398,6 +402,17 @@ test('배포 검토는 권장 사항과 예정된 검증을 구분하며 취소 
   dialog.find(node => node.textContent === '저장 위치 선택').dispatchEvent(new Event('click'));
   assert.equal(await pending, true);
   assert.equal(JSON.stringify(workspace), before);
+  // 순서대로 푸는 수업: 기회를 모두 쓰면 막히는 설정만 알린다.
+  const warned = settings => {
+    const lesson = { title: '관문', settings, problems: [{ title: '1', description: '설명', type: 'choice' }, { title: '2', description: '설명', type: 'choice' }] };
+    const answer = reviewPublication({ title: '수업', settings: {}, lessons: [lesson] }, { revision: 1, lessonCount: 1, problemCount: 2 });
+    const shown = root.find(node => node.tag === 'dialog' && node.open), note = shown.find(node => node.className === 'warning-note');
+    shown.find(node => node.textContent === '취소').dispatchEvent(new Event('click'));
+    return answer.then(() => note?.textContent || '');
+  };
+  assert.match(await warned({ progression: 'sequential' }), /다음 문제로 넘어갈 수 없습니다: 관문/);
+  assert.equal(await warned({ progression: 'sequential', unlockOnExhaustion: true }), '');
+  assert.equal(await warned({}), '');
 });
 
 

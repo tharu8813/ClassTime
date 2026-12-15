@@ -77,7 +77,7 @@ export function renderRequiredControls(host, problem, file, changed) {
       row.append(type, name, iconButton('trash', '필수 컨트롤 삭제', async () => {
         const used = problem.tests?.some(t => t.type === 'gui' && (t.form === className || t.form === className.split('.').pop()) && t.steps.some(s => s.target === control.name));
         if (used) { toast('이 컨트롤을 사용하는 화면 테스트를 먼저 변경하세요.', 'error'); return; }
-        if (!await confirmAction('필수 컨트롤을 삭제할까요?', '삭제')) return;
+        if (!await confirmAction('필수 컨트롤을 삭제할까요?', '삭제', { warning: true })) return;
         save(file.guiForm.controls.filter(c => c !== control)); draw();
       }));
       list.append(row);

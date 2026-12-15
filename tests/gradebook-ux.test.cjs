@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 test('gradebook presentation preserves identity, zero, eligibility and partial operation outcomes', async () => {
-  const { searchKey, searchWords, recordMatchesScope, clampPage, gradebookImportReport, operationSummary, scorePresentation, checkCaseLabel } = await import('../src/shared/gradebook-ux.mjs');
+  const { searchKey, searchWords, recordMatchesScope, clampPage, gradebookImportReport, gradingStep, awaitsDeferred, operationSummary, scorePresentation, checkCaseLabel } = await import('../src/shared/gradebook-ux.mjs');
   const profile = { name: '김학생', grade: '2', className: '3', number: '12' };
   assert.ok(searchWords('김학생 3반').every(word => searchKey(profile).includes(word)));
   assert.equal(recordMatchesScope({ studentId: 'same-name-a' }, 'same-name-b'), false);
@@ -18,6 +18,13 @@ test('gradebook presentation preserves identity, zero, eligibility and partial o
   assert.deepEqual([report.added, report.duplicate, report.verified, report.pending, report.failed], [2,1,1,1,1]);
   assert.equal(report.details.length, 3);
   assert.match(operationSummary(report), /등록 실패 1건/);
+  const scoreBreakdown = { confirmedScore: 40, confirmedMaxScore: 110, pendingMaxScore: 10, deferred: 1, unavailable: 0 };
+  const deferredOnly = gradebookImportReport([{ id: '3', verificationStatus: 'pending-verification', scoreBreakdown }]);
+  assert.equal(deferredOnly.pending, 0, '추후 채점만 남은 제출은 검증 실패가 아니다');
+  assert.match(operationSummary(deferredOnly), /추후 채점만 남음 1건/);
+  assert.equal(awaitsDeferred({ status: 'pending-verification', scoreBreakdown: { ...scoreBreakdown, unavailable: 1 } }), false);
+  assert.equal(gradingStep({ student: '김하나', problem: { index: 3, total: 14 } }), ' · 김하나 3/14번째 문제 채점 중');
+  assert.equal(gradingStep({ completed: 1 }), '');
   assert.match(operationSummary({ kind: 'regrade', verified: 2, unavailable: 1, failed: 1, remaining: 3 }), /결과 미확인 3건/);
   assert.equal(checkCaseLabel({ stage: 'compile' }), '빌드 실패');
   assert.equal(checkCaseLabel({ timedOut: true }), '시간 초과');

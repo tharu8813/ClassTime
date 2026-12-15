@@ -226,7 +226,6 @@ body[data-role="teacher"] .gradebook-table-wrap:has(.gradebook-row-more[open]) {
 
 /* ---------- Phase 4C: Cloud Workspace Manager, Quota, Import & Conflict UI ---------- */
 .teacher-start-quick-links { flex-wrap: wrap; gap: var(--space-2); }
-.teacher-recent-row .start-recent-badge { flex: none; margin-inline-start: auto; }
 .workspace-storage-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
 .workspace-create-cloud-status {
   display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-3);
@@ -359,7 +358,7 @@ body[data-role="teacher"] .gradebook-table-wrap:has(.gradebook-row-more[open]) {
 
 /* Publish / grading dialogs: tabs read as tabs (underline), not as a row of action buttons. */
 .cloud-publish-tabs { gap: 2px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding: 0; margin-bottom: var(--space-2); }
-.cloud-publish-tabs > [role="tab"] { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--text-muted); padding: 8px 12px; margin-bottom: -1px; box-shadow: none; }
+.cloud-publish-tabs > [role="tab"] { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--text-dim); padding: 8px 12px; margin-bottom: -1px; box-shadow: none; }
 .cloud-publish-tabs > [role="tab"]:hover:not(:disabled) { color: var(--text-strong); background: var(--bg-hover); }
 .cloud-publish-tabs > [role="tab"][aria-selected="true"] { color: var(--text-strong); border-bottom-color: var(--accent); background: transparent; font-weight: 600; }
 

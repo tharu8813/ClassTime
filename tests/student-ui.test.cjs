@@ -259,17 +259,18 @@ test('학생 앱은 수업 파일 열기 화면으로 시작하고, 처음 연 �
   assert.deepEqual(listeners, ['classtime:login-screen', 'online', 'beforeunload', 'keydown'], '학습 공간을 다시 그려도 전역 리스너는 한 번만 등록');
 });
 
-test('학생: 일반 문제의 문제 도구에 제한과 실행·정답 확인이 있다', async t => {
+for (const [attemptLimit, remaining] of [[3, 2], [undefined, 9]]) test(`학생: 일반 문제의 문제 도구에 제한과 실행·정답 확인이 있다(횟수 ${attemptLimit ?? '기본값'})`, async t => {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
   t.after(() => Object.assign(global, original));
   const calls = [];
   const problem = {
     id: 'p1', title: '합 구하기', description: '두 수를 더하세요.', hint: 'Scanner를 쓰세요.', points: 10, type: 'console', difficulty: 'advanced',
+    examples: [{ input: '1 2', output: '3' }, { input: '', output: '' }],
     files: [{ id: 'f1', path: 'Main.java', content: 'class Main {}' }], tests: [{ id: 't1' }, { id: 't2' }],
     settings: { language: 'java', timeLimitMs: 5000, memoryMb: 128, comparison: 'strict', mainClass: 'Main' }
   };
   const session = {
-    workspace: { id: 'w', title: '수업', settings: { attemptLimit: 3 }, lessons: [{ id: 'l', title: '1단원', settings: {}, problems: [problem] }] },
+    workspace: { id: 'w', title: '수업', settings: attemptLimit ? { attemptLimit } : {}, lessons: [{ id: 'l', title: '1단원', settings: {}, problems: [problem] }] },
     progress: { p1: { used: 1, bonusUsed: false, everPassed: false, currentPassed: false, unlocked: true, needsCheck: false } },
     codes: { f1: 'class Main {}' }, projects: {}, conflicts: [], selectedProblem: 'p1', profile: { id: 's', name: '홍', className: '1', number: '1' }
   };
@@ -302,7 +303,9 @@ test('학생: 일반 문제의 문제 도구에 제한과 실행·정답 확인�
   for (const text of ['이 문제', 'Java', '10점', '5초', '128MB', '출력 그대로', 'Main', '테스트 2개', 'Scanner를 쓰세요.']) {
     assert.ok(tools.find(node => node.textContent === text), text);
   }
-  assert.ok(tools.find(node => node.textContent === '정답 확인 · 남은 2회'));
+  assert.ok(tools.find(node => node.textContent === `정답 확인 · 남은 ${remaining}회`));
+  const examples = host.find(node => node.className === 'statement-examples');
+  assert.equal(examples.children.filter(node => node.className === 'statement-example').length, 1, '빈 예제는 숨긴다');
   tools.find(node => node.tag === 'button' && node.textContent === '실행 · 출력 보기').dispatchEvent(new Event('click'));
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
   assert.ok(calls.includes('student:run'));
@@ -402,7 +405,8 @@ test('여러 파일 강조는 애니메이션 후에도 유지되고 관련 클�
   assert.equal(notice(), undefined, '단일 파일 문제는 안내하지 않음');
   const frame = host.children.find(node => String(node.className).includes('ide'));
   const next = host.find(node => node.title?.startsWith('차 구하기 · '));
-  assert.equal(next.find(node => node.className === 'nav-task-difficulty nav-task-difficulty-unset').textContent, '미지정');
+  assert.equal(next.find(node => String(node.className || '').includes('nav-task-difficulty')), undefined, '난이도를 정하지 않은 문제는 칩을 붙이지 않는다');
+  assert.match(next.title, /난이도 미지정/);
   const firstItem = host.find(node => node.title?.startsWith('합 구하기 · '));
   assert.equal(firstItem.find(node => node.className === 'nav-task-difficulty nav-task-difficulty-beginner').textContent, '기초');
   assert.ok(next.find(node => node.className?.split(' ').includes('nav-task-format-code')));

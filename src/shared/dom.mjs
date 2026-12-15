@@ -105,7 +105,8 @@ export function toast(message, type = 'info') {
   item.setAttribute('role', tone === 'error' ? 'alert' : 'status');
   item.setAttribute('aria-atomic', 'true');
   box.append(item);
-  setTimeout(() => item.remove(), 6000);
+  // A long instruction (a leftover edit lock, for example) needs more than the usual six seconds to read.
+  setTimeout(() => item.remove(), Math.min(20000, Math.max(6000, String(message ?? '').length * 120)));
 }
 // Use the same role artwork as the native Electron windows and installers.
 export function appendAppBrand(brand, role, { title = 'ClassTime', preview = false, logoClass, nameClass } = {}) {

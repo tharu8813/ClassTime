@@ -44,6 +44,8 @@ function changedOutcome(first, second, tests, settings) {
       (test.type === 'console' && !compare(x.stdout || '', y.stdout || '', settings.comparison));
   });
 }
+/** A console test with nothing to compare: usually the teacher has not filled in the expected output yet. */
+const expectsNoOutput = test => test.type === 'console' && test.compareOutput !== false && !String(test.expectedOutput ?? '').trim();
 // One reference run may not wait forever: a stuck runtime or isolation helper would otherwise leave the
 // teacher with no file and no message. The budget covers a cold first build plus every test at its limit.
 function runBudgetMs(problem, settings) {
@@ -105,7 +107,12 @@ async function validateReferences(workspace, { run, validateDatabase, signal, on
       if (changedOutcome(first,second,problem.tests,settings)) throw new Error('반복 채점 결과 불일치: 비결정적 테스트 또는 실행 환경을 확인하세요.');
       const byId = detailMap(first,problem.tests);
       const required = problem.tests.some(test=>test.required) ? problem.tests.filter(test=>test.required) : problem.tests;
-      if (!first.passed || !required.every(test=>byId.get(test.id).passed === true)) throw new Error('교사 완성 코드가 필수 테스트 또는 통과 기준을 충족하지 못했습니다.');
+      if (!first.passed || !required.every(test=>byId.get(test.id).passed === true)) {
+        const failed = problem.tests.map((test,index)=>({test,index})).filter(({test})=>byId.get(test.id).passed !== true)
+          .map(({test,index})=>`${index+1}번${expectsNoOutput(test) ? '(예상 출력이 비어 있음)' : ''}`);
+        throw new Error('교사 완성 코드가 필수 테스트 또는 통과 기준을 충족하지 못했습니다.' +
+          (failed.length ? ` 통과하지 못한 테스트: ${failed.slice(0,10).join(', ')}${failed.length>10 ? ` 외 ${failed.length-10}개` : ''}` : ''));
+      }
       results.push({...base, status:'passed', runs:2, score:first.score, runtime:first.runtime ? {language:first.runtime.language, version:first.runtime.version, toolchainId:first.runtime.toolchainId} : null,
         optionalFailed:problem.tests.filter(test=>!test.required && !byId.get(test.id).passed).length});
     } catch(error) {

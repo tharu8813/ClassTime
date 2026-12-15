@@ -38,7 +38,9 @@ core/runtime/problem-execution.cjs  executeProblem / executeLearningProblem
 ## 성적·통계
 
 - 최신 반영 제출 규칙: 등록된 서명 키로 서명된 최신 제출(`docs/FILE_FORMAT.md` "성적에 반영되는 제출").
-- 성적표 CSV: `teacher:export-csv` → `core/gradebook.cjs` `exportRows`, `core/csv.cjs`.
+- 성적표 CSV: `teacher:export-csv` → `core/gradebook.cjs` `exportRows`, `core/csv.cjs`. 접수일은 이 PC의 현지 시각이고, `학년`은 기존 열 순서를 지키려고 마지막 열에 둔다(최신 제출은 학년·반·번호 순).
+- 채점 진행: `verifySubmission`의 `onProblem({ index, total })` → `electron/gradebook-ipc.cjs` `notifyVerification`이 교사 화면에 완료 건수·학생·문제 번호를 보낸다. 점수나 답은 싣지 않는다.
+- 추후 채점 문제가 남은 제출은 공식 점수가 없고, 화면에는 채점이 끝난 문제의 점수만 "+ 추후 채점"으로 나눠 보인다(`src/shared/gradebook-ux.mjs` `awaitsDeferred`). 교사가 문제에 테스트를 넣고 현재 문제 기준으로 재채점하면 확정된다.
 - 대시보드·비교: `src/teacher-gradebook.mjs`, `src/shared/gradebook-ux.mjs`, `teacher:compare`.
 
 ## 온라인 성적 (계획)

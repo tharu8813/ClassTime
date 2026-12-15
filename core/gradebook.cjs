@@ -14,6 +14,19 @@ const promptGuard = (manifest, session) => Array.isArray(manifest.promptGuard) ?
 // SQLite aborts the transaction itself on errors such as a full disk, and a ROLLBACK
 // after that throws over the real cause. Roll back only when one is still open.
 function rollback(db) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } }
+const TEST_NAME = { console: '콘솔 테스트', gui: '화면 테스트', junit: 'JUnit 테스트', unittest: 'unittest', method: '메서드 테스트' };
+/** "콘솔 테스트 2": a test has no name of its own, and its id means nothing to the teacher. */
+function testName(problem, detail, index) {
+  const at = (problem.tests || []).findIndex(test => test.id === detail.id);
+  return `${TEST_NAME[problem.tests?.[at]?.type] || '테스트'} ${(at < 0 ? index : at) + 1}`;
+}
+/** Local "2026-12-15 13:37", as the app shows it; the stored UTC time reads nine hours early in a spreadsheet. */
+function localMinute(value) {
+  const date = new Date(value ?? NaN);
+  if (Number.isNaN(date.getTime())) return value ?? '';
+  const two = number => String(number).padStart(2, '0');
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
 const identity = profile => JSON.stringify([profile.name, profile.grade || '', profile.className, profile.number]);
 const keyHistory = student => Array.isArray(student?.keyHistory) ? student.keyHistory : [];
 const keyEvent = (student, action, publicKey) => [...keyHistory(student), { action, publicKey, at: new Date().toISOString() }];
@@ -136,7 +149,7 @@ class Gradebook {
         files: [...problemFiles(problem), ...require('./learning.cjs').projectAdditions(session, problem).files].map(file => ({ id: file.id, path: file.path, starter: file.content, content: session.codes[file.id] ?? null, readOnly: !!file.readOnly })),
         project: session.projects?.[problem.id] ? session.projects[problem.id].files.map(f => ({ path: f.path, content: f.content })) : null,
         result: record ? { state: record.state || null, score: record.score, maxScore: record.maxScore ?? problem.points, error: record.error || null,
-          details: (record.result?.details || []).map(d => ({ name: d.label || d.name || d.title || d.id || '', passed: !!d.passed, message: d.message || d.error || '' })) } : null,
+          details: (record.result?.details || []).map((d, index) => ({ name: d.label || d.name || d.title || testName(problem, d, index), passed: !!d.passed, message: d.message || d.error || '' })) } : null,
         attempts: (progress?.attempts || []).map(attempt => ({ id: attempt.id, startedAt: attempt.startedAt, status: attempt.status,
           score: attempt.result?.score ?? null, passed: !!attempt.result?.passed, files: attempt.files })) };
     }) }));
@@ -212,13 +225,13 @@ class Gradebook {
       const approved = student.status === 'approved' && record?.studentId === student.id && record.scoreEligible;
       const sum = record?.summary;
       return [student.className, student.number, student.name, student.status === 'approved' ? '등록' : '미등록',
-        record?.sequence ?? '', record?.receivedAt ?? '', approved && Number.isFinite(record.score) ? record.score : '',
+        record?.sequence ?? '', localMinute(record?.receivedAt), approved && Number.isFinite(record.score) ? record.score : '',
         record ? (record.identityPending ? '본인 확인 대기 · 성적 미반영' : record.signature === 'key-changed' || !approved ? '서명 확인 불가 · 성적 미반영' : (record.status !== 'verified' && approved && Number.isFinite(record.score) ? '이전 공식 점수 유지 · ' : '') + (status[record.status] || '상태 확인 필요')) : '제출 없음', record?.id ?? '',
-        sum?.total ?? '', sum?.attempted ?? '', sum?.correct ?? '', sum?.wrong ?? ''];
+        sum?.total ?? '', sum?.attempted ?? '', sum?.correct ?? '', sum?.wrong ?? '', student.grade ?? ''];
     };
-    const rows = [['반', '번호', '이름', '학생 상태', '제출 순번', '접수일', '공식 점수', '검증 상태', '제출 ID', '전체 문제', '푼 문제', '맞은 문제', '틀린 문제']];
+    const rows = [['반', '번호', '이름', '학생 상태', '제출 순번', '접수일', '공식 점수', '검증 상태', '제출 ID', '전체 문제', '푼 문제', '맞은 문제', '틀린 문제', '학년']];
     if (scope === 'latest') {
-      for (const student of students.filter(s => s.status === 'approved').sort((a, b) => a.className.localeCompare(b.className, 'ko', { numeric: true }) || a.number.localeCompare(b.number, 'ko', { numeric: true }))) {
+      for (const student of students.filter(s => s.status === 'approved').sort((a, b) => String(a.grade ?? '').localeCompare(String(b.grade ?? ''), 'ko', { numeric: true }) || a.className.localeCompare(b.className, 'ko', { numeric: true }) || a.number.localeCompare(b.number, 'ko', { numeric: true }))) {
         rows.push(row(student, records.find(record => record.studentId === student.id && record.official) || records.find(record => record.studentId === student.id)));
       }
     } else for (const record of records) rows.push(row(profiles.get(record.studentId) || { ...record.profile,
@@ -282,7 +295,7 @@ function confirmedJudgeScore(result, maxScore, signal) {
 }
 // External-IDE problems (C5) need a grader for real projects and, for DB problems, the problem
 // database on this PC: judgeExternal(options) and databaseFor(problem) → { engine, reset, check } | null.
-async function verifySubmission(submission, authority, { toolchains = {}, signal, judge = judgeProblem, judgeExternal = null, databaseFor = () => null, currentCriteria = false, gradingToolchains = [], gradingEnvironments = null, captureEnvironment = null } = {}) {
+async function verifySubmission(submission, authority, { toolchains = {}, signal, judge = judgeProblem, judgeExternal = null, databaseFor = () => null, currentCriteria = false, gradingToolchains = [], gradingEnvironments = null, captureEnvironment = null, onProblem = () => {} } = {}) {
   const verification = { id: randomUUID(), submissionId: submission.id, status: 'verified', score: 0,
     distributionId: submission.manifest.metadata.distributionId, criteriaHash: authority ? sha(JSON.stringify(authority)) : null,
     runtime: { platform: process.platform, node: process.versions.node, jdk: toolchains.jdk || 'system', policy: currentCriteria ? 'teacher-current' : 'teacher-distribution', requiredToolchains: gradingToolchains }, problems: [] };
@@ -291,7 +304,10 @@ async function verifySubmission(submission, authority, { toolchains = {}, signal
   const environmentCache=new Map();
   const authoritySourceIds = new Set(authority.lessons.flatMap(l => l.problems.flatMap(p => problemFiles(p).map(f => f.id))));
   const seenAddedIds = new Set();
+  const problemCount = authority.lessons.reduce((sum, lesson) => sum + lesson.problems.length, 0);
+  let started = 0;
   for (const lesson of authority.lessons) for (const problem of lesson.problems) {
+    onProblem({ index: ++started, total: problemCount });
     const policy = resolveSettings(authority, lesson, problem), files = [];
     let error, edits = {}, added = { files: [], folders: [] };
     try {

@@ -387,3 +387,47 @@ test('교사 배포 기록에만 원본 비공개 테스트와 사전 검증·�
     assert.match(stored.manifest.teacherEnvironments.p.fingerprint,/^[a-f0-9]{64}$/);
   }finally{store.close();}
 });
+
+test('강제 종료로 남은 편집 잠금은 사용자가 동의하면 풀고 이어서 열며 취소하면 그대로 둔다', async t => {
+  const { spawnSync } = require('node:child_process');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-workspace-abandoned-'));
+  const file = path.join(dir, 'teacher.classworkspace'), userData = path.join(dir, 'app');
+  const questions = []; let answer = 1;
+  const handlers = new Map();
+  const api = registerWorkspaceHandlers({ handle: (name, handler) => handlers.set(name, handler) }, {
+    showSaveDialog: async () => ({ canceled: false, filePath: file }),
+    showOpenDialog: async () => ({ canceled: false, filePaths: [file] }),
+    showMessageBox: async options => { questions.push(options); return { response: answer }; }
+  }, undefined, userData);
+  t.after(async () => { api.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const created = await handlers.get('workspace:create')();
+  const lock = api.getFilename() + '.ct-edit-lock';
+  api.close();
+  const crash = recordDir => assert.equal(spawnSync(process.execPath, ['-e',
+    "new (require(process.argv[1]).WorkspaceEditLocks)({ recordDir: process.argv[3] }).acquire(process.argv[2]); process.exit(24);",
+    require.resolve('../core/workspace-edit-lock.cjs'), file, recordDir],
+  { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true }).status, 24);
+
+  // A lock made on another PC is never offered for release.
+  crash(path.join(dir, 'other-pc'));
+  await assert.rejects(handlers.get('workspace:open')(), { code: 'CLASSTIME_WORKSPACE_LOCKED' });
+  assert.equal(questions.length, 0);
+  await fs.unlink(lock);
+
+  crash(path.join(userData, 'workspace-edit-locks'));
+  const before = await fs.readFile(lock, 'utf8');
+  assert.equal(await handlers.get('workspace:open')(), null);
+  assert.equal(await fs.readFile(lock, 'utf8'), before);
+  assert.equal(api.hasOpenWorkspace(), false);
+  assert.equal(api.busyReason(), null);
+  assert.equal(questions[0].buttons[questions[0].cancelId], '취소');
+  assert.equal(questions[0].defaultId, questions[0].cancelId);
+  assert.match(questions[0].detail, /teacher\.classworkspace/);
+
+  answer = 0;
+  assert.equal((await handlers.get('workspace:open')()).workspace.id, created.workspace.id);
+  assert.equal(questions.length, 2);
+  assert.notEqual(await fs.readFile(lock, 'utf8'), before);
+  api.close();
+  await assert.rejects(fs.access(lock), { code: 'ENOENT' });
+});

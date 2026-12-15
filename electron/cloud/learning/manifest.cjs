@@ -5,6 +5,7 @@ const { createHash } = require('node:crypto');
 const { locate, sources, solutionFiles } = require('../../../core/learning.cjs');
 const { isQuiz, parseAnswer, answerFile } = require('../../../core/quiz.cjs');
 const { CloudError } = require('../errors.cjs');
+const { mapPool } = require('../pool.cjs');
 
 function sha256Text(text) {
   return createHash('sha256').update(Buffer.from(String(text ?? ''), 'utf8')).digest('hex');
@@ -147,26 +148,31 @@ async function uploadProblemManifest({
   let uploadedFileCount = 0;
   let reusedFileCount = 0;
 
+  // Files with the same content are uploaded once; different files go up in parallel.
+  const missing = [...new Map(payload.files.filter(f => !knownFileObjects[f.sha256]).map(f => [f.sha256, f])).values()];
+  const uploads = new Map(await mapPool(missing, async file => {
+    // Source files are always student_draft objects, also for a submission: guard_manifest_scope only accepts
+    // student_draft children of the same (workspace, enrollment, problem) under a submission manifest
+    // (PHASE_6_DATABASE_STORAGE_PLAN.md 3.2). Only the manifest itself is a 'submission' object.
+    const scope = { workspaceId, enrollmentId, problemId };
+    return [file.sha256, await client.uploadStudentBlob({
+      purpose: 'student_draft',
+      buffer: Buffer.from(file.content, 'utf8'),
+      scope,
+      signal
+    })];
+  }));
+
   for (const file of payload.files) {
     let objectId = knownFileObjects[file.sha256] || null;
     if (objectId) {
       reusedFileCount++;
     } else {
-      // Source files are always student_draft objects, also for a submission: guard_manifest_scope only accepts
-      // student_draft children of the same (workspace, enrollment, problem) under a submission manifest
-      // (PHASE_6_DATABASE_STORAGE_PLAN.md 3.2). Only the manifest itself is a 'submission' object.
-      const scope = { workspaceId, enrollmentId, problemId };
-      const uploaded = await client.uploadStudentBlob({
-        purpose: 'student_draft',
-        buffer: Buffer.from(file.content, 'utf8'),
-        scope,
-        signal
-      });
+      const uploaded = uploads.get(file.sha256);
       objectId = uploaded.objectId;
-      if (objectId) {
-        nextFileObjects[file.sha256] = objectId;
-      }
-      if (uploaded.alreadyStored) reusedFileCount++;
+      const repeated = Boolean(objectId && nextFileObjects[file.sha256]);
+      if (objectId) nextFileObjects[file.sha256] = objectId;
+      if (uploaded.alreadyStored || repeated) reusedFileCount++;
       else uploadedFileCount++;
     }
 
@@ -247,9 +253,8 @@ function parseStudentManifest(buffer) {
 async function downloadManifestWithFiles({ client, objectId, expectedSha256 = null, signal } = {}) {
   const manifestRes = await client.downloadStudentBlob({ objectId, expectedSha256, signal });
   const manifest = parseStudentManifest(manifestRes.buffer);
-  const files = [];
-  for (const entry of manifest.files) {
-    if (!entry || typeof entry !== 'object') continue;
+  const entries = manifest.files.filter(entry => entry && typeof entry === 'object');
+  const files = await mapPool(entries, async entry => {
     let content = typeof entry.content === 'string' ? entry.content : '';
     if (entry.objectId) {
       const downloaded = await client.downloadStudentBlob({
@@ -259,7 +264,7 @@ async function downloadManifestWithFiles({ client, objectId, expectedSha256 = nu
       });
       content = downloaded.buffer.toString('utf8');
     }
-    files.push({
+    return {
       fileId: entry.fileId,
       path: entry.path,
       origin: entry.origin || 'starter',
@@ -267,8 +272,8 @@ async function downloadManifestWithFiles({ client, objectId, expectedSha256 = nu
       sha256: entry.sha256 || sha256Text(content),
       sizeBytes: Number.isSafeInteger(entry.sizeBytes) ? entry.sizeBytes : Buffer.byteLength(content, 'utf8'),
       content
-    });
-  }
+    };
+  });
   return { manifest, files };
 }
 

@@ -44,6 +44,7 @@ metadata:
 ## 관련 시스템
 
 - `electron/ipc-security.cjs`, `electron/role.cjs`, `electron/packaged-guards.cjs`, `electron/main.cjs`
+- `electron/app-dialogs.cjs`, `electron/dialog-preload.cjs` (권한 확인 팝업. 일반 화면과 분리된 화면·preload·채널을 쓰므로 화면 코드가 스스로 승인할 수 없다. 이 분리를 없애지 않는다)
 - `core/classtime-file.cjs`, `core/submission.cjs`, `core/assessment-policy.cjs`, `core/official-security.cjs`, `core/windows-sandbox.cjs`, `core/ai-guard.cjs`, `core/ai/request-privacy.cjs`
 - 원격: Supabase RLS, Worker secret, R2 비공개 버킷, Resend 키
 

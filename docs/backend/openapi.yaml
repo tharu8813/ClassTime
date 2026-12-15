@@ -832,6 +832,32 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /v1/workspaces/{wsId}:purge:
+    parameters:
+      - $ref: '#/components/parameters/WsId'
+    post:
+      tags: [workspaces]
+      operationId: purgeWorkspace
+      summary: Permanently delete a trashed workspace with its enrollments, submissions and grades
+      x-status: implemented
+      x-phase: 4A
+      x-db: "R api.purge_workspace"
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Permanently deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/WorkspacePurgeResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /v1/workspaces/{wsId}:restore:
     parameters:
       - $ref: '#/components/parameters/WsId'
@@ -3748,6 +3774,22 @@ components:
         createdAt: { $ref: '#/components/schemas/Timestamp' }
         updatedAt: { $ref: '#/components/schemas/Timestamp' }
         deletedAt: { type: [string, 'null'], format: date-time }
+        languages:
+          type: array
+          description: Code problems per language, most first. Only in the workspace list; omitted when unavailable.
+          items: { $ref: '#/components/schemas/LanguageCount' }
+    LanguageCount:
+      type: object
+      required: [language, problems]
+      properties:
+        language: { type: string, enum: [java, python, c, cpp, csharp] }
+        problems: { type: integer, minimum: 1 }
+    WorkspacePurgeResult:
+      type: object
+      required: [workspaceId, purgedAt]
+      properties:
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
+        purgedAt: { $ref: '#/components/schemas/Timestamp' }
     WorkspaceCloneResult:
       type: object
       required: [workspace, skippedObjectCount]
@@ -4039,6 +4081,10 @@ components:
         requestedAt: { $ref: '#/components/schemas/Timestamp' }
         approvedAt: { type: [string, 'null'], format: date-time }
         statusChangedAt: { $ref: '#/components/schemas/Timestamp' }
+        languages:
+          type: array
+          description: Published code problems the student can see, per language. Only in the enrollment list; omitted when unavailable.
+          items: { $ref: '#/components/schemas/LanguageCount' }
     EnrollmentPage:
       type: object
       required: [data, page]

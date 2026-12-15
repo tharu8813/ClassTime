@@ -20,6 +20,7 @@ describe('GET /v1/health', () => {
       SUPABASE_SECRET_KEY: true,
       RATE_LIMIT_PUBLIC: true,
       RATE_LIMIT_USER: true,
+      RATE_LIMIT_TRANSFER: true,
     });
     expect(res.headers.get('X-Request-Id')).toMatch(UUID);
     expect(res.headers.get('ClassTime-Api-Version')).toBe('1.0');

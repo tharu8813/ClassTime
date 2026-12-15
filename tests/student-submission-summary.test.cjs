@@ -36,3 +36,11 @@ test('대규모 제출 검토는 저장 실패 경고와 평가 집계를 유지
   assert.match(detail, /교사에게 전달된 상태가 아닙니다/);
   assert.match(studentSubmissionSavedNotice, /아직 전달되지 않았습니다/);
 });
+
+test('제출 검토는 상태별로 묶고 미완료를 맨 앞에 둔다', async () => {
+  const { studentSubmissionSummary, formatStudentSubmissionReview } = await import('../src/shared/student-submission-summary.mjs');
+  const problems = [{ id: 'a', title: '평가', assessmentMode: 'assessment' }, { id: 'b', title: '남은 문제' }, { id: 'c', title: '잠긴 문제' }, { id: 'd', title: '또 남은 문제' }];
+  const progress = { a: { unlocked: true }, b: { unlocked: true }, c: {}, d: { unlocked: true } };
+  const lines = formatStudentSubmissionReview(studentSubmissionSummary({ lessons: [{ title: '수업', problems }] }, progress)).split('\n');
+  assert.deepEqual(lines.slice(2, 9), ['[미완료]', '· 수업 / 남은 문제', '· 수업 / 또 남은 문제', '[평가 · 교사 채점]', '· 수업 / 평가', '[잠김]', '· 수업 / 잠긴 문제']);
+});

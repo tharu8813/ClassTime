@@ -145,6 +145,7 @@ Phase 5A 구현 시 아래 `P0001` 가드 예외 매핑을 `DB_GUARD_ERRORS`에 
   - `api.set_enrollment_visibility(p_actor_id, p_workspace_id, p_enrollment_id, p_problem_id, p_visible)`
   - `api.set_problem_deadline(p_actor_id, p_workspace_id, p_publication_id, p_problem_id, p_due_at)`
   - `api.list_my_enrollments(p_actor_id, p_limit, p_cursor)`
+  - `api.list_enrollment_languages(p_actor_id, p_enrollment_ids)`: 목록의 `languages`. 본인의 승인·대기 수강에서 게시되고 숨기지 않은 코드 문제만 센다(20261215090003, 원격 미적용)
   - `api.withdraw_enrollment(p_actor_id, p_enrollment_id)`
   - `api.get_student_lesson(p_actor_id, p_enrollment_id)`
   - `api.get_storage_object_for_actor(p_actor_id, p_request_id, p_require_write)` (기존 Storage RPC 갱신: 활성 수강생의 `publication_student`·`workspace_file`·`library` 읽기 허용, `private_material`·`test`·`publication_private` 차단)

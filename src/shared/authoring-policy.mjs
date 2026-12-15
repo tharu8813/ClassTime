@@ -1,7 +1,7 @@
 import { el, labeled } from './dom.mjs';
 // What applies when neither the workspace, the lesson nor the problem sets a value. Keep in step with
 // DEFAULT_SETTINGS in core/workspace.cjs; the form shows these so "비워 두기" never means an unknown value.
-const PROGRAM_DEFAULTS = Object.freeze({ attemptLimit: 10, exhaustionAction: 'practice', unlockOnExhaustion: false, partialCredit: true,
+export const PROGRAM_DEFAULTS = Object.freeze({ attemptLimit: 10, exhaustionAction: 'practice', unlockOnExhaustion: false, partialCredit: true,
   feedback: 'basic', comparison: 'trim-lines', passPercent: 100, timeLimitMs: 10000, runCpuSeconds: 10, memoryMb: 128, mainClass: 'Main' });
 // language 'quiz': 객관식·빈칸·단답형 problems have no runtime, so only the check and score policy is shown.
 export function authoringPolicy(host, target, inherited, changed, language, { live = false, advancedHost = null } = {}) {

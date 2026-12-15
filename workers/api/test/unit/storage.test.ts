@@ -32,6 +32,25 @@ function jsonReq(method: string, body: unknown, headers: Record<string, string>)
 }
 
 describe('storage API (/v1/storage/*)', () => {
+  it('counts file transfers against their own limit, with a short Retry-After', async () => {
+    const keys: string[] = [];
+    const { request, signer } = await makeTestApp({
+      fetch: fakeDb({ roles: ['teacher'] }, {}).fetch,
+      rateLimit: async (_env, scope, key) => { keys.push(`${scope}:${key}`); return false; },
+    });
+    const headers = bearer(await signer.sign(validClaims()));
+    const path = '/v1/storage/uploads/' + uuidToOpaqueId(crypto.randomUUID());
+    for (const [method, url] of [['POST', '/v1/storage/uploads'], ['PUT', path], ['GET', path.replace('uploads', 'objects')]] as const) {
+      const res = await request(url, { method, headers: { ...headers, 'Content-Length': '0' } }, serverEnv());
+      expect(res.status, method).toBe(429);
+      expect(res.headers.get('Retry-After')).toBe('10');
+    }
+    expect(new Set(keys)).toEqual(new Set([`transfer:transfer:${TEST_USER_ID}`]));
+    const usage = await request('/v1/storage/usage', { headers }, serverEnv());
+    expect(usage.headers.get('Retry-After')).toBe('60');
+    expect(keys.at(-1)).toBe(`user:user:${TEST_USER_ID}`);
+  });
+
   it('denies legacy staff storage operations even when DB scope would permit them', async () => {
     const id = crypto.randomUUID();
     const opaque = uuidToOpaqueId(id);

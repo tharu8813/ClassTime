@@ -92,9 +92,9 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 |---|---|
 | 비인증(health 제외) | IP당 60회/60초 |
 | 인증 일반 | 사용자당 120회/60초 |
+| 파일 전송(업로드 예약·본문 PUT·객체 GET) | 사용자당 200회/10초, `Retry-After: 10`. 일반 한도와 따로 센다 |
 | 입장 코드 시도 `enrollments:join` | 사용자당 10회/60초 + 코드 실패 누적 시 DB 기록으로 1시간 잠금 |
 | 초대 수락·메일 재발송 | 사용자당 5회/60초 |
-| 업로드 예약 | 사용자당 30회/60초 |
 - 엄격한 전역 제한이 필요해지면 Durable Object로 옮긴다(공식 문서 권고).
 
 ### 1.11 Idempotency
@@ -191,7 +191,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 
 | 메서드·경로 | 목적 | 역할 | DB | 주요 오류 | 클라이언트 | P |
 |---|---|---|---|---|---|---|
-| GET `/v1/workspaces` | 내 클라우드 워크스페이스 | teacher | R `api.list_workspaces` | 403 | E | 4A |
+| GET `/v1/workspaces` | 내 클라우드 워크스페이스 | teacher | R `api.list_workspaces`, `api.list_workspace_languages` | 403 | E | 4A |
 | POST `/v1/workspaces` | 클라우드 워크스페이스 생성(로컬 `legacy_id` 매핑) | teacher | R `api.create_workspace` | 403 `role_required`·`read_only_account` | E | 4A |
 | GET `/v1/workspaces/trash` | 휴지통 목록 | teacher | R `api.list_workspace_trash` | 403 | E | 4A |
 | GET `/v1/workspaces/{wsId}` | 헤더 + `draftRevision` + 권한 | 읽기 권한 | R `api.get_workspace` | 404 | E | 4A |
@@ -199,6 +199,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | POST `/v1/workspaces/{wsId}:clone` | 워크스페이스 복제 | 읽기 + 쓰기 | R `api.clone_workspace` | 403, 404, 409 | E | 4A |
 | DELETE `/v1/workspaces/{wsId}` | 휴지통으로 | 소유자 | R `api.trash_workspace` | 409 | E | 4A |
 | POST `/v1/workspaces/{wsId}:restore` | 휴지통 복원 | 소유자 | R `api.restore_workspace` | 410 `gone` | E | 4A |
+| POST `/v1/workspaces/{wsId}:purge` | 휴지통의 워크스페이스 영구 삭제 | 소유자 | R `api.purge_workspace` | 404 | E | 4A |
 | GET `/v1/workspaces/{wsId}/draft` | 초안 전체(수업·문제·노드·테스트·라이브러리·비공개 자료, `If-None-Match` 304) | 읽기 권한 | R `api.get_workspace_draft` | 404 | E | 4A |
 | PATCH `/v1/workspaces/{wsId}/draft` | 변경 묶음 적용(`If-Match: draftRevision`) | 편집 권한 | R `api.apply_draft_changes` | 409 `revision_conflict`, 413 | E | 4A |
 | GET `/v1/workspaces/{wsId}/versions` | 초안 버전 목록 | 읽기 권한 | R `api.list_workspace_versions` | 404 | E | 4A |

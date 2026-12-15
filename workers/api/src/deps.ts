@@ -2,7 +2,7 @@ import { verifyAgainstSupabase, type VerifiedToken } from './auth/jwt.ts';
 import type { LiveSessionVerifier } from './auth/live-session.ts';
 import { supabaseLiveSessionVerifier } from './db/live-session.ts';
 
-export type RateLimitScope = 'public' | 'user' | 'join';
+export type RateLimitScope = 'public' | 'user' | 'join' | 'transfer';
 
 /**
  * Everything the app reaches outside its own code. Production uses `defaultDeps`; tests replace single
@@ -26,7 +26,9 @@ export const defaultDeps: AppDeps = {
         ? env.RATE_LIMIT_PUBLIC
         : scope === 'join'
           ? env.RATE_LIMIT_JOIN
-          : env.RATE_LIMIT_USER;
+          : scope === 'transfer'
+            ? env.RATE_LIMIT_TRANSFER
+            : env.RATE_LIMIT_USER;
     // A missing binding is reported by /v1/health as degraded; requests are not blocked.
     if (!binding) return true;
     try {

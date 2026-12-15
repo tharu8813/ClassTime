@@ -108,10 +108,12 @@ export function createCodeWorkbench(monaco, host, { problem, workspaceId = null,
       for (const file of required) section.append(el('p', '', file.guiForm.className + ' · ' + file.path), ...file.guiForm.controls.map(c => el('p', 'small-muted', c.name + ' (' + c.type + ')')));
       describe.append(section);
     }
-    if (problem.examples?.length) {
+    // An example the teacher added but left blank would read "입력 없음 / 출력 없음" to the student.
+    const shownExamples = (problem.examples || []).filter(example => example.input?.trim() || example.output?.trim());
+    if (shownExamples.length) {
       const examples = el('section', 'statement-examples');
       examples.append(el('h3', '', '입출력 예제'));
-      for (const [index, example] of problem.examples.entries()) {
+      for (const [index, example] of shownExamples.entries()) {
         const card = el('article', 'statement-example'), body = el('div', 'statement-example-grid');
         for (const [label, text] of [['입력', example.input], ['출력', example.output]]) {
           const column = el('div', 'statement-example-column');

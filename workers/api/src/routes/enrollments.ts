@@ -11,6 +11,7 @@ import {
   getStudentLesson,
   findMyEnrollmentForReplay,
   joinPublication,
+  listEnrollmentLanguages,
   listMyEnrollments,
   withdrawEnrollment,
   type StudentEnrollmentRow,
@@ -29,6 +30,7 @@ import { requireAuth } from '../middleware/auth.ts';
 import { joinRateLimit, userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
 import { hmacJoinCode } from '../services/publications.ts';
+import { lectureLanguages } from '../services/lecture-languages.ts';
 import { waitUntilFor } from '../services/wait-until.ts';
 import { uuidToOpaqueId } from '../storage/opaque-id.ts';
 import type { AppEnv } from '../context.ts';
@@ -118,7 +120,9 @@ enrollmentRoutes.get('/v1/enrollments', requireAuth({ liveSession: true }), user
 
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
-  const data = pageRows.map(toEnrollmentDto);
+  const ctx = dbContext(c);
+  const languages = await lectureLanguages(pageRows.map((row) => row.id), (ids) => listEnrollmentLanguages(ctx, ids), (row) => row.enrollment_id);
+  const data = pageRows.map((row) => Enrollment.parse({ ...toEnrollmentDto(row), ...languages(row.id) }));
   const last = pageRows[pageRows.length - 1];
   const nextCursor =
     hasMore && last ? encodeCursor({ requestedAt: last.requested_at, id: last.id }) : null;

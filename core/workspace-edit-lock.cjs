@@ -1,9 +1,13 @@
 'use strict';
 // An exclusive cooperative edit lease next to the actual file, visible to other ClassTime processes.
 // Never remove a lock just because its PID is absent: a shared drive may be used by another PC.
+// A leftover lock can be released only when this PC's own app data proves who made it (findAbandoned)
+// and the user agrees. The lock file itself never names the PC, and its format is unchanged.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function canonicalFile(filename) {
   const canonical = fs.realpathSync.native(path.resolve(filename));
   const stat = fs.statSync(canonical, { bigint: true });
@@ -17,15 +21,65 @@ function conflict(lock) {
   error.code = 'CLASSTIME_WORKSPACE_LOCKED';
   return error;
 }
-function owns(lease) {
+function readSmallJson(filename) {
   try {
-    const stat = fs.lstatSync(lease.lock);
-    return stat.isFile() && !stat.isSymbolicLink() && stat.size <= 4096 &&
-      JSON.parse(fs.readFileSync(lease.lock, 'utf8')).token === lease.token;
-  } catch { return false; }
+    const stat = fs.lstatSync(filename);
+    return stat.isFile() && !stat.isSymbolicLink() && stat.size <= 4096 ? JSON.parse(fs.readFileSync(filename, 'utf8')) : null;
+  } catch { return null; }
+}
+const tokenOf = lock => readSmallJson(lock)?.token;
+const owns = lease => tokenOf(lease.lock) === lease.token;
+const targetHash = target => createHash('sha256').update(keyOf(target)).digest('hex');
+/** True only on proof. A reused PID or a process we may not inspect counts as still running. */
+function processEnded({ pid, uptime }) {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isFinite(uptime)) return false;
+  // Uptime, unlike the clock, never jumps: a smaller value means that Windows was restarted since.
+  if (os.uptime() < uptime) return true;
+  try { process.kill(pid, 0); return false; }
+  catch (error) { return error.code === 'ESRCH'; }
 }
 class WorkspaceEditLocks {
-  constructor() { this.leases = new Map(); }
+  /** recordDir: a folder in this PC's app data. Without it, leftover locks are never releasable. */
+  constructor({ recordDir = null } = {}) { this.leases = new Map(); this.recordDir = recordDir; }
+  recordFile(token) { return path.join(this.recordDir, token + '.json'); }
+  remember({ target, token }) {
+    if (!this.recordDir) return;
+    // Losing this record only means that the lock cannot be released from the app later.
+    try {
+      fs.mkdirSync(this.recordDir, { recursive: true });
+      fs.writeFileSync(this.recordFile(token), JSON.stringify({ version: 1, target: targetHash(target),
+        host: os.hostname(), pid: process.pid, uptime: os.uptime() }), { flag: 'wx', mode: 0o600 });
+    } catch {}
+  }
+  forget(token) { if (this.recordDir) { try { fs.unlinkSync(this.recordFile(token)); } catch {} } }
+  /** The leftover lock of an app that ran on this PC and has certainly ended, or null. Changes nothing. */
+  findAbandoned(filename) {
+    if (!this.recordDir) return null;
+    const { target } = canonicalFile(filename), lock = target + '.ct-edit-lock';
+    if (this.leases.has(keyOf(target))) return null;
+    const token = tokenOf(lock);
+    if (typeof token !== 'string' || !UUID.test(token)) return null;
+    const record = readSmallJson(this.recordFile(token));
+    // Roaming profiles share app data between PCs, so the PC name is compared as well.
+    if (record?.version !== 1 || record.host !== os.hostname() || record.target !== targetHash(target) || !processEnded(record)) return null;
+    return { target, lock, token };
+  }
+  /** Call after the user agreed. Checks everything again; another window may have taken the file meanwhile. */
+  releaseAbandoned(found) {
+    const current = this.findAbandoned(found.target);
+    if (!current || current.token !== found.token) throw conflict(found.lock);
+    // Move it aside first, so a lock that was replaced at this very moment is put back, not deleted.
+    const aside = current.lock + '.' + randomUUID();
+    try { fs.renameSync(current.lock, aside); }
+    catch (error) { if (error.code === 'ENOENT') throw conflict(current.lock); throw error; }
+    if (tokenOf(aside) !== current.token) {
+      try { fs.linkSync(aside, current.lock); fs.unlinkSync(aside); }
+      catch (error) { if (error.code !== 'EEXIST') fs.renameSync(aside, current.lock); }
+      throw conflict(current.lock);
+    }
+    fs.unlinkSync(aside);
+    this.forget(current.token);
+  }
   acquire(filename) {
     const { target, identity } = canonicalFile(filename), key = keyOf(target), lock = target + '.ct-edit-lock';
     const held = this.leases.get(key);
@@ -53,6 +107,7 @@ class WorkspaceEditLocks {
     fs.closeSync(fd);
     const lease = { target, lock, token, identity };
     this.leases.set(key, lease);
+    this.remember(lease);
     return lease;
   }
   create(filename, initialize) {
@@ -95,7 +150,8 @@ class WorkspaceEditLocks {
     const key = keyOf(filename), lease = this.leases.get(key);
     if (!lease) return;
     this.leases.delete(key);
-    if (owns(lease)) { try { fs.unlinkSync(lease.lock); } catch {} }
+    // Keep the record if the lock could not be removed (e.g. the drive is gone), so it stays releasable.
+    if (owns(lease)) { try { fs.unlinkSync(lease.lock); this.forget(lease.token); } catch {} }
   }
   close() {
     for (const lease of this.leases.values()) this.release(lease.target);

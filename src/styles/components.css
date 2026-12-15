@@ -265,3 +265,25 @@ details > summary:hover { color: var(--text-strong); }
   font: inherit; font-size: var(--font-label); font-weight: 400; line-height: var(--line-ui); text-align: left;
   white-space: normal; overflow-wrap: anywhere; overflow: hidden; pointer-events: none; user-select: none;
 }
+
+/* ---------- message box (electron/app-dialogs.cjs) ---------- */
+html.message-box-page, .message-box-page :is(body, #app) { background: transparent; }
+html.message-box-page.standalone, .message-box-page.standalone body { background: var(--bg); }
+.message-box { display: flex; flex-direction: column; gap: var(--space-4); width: min(480px, calc(100vw - 2 * var(--dialog-gutter))); overflow: hidden; }
+.message-box-head { display: flex; align-items: flex-start; gap: var(--space-3); }
+.message-box-head h2 { margin: 0; font-size: var(--font-section); line-height: var(--line-ui); color: var(--text-strong); overflow-wrap: anywhere; }
+.message-box-mark { flex: none; display: inline-flex; margin-top: var(--space-half); color: var(--link); }
+.message-box-mark .ui-icon { width: 20px; height: 20px; }
+.message-box[data-kind='warning'] .message-box-mark { color: var(--warn); }
+.message-box[data-kind='error'] .message-box-mark { color: var(--err); }
+.message-box-detail { margin: 0; padding-left: calc(20px + var(--space-3)); min-height: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; color: var(--text); user-select: text; }
+.message-box-check { padding-left: calc(20px + var(--space-3)); }
+.message-box-actions { flex: none; justify-content: flex-end; gap: var(--space-2); }
+.message-box-page.standalone .message-box { width: 100vw; max-width: none; height: 100vh; max-height: none; border-radius: 0; box-shadow: none; -webkit-app-region: drag; }
+.message-box-page.standalone .message-box :is(button, .message-box-detail, label) { -webkit-app-region: no-drag; }
+.message-box-page.standalone .message-box-actions { margin-top: auto; }
+
+/* Dialog buttons: cancel / close first, the main action at the far right. A rare or destructive extra stays at the left edge. */
+.dialog-actions { justify-content: flex-end; }
+.dialog-actions > .dialog-actions-start { margin-right: auto; }
+.lesson-settings-foot > .button:first-child { margin-left: auto; }

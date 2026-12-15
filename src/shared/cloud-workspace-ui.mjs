@@ -1,6 +1,8 @@
 // Phase 4C: Cloud Workspace Manager, Storage Quota Card, Local Import Dialog, and Sync Conflict Dialog.
-import { el, action, clear, labeled, createDialog, closeDialog, confirmAction, toast } from './dom.mjs';
+import { el, action, clear, labeled, closeDialog, confirmAction, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
+import { languageBar } from './language-bar.mjs';
+import { createOnlineDialog, emptyState, loadingState, moreMenu, pill as createPill, section } from './online-ui.mjs';
 import { collaborationCapabilities, filterCollaborationScope } from './cloud-collaboration-review.mjs';
 import { bindCollaborationReview } from './cloud-collaboration-session.mjs';
 import { createCollaborationDialogs } from './cloud-collaboration-dialogs.mjs';
@@ -15,31 +17,42 @@ import {
 } from './cloud-workspace-client.mjs';
 
 const SORT_OPTIONS = Object.freeze([
-  ['updatedDesc', '최근 수정순'],
-  ['createdDesc', '생성 시간순'],
-  ['titleAsc', '이름순'],
-  ['sizeDesc', '저장 용량순']
+  ['updatedDesc', '최근 수정 순'],
+  ['createdDesc', '최근 만든 순'],
+  ['titleAsc', '이름 순']
 ]);
 
-function createPill(text, tone = '', iconName = '') {
-  const pill = el('span', `pill cloud-ws-pill${tone ? ` ${tone}` : ''}`);
-  if (iconName) pill.append(svgIcon(iconName, 'cloud-ws-pill-icon'));
-  pill.append(el('span', '', text));
-  return pill;
+// After one of these the rest of a batch would fail the same way, so it stops there.
+const BATCH_STOP_CODES = new Set(['network_unavailable', 'network_timeout', 'unauthorized', 'session_expired', 'account_mismatch', 'sync_cancelled', 'rate_limited', 'upstream_unavailable', 'maintenance', 'not_ready']);
+const LIST_PAGES = 20;
+
+/** Every page of a server list as one answer. A page that fails fails the list: a short list must not look complete. */
+async function listAll(request) {
+  const first = await request();
+  if (!Array.isArray(first?.items)) return first;
+  const items = [...first.items];
+  let cursor = first.page?.nextCursor;
+  for (let page = 1; cursor && page < LIST_PAGES; page++) {
+    const next = await request({ cursor });
+    if (next?.ok === false) return next;
+    items.push(...(next?.items || []));
+    cursor = next?.page?.nextCursor;
+  }
+  return { ...first, items };
+}
+
+/** 「가」, 「나」, 「다」 외 2개 */
+function titleList(items) {
+  const names = items.slice(0, 3).map(item => `「${item.title || '제목 없는 강의'}」`).join(', ');
+  return items.length > 3 ? `${names} 외 ${items.length - 3}개` : names;
 }
 
 function promptRenameDialog(currentTitle) {
   return new Promise(resolve => {
     const previous = document.activeElement;
-    const dialog = createDialog('app-settings-dialog cloud-rename-dialog', { labelledBy: 'cloud-rename-title' });
-    const form = el('form', 'lesson-settings-form');
-    const header = el('header', 'add-problem-head');
-    const heading = el('h2', '', '워크스페이스 이름 변경');
-    heading.id = 'cloud-rename-title';
-    header.append(heading);
-
-    const body = el('div', 'lesson-settings-body');
-    const name = labeled('새 이름', currentTitle || '');
+    const ui = createOnlineDialog({ id: 'cloud-rename-title', title: '강의 이름 바꾸기', className: 'cloud-rename-dialog', compact: true, form: true });
+    const { dialog, shell: form, body } = ui;
+    const name = labeled('강의 이름', currentTitle || '');
     name.input.required = true;
     name.input.maxLength = 150;
     name.input.autocomplete = 'off';
@@ -47,15 +60,9 @@ function promptRenameDialog(currentTitle) {
     notice.setAttribute('role', 'alert');
     notice.hidden = true;
     body.append(name.wrap, notice);
-
-    const footer = el('footer', 'lesson-settings-foot');
-    const buttons = el('div', 'row-buttons');
-    const cancel = action('취소', () => finish(null), 'button subtle');
-    const submit = el('button', 'button primary', '변경');
+    const submit = el('button', 'button primary', '바꾸기');
     submit.type = 'submit';
-    buttons.append(cancel, submit);
-    footer.append(buttons);
-    form.append(header, body, footer);
+    ui.setFooter({ buttons: [action('취소', () => finish(null), 'button subtle'), submit] });
 
     let closed = false;
     function finish(value) {
@@ -68,7 +75,7 @@ function promptRenameDialog(currentTitle) {
       event.preventDefault();
       const next = name.input.value.trim();
       if (!next) {
-        notice.textContent = '워크스페이스 이름을 입력하세요.';
+        notice.textContent = '강의 이름을 입력하세요.';
         notice.hidden = false;
         name.input.focus?.();
         return;
@@ -77,10 +84,7 @@ function promptRenameDialog(currentTitle) {
     });
     dialog.addEventListener('cancel', event => { event.preventDefault(); finish(null); });
     dialog.addEventListener('close', () => finish(null));
-    dialog.append(form);
-    document.body.append(dialog);
-    if (typeof dialog.showModal === 'function') dialog.showModal();
-    else dialog.open = true;
+    ui.open();
     name.input.focus?.();
     name.input.select?.();
   });
@@ -93,37 +97,18 @@ export function renderStorageQuotaCard(host, quotaInput, { compact = false, onRe
   clear(host);
   const quota = quotaInput || computeQuotaSummary(null, null);
   const card = el('section', `cloud-quota-card${compact ? ' is-compact' : ''}`);
-  card.setAttribute('aria-label', quota.isFreeLaunch ? '클라우드 저장 용량 및 무료 교육 한도' : '클라우드 저장 용량 및 구독');
+  card.setAttribute('aria-label', '온라인 저장 공간');
 
   const top = el('div', 'cloud-quota-head');
-  const titleWrap = el('div', 'cloud-quota-title-wrap');
-  if (quota.isFreeLaunch) {
-    // Private classroom use: storage is a working limit, not a plan to buy.
-    titleWrap.append(el('strong', 'cloud-quota-plan', '저장 공간'));
-  } else {
-    titleWrap.append(
-      el('strong', 'cloud-quota-plan', `${quota.planLabel} 플랜`),
-      createPill(quota.accessLabel, quota.accessState === 'read_only' ? 'warn' : (quota.accessState === 'active' ? 'success' : ''))
-    );
-    if (quota.isShared) titleWrap.append(createPill('기관 공유 50 GB', 'info'));
-  }
-  top.append(titleWrap);
-
-  const actionsWrap = el('div', 'cloud-quota-head-actions');
-  if (!quota.isFreeLaunch) {
-    actionsWrap.append(el('span', 'cloud-quota-upgrade-badge', '플랜 업그레이드 · 출시 예정'));
-  }
-  if (typeof onRefresh === 'function') {
-    const refreshBtn = action('새로 고침', onRefresh, 'button subtle compact', 'refresh');
-    actionsWrap.append(refreshBtn);
-  }
-  top.append(actionsWrap);
+  // Private classroom use: storage is a working limit, not a plan to buy.
+  top.append(el('strong', 'cloud-quota-plan', '저장 공간'));
+  if (typeof onRefresh === 'function') top.append(action('새로 고침', onRefresh, 'button subtle compact', 'refresh'));
   card.append(top);
 
   const meterWrap = el('div', 'cloud-quota-meter-wrap');
   const meterTrack = el('div', 'cloud-quota-meter-track');
   meterTrack.setAttribute('role', 'progressbar');
-  meterTrack.setAttribute('aria-label', '클라우드 저장 용량 사용률');
+  meterTrack.setAttribute('aria-label', '저장 공간 사용률');
   meterTrack.setAttribute('aria-valuemin', '0');
   meterTrack.setAttribute('aria-valuemax', '100');
   meterTrack.setAttribute('aria-valuenow', String(quota.percent));
@@ -134,45 +119,35 @@ export function renderStorageQuotaCard(host, quotaInput, { compact = false, onRe
 
   const stats = el('div', 'cloud-quota-stats');
   stats.append(
-    el('span', 'cloud-quota-stat-used', `사용 중 ${formatBytes(quota.usedBytes)} / 최대 ${formatBytes(quota.limitBytes)} (${quota.percent}%)`),
-    el('span', 'cloud-quota-stat-rem', `남은 용량 ${formatBytes(quota.remainingBytes)}`)
+    el('span', 'cloud-quota-stat-used', `${formatBytes(quota.limitBytes)} 중 ${formatBytes(quota.usedBytes)} 사용 (${quota.percent}%)`),
+    el('span', 'cloud-quota-stat-rem', `${formatBytes(quota.remainingBytes)} 남음`)
   );
   card.append(meterWrap, stats);
 
   if (!compact) {
-    if (quota.isFreeLaunch) {
-      const limitParts = [];
-      if (quota.maxWorkspaceStorageBytes) limitParts.push(`워크스페이스당 최대 ${formatBytes(quota.maxWorkspaceStorageBytes)}`);
-      if (quota.maxPublishedWorkspaces != null) limitParts.push(`동시 게시 ${quota.maxPublishedWorkspaces}개`);
-      if (quota.maxStudentsPerWorkspace != null) limitParts.push(`수업당 학생 ${quota.maxStudentsPerWorkspace}명`);
-      if (quota.maxFileBytes) limitParts.push(`파일당 최대 ${formatBytes(quota.maxFileBytes)}`);
-      if (limitParts.length) {
-        card.append(el('p', 'small-muted cloud-quota-policy', `무료 교육 기본 한도: ${limitParts.join(' · ')}`));
-      }
-      if (quota.launchNotice) {
-        card.append(el('p', 'small-muted cloud-quota-notice', quota.launchNotice));
-      }
-    } else {
-      const policyList = el('p', 'small-muted cloud-quota-policy',
-        '워크스페이스 생성 수: Free · Pro · Education 모두 무제한 · 기본 용량(Free 3GB · Pro 10GB · Education 기관 공유 50GB)');
-      card.append(policyList);
-    }
+    const limitParts = [];
+    if (quota.maxWorkspaceStorageBytes) limitParts.push(`강의 하나 ${formatBytes(quota.maxWorkspaceStorageBytes)}`);
+    if (quota.maxPublishedWorkspaces != null) limitParts.push(`동시 게시 ${quota.maxPublishedWorkspaces}개`);
+    if (quota.maxStudentsPerWorkspace != null) limitParts.push(`강의당 학생 ${quota.maxStudentsPerWorkspace}명`);
+    if (quota.maxFileBytes) limitParts.push(`파일 하나 ${formatBytes(quota.maxFileBytes)}`);
+    if (limitParts.length) card.append(el('p', 'small-muted cloud-quota-policy', `최대 한도: ${limitParts.join(' · ')}`));
+    if (quota.launchNotice) card.append(el('p', 'small-muted cloud-quota-notice', quota.launchNotice));
   }
 
   if (quota.warningLevel === 'exceeded') {
     const warn = el('p', 'warning-note cloud-quota-warning',
-      '클라우드 저장 용량이 가득 찼습니다. 불필요한 클라우드 워크스페이스나 휴지통을 정리해 공간을 확보하세요. 기존 로컬 편집(.classtime/.classworkspace)과 오프라인 저장은 한도 없이 계속 사용할 수 있습니다.');
+      '저장 공간이 가득 차서 온라인에 더 저장할 수 없습니다. 쓰지 않는 강의를 휴지통에서 영구 삭제하면 서버가 파일을 정리한 뒤 공간이 늘어납니다. 이 PC에 저장하는 것은 한도 없이 계속할 수 있습니다.');
     warn.setAttribute('role', 'status');
     card.append(warn);
   } else if (quota.warningLevel === 'near') {
     const warn = el('p', 'small-muted cloud-quota-near',
-      `저장 용량의 ${quota.percent}%를 사용 중입니다. 불필요한 클라우드 워크스페이스를 휴지통에서 정리하면 공간을 확보할 수 있습니다.`);
+      '저장 공간이 거의 찼습니다. 쓰지 않는 강의를 휴지통에서 영구 삭제하면 서버가 파일을 정리한 뒤 공간이 늘어납니다.');
     card.append(warn);
   }
 
   if (quota.accessState === 'read_only') {
     const ro = el('p', 'warning-note cloud-quota-warning',
-      '현재 계정은 읽기 전용 상태입니다. 클라우드 워크스페이스 읽기 및 로컬 내보내기는 계속 가능합니다.');
+      '지금 이 계정은 온라인 강의를 고칠 수 없습니다. 열어 보거나 PC 파일로 저장하는 것은 할 수 있습니다.');
     card.append(ro);
   }
 
@@ -186,22 +161,16 @@ export function renderStorageQuotaCard(host, quotaInput, { compact = false, onRe
 export function openCloudImportDialog({ client = createCloudWorkspaceClient(), onImported } = {}) {
   return new Promise(resolve => {
     const previous = document.activeElement;
-    const dialog = createDialog('app-settings-dialog cloud-import-dialog', { labelledBy: 'cloud-import-title' });
-    const form = el('form', 'lesson-settings-form');
-
-    const header = el('header', 'add-problem-head');
-    const heading = el('h2', '', '기존 워크스페이스 가져오기');
-    heading.id = 'cloud-import-title';
-    header.append(heading, el('p', 'small-muted', '컴퓨터의 .classworkspace 파일을 클라우드로 가져옵니다. 원본 로컬 파일은 수정되거나 삭제되지 않고 그대로 보존됩니다.'));
-
-    const body = el('div', 'lesson-settings-body cloud-import-body');
-    const preserveNote = el('p', 'small-muted cloud-import-preserve',
-      '가져오기 후에도 원래 .classworkspace 파일은 PC에 그대로 유지됩니다.');
+    const ui = createOnlineDialog({
+      id: 'cloud-import-title', title: 'PC 파일을 온라인 강의로 올리기', className: 'cloud-import-dialog', compact: true, form: true,
+      subtitle: '파일 내용으로 새 온라인 강의를 만듭니다. 원본 파일은 이 PC에 그대로 남습니다.'
+    });
+    const { dialog, shell: form, body } = ui;
 
     const pickRow = el('div', 'workspace-create-path');
-    const fileLabel = labeled('선택된 로컬 파일', '');
+    const fileLabel = labeled('워크스페이스 파일', '');
     fileLabel.input.readOnly = true;
-    fileLabel.input.placeholder = '.classworkspace 파일을 선택하세요';
+    fileLabel.input.placeholder = '.classworkspace 파일을 고르세요';
     let selectedPath = '';
     const pickBtn = action('파일 선택', () => runTask(async () => {
       const picked = await client.importLocalWorkspace({ step: 'pick' });
@@ -218,46 +187,126 @@ export function openCloudImportDialog({ client = createCloudWorkspaceClient(), o
     }), 'button subtle', 'folderOpen');
     pickRow.append(fileLabel.wrap, pickBtn);
 
-    const titleInput = labeled('클라우드 워크스페이스 이름 (선택)', '');
+    const titleInput = labeled('강의 이름 (선택)', '');
     titleInput.input.maxLength = 150;
-    titleInput.input.placeholder = '비워 두면 파일 안의 이름을 사용합니다';
+    titleInput.input.placeholder = '비워 두면 파일에 있는 이름을 씁니다';
 
-    const duplicateBox = el('div', 'cloud-import-duplicate');
-    duplicateBox.hidden = true;
+    // Import always creates a new lecture; linking to an existing one is not implemented.
     const duplicateMsg = el('p', 'warning-note');
-    const duplicateMode = el('select', 'field-input');
-    // Import always creates a new cloud workspace; linking to an existing one is not implemented.
-    for (const [val, label] of [
-      ['create_copy', '새 이름으로 클라우드에 가져오기 (원본 유지)']
-    ]) {
-      const opt = el('option', '', label);
-      opt.value = val;
-      duplicateMode.append(opt);
-    }
-    const duplicateWrap = el('label', 'field');
-    duplicateWrap.append(el('span', 'field-label', '중복 워크스페이스 처리'), duplicateMode);
-    duplicateBox.append(duplicateMsg, duplicateWrap);
+    duplicateMsg.setAttribute('role', 'alert');
+    duplicateMsg.hidden = true;
 
-    const progressBox = el('div', 'cloud-import-progress');
+    const progressBox = el('div', 'cloud-import-progress cloud-import-progress-detail');
     progressBox.hidden = true;
-    progressBox.setAttribute('role', 'status');
-    const progressText = el('span', '', '클라우드로 가져오는 중…');
-    progressBox.append(svgIcon('cloud'), progressText);
+    const progressHead = el('div', 'cloud-import-progress-head');
+    const progressText = el('strong', '', '올리는 중…');
+    progressText.setAttribute('role', 'status');
+    const percentText = el('strong', 'cloud-import-percent', '');
+    progressHead.append(svgIcon('cloud'), progressText, percentText);
+    const meter = el('progress', 'cloud-import-meter');
+    meter.max = 100;
+    meter.setAttribute('aria-label', '파일 처리 진행률');
+    const metrics = el('div', 'cloud-import-metrics');
+    function metric(label) {
+      const item = el('div', 'cloud-import-metric');
+      const value = el('strong', '', '—');
+      item.append(el('span', 'small-muted', label), value);
+      metrics.append(item);
+      return value;
+    }
+    const filesValue = metric('처리한 파일');
+    const bytesValue = metric('용량');
+    const speedValue = metric('속도');
+    const etaValue = metric('남은 시간');
+    const detailText = el('p', 'small-muted cloud-import-progress-note');
+    const timeText = el('p', 'small-muted cloud-import-progress-note');
+    progressBox.append(progressHead, meter, metrics, detailText, timeText);
+
+    let activeTransfer = null, stopProgress = null, progressTimer = null;
+    let startedAt = 0, blobStartedAt = null, lastEventAt = 0;
+    let latest = null;
+    function duration(ms) {
+      const sec = Math.max(0, Math.ceil(ms / 1000));
+      return sec >= 60 ? Math.floor(sec / 60) + '분 ' + (sec % 60) + '초' : sec + '초';
+    }
+    function updateClock() {
+      if (!activeTransfer) return;
+      timeText.textContent = '경과 시간 ' + duration(Date.now() - startedAt) +
+        (Date.now() - lastEventAt > 8000 ? ' · 서버의 응답을 기다리고 있습니다.' : '');
+    }
+    function renderMetrics(event) {
+      if (!Number.isSafeInteger(event.blobsCompleted) || !Number.isSafeInteger(event.blobTotal) ||
+          !Number.isSafeInteger(event.bytesCompleted) || !Number.isSafeInteger(event.bytesTotal) ||
+          !Number.isSafeInteger(event.bytesUploaded)) return;
+      if (blobStartedAt === null) blobStartedAt = Date.now();
+      if (latest && event.blobsCompleted < latest.blobsCompleted) return;
+      latest = event;
+      const n = event.blobTotal;
+      const pct = n ? Math.min(100, Math.floor(event.blobsCompleted / n * 100)) : 100;
+      meter.value = pct;
+      percentText.textContent = pct + '%';
+      filesValue.textContent = event.blobsCompleted + ' / ' + n + '개';
+      bytesValue.textContent = formatBytes(event.bytesCompleted) + ' / ' + formatBytes(event.bytesTotal);
+      const elapsed = (Date.now() - blobStartedAt) / 1000;
+      const speed = elapsed > 0 ? event.bytesUploaded / elapsed : 0;
+      speedValue.textContent = elapsed >= 1 && speed > 0 ? formatBytes(speed) + '/s' : '—';
+      // Estimate from logical completion, including dedup; not a physical network speed or final save ETA.
+      etaValue.textContent = event.blobsCompleted >= n ? '거의 끝남' : elapsed >= 1 && event.bytesCompleted > 0
+        ? '약 ' + duration((event.bytesTotal - event.bytesCompleted) / event.bytesCompleted * elapsed * 1000) : '계산 중…';
+      detailText.textContent = event.deduplicatedCount ? '이미 올라가 있는 파일 ' + event.deduplicatedCount + '개는 건너뜁니다.' : '';
+    }
+    function endProgress() {
+      activeTransfer = null;
+      if (progressTimer !== null) clearInterval(progressTimer);
+      progressTimer = null;
+      stopProgress?.();
+      stopProgress = null;
+    }
+    function beginProgress() {
+      endProgress();
+      activeTransfer = globalThis.crypto.randomUUID();
+      startedAt = lastEventAt = Date.now();
+      blobStartedAt = null;
+      latest = null;
+      meter.removeAttribute('value');
+      percentText.textContent = '';
+      filesValue.textContent = bytesValue.textContent = speedValue.textContent = etaValue.textContent = '—';
+      detailText.textContent = '';
+      updateClock();
+      progressTimer = setInterval(updateClock, 1000);
+      progressTimer.unref?.();
+      stopProgress = client.subscribe?.(event => {
+        const p = event?.payload;
+        if (!activeTransfer || event?.type !== 'workspace' || p?.type !== 'transfer_progress' || p.transferId !== activeTransfer) return;
+        lastEventAt = Date.now();
+        updateClock();
+        if (p.phase === 'uploading_blobs') {
+          progressText.textContent = '파일을 올리는 중…';
+          renderMetrics(p);
+        } else if (p.phase === 'uploading') {
+          if (p.step === 1) progressText.textContent = '온라인 강의를 준비하는 중…';
+          if (p.step === 2) progressText.textContent = '파일 목록을 확인하는 중…';
+          if (p.step >= 3) {
+            progressText.textContent = '수업과 문제 정보를 저장하는 중…';
+            meter.removeAttribute('value');
+            percentText.textContent = '';
+            etaValue.textContent = '최종 저장 중';
+          }
+        }
+      });
+      return activeTransfer;
+    }
 
     const notice = el('p', 'field-warning');
     notice.setAttribute('role', 'alert');
     notice.hidden = true;
 
-    body.append(preserveNote, pickRow, titleInput.wrap, duplicateBox, progressBox, notice);
+    body.append(pickRow, titleInput.wrap, duplicateMsg, progressBox, notice);
 
-    const footer = el('footer', 'lesson-settings-foot');
-    const buttons = el('div', 'row-buttons');
     const cancelBtn = action('취소', () => finish(null), 'button subtle');
-    const submitBtn = el('button', 'button primary', '클라우드로 가져오기');
+    const submitBtn = el('button', 'button primary', '온라인 강의로 올리기');
     submitBtn.type = 'submit';
-    buttons.append(cancelBtn, submitBtn);
-    footer.append(buttons);
-    form.append(header, body, footer);
+    ui.setFooter({ buttons: [cancelBtn, submitBtn] });
 
     let pending = false;
     let closed = false;
@@ -271,6 +320,7 @@ export function openCloudImportDialog({ client = createCloudWorkspaceClient(), o
     function finish(result) {
       if (closed) return;
       closed = true;
+      endProgress();
       closeDialog(dialog, previous);
       resolve(result);
     }
@@ -292,14 +342,16 @@ export function openCloudImportDialog({ client = createCloudWorkspaceClient(), o
       event.preventDefault();
       runTask(async () => {
         progressBox.hidden = false;
-        progressText.textContent = '워크스페이스를 검증하고 클라우드로 업로드하는 중…';
+        progressText.textContent = '파일을 확인하는 중…';
+        const transferId = beginProgress();
         try {
           // Keys must match the main-process allowlist (electron/cloud/sync/ipc.cjs). An extra key such as the
           // old `onDuplicate` made every import fail with invalid_request before anything was sent.
           const payload = {
             path: selectedPath || undefined,
             title: titleInput.input.value.trim() || undefined,
-            ...(duplicateDetected ? { duplicateMode: duplicateMode.value } : {})
+            transferId,
+            ...(duplicateDetected ? { duplicateMode: 'create_copy' } : {})
           };
           const res = await client.importLocalWorkspace(payload);
           if (!res || res.canceled) {
@@ -310,30 +362,29 @@ export function openCloudImportDialog({ client = createCloudWorkspaceClient(), o
             progressBox.hidden = true;
             if (res.error?.code === 'duplicate_workspace') {
               duplicateDetected = true;
-              duplicateBox.hidden = false;
-              duplicateMsg.textContent = res.error?.message || '같은 이름 또는 ID의 워크스페이스가 클라우드에 이미 있습니다.';
-              submitBtn.textContent = '선택한 방식으로 다시 가져오기';
+              duplicateMsg.hidden = false;
+              duplicateMsg.textContent = '이미 올린 파일이거나 같은 이름의 강의가 있습니다. 계속하면 기존 강의는 그대로 두고 새 강의를 하나 더 만듭니다.';
+              submitBtn.textContent = '새 강의로 올리기';
               return;
             }
-            showErrorText(res.error?.message || '워크스페이스 가져오기에 실패했습니다.');
+            showErrorText(res.error?.message || '파일을 올리지 못했습니다.');
             return;
           }
-          toast('클라우드로 가져왔습니다. 원본 로컬 파일은 그대로 유지됩니다.', 'success');
+          toast('온라인 강의를 만들었습니다.', 'success');
           onImported?.(res);
           finish(res);
         } catch (error) {
           progressBox.hidden = true;
-          showErrorText(error?.message || '가져오기 중 오류가 발생했습니다.');
+          showErrorText(error?.message || '파일을 올리지 못했습니다.');
+        } finally {
+          endProgress();
         }
       });
     });
 
     dialog.addEventListener('cancel', event => { event.preventDefault(); if (!pending) finish(null); });
     dialog.addEventListener('close', () => finish(null));
-    dialog.append(form);
-    document.body.append(dialog);
-    if (typeof dialog.showModal === 'function') dialog.showModal();
-    else dialog.open = true;
+    ui.open();
     pickBtn.focus?.();
   });
 }
@@ -344,75 +395,55 @@ export function openCloudImportDialog({ client = createCloudWorkspaceClient(), o
 export function openSyncConflictDialog(conflict, { client = createCloudWorkspaceClient(), onResolved, canSaveCopy = true, isCurrent = () => true } = {}) {
   return new Promise(resolve => {
     const previous = document.activeElement;
-    const dialog = createDialog('app-settings-dialog cloud-conflict-dialog', { labelledBy: 'cloud-conflict-title' });
-    const wrap = el('div', 'lesson-settings-form cloud-conflict-wrap');
+    const ui = createOnlineDialog({
+      id: 'cloud-conflict-title', title: '어느 내용을 쓸까요?', className: 'cloud-version-dialog',
+      subtitle: '이 PC와 다른 곳에서 같은 강의를 따로 고쳤습니다. 고르기 전에는 아무 내용도 바뀌지 않습니다.'
+    });
+    const { dialog, body } = ui;
 
-    const header = el('header', 'add-problem-head');
-    const heading = el('h2', '', '동기화 충돌 해결');
-    heading.id = 'cloud-conflict-title';
-    header.append(
-      heading,
-      el('p', 'small-muted', '다른 기기에서 워크스페이스가 변경되었습니다. 교사의 데이터가 확인 없이 덮어써지지 않으므로 유지할 버전을 직접 선택해 주세요.')
-    );
-
-    const body = el('div', 'lesson-settings-body cloud-conflict-body');
-
-    const localInfo = conflict?.local || {};
-    const cloudInfo = conflict?.cloud || {};
-    const compareGrid = el('div', 'cloud-conflict-compare');
-
-    const renderVersionCard = (label, badgeText, info, cardClass) => {
-      const card = el('section', `cloud-conflict-card ${cardClass}`);
-      const cardHead = el('div', 'cloud-conflict-card-head');
-      cardHead.append(el('h3', '', label), createPill(badgeText, cardClass === 'is-local' ? 'info' : 'warn'));
+    const versionCard = (label, info, effect, button) => {
+      const card = el('section', 'cloud-version-card');
       const list = el('dl', 'cloud-conflict-meta');
       const add = (k, v) => { list.append(el('dt', '', k), el('dd', '', v)); };
-      add('리비전', info.revision !== undefined && info.revision !== null ? `저장본 ${info.revision}` : '—');
-      add('수정 시각', formatDateTime(info.updatedAt));
-      add('구성', `수업 ${info.lessonCount ?? 0}개 · 문제 ${info.problemCount ?? 0}개`);
+      add('마지막 수정', formatDateTime(info.updatedAt));
+      if (info.lessonCount !== undefined || info.problemCount !== undefined) add('내용', `수업 ${info.lessonCount ?? 0}개, 문제 ${info.problemCount ?? 0}개`);
       if (info.summary) add('요약', info.summary);
-      card.append(cardHead, list);
+      card.append(el('h3', '', label), list, el('p', 'small-muted', effect), button);
       return card;
     };
-
+    // Replacing what others may have saved online is the one choice that keeps no copy.
+    const keepLocalBtn = action('이 PC의 내용 사용', async () => {
+      if (pending || !await confirmAction('온라인 내용을 이 PC의 내용으로 바꿀까요?', '온라인 내용 바꾸기', {
+        detail: '다른 곳에서 고쳐 온라인에 저장한 내용은 사라집니다.', warning: true })) return;
+      await choose('keep_local', '이 PC의 내용을 온라인에 저장했습니다.');
+    }, 'button');
+    const useCloudBtn = action('온라인 내용 사용', () => choose('use_cloud', '온라인 내용을 불러왔습니다.'), 'button');
+    const compareGrid = el('div', 'cloud-version-compare');
     compareGrid.append(
-      renderVersionCard('로컬 버전 (이 PC)', '현재 작업본', localInfo, 'is-local'),
-      renderVersionCard('클라우드 버전', '다른 기기 변경본', cloudInfo, 'is-cloud')
+      versionCard('이 PC의 내용', conflict?.local || {}, '온라인에 저장된 내용을 이 PC의 내용으로 바꿉니다.', keepLocalBtn),
+      versionCard('온라인에 저장된 내용', conflict?.cloud || {}, '이 PC의 내용을 백업한 뒤 온라인 내용으로 바꿉니다.', useCloudBtn)
     );
     body.append(compareGrid);
 
     const diffs = Array.isArray(conflict?.diffs) ? conflict.diffs : [];
-    const diffSection = el('section', 'cloud-conflict-diffs');
-    diffSection.append(el('h3', 'cloud-conflict-subhead', '변경 사항 비교'));
-    if (!diffs.length) {
-      diffSection.append(el('p', 'small-muted', '수업·문제 메타데이터 또는 본문이 서로 다릅니다. 원하는 보존 방식을 선택하세요.'));
-    } else {
-      const diffList = el('ul', 'cloud-conflict-diff-list');
-      const CHANGE_LABELS = { added: '추가됨', modified: '수정됨', removed: '삭제됨' };
+    if (diffs.length) {
+      const diffSection = section('다른 부분', { detail: '이 PC의 내용과 비교한 온라인 내용입니다.' });
+      const diffList = el('div', 'online-list');
+      const CHANGE_LABELS = { added: '추가됨', modified: '다름', removed: '없음' };
       for (const item of diffs) {
-        const li = el('li', `cloud-conflict-diff-item is-${item.change || 'modified'}`);
-        li.append(
-          createPill(CHANGE_LABELS[item.change] || item.change || '변경', item.change === 'removed' ? 'warn' : 'info'),
-          el('span', 'cloud-conflict-diff-title', item.title || item.lessonTitle || item.id || '항목'),
-          ...(item.detail ? [el('span', 'small-muted', item.detail)] : [])
-        );
-        diffList.append(li);
+        const row = el('div', 'online-row'), main = el('div', 'online-row-main');
+        main.append(el('span', 'online-row-title', item.title || item.lessonTitle || item.id || '항목'));
+        if (item.detail) main.append(el('span', 'small-muted', item.detail));
+        row.append(main, createPill(CHANGE_LABELS[item.change] || '다름', item.change === 'removed' ? 'warn' : 'info'));
+        diffList.append(row);
       }
       diffSection.append(diffList);
+      body.append(diffSection);
     }
-    body.append(diffSection);
+    body.append(el('p', 'small-muted', canSaveCopy
+      ? '둘 다 남기면 이 PC의 내용은 새 파일로 저장하고, 강의는 온라인 내용으로 엽니다.'
+      : '공동 관리 강의에서는 별도 복사본을 만들 수 없습니다.'));
 
-    const safetyNote = el('p', 'small-muted cloud-conflict-safety',
-      '클라우드 버전을 불러오더라도 현재 로컬 작업본은 덮어쓰기 전에 자동으로 로컬 백업으로 안전하게 보관됩니다.');
-    body.append(safetyNote);
-    if (!canSaveCopy) body.append(el('p', 'small-muted', '공동 관리 워크스페이스에서는 별도 복사본을 만들 수 없습니다.'));
-
-    const notice = el('p', 'field-warning');
-    notice.setAttribute('role', 'alert');
-    notice.hidden = true;
-    body.append(notice);
-
-    const footer = el('footer', 'lesson-settings-foot cloud-conflict-footer');
     let pending = false;
     let closed = false;
 
@@ -424,12 +455,12 @@ export function openSyncConflictDialog(conflict, { client = createCloudWorkspace
     }
 
     const buttons = [];
-    async function choose(strategy, label) {
+    async function choose(strategy, done) {
       if (pending || closed) return;
       if (!isCurrent()) { finish(null); return; }
       pending = true;
       for (const b of buttons) b.disabled = true;
-      notice.hidden = true;
+      ui.clearError();
       try {
         const res = await client.resolveConflict({
           workspaceId: conflict?.workspaceId,
@@ -437,44 +468,31 @@ export function openSyncConflictDialog(conflict, { client = createCloudWorkspace
         });
         if (!isCurrent()) { finish(null); return; }
         if (res && res.ok === false) {
-          notice.textContent = res.error?.message || `${label} 처리에 실패했습니다. 다시 시도해 주세요.`;
-          notice.hidden = false;
+          ui.showError('처리하지 못했습니다', res.error?.message || '잠시 후 다시 시도하세요.');
           return;
         }
-        toast(`${label} 완료`, 'success');
+        if (res?.canceled) return; // no file was chosen for the copy: nothing was resolved
+        toast(done, 'success');
         onResolved?.({ strategy, result: res });
         finish({ strategy, result: res });
       } catch (error) {
         if (!isCurrent()) { finish(null); return; }
-        notice.textContent = error?.message || `${label} 처리에 실패했습니다.`;
-        notice.hidden = false;
+        ui.showError('처리하지 못했습니다', error?.message || '잠시 후 다시 시도하세요.');
       } finally {
         pending = false;
         if (!closed) for (const b of buttons) b.disabled = false;
       }
     }
 
-    const keepLocalBtn = action('로컬 버전 보존', () => choose('keep_local', '로컬 버전 보존'), 'button primary');
-    const useCloudBtn = action('클라우드 버전 불러오기', () => choose('use_cloud', '클라우드 버전 불러오기'), 'button');
-    const saveCopyBtn = canSaveCopy ? action('별도 복사본 저장', () => choose('save_copy', '별도 복사본 저장'), 'button subtle', 'copy') : null;
+    const saveCopyBtn = canSaveCopy ? action('둘 다 남기기', () => choose('save_copy', '이 PC의 내용을 파일로 저장하고 온라인 내용을 불러왔습니다.'), 'button primary', 'copy') : null;
     const cancelBtn = action('나중에 결정', () => finish(null), 'button subtle');
-    buttons.push(keepLocalBtn, useCloudBtn, cancelBtn);
-    if (saveCopyBtn) buttons.push(saveCopyBtn);
-
-    const actionGroup = el('div', 'row-buttons cloud-conflict-actions');
-    actionGroup.append(cancelBtn);
-    if (saveCopyBtn) actionGroup.append(saveCopyBtn);
-    actionGroup.append(useCloudBtn, keepLocalBtn);
-    footer.append(actionGroup);
-    wrap.append(header, body, footer);
+    buttons.push(...[keepLocalBtn, useCloudBtn, cancelBtn, saveCopyBtn].filter(Boolean));
+    ui.setFooter({ buttons: [cancelBtn, saveCopyBtn] });
 
     dialog.addEventListener('cancel', event => { event.preventDefault(); if (!pending) finish(null); });
     dialog.addEventListener('close', () => finish(null));
-    dialog.append(wrap);
-    document.body.append(dialog);
-    if (typeof dialog.showModal === 'function') dialog.showModal();
-    else dialog.open = true;
-    keepLocalBtn.focus?.();
+    ui.open();
+    cancelBtn.focus?.();
   });
 }
 
@@ -495,6 +513,7 @@ export function renderCloudWorkspaceManager(host, {
   onImportLocal,
   backLabel = '뒤로',
   backIcon = 'back',
+  showTitle = true,
   collaborationReview = null
 } = {}) {
   clear(host);
@@ -518,12 +537,15 @@ export function renderCloudWorkspaceManager(host, {
   let loading = true;
   let loadError = '';
   let busyId = null;
+  // Checked rows of the current tab, and the progress of a batch over them.
+  const selected = new Set();
+  let batch = null, shown = [], rowChecks = new Map();
   let disposed = false;
   let loadGeneration = 0, accountGeneration = 0;
   const accountKey = a => a?.signedIn ? JSON.stringify([a.loginGeneration??null,a.email??null]) : 'signed-out';
   const currentAccount = g => !disposed && g === accountGeneration;
   function invalidateAccount(next){
-    accountGeneration++;loadGeneration++;items=[];entitlements=null;usage=null;busyId=null;
+    accountGeneration++;loadGeneration++;items=[];entitlements=null;usage=null;busyId=null;batch=null;selected.clear();
     authState=next;loadError='';loading=false;
     if(review) clearReviewBinding();
     paintQuota();paintList();
@@ -538,11 +560,11 @@ export function renderCloudWorkspaceManager(host, {
   if (typeof onBack === 'function') {
     titleGroup.append(action(backLabel, onBack, 'button subtle compact', backIcon));
   }
-  titleGroup.append(el('h1', '', '온라인 강의'));
+  if (showTitle) titleGroup.append(el('h1', '', '온라인 강의'));
 
   const headerActions = el('div', 'row-buttons cloud-manager-actions');
   const createBtn = action('새 강의', () => onCreateNew?.(), 'button primary compact', 'plus');
-  const importBtn = action('PC 파일 가져오기', () => {
+  const importBtn = action('PC 파일 올리기', () => {
     if (typeof onImportLocal === 'function') onImportLocal();
     else openCloudImportDialog({ client, onImported: () => void load() });
   }, 'button subtle compact', 'import');
@@ -550,17 +572,14 @@ export function renderCloudWorkspaceManager(host, {
   headerActions.append(createBtn, importBtn, refreshBtn);
   header.append(titleGroup, headerActions);
 
-  // Tabs (내 워크스페이스 / 휴지통)
-  const tabBar = el('div', 'cloud-manager-tabs');
-  tabBar.setAttribute('role', 'tablist');
+  // 내 강의 / 휴지통: a filter of the same list, at the start of its toolbar.
+  const tabBar = el('div', 'online-segmented');
+  tabBar.setAttribute('role', 'group');
   tabBar.setAttribute('aria-label', '온라인 강의 보기');
-  const activeTabBtn = el('button', 'cloud-manager-tab', '내 강의');
+  const activeTabBtn = el('button', 'online-segment', '내 강의');
   activeTabBtn.type = 'button';
-  activeTabBtn.setAttribute('role', 'tab');
-  const trashTabBtn = el('button', 'cloud-manager-tab', '휴지통');
+  const trashTabBtn = el('button', 'online-segment', '휴지통');
   trashTabBtn.type = 'button';
-  trashTabBtn.setAttribute('role', 'tab');
-  trashTabBtn.append(svgIcon('trash'));
   tabBar.append(activeTabBtn, trashTabBtn);
 
   // Quota host
@@ -572,10 +591,11 @@ export function renderCloudWorkspaceManager(host, {
 
   // Search & Sort toolbar
   const toolbar = el('div', 'cloud-manager-toolbar');
+  toolbar.append(tabBar);
   const searchWrap = el('div', 'cloud-manager-search-wrap');
   const searchInput = el('input', 'field-input cloud-manager-search');
   searchInput.type = 'search';
-  searchInput.placeholder = '강의 검색…';
+  searchInput.placeholder = '강의 이름 검색';
   searchInput.setAttribute('aria-label', '온라인 강의 검색');
   searchInput.addEventListener('input', () => {
     query = searchInput.value;
@@ -611,19 +631,19 @@ export function renderCloudWorkspaceManager(host, {
     }
   }
 
+  const selectionHost = el('div', 'cloud-selection-bar');
+  selectionHost.hidden = true;
   const listHost = el('div', 'cloud-manager-list-host');
-  container.append(header, tabBar, quotaHost, bannerHost, toolbar, listHost);
+  container.append(header, bannerHost, toolbar, selectionHost, listHost, quotaHost);
   host.append(container);
 
   function syncTabButtons() {
-    activeTabBtn.classList.toggle('active', activeTab === 'active');
-    activeTabBtn.setAttribute('aria-selected', String(activeTab === 'active'));
-    trashTabBtn.classList.toggle('active', activeTab === 'trash');
-    trashTabBtn.setAttribute('aria-selected', String(activeTab === 'trash'));
+    activeTabBtn.setAttribute('aria-pressed', String(activeTab === 'active'));
+    trashTabBtn.setAttribute('aria-pressed', String(activeTab === 'trash'));
   }
 
-  activeTabBtn.addEventListener('click', () => { if (activeTab !== 'active') { activeTab = 'active'; void load(); } });
-  trashTabBtn.addEventListener('click', () => { if (activeTab !== 'trash') { activeTab = 'trash'; void load(); } });
+  activeTabBtn.addEventListener('click', () => { if (activeTab !== 'active') { activeTab = 'active'; items = []; selected.clear(); void load(); } });
+  trashTabBtn.addEventListener('click', () => { if (activeTab !== 'trash') { activeTab = 'trash'; items = []; selected.clear(); void load(); } });
 
   function paintBanner() {
     clear(bannerHost);
@@ -631,7 +651,7 @@ export function renderCloudWorkspaceManager(host, {
       bannerHost.hidden = false;
       bannerHost.append(
         svgIcon('cloudOff'),
-        el('span', '', '현재 오프라인 상태입니다. 강의 목록을 새로 가져오지 못할 수 있으며, 열려 있는 강의 편집은 계속 저장됩니다.')
+        el('span', '', '인터넷에 연결되어 있지 않습니다. 목록이 최신이 아닐 수 있습니다. 열어 둔 강의는 계속 편집할 수 있습니다.')
       );
       return;
     }
@@ -643,14 +663,11 @@ export function renderCloudWorkspaceManager(host, {
       clear(quotaHost);
       return;
     }
-    renderStorageQuotaCard(quotaHost, computeQuotaSummary(entitlements, usage), {
-      compact: true,
-      onRefresh: () => void load({ checkStatus: true })
-    });
+    renderStorageQuotaCard(quotaHost, computeQuotaSummary(entitlements, usage), { compact: true });
   }
 
   async function runRowAction(item, task) {
-    if (busyId || disposed || loading || !authState?.signedIn || !items.includes(item)) return;
+    if (busyId || batch || disposed || loading || !authState?.signedIn || !items.includes(item)) return;
     const g=accountGeneration;
     const current=()=>currentAccount(g);
     busyId=item.id;
@@ -659,54 +676,129 @@ export function renderCloudWorkspaceManager(host, {
     finally { if(current()){busyId=null;paintList();} }
   }
 
+  // The four actions a selection can have. `allowed` mirrors the buttons of a single row.
+  const capability = (item, name) => !review || Boolean(collaborationCapabilities(item)[name]);
+  const restorable = item => review ? item.canRestore === true : item.canRestore !== false;
+  const BATCH = {
+    duplicate: { label: '복제', icon: 'copy', run: item => client.duplicateWorkspace({ workspaceId: item.id }), allowed: item => capability(item, 'clone'),
+      working: '복제하는 중', done: n => `강의 ${n}개를 복제했습니다.`, denied: '복제할 수 없는 강의가 선택되어 있습니다.' },
+    trash: { label: '휴지통으로 옮기기', icon: 'trash', danger: true, run: item => client.deleteWorkspace({ workspaceId: item.id }), allowed: item => capability(item, 'remove'),
+      working: '휴지통으로 옮기는 중', done: n => `강의 ${n}개를 휴지통으로 옮겼습니다.`, denied: '옮길 수 없는 강의가 선택되어 있습니다.',
+      ask: list => [`강의 ${list.length}개를 휴지통으로 옮길까요?`, '휴지통으로 옮기기', `${titleList(list)}\n\n게시한 강의는 학생이 열 수 없게 됩니다. 휴지통에서 되돌릴 수 있으며, 이 PC에 저장한 파일은 지워지지 않습니다.`] },
+    restore: { label: '되돌리기', icon: 'history', run: item => client.restoreWorkspace({ workspaceId: item.id }), allowed: restorable,
+      working: '되돌리는 중', done: n => `강의 ${n}개를 되돌렸습니다.`, denied: '되돌릴 수 있는 기간이 지난 강의가 선택되어 있습니다.' },
+    purge: { label: '영구 삭제', icon: 'trash', danger: true, run: item => client.purgeWorkspace({ workspaceId: item.id }), allowed: () => true,
+      working: '영구 삭제하는 중', done: n => `강의 ${n}개를 영구 삭제했습니다.`,
+      ask: list => [list.length === 1 ? `「${list[0].title}」 강의를 영구 삭제할까요?` : `강의 ${list.length}개를 영구 삭제할까요?`, '영구 삭제',
+        `${list.length === 1 ? '' : `${titleList(list)}\n\n`}수업과 문제, 학생 참여 기록, 제출한 코드와 성적이 온라인에서 모두 지워지며 되돌릴 수 없습니다. 이 PC에 저장한 파일은 지워지지 않습니다.`] }
+  };
+
+  /** One question for the whole batch, then one lecture at a time. Lectures that failed stay selected. */
+  async function runBatch(name, targets) {
+    const job = BATCH[name];
+    if (busyId || batch || disposed || loading || !authState?.signedIn || !targets.length) return;
+    if (!targets.every(item => items.includes(item) && job.allowed(item))) return;
+    const g = accountGeneration, current = () => currentAccount(g);
+    batch = { name, done: 0, total: targets.length, asking: Boolean(job.ask) };
+    paintList();
+    let finished = 0, firstError = '';
+    try {
+      if (job.ask) {
+        const [message, label, detail] = job.ask(targets);
+        if (!await confirmAction(message, label, { detail, warning: true }) || !current()) return;
+        batch.asking = false;
+        paintSelection();
+      }
+      for (const item of targets) {
+        const res = await job.run(item);
+        if (!current()) return;
+        if (res?.ok === false) {
+          firstError ||= res.error?.message || '요청을 처리하지 못했습니다.';
+          if (BATCH_STOP_CODES.has(res.error?.code)) break;
+        } else { finished++; selected.delete(item.id); }
+        batch.done++;
+        paintSelection();
+      }
+      if (firstError) toast(finished ? `${targets.length}개 중 ${finished}개만 처리했습니다. ${firstError}` : firstError, finished ? 'warning' : 'error');
+      else toast(job.done(finished), 'success');
+    } finally {
+      if (current()) {
+        batch = null;
+        if (finished) await load(); else paintList();
+      }
+    }
+  }
+
+  // Painted on its own so that checking a row keeps the keyboard focus on its checkbox.
+  function paintSelection() {
+    clear(selectionHost);
+    selectionHost.hidden = !shown.length;
+    if (!shown.length) return;
+    const targets = shown.filter(item => selected.has(item.id));
+    for (const [id, { check, row }] of rowChecks) {
+      check.checked = selected.has(id);
+      if (row.classList.contains('is-selected') !== check.checked) row.classList.toggle('is-selected', check.checked);
+    }
+    const all = el('label', 'cloud-selection-all'), box = el('input');
+    box.type = 'checkbox';
+    box.checked = targets.length === shown.length;
+    box.indeterminate = targets.length > 0 && !box.checked;
+    box.disabled = loading || Boolean(batch || busyId);
+    box.setAttribute('aria-label', '보이는 강의 모두 선택');
+    box.addEventListener('change', () => {
+      for (const item of shown) { if (box.checked) selected.add(item.id); else selected.delete(item.id); }
+      paintSelection();
+      selectionHost.querySelector?.('input')?.focus();
+    });
+    const count = el('span', 'cloud-selection-count', batch && !batch.asking ? `${BATCH[batch.name].working}… ${batch.done}/${batch.total}`
+      : targets.length ? `${targets.length}개 선택` : '전체 선택');
+    count.setAttribute('role', 'status');
+    all.append(box, count);
+    selectionHost.append(all);
+    if (!targets.length) return;
+    const buttons = el('div', 'cloud-selection-actions');
+    for (const name of activeTab === 'trash' ? ['restore', 'purge'] : ['duplicate', 'trash']) {
+      const job = BATCH[name], button = action(job.label, () => runBatch(name, targets), `button subtle compact${job.danger ? ' danger' : ''}`, job.icon);
+      const denied = !targets.every(job.allowed);
+      button.disabled = denied || box.disabled;
+      if (denied) button.title = job.denied;
+      buttons.append(button);
+    }
+    const clearBtn = action('선택 해제', () => { selected.clear(); paintSelection(); }, 'button subtle compact', 'close');
+    clearBtn.disabled = box.disabled;
+    buttons.append(clearBtn);
+    selectionHost.append(buttons);
+  }
+
   function paintList() {
+    shown = []; rowChecks = new Map();
+    paintRows();
+    if (!disposed) paintSelection();
+  }
+
+  function paintRows() {
     if (disposed) return;
     syncTabButtons();
     if(inboxBtn)inboxBtn.disabled=loading||!authState?.signedIn||Boolean(loadError)||(boundReview&&!reviewPort?.isCurrent());
     paintBanner();
     clear(listHost);
 
-    if (loading) {
-      const loadingBox = el('div', 'empty-message cloud-manager-loading');
-      loadingBox.setAttribute('role', 'status');
-      loadingBox.append(el('strong', '', '온라인 강의를 불러오는 중…'),
-        el('p', 'small-muted', '잠시만 기다려 주세요.'));
-      listHost.append(loadingBox);
-      return;
-    }
+    // A reload keeps the list in place (its buttons wait); only the first load shows the spinner.
+    if (loading && !items.length) { listHost.append(loadingState('온라인 강의를 불러오는 중…')); return; }
 
     if (authState && !authState.configured) {
-      const box = el('div', 'empty-message cloud-manager-empty');
-      box.append(
-        el('strong', '', '이 버전에서는 아직 온라인 계정이 설정되지 않았습니다'),
-        el('p', 'small-muted', '로컬 워크스페이스(.classworkspace) 만들기·열기·채점 등 모든 오프라인 기능은 그대로 사용할 수 있습니다.')
-      );
-      listHost.append(box);
+      listHost.append(emptyState('이 버전에서는 온라인 강의를 쓸 수 없습니다.', '이 PC의 파일로 수업을 만들고 채점하는 기능은 그대로 쓸 수 있습니다.'));
       return;
     }
-
     if (authState && !authState.signedIn) {
-      const box = el('div', 'empty-message cloud-manager-empty');
-      box.append(
-        el('strong', '', 'ClassTime 계정에 로그인하면 온라인 강의를 만들고 관리할 수 있습니다'),
-        el('p', 'small-muted', '로그인하지 않아도 로컬 파일로 수업을 만들고 학생에게 배포할 수 있습니다.'),
-        ...(typeof onOpenAccount === 'function'
-          ? [action('ClassTime 계정 로그인', onOpenAccount, 'button primary', 'user')]
-          : [])
-      );
-      listHost.append(box);
+      listHost.append(emptyState('ClassTime 계정에 로그인하면 온라인 강의를 만들고 관리할 수 있습니다.', '로그인하지 않아도 이 PC의 파일로 수업을 만들고 나눠 줄 수 있습니다.',
+        typeof onOpenAccount === 'function' ? action('ClassTime 계정 로그인', onOpenAccount, 'button primary', 'user') : null));
       return;
     }
-
     if (loadError) {
-      const errBox = el('div', 'empty-message cloud-manager-error');
-      errBox.setAttribute('role', 'alert');
-      errBox.append(
-        el('strong', '', '온라인 강의 목록을 불러오지 못했습니다'),
-        el('p', 'small-muted', loadError),
-        action('다시 시도', () => void load({ checkStatus: true }), 'button primary compact', 'refresh')
-      );
-      listHost.append(errBox);
+      const box = emptyState('온라인 강의 목록을 불러오지 못했습니다.', loadError, action('다시 시도', () => void load({ checkStatus: true }), 'button', 'refresh'));
+      box.setAttribute('role', 'alert');
+      listHost.append(box);
       return;
     }
 
@@ -717,35 +809,29 @@ export function renderCloudWorkspaceManager(host, {
     });
 
     if (!visible.length) {
-      const empty = el('div', 'empty-message cloud-manager-empty');
-      if (review && activeTab === 'active' && scope !== 'all') {
-        empty.append(el('strong','','해당 구분의 강의가 없습니다'));
-      } else if (query.trim()) {
-        empty.append(
-          el('strong', '', '검색 결과가 없습니다'),
-          el('p', 'small-muted', `‘${query.trim()}’과 일치하는 워크스페이스를 찾지 못했습니다.`)
-        );
-      } else if (activeTab === 'trash') {
-        empty.append(
-          el('strong', '', '휴지통이 비어 있습니다'),
-          el('p', 'small-muted', '삭제한 강의는 휴지통에 보관되며 여기에서 복구할 수 있습니다.')
-        );
-      } else {
-        empty.append(
-          el('strong', '', '아직 온라인 강의가 없습니다'),
-          el('p', 'small-muted', '[새 강의]로 강의를 만들거나, 이 PC의 .classworkspace 파일을 가져와 온라인 강의로 바꿀 수 있습니다.')
-        );
-      }
-      listHost.append(empty);
+      if (query.trim()) listHost.append(emptyState('검색 결과가 없습니다.', `‘${query.trim()}’이(가) 들어간 강의를 찾지 못했습니다.`));
+      else if (review && activeTab === 'active' && scope !== 'all') listHost.append(emptyState('이 구분에 해당하는 강의가 없습니다.'));
+      else if (activeTab === 'trash') listHost.append(emptyState('휴지통이 비어 있습니다.', '삭제한 강의는 여기에서 되돌릴 수 있습니다.'));
+      else listHost.append(emptyState('아직 온라인 강의가 없습니다.', '새 강의를 만들거나 이 PC의 .classworkspace 파일을 올려 시작하세요.',
+        onCreateNew ? action('첫 강의 만들기', () => onCreateNew(), 'button primary', 'plus') : null));
       return;
     }
 
-    const list = el('div', 'cloud-workspace-list');
+    const list = el('div', 'cloud-workspace-list is-lectures');
+    // A row hidden by the search or a filter must not be part of a batch the teacher cannot see.
+    shown = visible;
+    for (const id of [...selected]) if (!visible.some(item => item.id === id)) selected.delete(id);
     for (const item of visible) {
       const row = el('article', 'cloud-workspace-row');
       row.dataset.workspaceId = item.id;
-      const rowBusy = busyId === item.id;
+      const rowBusy = loading || Boolean(batch) || busyId === item.id;
       const cap = review ? collaborationCapabilities(item) : null;
+      const check = el('input', 'cloud-workspace-check');
+      check.type = 'checkbox';
+      check.disabled = rowBusy;
+      check.setAttribute('aria-label', `「${item.title || '제목 없는 강의'}」 선택`);
+      check.addEventListener('change', () => { if (check.checked) selected.add(item.id); else selected.delete(item.id); paintSelection(); });
+      rowChecks.set(item.id, { check, row });
 
       const main = el('div', 'cloud-workspace-row-main');
       const titleRow = el('div', 'cloud-workspace-row-title');
@@ -758,11 +844,12 @@ export function renderCloudWorkspaceManager(host, {
           pendingCount: item.pendingCount || 0,
           lastError: item.lastError || ''
         });
-        const syncPill = createPill(sync.shortLabel, sync.tone, sync.icon);
-        syncPill.title = sync.detail;
-        titleRow.append(syncPill);
-      } else {
-        titleRow.append(createPill('휴지통', 'warn', 'trash'));
+        // Saved is the normal state; only what needs attention is marked.
+        if (sync.code !== 'saved') {
+          const syncPill = createPill(sync.shortLabel, sync.tone, sync.icon);
+          syncPill.title = sync.detail;
+          titleRow.append(syncPill);
+        }
       }
       main.append(titleRow);
 
@@ -771,16 +858,16 @@ export function renderCloudWorkspaceManager(host, {
       }
 
       const meta = el('div', 'cloud-workspace-row-meta');
-      meta.append(
-        el('span', '', `수업 ${item.lessonCount ?? 0} · 문제 ${item.problemCount ?? 0}`),
-        el('span', '', formatBytes(item.sizeBytes ?? 0)),
-        el('span', '', `수정 ${formatRelativeTime(item.updatedAt)}`),
-        el('span', '', `생성 ${formatDateTime(item.createdAt)}`)
-      );
-      if (activeTab === 'trash' && item.deletedAt) {
-        meta.append(el('span', '', `삭제 ${formatDateTime(item.deletedAt)}`));
-      }
+      if (item.lessonCount != null && item.problemCount != null) meta.append(el('span', '', `수업 ${item.lessonCount}개 · 문제 ${item.problemCount}개`));
+      if (activeTab === 'trash') {
+        if (item.deletedAt) meta.append(el('span', '', `${formatDateTime(item.deletedAt)} 삭제`));
+        if (item.canRestore === false) meta.append(el('span', '', '되돌릴 수 있는 기간이 지남'));
+        else if (item.retainUntil) meta.append(el('span', '', `${formatDateTime(item.retainUntil)}까지 되돌릴 수 있음`));
+      } else meta.append(el('span', '', `${formatRelativeTime(item.updatedAt)} 수정`));
+      if (item.sizeBytes != null) meta.append(el('span', '', formatBytes(item.sizeBytes)));
       main.append(meta);
+      const languages = languageBar(item.languages);
+      if (languages) main.append(languages);
 
       const rowActions = el('div', 'cloud-workspace-row-actions');
       if (activeTab === 'active') {
@@ -788,52 +875,53 @@ export function renderCloudWorkspaceManager(host, {
           if (cap && !cap.open) return;
           const res = await client.openWorkspace({ workspaceId: item.id });
           if (!current()) return;
-          if (res?.ok === false) { toast(res.error?.message || '워크스페이스를 열지 못했습니다.', 'error'); return; }
+          if (res?.ok === false) { toast(res.error?.message || '강의를 열지 못했습니다.', 'error'); return; }
           await onOpenWorkspace?.(res);
-        }), 'button primary compact', 'folderOpen');
+        }), 'button compact', 'folderOpen');
+        if (busyId === item.id) openBtn.textContent = '처리하는 중…';
 
-        const renameBtn = action('이름 변경', () => runRowAction(item, async (current) => {
+        const renameBtn = action('이름 바꾸기', () => runRowAction(item, async (current) => {
           if (cap && !cap.edit) return;
           const nextTitle = await promptRenameDialog(item.title);
           if (!current() || !nextTitle || nextTitle === item.title) return;
           const res = await client.renameWorkspace({ workspaceId: item.id, title: nextTitle });
           if (!current()) return;
-          if (res?.ok === false) { toast(res.error?.message || '이름을 변경하지 못했습니다.', 'error'); return; }
+          if (res?.ok === false) { toast(res.error?.message || '이름을 바꾸지 못했습니다.', 'error'); return; }
           item.title = nextTitle;
           item.updatedAt = new Date().toISOString();
-          toast('워크스페이스 이름을 변경했습니다.', 'success');
+          toast('강의 이름을 바꿨습니다.', 'success');
         }), 'button subtle compact', 'edit');
 
         const dupBtn = action('복제', () => runRowAction(item, async (current) => {
           if (cap && !cap.clone) return;
           const res = await client.duplicateWorkspace({ workspaceId: item.id });
           if (!current()) return;
-          if (res?.ok === false) { toast(res.error?.message || '워크스페이스를 복제하지 못했습니다.', 'error'); return; }
-          toast('워크스페이스를 복제했습니다.', 'success');
+          if (res?.ok === false) { toast(res.error?.message || '강의를 복제하지 못했습니다.', 'error'); return; }
+          toast('강의를 복제했습니다.', 'success');
           await load();
         }), 'button subtle compact', 'copy');
 
-        const exportBtn = action('로컬 내보내기', () => runRowAction(item, async (current) => {
+        const exportBtn = action('PC 파일로 저장', () => runRowAction(item, async (current) => {
           if (cap && !cap.export) return;
           const res = await client.exportLocalWorkspace({ workspaceId: item.id });
           if (!current()) return;
           if (res?.canceled) return;
-          if (res?.ok === false) { toast(res.error?.message || '내보내기에 실패했습니다.', 'error'); return; }
-          toast(res?.path ? `.classworkspace 파일로 내보냈습니다: ${res.path}` : '.classworkspace 파일로 내보냈습니다.', 'success');
+          if (res?.ok === false) { toast(res.error?.message || '파일로 저장하지 못했습니다.', 'error'); return; }
+          toast(res?.path ? `PC 파일로 저장했습니다: ${res.path}` : 'PC 파일로 저장했습니다.', 'success');
         }), 'button subtle compact', 'export');
 
         const delBtn = action('삭제', () => runRowAction(item, async (current) => {
           if (cap && !cap.remove) return;
-          if (!await confirmAction(`‘${item.title}’ 워크스페이스를 휴지통으로 이동할까요?`, '휴지통으로 이동', {
-            detail: '휴지통에서 복구할 수 있습니다. 로컬에 이미 내려받은 파일은 삭제되지 않습니다.',
+          if (!await confirmAction(`「${item.title}」 강의를 휴지통으로 옮길까요?`, '휴지통으로 옮기기', {
+            detail: '게시한 강의는 학생이 열 수 없게 됩니다. 휴지통에서 되돌릴 수 있으며, 이 PC에 저장한 파일은 지워지지 않습니다.',
             warning: true
           }) || !current()) return;
           const res = await client.deleteWorkspace({ workspaceId: item.id });
           if (!current()) return;
           if (res?.ok === false) { toast(res.error?.message || '삭제하지 못했습니다.', 'error'); return; }
-          toast('휴지통으로 이동했습니다.', 'info');
+          toast('휴지통으로 옮겼습니다.', 'success');
           await load();
-        }), 'button danger compact', 'trash');
+        }), 'button subtle danger compact', 'trash');
 
         for (const b of [openBtn, renameBtn, dupBtn, exportBtn, delBtn]) b.disabled = rowBusy;
         if (cap) {
@@ -843,42 +931,35 @@ export function renderCloudWorkspaceManager(host, {
           exportBtn.disabled ||= !cap.export;
           delBtn.disabled ||= !cap.remove;
         }
-        // One primary action per row; the rest sit in a keyboard-reachable disclosure.
-        const more = el('details', 'cloud-row-more');
-        const moreSummary = el('summary', 'button subtle compact', '더 보기');
-        moreSummary.setAttribute('aria-label', `${item.title || '강의'} 작업 더 보기`);
-        const moreMenu = el('div', 'cloud-row-more-menu');
-        moreMenu.append(renameBtn, dupBtn, exportBtn, delBtn);
-        more.append(moreSummary, moreMenu);
-        moreMenu.addEventListener('click', () => { more.open = false; });
-        more.addEventListener('focusout', event => { if (!more.contains?.(event.relatedTarget)) more.open = false; });
-        more.addEventListener('keydown', event => { if (event.key === 'Escape' && more.open) { more.open = false; moreSummary.focus?.(); } });
-        rowActions.append(openBtn, more);
+        // One main action per row; the rest sit in a keyboard-reachable disclosure.
         const rowDialogs=dialogs();
-        if (cap?.invite && typeof rowDialogs?.onInvite === 'function') {
-          const inviteBtn = action('교사 초대',()=>runRowAction(item,()=>rowDialogs.onInvite({workspaceId:item.id,title:item.title})),'button subtle compact');
-          inviteBtn.disabled=rowBusy;
-          rowActions.append(inviteBtn);
-        }
-        if (cap?.invite && typeof rowDialogs?.onRoster === 'function') {
-          const rosterBtn = action('공동 관리 교사',()=>runRowAction(item,()=>rowDialogs.onRoster({workspaceId:item.id,title:item.title})),'button subtle compact');
-          rosterBtn.disabled=rowBusy;
-          rowActions.append(rosterBtn);
-        }
+        const teacherBtn=(label,open)=>{
+          const button=action(label,()=>runRowAction(item,()=>open({workspaceId:item.id,title:item.title})),'button subtle compact','user');
+          button.disabled=rowBusy;
+          return button;
+        };
+        rowActions.append(openBtn, moreMenu(`${item.title || '강의'} 작업 더 보기`, [
+          renameBtn, dupBtn, exportBtn,
+          cap?.invite && typeof rowDialogs?.onInvite === 'function' && teacherBtn('교사 초대', rowDialogs.onInvite),
+          cap?.invite && typeof rowDialogs?.onRoster === 'function' && teacherBtn('공동 관리 교사', rowDialogs.onRoster),
+          delBtn
+        ]));
       } else {
-        const restoreBtn = action('복구', () => runRowAction(item, async (current) => {
-          if (review && item.canRestore !== true) return;
+        const restoreBtn = action('되돌리기', () => runRowAction(item, async (current) => {
+          if (!restorable(item)) return;
           const res = await client.restoreWorkspace({ workspaceId: item.id });
           if (!current()) return;
-          if (res?.ok === false) { toast(res.error?.message || '복구하지 못했습니다.', 'error'); return; }
-          toast('워크스페이스를 복구했습니다.', 'success');
+          if (res?.ok === false) { toast(res.error?.message || '강의를 되돌리지 못했습니다.', 'error'); return; }
+          toast('강의를 되돌렸습니다.', 'success');
           await load();
-        }), 'button primary compact', 'history');
-        restoreBtn.disabled = rowBusy || (review && item.canRestore !== true);
-        rowActions.append(restoreBtn);
+        }), 'button compact', 'history');
+        restoreBtn.disabled = rowBusy || !restorable(item);
+        const purgeBtn = action('영구 삭제', () => runBatch('purge', [item]), 'button subtle danger compact', 'trash');
+        purgeBtn.disabled = rowBusy;
+        rowActions.append(restoreBtn, purgeBtn);
       }
 
-      row.append(main, rowActions);
+      row.append(check, main, rowActions);
       list.append(row);
     }
     listHost.append(list);
@@ -900,7 +981,7 @@ export function renderCloudWorkspaceManager(host, {
       ]);
       if (!current()) return;
       if(authState && accountKey(authState)!==accountKey(nextAuth)){
-        accountGeneration++;items=[];entitlements=null;usage=null;busyId=null;
+        accountGeneration++;items=[];entitlements=null;usage=null;busyId=null;batch=null;selected.clear();
         if(review) clearReviewBinding();
       }
       authState = nextAuth;
@@ -928,7 +1009,7 @@ export function renderCloudWorkspaceManager(host, {
         }});
       }
       const [listRes, entRes, quotaRes] = await Promise.all([
-        activeTab === 'trash' ? client.listTrash() : client.listWorkspaces(),
+        listAll(activeTab === 'trash' ? client.listTrash : client.listWorkspaces),
         client.getEntitlements().catch(() => null),
         client.getQuota().catch(() => null)
       ]);

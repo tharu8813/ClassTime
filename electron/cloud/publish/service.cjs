@@ -207,7 +207,7 @@ function createCloudPublishService({
       if (syncInfo?.hasConflict) {
         result.issues.unshift({
           level: 'error',
-          message: '클라우드 동기화 충돌을 먼저 해결해야 게시할 수 있습니다.'
+          message: '다른 곳에서 고친 내용이 있습니다. 먼저 어느 내용을 쓸지 고른 뒤 게시하세요.'
         });
         result.valid = false;
       }

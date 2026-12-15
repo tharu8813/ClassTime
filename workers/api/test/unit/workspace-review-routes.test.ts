@@ -54,6 +54,8 @@ describe('existing workspace routes in isolated multi-teacher mode',()=>{
   expect((await f.request('/'+ws,'DELETE')).status).toBe(404);
   expect((await f.request('/'+ws+':clone','POST',{}, {'Idempotency-Key':crypto.randomUUID()})).status).toBe(404);
   expect((await f.request('/'+ws+':restore','POST',undefined,{'Idempotency-Key':crypto.randomUUID()})).status).toBe(404);
+  expect((await f.request('/'+ws+':purge','POST',undefined,{'Idempotency-Key':crypto.randomUUID()})).status).toBe(404);
+  expect(f.count('purge_workspace')).toBe(0);
   expect(f.count('update_workspace')).toBe(1);
   expect(f.count('trash_workspace')).toBe(0);
   expect(f.count('clone_workspace')).toBe(0);

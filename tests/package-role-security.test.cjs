@@ -17,7 +17,7 @@ test('actual ASAR role marker is checked before packaging installer',async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ct-role-asar-'));
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const source=path.join(root,'source'),archive=path.join(root,'app.asar');
- for(const file of ['electron/main.cjs','electron/role.cjs','electron/preload.cjs','dist/src/student.html','dist/src/teacher.html']){
+ for(const file of ['electron/main.cjs','electron/role.cjs','electron/preload.cjs','electron/dialog-preload.cjs','dist/src/dialog.html','dist/src/student.html','dist/src/teacher.html']){
    const target=path.join(source,file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,'fixture');
  }
  fs.writeFileSync(path.join(source,'electron/build-role.json'),JSON.stringify({role:'student'}));

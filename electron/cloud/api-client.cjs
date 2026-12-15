@@ -8,8 +8,11 @@ const { CloudError, STATUS_CODES, safeServerMessage } = require('./errors.cjs');
 
 const DEFAULT_TIMEOUTS = Object.freeze({ connectMs: 10_000, totalMs: 30_000, uploadMs: 120_000 });
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
+// fetch reports headers only after the whole body is sent, so an upload gets extra time for its size
+// (slowest supported line: 50 KB/s). A flat 10 s aborted and restarted large uploads on slow connections.
+const MIN_UPLOAD_BYTES_PER_MS = 50;
 const MAX_RETRIES = 3;
-const MAX_RETRY_AFTER_MS = 30_000;
+const MAX_RETRY_AFTER_MS = 65_000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const PATH = /^\/v1\/[A-Za-z0-9\-._~:/%]*(\?[A-Za-z0-9\-._~%=&]*)?$/;
 
@@ -90,12 +93,12 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
   const limits = { ...DEFAULT_TIMEOUTS, ...timeouts };
 
   // One HTTP attempt with the contract's two timeouts: response headers within connectMs
-  // (covers DNS, TCP/TLS and the server starting to answer) and the whole exchange within totalMs.
-  async function attempt(url, init, { totalMs }) {
+  // (covers DNS, TCP/TLS, sending the body and the server starting to answer) and the whole exchange within totalMs.
+  async function attempt(url, init, { totalMs, connectMs = limits.connectMs }) {
     const external = init.signal;
     if (external?.aborted) throw Object.assign(new Error('요청을 취소했습니다.'), { name: 'AbortError' });
     const controller = new AbortController();
-    const connectTimer = setTimeout(() => controller.abort(), limits.connectMs);
+    const connectTimer = setTimeout(() => controller.abort(), connectMs);
     const totalTimer = setTimeout(() => controller.abort(), totalMs);
     const onExternal = () => controller.abort();
     external?.addEventListener?.('abort', onExternal, { once: true });
@@ -163,7 +166,7 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
       let result;
       try {
         result = await attempt(url, { method: verb, headers, body: body === undefined ? undefined : JSON.stringify(body), signal },
-          { totalMs: upload ? limits.uploadMs : limits.totalMs });
+          upload ? { totalMs: limits.uploadMs, connectMs: limits.uploadMs } : { totalMs: limits.totalMs });
       } catch (error) {
         assertCurrent();
         if (!(error instanceof CloudError)) throw error;
@@ -248,7 +251,7 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
     let retries = 0, refreshed = false;
     for (;;) {
       assertCurrent();
-      const headers = { Accept: 'application/json', 'Content-Type': contentType, 'Content-Length': String(payload.length), 'X-Request-Id': requestId, 'ClassTime-Client': header };
+      const headers = { Accept: 'application/json', 'Content-Type': contentType, 'X-Request-Id': requestId, 'ClassTime-Client': header };
       if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
       let token = null;
       if (useAuth) {
@@ -263,7 +266,8 @@ function createApiClient({ baseUrl, fetch: fetchImpl, role = 'student', version 
       assertCurrent();
       let result;
       try {
-        result = await attempt(url, { method: 'PUT', headers, body: payload, signal }, { totalMs: limits.uploadMs });
+        result = await attempt(url, { method: 'PUT', headers, body: payload, signal },
+          { totalMs: limits.uploadMs, connectMs: Math.min(limits.uploadMs, limits.connectMs + payload.length / MIN_UPLOAD_BYTES_PER_MS) });
       } catch (error) {
         assertCurrent();
         if (!(error instanceof CloudError)) throw error;

@@ -23,6 +23,8 @@ function createEnrollmentService({
   learning = null,
   log = () => {},
   onEvent = () => {},
+  // Forget what this PC last synced for a lesson that starts over, so its empty code never overwrites the saved drafts.
+  resetLocalProgress = async () => {},
   now = Date.now
 } = {}) {
   if (!auth || !api || !userData) throw new TypeError('auth, api, and userData are required');
@@ -183,25 +185,40 @@ function createEnrollmentService({
     }
   }
 
-  // A fresh online lesson starts as the signed-in student without asking for name and password: the file is
-  // locked with a random password that only this PC's Windows secure storage keeps (remembered login).
-  // Without secure storage the random password could not be kept, so the student sets one up as before.
-  async function setUpForAccount(cachePath, inspected) {
-    if (inspected?.state !== 'fresh' || !learning?.files?.setup || !learning.files.canRemember?.()) return inspected;
+  /** The identity an online lesson carries: the signed-in account's name and nothing else. */
+  function accountIdentity() {
     const account = auth.publicState?.() || {};
-    if (!account.signedIn) return inspected;
+    if (!account.signedIn) return null;
     const name = String(account.displayName || String(account.email || '').split('@')[0] || '').trim().slice(0, 100);
-    if (!name) return inspected;
-    const identity = { name, grade: ACCOUNT_PLACEHOLDER, className: ACCOUNT_PLACEHOLDER, number: ACCOUNT_PLACEHOLDER };
-    const doc = await learning.files.setup(cachePath, { identity, password: randomBytes(32).toString('base64url'), remember: true });
-    await doc.close();
+    return name ? { name, grade: ACCOUNT_PLACEHOLDER, className: ACCOUNT_PLACEHOLDER, number: ACCOUNT_PLACEHOLDER } : null;
+  }
+
+  // An online lesson opens as the signed-in student, without asking for name and password.
+  // - Fresh file: locked with a random password that only this PC's Windows secure storage keeps (remembered login).
+  //   Without secure storage the random password could not be kept, so the student sets one up as before.
+  // - File this PC can already open: its name follows the account (older versions asked for one, or it was changed).
+  async function setUpForAccount(cachePath, inspected) {
+    const identity = accountIdentity();
+    if (!identity || !learning?.files?.canRemember?.()) return inspected;
+    if (inspected?.state === 'fresh' && learning.files.setup) {
+      const doc = await learning.files.setup(cachePath, { identity, password: randomBytes(32).toString('base64url'), remember: true });
+      await doc.close();
+      return inspectCachedFile(cachePath);
+    }
+    // A newer recovery copy is offered by the Student screen first; saving now would hide it.
+    if (inspected?.state !== 'locked' || !inspected.remembered || inspected.recovery || learning.activeDocument?.(cachePath)) return inspected;
+    const doc = await learning.files.openRemembered(cachePath).catch(() => null);
+    if (!doc) return inspected;
+    try {
+      if (Object.keys(identity).some(key => doc.profile[key] !== identity[key])) doc.setIdentity(identity);
+    } finally { await doc.close().catch(() => {}); }
     return inspectCachedFile(cachePath);
   }
 
-  async function open({ enrollmentId, password, name, signal } = {}) {
+  async function open({ enrollmentId, password, name, startOver = false, signal } = {}) {
     const accountId = requireAccountId();
     const cachePath = cache.lessonPath(accountId, enrollmentId);
-    const hasLocal = cache.hasLessonFile(accountId, enrollmentId);
+    let hasLocal = cache.hasLessonFile(accountId, enrollmentId);
     const existingMeta = await cache.getSyncMeta(accountId, enrollmentId);
 
     let studentLesson = null;
@@ -214,6 +231,26 @@ function createEnrollmentService({
         offline = true;
       } else {
         throw error;
+      }
+    }
+
+    // A lesson locked by hand in an older version cannot be opened with the account. The student enters that password
+    // one last time (this PC keeps the key from then on), or starts from the answers saved online.
+    let setAside = false;
+    if (hasLocal && learning?.files?.canRemember?.()) {
+      const local = await inspectCachedFile(cachePath);
+      if (local.state === 'locked' && !local.remembered) {
+        if (typeof password === 'string' && typeof name === 'string') {
+          const doc = await learning.files.login(cachePath, { name, password, remember: true })
+            .catch(error => { throw new CloudError('invalid_request', { message: error.message }); });
+          await doc.close();
+        } else if (startOver) {
+          if (!studentLesson) throw new CloudError('network_unavailable');
+          setAside = true;
+          hasLocal = false;
+        } else {
+          return { needsPassword: true, title: local.title, offline };
+        }
       }
     }
 
@@ -260,6 +297,12 @@ function createEnrollmentService({
             pendingUpdate = true;
           }
         } else {
+          if (setAside) {
+            // In this order: an interruption leaves either the old file (its answers then show as a conflict) or no file.
+            await resetLocalProgress({ accountId, enrollmentId });
+            await cache.setAsideLesson(accountId, enrollmentId);
+            await cache.removeStagedLesson(accountId, enrollmentId);
+          }
           await cache.writeFreshLesson(accountId, enrollmentId, built.buffer);
           updated = hasLocal;
         }

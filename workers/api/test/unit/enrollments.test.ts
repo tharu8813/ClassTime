@@ -157,6 +157,7 @@ describe('enrollments API (/v1/enrollments*)', () => {
       { roles: ['student'] },
       {
         'POST /rest/v1/rpc/list_my_enrollments': () => Response.json([enrollmentRow()]),
+        'POST /rest/v1/rpc/list_enrollment_languages': () => Response.json([{ enrollment_id: EN_ID, language: 'csharp', problem_count: 2 }]),
         'POST /rest/v1/rpc/withdraw_enrollment': () =>
           Response.json([enrollmentRow({ status: 'withdrawn' })]),
         'POST /rest/v1/rpc/get_student_lesson': () =>
@@ -187,7 +188,7 @@ describe('enrollments API (/v1/enrollments*)', () => {
 
     const listRes = await request('/v1/enrollments', { headers: bearer(token) }, pubEnv());
     expect(listRes.status).toBe(200);
-    expect(pageEnvelope(Enrollment).parse(await listRes.json()).data).toHaveLength(1);
+    expect(pageEnvelope(Enrollment).parse(await listRes.json()).data.map((item) => item.languages)).toEqual([[{ language: 'csharp', problems: 2 }]]);
 
     const lessonRes = await request(`/v1/enrollments/${EN_ID}/lesson`, { headers: bearer(token) }, pubEnv());
     expect(lessonRes.status).toBe(200);

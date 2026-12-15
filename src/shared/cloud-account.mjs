@@ -6,6 +6,7 @@ import { api, el, action, confirmAction } from './dom.mjs';
 import { computeQuotaSummary } from './cloud-workspace-client.mjs';
 import { renderStorageQuotaCard } from './cloud-workspace-ui.mjs';
 import { openLoginScreen } from './login-screen.mjs';
+import { moreMenu, pill } from './online-ui.mjs';
 
 const ROLE_LABELS = { student: '학생', teacher: '교사', admin: '관리자' };
 const CONNECTIVITY = {
@@ -68,16 +69,17 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
 
   function paintConnection() {
     const info = describeConnection(status);
-    const pill = el('span', `pill ${info.tone} cloud-connection-pill`, info.label);
-    pill.setAttribute('role', 'status');
+    const state = pill(info.label, info.tone);
+    state.setAttribute('role', 'status');
     const line = el('div', 'settings-row'), text = el('span', 'settings-row-text');
     text.append(el('span', 'settings-row-label', '연결 상태'), el('span', 'settings-row-hint', info.detail));
-    line.append(text, pill);
-    const children = [el('h4', 'settings-card-title', '연결'), line];
+    const tools = el('div', 'row-buttons'); tools.append(state);
+    line.append(text, tools);
+    const children = [line];
     if (status?.connectivity !== 'not_configured') {
       const check = action('연결 확인', () => run(async () => { status = await invoke('cloud:status', { check: true }); }), 'button subtle compact', 'refresh');
       check.disabled = busy;
-      const row = el('div', 'row-buttons'); row.append(check); children.push(row);
+      tools.append(check);
     }
     connection.replaceChildren(...children);
   }
@@ -91,7 +93,7 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
   function paintSignedOut() {
     const children = [el('h4', 'settings-card-title', 'ClassTime 계정')];
     if (account.reason?.message) children.push(el('p', 'warning-note cloud-account-reason', account.reason.message));
-    children.push(el('p', 'small-muted', '로그인하지 않았습니다. 로그인하면 온라인 강의를 바로 열고 작업이 자동으로 저장됩니다.'));
+    children.push(el('p', 'small-muted', '로그인하면 온라인 강의를 바로 열고 작업이 자동으로 저장됩니다.'));
     const signIn = action('로그인', openSignIn, 'button primary compact cloud-sign-in-button', 'user');
     signIn.disabled = busy;
     const buttons = el('div', 'row-buttons'); buttons.append(signIn);
@@ -119,19 +121,19 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
     return extras;
   }
   function paintSignedIn() {
-    const info = el('dl', 'settings-info cloud-account-info');
-    const add = (label, value) => info.append(el('dt', '', label), el('dd', '', value));
-    add('이메일', account.email || '—');
+    const roles = roleLabels(account.roles);
     const profile = account.profileStatus === 'loaded' ? account.displayName || '—'
       : account.profileStatus === 'loading' ? '불러오는 중…'
       : account.profileStatus === 'offline' ? '오프라인 — 연결되면 다시 불러옵니다'
       : account.profileStatus === 'unavailable' ? '아직 서버에서 불러올 수 없습니다'
       : account.profileStatus === 'error' ? '불러오지 못했습니다' : '—';
-    add('이름', profile);
-    const roles = roleLabels(account.roles);
-    add('역할', roles.length ? roles.join(', ') : '—');
-    add('로그인 유지', account.remembered ? '이 PC에 안전하게 기억합니다' : '앱을 닫으면 로그아웃됩니다');
-    const children = [el('h4', 'settings-card-title', 'ClassTime 계정'), info];
+    const who = el('div', 'cloud-account-who'), whoText = el('div', 'cloud-account-who-text');
+    const nameRow = el('div', 'online-row-title');
+    nameRow.append(el('strong', '', profile), ...roles.map(role => pill(role, 'info')));
+    whoText.append(nameRow, el('span', 'small-muted', account.email || '—'),
+      el('span', 'small-muted', account.remembered ? '로그인 상태를 이 PC에 안전하게 기억합니다.' : '앱을 닫으면 로그아웃됩니다.'));
+    who.append(whoText);
+    const children = [el('h4', 'settings-card-title', 'ClassTime 계정'), who];
     if (!account.verified) children.push(el('p', 'small-muted', '저장된 로그인을 아직 서버에서 확인하지 못했습니다. 인터넷에 연결되면 자동으로 확인합니다.'));
     if (!account.remembered && account.rememberAvailable === false) children.push(el('p', 'warning-note', '이 PC에서는 로그인 상태를 기억할 수 없습니다. 앱을 닫으면 다시 로그인해야 합니다.'));
     if (role === 'teacher' && account.profileStatus === 'loaded' && !account.roles?.includes('teacher'))
@@ -159,7 +161,7 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
       }, { keepMessage: false });
     }, 'button subtle compact');
     signOut.disabled = signOutAll.disabled = busy;
-    buttons.append(manage, support, signOut, signOutAll);
+    buttons.append(manage, support, signOut, moreMenu('계정 작업 더 보기', [signOutAll]));
     children.push(buttons);
     const launchBanner = el('p', 'small-muted cloud-free-launch-banner');
     launchBanner.hidden = true;

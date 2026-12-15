@@ -26,7 +26,7 @@ function verifyPackagedRole(archive,role,extract){
   const read=file=>extract(archive,file.split('/').join(path.sep));
   const marker=JSON.parse(read('electron/build-role.json').toString('utf8'));
   if(marker?.role!==role||Object.keys(marker).length!==1)throw Error('설치본 내부 역할 불일치: '+role);
-  for(const file of ['electron/main.cjs','electron/role.cjs','electron/preload.cjs','dist/src/'+role+'.html']){
+  for(const file of ['electron/main.cjs','electron/role.cjs','electron/preload.cjs','dist/src/'+role+'.html','electron/dialog-preload.cjs','dist/src/dialog.html']){
     if(!read(file).length)throw Error('설치본 파일 누락: '+file);
   }
   return role;

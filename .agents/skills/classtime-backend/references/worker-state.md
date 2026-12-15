@@ -32,6 +32,7 @@
 | `CLASSTIME_STORAGE` → `classtime-dev`, `SUPABASE_URL`(vars) | 같음 |
 | `RESEND_API_KEY`, `SUPABASE_PUBLISHABLE_KEY` | `secrets.required`에 이름만. 원격에서 `SUPABASE_PUBLISHABLE_KEY`는 plain_text이며 `keep_vars: true`라 배포 시 대시보드 값이 유지된다(값을 저장소에 넣지 않음). 첫 배포 때 이 동작을 다시 확인할 것 |
 | `RATE_LIMIT_PUBLIC`(60/60 s, ns 1001), `RATE_LIMIT_USER`(120/60 s, ns 1002) | **새 바인딩**(원격에 없음). 배포하면 추가된다 |
+| `RATE_LIMIT_TRANSFER`(200/10 s, ns 1004), `placement.region` `aws:ap-northeast-2` | 2026-12-15 배포(Version `2684cf45-8891-49e1-9122-1a737dcb7208`, 직전 `424f4dce-2713-4981-b536-9db03e7a8729`). 합성 강의 파일 100개 업로드 24.3초·다운로드 10.3초 |
 | vars `API_VERSION`, `BUILD_COMMIT`, `MIN_CLIENT_VERSION`, `RECOMMENDED_CLIENT_VERSION`, `MAINTENANCE_MODE` | **새 공개 값**. 배포하면 추가된다 |
 | var `WRITE_FREEZE`(선택) | `wrangler.jsonc`에 **없음**. 백업 쓰기 동결 창에서만 승인 후 `'true'`로 배포하면 모든 비안전 메서드가 503 `maintenance`(`write_freeze`)이고 Cron이 아무 작업도 하지 않는다. `MAINTENANCE_MODE`는 표시만 하고 쓰기를 막지 않는다([BACKUP_WRITE_FREEZE.md](../../../../docs/backend/BACKUP_WRITE_FREEZE.md)) |
 | `observability.enabled`, `minify`, `upload_source_maps` | 로그는 원격과 같이 켬. `redact_query_string`은 대시보드 설정이라 그대로 |

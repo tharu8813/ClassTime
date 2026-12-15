@@ -159,16 +159,16 @@ test('live tab: past graded revision opens its immutable snapshot; auto refresh 
 
   click(button(host, '열기'));
   await flush();
-  click(button(host, '보기'));
+  click(host.find(n => n.tag === 'button' && n.attributes['aria-label']?.startsWith('문제 보기')));
   await flush();
   assert.ok(host.text().includes('new code'));
-  click(button(host, '채점 시점 코드'));
+  click(button(host, '그때 코드'));
   await flush();
   assert.deepEqual(calls.at(-1), ['code', 'old', 'a'.repeat(64)]);
   assert.ok(host.text().includes('old code'));
-  assert.ok(host.text().includes('리비전 1'));
-  assert.ok(host.text().includes('학생의 현재 코드는 리비전 3'));
-  click(button(host, '현재 코드 보기'));
+  assert.ok(host.text().includes('채점했을 때의 코드입니다. 학생은 그 뒤에 코드를 고쳤습니다.'));
+  assert.equal(button(host, '다시 채점해 보내기').disabled, true, 'old code is never graded as the current one');
+  click(button(host, '지금 코드 보기'));
   await flush();
   assert.ok(host.text().includes('new code'));
 

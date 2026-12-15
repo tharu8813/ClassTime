@@ -26,6 +26,7 @@ const WORKSPACE_CLOUD_CHANNELS = Object.freeze([
   'cloud:workspace-unlink',
   'cloud:workspace-delete',
   'cloud:workspace-restore',
+  'cloud:workspace-purge',
   'cloud:workspace-versions',
   'cloud:workspace-version-create',
   'cloud:workspace-backups',
@@ -228,7 +229,7 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
 
   ipc.handle('cloud:workspace-import-local', async (_e, payload) => {
     try {
-      assertKeys(payload, ['step', 'path', 'filePath', 'title', 'organizationId', 'duplicateMode']);
+      assertKeys(payload, ['step', 'path', 'filePath', 'title', 'organizationId', 'duplicateMode', 'transferId']);
       const current=captureDialogLogin();
       if (payload?.step === 'pick') {
         if (!dialog?.showOpenDialog) throw new CloudError('invalid_request', { message: '파일 선택 창을 열 수 없습니다.' });
@@ -260,7 +261,8 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
         throw new CloudError('invalid_request', { message: '지원하지 않는 중복 처리 방식입니다.' });
       }
       const sourcePath = payload?.path || payload?.filePath;
-      const res = await engine.importLocalFile({ sourcePath, title: payload?.title, organizationId: payload?.organizationId });
+      const transferId = payload?.transferId === undefined ? undefined : assertUuid(payload.transferId);
+      const res = await engine.importLocalFile({ sourcePath, title: payload?.title, organizationId: payload?.organizationId, transferId });
       return { ok: true, ...res };
     } catch (error) { return failure(error); }
   });
@@ -317,6 +319,13 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
     try {
       assertKeys(payload, ['cloudWorkspaceId', 'workspaceId']);
       return { ok: true, data: await engine.restoreCloudWorkspace({ cloudWorkspaceId: assertUuid(payload?.cloudWorkspaceId || payload?.workspaceId) }) };
+    } catch (error) { return failure(error); }
+  });
+
+  ipc.handle('cloud:workspace-purge', async (_e, payload) => {
+    try {
+      assertKeys(payload, ['cloudWorkspaceId', 'workspaceId']);
+      return { ok: true, data: await engine.purgeCloudWorkspace({ cloudWorkspaceId: assertUuid(payload?.cloudWorkspaceId || payload?.workspaceId) }) };
     } catch (error) { return failure(error); }
   });
 

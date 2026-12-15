@@ -199,7 +199,8 @@ export function renderStudentTimeline(host, load, { monaco, language } = {}) {
     clear(list);
     for (let i = records.length - 1; i >= 0; i--) {
       const item = records[i], label = labels[item.kind] || item.kind;
-      const row = action('', () => seek(i), `button subtle timeline-entry kind-${item.kind}`, icons[item.kind]);
+      const failed = ['check', 'practice'].includes(item.kind) && item.title !== '통과';
+      const row = action('', () => seek(i), `button subtle timeline-entry kind-${item.kind}${failed ? ' failed' : ''}`, failed ? 'close' : icons[item.kind]);
       const text = el('span', 'timeline-entry-text'), top = el('span', 'timeline-entry-top');
       const date = new Date(item.createdAt);
       const timestamp = el('time', 'timeline-entry-time', Number.isNaN(date.getTime()) ? '' : dateFormat.format(date));

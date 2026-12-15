@@ -32,7 +32,7 @@ describe('cloud enrollment renderer helpers', () => {
       label: '차단됨', tone: 'err', canOpen: false, canWithdraw: false
     });
     assert.deepEqual(describeEnrollmentStatus({ status: 'active', isLive: false, offlineCached: true }), {
-      label: '게시 종료 · 캐시됨', tone: 'warn', canOpen: true, canWithdraw: true
+      label: '게시 중지 · 받아 둔 내용으로 학습', tone: 'warn', canOpen: true, canWithdraw: true
     });
   });
 

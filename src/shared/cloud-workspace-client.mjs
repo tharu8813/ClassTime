@@ -131,78 +131,78 @@ export function describeSyncState(state, { isCloud = true, pendingCount = 0, las
         shortLabel: '저장 중…',
         tone: 'info',
         icon: 'refresh',
-        detail: '로컬 워크스페이스 변경 사항을 저장하고 있습니다.',
+        detail: '이 PC에 저장하고 있습니다.',
         actionable: false
       };
     case 'syncing':
       return {
         code: 'syncing',
-        label: '동기화 중…',
-        shortLabel: '동기화 중…',
+        label: '온라인에 저장하는 중…',
+        shortLabel: '저장하는 중…',
         tone: 'info',
         icon: 'cloud',
-        detail: '클라우드와 변경 사항을 동기화하고 있습니다.',
+        detail: '고친 내용을 온라인에 저장하고 있습니다.',
         actionable: false
       };
     case 'offline':
       return {
         code: 'offline',
-        label: '오프라인 · 로컬 저장됨',
+        label: '오프라인 · 이 PC에 저장됨',
         shortLabel: '오프라인',
         tone: 'warn',
         icon: 'cloudOff',
-        detail: '인터넷에 연결되어 있지 않습니다. 편집과 로컬 저장은 계속할 수 있으며 연결되면 동기화합니다.',
+        detail: '인터넷에 연결되어 있지 않습니다. 계속 편집할 수 있고, 연결되면 온라인에 저장합니다.',
         actionable: false
       };
     case 'pending':
       return {
         code: 'pending',
-        label: pendingCount > 0 ? `동기화 대기 (${pendingCount})` : '동기화 대기',
-        shortLabel: pendingCount > 0 ? `동기화 대기 (${pendingCount})` : '동기화 대기',
+        label: '온라인 저장 대기',
+        shortLabel: '온라인 저장 대기',
         tone: 'info',
         icon: 'cloud',
-        detail: '클라우드에 반영할 변경 사항이 대기 중입니다. 클릭하여 지금 동기화할 수 있습니다.',
+        detail: pendingCount > 1 ? `아직 온라인에 저장하지 않은 변경이 ${pendingCount}건 있습니다. 누르면 지금 저장합니다.` : '아직 온라인에 저장하지 않은 변경이 있습니다. 누르면 지금 저장합니다.',
         actionable: true
       };
     case 'failed':
       return {
         code: 'failed',
-        label: '동기화 실패',
-        shortLabel: '동기화 실패',
+        label: '온라인에 저장하지 못함',
+        shortLabel: '저장하지 못함',
         tone: 'err',
         icon: 'error',
-        detail: lastError ? `동기화에 실패했습니다: ${lastError}` : '클라우드 동기화에 실패했습니다. 클릭하여 다시 시도하세요.',
+        detail: `${lastError || '온라인에 저장하지 못했습니다.'} 이 PC에는 저장되어 있습니다. 누르면 다시 시도합니다.`,
         actionable: true
       };
     case 'conflict':
       return {
         code: 'conflict',
-        label: '충돌 발생',
-        shortLabel: '충돌 발생',
+        label: '온라인 내용과 다름',
+        shortLabel: '온라인 내용과 다름',
         tone: 'warn',
         icon: 'warning',
-        detail: '다른 기기에서 변경된 내용이 있습니다. 클릭하여 유지할 버전을 선택하세요.',
+        detail: '다른 곳에서 고친 내용이 있습니다. 누르면 어느 내용을 쓸지 고를 수 있습니다.',
         actionable: true
       };
     case 'auth_expired':
       return {
         code: 'auth_expired',
-        label: '로그인 만료 · 로컬 저장됨',
+        label: '로그인 만료 · 이 PC에 저장됨',
         shortLabel: '로그인 만료',
         tone: 'warn',
         icon: 'lock',
-        detail: 'ClassTime 계정 로그인이 만료되었습니다. 작업 내용은 로컬에 안전하게 보존됩니다.',
+        detail: '작업 내용은 이 PC에 저장되어 있습니다. 다시 로그인하면 온라인에 저장합니다.',
         actionable: true
       };
     case 'saved':
     default:
       return {
         code: 'saved',
-        label: isCloud ? '클라우드 저장됨' : '저장됨',
+        label: isCloud ? '온라인에 저장됨' : '저장됨',
         shortLabel: '저장됨',
         tone: 'ok',
         icon: 'checkCircle',
-        detail: isCloud ? '로컬과 클라우드가 최신 상태입니다.' : '변경 사항이 저장되었습니다.',
+        detail: isCloud ? '이 PC와 온라인에 모두 저장되었습니다.' : '이 PC에 저장되었습니다.',
         actionable: false
       };
   }
@@ -240,7 +240,7 @@ export function createCloudWorkspaceClient({
 } = {}) {
   const call = async (channel, payload) => {
     if (typeof invoke !== 'function') {
-      return { ok: false, error: { code: 'not_ready', message: '클라우드 기능을 사용할 수 없는 환경입니다.' } };
+      return { ok: false, error: { code: 'not_ready', message: '온라인 강의를 사용할 수 없는 환경입니다.' } };
     }
     try {
       const result = await invoke(channel, payload);
@@ -248,11 +248,15 @@ export function createCloudWorkspaceClient({
     } catch (error) {
       const raw = stripIpcPrefix(error?.message);
       if (/No handler registered/i.test(raw)) {
-        return { ok: false, error: { code: 'not_ready', message: '클라우드 동기화 엔진 연결을 준비 중입니다.' } };
+        return { ok: false, error: { code: 'not_ready', message: '온라인 강의를 준비하고 있습니다. 잠시 후 다시 시도하세요.' } };
       }
       return { ok: false, error: { code: error?.code || 'internal', message: raw || '요청을 처리하지 못했습니다.' } };
     }
   };
+
+  // The server names a trashed lecture by workspaceId; the lists and their actions use id everywhere.
+  const trashRows = result => (Array.isArray(result?.items)
+    ? { ...result, items: result.items.map(item => ({ ...item, id: item.id ?? item.workspaceId })) } : result);
 
   return {
     getAuthState: () => call('cloud:auth-state'),
@@ -260,13 +264,14 @@ export function createCloudWorkspaceClient({
     getEntitlements: () => call('cloud:entitlements'),
     getQuota: () => call('cloud:workspace-quota'),
     listWorkspaces: opts => call('cloud:workspace-list', opts),
-    listTrash: () => call('cloud:workspace-trash'),
+    listTrash: async opts => trashRows(await call('cloud:workspace-trash', opts)),
     createWorkspace: payload => call('cloud:workspace-create', payload),
     openWorkspace: payload => call('cloud:workspace-open', payload),
     renameWorkspace: payload => call('cloud:workspace-rename', payload),
     duplicateWorkspace: payload => call('cloud:workspace-duplicate', payload),
     deleteWorkspace: payload => call('cloud:workspace-delete', payload),
     restoreWorkspace: payload => call('cloud:workspace-restore', payload),
+    purgeWorkspace: payload => call('cloud:workspace-purge', payload),
     importLocalWorkspace: payload => call('cloud:workspace-import-local', payload),
     exportLocalWorkspace: payload => call('cloud:workspace-export-local', payload),
     syncNow: payload => call('cloud:workspace-sync', payload),

@@ -8,6 +8,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { writeAtomic } = require('../../../core/atomic-file.cjs');
 const { CloudError } = require('../errors.cjs');
+const { normalizeLanguages } = require('../../../core/lecture-languages.cjs');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -37,7 +38,8 @@ function sanitizeCachedEnrollment(item) {
     versionNumber: Number.isSafeInteger(item.versionNumber) && item.versionNumber > 0 ? item.versionNumber : null,
     requestedAt: typeof item.requestedAt === 'string' ? item.requestedAt : null,
     approvedAt: typeof item.approvedAt === 'string' ? item.approvedAt : null,
-    updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : null
+    updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : null,
+    languages: normalizeLanguages(item.languages)
   };
 }
 
@@ -155,6 +157,14 @@ function createEnrollmentCache({ userData } = {}) {
     return target;
   }
 
+  /** Keep a lesson file that is replaced by a fresh start: renamed next to it, never deleted. */
+  async function setAsideLesson(accountId, enrollmentId) {
+    const target = lessonPath(accountId, enrollmentId);
+    const kept = target.replace(/\.classtime$/, `.previous-${Date.now()}.classtime`);
+    await fs.rename(target, kept);
+    return kept;
+  }
+
   async function removeStagedLesson(accountId, enrollmentId) {
     const target = stagedLessonPath(accountId, enrollmentId);
     await fs.rm(target, { force: true }).catch(() => {});
@@ -172,6 +182,7 @@ function createEnrollmentCache({ userData } = {}) {
     setSyncMeta,
     writeFreshLesson,
     writeStagedLesson,
+    setAsideLesson,
     removeStagedLesson
   };
 }

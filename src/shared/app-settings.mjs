@@ -59,7 +59,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   const requestClose = () => {
     if (!dirty) { close(); return true; }
     if (closePending) return closePending;
-    closePending = confirmAction('저장하지 않은 설정을 버릴까요?', '저장하지 않고 닫기').then(confirmed => {
+    closePending = confirmAction('저장하지 않은 설정을 버릴까요?', '저장하지 않고 닫기', { detail: '이번에 바꾼 설정은 적용되지 않습니다.', warning: true }).then(confirmed => {
       if (confirmed && !cleaned) close();
       return confirmed;
     }).finally(() => { closePending = null; });
@@ -515,7 +515,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   addReset(danger, '현재 프로필의 개인 설정', '현재 프로필의 테마, 편집기, 단축키와 패널 배치를 기본값으로 복원합니다.',
     settingAction('개인 화면·편집기 설정 초기화', async () => {
       if (!await confirmAction('현재 프로필의 개인 설정을 초기화할까요?', '개인 설정 초기화', {
-        detail: '화면·편집기·단축키와 패널 배치를 기본값으로 되돌립니다.' })) return;
+        detail: '화면·편집기·단축키와 패널 배치를 기본값으로 되돌립니다.', warning: true })) return;
       writeIdeSettings(IDE_DEFAULTS); close(); toast('개인 설정을 초기화했습니다.', 'success');
     }, 'button subtle compact', 'refresh'));
   let resetting = false;
@@ -523,7 +523,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
     if (resetting) return;
     resetting = true;
     try {
-      if (dirty && !await confirmAction('저장하지 않은 설정을 버리고 초기화할까요?', '초기화 계속')) return;
+      if (dirty && !await confirmAction('저장하지 않은 설정을 버리고 초기화할까요?', '초기화 계속', { warning: true })) return;
       await api.invoke('settings:reset', id);
     } finally { resetting = false; }
   };

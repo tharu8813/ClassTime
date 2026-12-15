@@ -222,6 +222,17 @@ function createLearningStore({ userData, now = Date.now, uuid = randomUUID } = {
     return next;
   }
 
+  /** The lesson file of this enrollment was replaced: what was synced before says nothing about the new one. */
+  async function resetEnrollmentState(accountId, enrollmentId) {
+    const state = await readState(accountId);
+    const problems = own(state.enrollments, enrollmentId);
+    if (!problems) return;
+    const next = {};
+    for (const [id, item] of Object.entries(problems)) if (item.liveGradeSeenId) setOwn(next, id, { draftRevision: 0, lastContentFingerprint: null, fileObjects: {}, lastSavedAt: null, conflict: null, liveGradeSeenId: item.liveGradeSeenId });
+    setOwn(state.enrollments, enrollmentId, next);
+    await writeJson(statePath(accountId), state);
+  }
+
   return {
     accountDir,
     queuePath,
@@ -235,7 +246,8 @@ function createLearningStore({ userData, now = Date.now, uuid = randomUUID } = {
     markFailed: (accountId, ...args) => serialize(queuePath(accountId), () => markFailed(accountId, ...args)),
     resetForRetry: (accountId, ...args) => serialize(queuePath(accountId), () => resetForRetry(accountId, ...args)),
     getProblemState: (accountId, ...args) => serialize(statePath(accountId), () => getProblemState(accountId, ...args)),
-    updateProblemState: (accountId, ...args) => serialize(statePath(accountId), () => updateProblemState(accountId, ...args))
+    updateProblemState: (accountId, ...args) => serialize(statePath(accountId), () => updateProblemState(accountId, ...args)),
+    resetEnrollmentState: (accountId, ...args) => serialize(statePath(accountId), () => resetEnrollmentState(accountId, ...args))
   };
 }
 

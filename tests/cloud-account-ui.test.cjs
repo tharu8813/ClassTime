@@ -90,6 +90,10 @@ test('sign-in screen: keeps typing across status events, clears the password, re
   const password = screen.find(node => node.attributes['aria-label'] === 'ClassTime 계정 비밀번호');
   assert.equal(password.type, 'password');
   assert.equal(password.autocomplete, 'current-password');
+  const reveal = () => screen.find(node => node.tag === 'button' && /^(표시|숨기기)$/.test(node.textContent));
+  reveal().dispatchEvent(new Event('click'));
+  await tick();
+  assert.equal(password.type, 'text', 'the typed password can be shown on request');
   assert.equal(screen.find(node => node.tag === 'button' && node.textContent === '계정 만들기').disabled, true, 'web pages are not ready yet');
   email.value = 'teacher@example.test';
   dom.emit({ status: { connectivity: 'offline' } });
@@ -99,6 +103,7 @@ test('sign-in screen: keeps typing across status events, clears the password, re
   form.dispatchEvent(new Event('submit'));
   await tick(); await tick();
   assert.equal(password.value, '');
+  assert.equal(password.type, 'password', 'an attempt hides the password again');
   assert.equal(screen.find(node => node.attributes.role === 'alert').textContent, '이메일 또는 비밀번호가 올바르지 않습니다.');
   password.value = 'right';
   form.dispatchEvent(new Event('submit'));

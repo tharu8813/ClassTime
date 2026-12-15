@@ -167,7 +167,8 @@ test('pure helpers: quota policies (Free 3GB / Pro 10GB / Education 50GB), sync 
     assert.ok(desc.label.length > 0);
     assert.ok(desc.icon.length > 0);
   }
-  assert.equal(describeSyncState('pending', { pendingCount: 2 }).label, '동기화 대기 (2)');
+  assert.equal(describeSyncState('pending', { pendingCount: 2 }).label, '온라인 저장 대기');
+  assert.match(describeSyncState('pending', { pendingCount: 2 }).detail, /2건/);
 
   const items = [
     { id: '1', title: '자바 기초', description: '반복문', updatedAt: '2026-12-01T10:00:00Z', createdAt: '2026-11-01T10:00:00Z', sizeBytes: 100 },
@@ -243,11 +244,11 @@ test('cloud workspace manager: list, search, sort, rename, duplicate, delete, tr
   await tick(); await tick();
 
   const text = host.text();
-  assert.ok(text.includes('Pro 플랜'));
-  assert.ok(text.includes('플랜 업그레이드 · 출시 예정'));
+  assert.ok(text.includes('저장 공간'));
+  assert.ok(!/플랜|Pro|업그레이드/.test(text), 'no plan wording in private classroom use');
   assert.ok(text.includes('자바 입문'));
   assert.ok(text.includes('알고리즘'));
-  assert.ok(text.includes('동기화 대기 (2)'));
+  assert.ok(text.includes('온라인 저장 대기'));
 
   // Search filters list
   const search = host.find(n => n.tag === 'input');
@@ -264,7 +265,7 @@ test('cloud workspace manager: list, search, sort, rename, duplicate, delete, tr
   await tick(); await tick();
   assert.ok(host.text().includes('알고리즘 사본'));
 
-  const exportBtns = host.all(n => n.tag === 'button' && n.textContent === '로컬 내보내기');
+  const exportBtns = host.all(n => n.tag === 'button' && n.textContent === 'PC 파일로 저장');
   exportBtns[0].dispatchEvent(new Event('click'));
   await tick();
   assert.ok(calls.some(([ch]) => ch === 'cloud:workspace-export-local'));
@@ -277,9 +278,74 @@ test('cloud workspace manager: list, search, sort, rename, duplicate, delete, tr
   await flush();
   assert.ok(host.text().includes('지난 수업'));
   const oldRow = host.find(n => n.dataset?.workspaceId === 'ws-old');
-  oldRow.find(n => n.tag === 'button' && n.textContent === '복구').dispatchEvent(new Event('click'));
+  oldRow.find(n => n.tag === 'button' && n.textContent === '되돌리기').dispatchEvent(new Event('click'));
   await flush();
   assert.ok(calls.some(([ch, p]) => ch === 'cloud:workspace-restore' && p.workspaceId === 'ws-old'));
+  mgr.dispose();
+});
+
+test('several lectures are duplicated, trashed, restored and permanently deleted at once', async t => {
+  const id = n => `ws-${n}`;
+  let active = [1, 2, 3].map(n => ({ id: id(n), title: `강의 ${n}`, updatedAt: `2026-12-0${n}T00:00:00Z`, languages: n === 1 ? [{ language: 'java', problems: 2 }, { language: 'python', problems: 1 }] : undefined }));
+  // As the server answers: trash rows have workspaceId, not id.
+  let trash = [4, 5].map(n => ({ workspaceId: id(n), title: `지난 강의 ${n}`, deletedAt: '2026-12-01T00:00:00Z', retainUntil: '2026-12-15T00:00:00Z', canRestore: n === 4 }));
+  const calls = [], questions = [];
+  let answer = true, failFor = '';
+  installDom(t, async (channel, payload) => {
+    if (channel === 'cloud:auth-state') return { configured: true, signedIn: true, email: 't@example.test' };
+    if (channel === 'cloud:status') return { connectivity: 'online' };
+    if (channel === 'window:confirm') { questions.push(payload); return answer; }
+    // Two pages, so that the list and "select all" cover more than the first one.
+    if (channel === 'cloud:workspace-list') return payload?.cursor ? { ok: true, items: active.slice(2), page: { nextCursor: null } } : { ok: true, items: active.slice(0, 2), page: { nextCursor: active.length > 2 ? 'next' : null } };
+    if (channel === 'cloud:workspace-trash') return { ok: true, items: trash, page: { nextCursor: null } };
+    if (/duplicate|delete|restore|purge/.test(channel)) {
+      calls.push([channel.replace('cloud:workspace-', ''), payload.workspaceId]);
+      if (payload.workspaceId === failFor) return { ok: false, error: { code: 'state_conflict', message: '처리할 수 없는 강의입니다.' } };
+      if (channel.endsWith('delete')) active = active.filter(item => item.id !== payload.workspaceId);
+      if (/restore|purge/.test(channel)) trash = trash.filter(item => item.workspaceId !== payload.workspaceId);
+    }
+    return { ok: true };
+  });
+  const { renderCloudWorkspaceManager } = await import('../src/shared/cloud-workspace-ui.mjs');
+  const host = new Element('div'), mgr = renderCloudWorkspaceManager(host);
+  await flush(12);
+  const row = n => host.find(x => x.dataset?.workspaceId === id(n));
+  const check = async n => { const box = row(n).find(x => x.type === 'checkbox'); box.checked = !box.checked; box.dispatchEvent(new Event('change')); await flush(); };
+  const bar = () => host.find(x => /cloud-selection-bar/.test(x.className));
+  const press = async label => { bar().find(x => x.tag === 'button' && x.textContent === label).dispatchEvent(new Event('click')); await flush(20); };
+  const has = label => Boolean(bar().find(x => x.tag === 'button' && x.textContent === label));
+
+  assert.ok(row(3), 'the second page is listed');
+  assert.ok(row(1).text().includes('66.7%') && row(1).text().includes('33.3%'), 'language shares');
+  assert.ok(!row(2).text().includes('%') && !host.text().includes('수업 0개'), 'values the server does not send are not shown as zero');
+  assert.ok(!has('복제'), 'no batch action without a selection');
+
+  await check(1); await check(3);
+  assert.ok(bar().text().includes('2개 선택'));
+  await press('복제');
+  assert.deepEqual(calls.splice(0), [['duplicate', id(3)], ['duplicate', id(1)]]);
+  assert.equal(questions.length, 0);
+
+  const all = async () => { const box = bar().find(x => x.type === 'checkbox'); box.checked = true; box.dispatchEvent(new Event('change')); await flush(); };
+  await all();
+  answer = false; await press('휴지통으로 옮기기');
+  assert.equal(calls.length, 0, 'a refused question changes nothing');
+  assert.ok(bar().text().includes('3개 선택'), 'the selection is kept');
+  answer = true; failFor = id(2); await press('휴지통으로 옮기기');
+  assert.equal(calls.splice(0).length, 3, 'one lecture that fails does not stop the others');
+  assert.ok(bar().text().includes('1개 선택') && row(2) && !row(1), 'only the failed lecture is left, still selected');
+  assert.equal(questions.length, 2, 'one question for the batch');
+
+  failFor = '';
+  host.find(x => x.tag === 'button' && x.textContent === '휴지통').dispatchEvent(new Event('click')); await flush(12);
+  assert.ok(!has('영구 삭제'), 'the selection of the other tab is gone');
+  await all();
+  assert.equal(bar().find(x => x.tag === 'button' && x.textContent === '되돌리기').disabled, true, 'one selected lecture is past its restore period');
+  questions.length = 0; await press('영구 삭제');
+  assert.match(questions[0].message, /강의 2개를 영구 삭제할까요/);
+  assert.match(questions[0].detail, /제출한 코드와 성적[^]*되돌릴 수 없습니다/);
+  assert.deepEqual(calls.splice(0).sort(), [['purge', id(4)], ['purge', id(5)]]);
+  assert.ok(host.text().includes('휴지통이 비어 있습니다'));
   mgr.dispose();
 });
 
@@ -310,9 +376,8 @@ test('login/logout states in manager and storage quota card in account panel', a
   const accHost = new Element('div');
   const disposeAcc = renderCloudAccount(accHost, { role: 'teacher' });
   await tick(); await tick();
-  assert.ok(accHost.text().includes('Education 플랜'));
-  assert.ok(accHost.text().includes('기관 공유 50 GB'));
-  assert.ok(accHost.text().includes('클라우드 저장 용량이 가득 찼습니다'));
+  assert.ok(!/플랜|기관 공유/.test(accHost.text()));
+  assert.ok(accHost.text().includes('저장 공간이 가득 차서'));
   disposeAcc();
 });
 
@@ -335,7 +400,8 @@ test('create workspace dialog: cloud vs local, login gate, unlimited policy, fai
   await tick(); await tick();
 
   const dialog = dom.body.find(n => n.tag === 'dialog');
-  assert.ok(dialog.text().includes('워크스페이스 생성 수는 Free · Pro · Education 모두 무제한'));
+  assert.ok(dialog.text().includes('새 온라인 강의'));
+  assert.ok(!/Free|Pro|Education/.test(dialog.text()));
   assert.ok(dialog.text().includes('로그인해야 합니다'));
   const submit = dialog.find(n => n.tag === 'button' && n.textContent === '만들기');
   assert.equal(submit.disabled, true);
@@ -382,13 +448,14 @@ test('import dialog: progress, duplicate handling, and original local file prese
   const { openCloudImportDialog } = await import('../src/shared/cloud-workspace-ui.mjs');
   const promise = openCloudImportDialog();
   const dialog = dom.body.find(n => n.tag === 'dialog');
-  assert.ok(dialog.text().includes('원본 로컬 파일은 수정되거나 삭제되지 않고 그대로 보존'));
+  assert.ok(dialog.text().includes('원본 파일은 이 PC에 그대로 남습니다'));
 
   dialog.find(n => n.tag === 'button' && n.textContent === '파일 선택').dispatchEvent(new Event('click'));
   await tick(); await tick();
   dialog.find(n => n.tag === 'form').dispatchEvent(new Event('submit'));
   await tick(); await tick();
-  assert.ok(dialog.text().includes('같은 이름의 워크스페이스가 이미 있습니다'));
+  assert.ok(dialog.text().includes('같은 이름의 강의가 있습니다'));
+  assert.ok(dialog.find(n => n.tag === 'button' && n.textContent === '새 강의로 올리기'));
 
   dialog.find(n => n.tag === 'form').dispatchEvent(new Event('submit'));
   await tick(); await tick();
@@ -396,15 +463,16 @@ test('import dialog: progress, duplicate handling, and original local file prese
   assert.equal(res.workspaceId, 'ws-imp');
   assert.equal(payloads[0].duplicateMode, undefined, 'no duplicate choice before the server reports one');
   assert.equal(payloads[1].duplicateMode, 'create_copy');
-  for (const payload of payloads) assert.deepEqual(Object.keys(payload).filter(key => !['path', 'title', 'duplicateMode'].includes(key)), []);
+  for (const payload of payloads) assert.deepEqual(Object.keys(payload).filter(key => !['path', 'title', 'duplicateMode', 'transferId'].includes(key)), []);
 });
 
 test('sync conflict dialog: compares versions and resolves without auto-overwrite', async t => {
   const resolutions = [];
   const dom = installDom(t, async (channel, payload) => {
+    if (channel === 'window:confirm') return false;
     if (channel === 'cloud:workspace-conflict-resolve') {
       resolutions.push(payload);
-      return { ok: true };
+      return resolutions.length === 1 ? { ok: true, canceled: true } : { ok: true };
     }
     return { ok: true };
   });
@@ -419,18 +487,27 @@ test('sync conflict dialog: compares versions and resolves without auto-overwrit
 
   const dialog = dom.body.find(n => n.tag === 'dialog');
   const text = dialog.text();
-  assert.ok(text.includes('로컬 버전 (이 PC)'));
-  assert.ok(text.includes('클라우드 버전'));
-  assert.ok(text.includes('저장본 4'));
-  assert.ok(text.includes('저장본 5'));
+  assert.ok(text.includes('이 PC의 내용'));
+  assert.ok(text.includes('온라인에 저장된 내용'));
+  assert.ok(text.includes('수업 2개, 문제 7개'));
   assert.ok(text.includes('문제 7'));
-  assert.ok(text.includes('자동으로 로컬 백업으로 안전하게 보관'));
+  assert.ok(text.includes('이 PC의 내용을 백업한 뒤'));
 
-  dialog.find(n => n.tag === 'button' && n.textContent === '별도 복사본 저장').dispatchEvent(new Event('click'));
+  // Replacing the online content keeps no copy, so it asks first.
+  dialog.find(n => n.tag === 'button' && n.textContent === '이 PC의 내용 사용').dispatchEvent(new Event('click'));
+  await tick(); await tick();
+  assert.deepEqual(resolutions, []);
+
+  // Cancelling the file dialog of the copy resolves nothing.
+  dialog.find(n => n.tag === 'button' && n.textContent === '둘 다 남기기').dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(dialog.isConnected, true);
+  resolutions.length = 0; resolutions.push(null);
+  dialog.find(n => n.tag === 'button' && n.textContent === '둘 다 남기기').dispatchEvent(new Event('click'));
   await tick();
   const resolved = await promise;
   assert.equal(resolved.strategy, 'save_copy');
-  assert.deepEqual(resolutions, [{ workspaceId: 'ws-1', strategy: 'save_copy' }]);
+  assert.deepEqual(resolutions, [null, { workspaceId: 'ws-1', strategy: 'save_copy' }]);
 });
 
 test('shared conflict dialog hides copy and drops replies after access changes', async t => {
@@ -445,9 +522,9 @@ test('shared conflict dialog hides copy and drops replies after access changes',
     onResolved: () => { resolved = true; }
   });
   const dialog = dom.body.find(n => n.tag === 'dialog');
-  assert.equal(Boolean(dialog.find(n => n.tag === 'button' && n.textContent === '별도 복사본 저장')), false);
+  assert.equal(Boolean(dialog.find(n => n.tag === 'button' && n.textContent === '둘 다 남기기')), false);
   assert.match(dialog.text(), /별도 복사본을 만들 수 없습니다/);
-  dialog.find(n => n.tag === 'button' && n.textContent === '클라우드 버전 불러오기').dispatchEvent(new Event('click'));
+  dialog.find(n => n.tag === 'button' && n.textContent === '온라인 내용 사용').dispatchEvent(new Event('click'));
   current = false;
   resolve({ok: true});
   assert.equal(await result, null);
@@ -515,7 +592,7 @@ test('start screen, offline UX, session expiry preservation, and status bar sync
   row.find(n => n.tag === 'button' && n.textContent === '열기').dispatchEvent(new Event('click'));
   await flush();
   assert.equal(ide.getWorkAreaVisible(), true);
-  assert.equal(ide.getStatus('sync').text, '클라우드 저장됨');
+  assert.equal(ide.getStatus('sync').text, '온라인에 저장됨');
 
   // Offline event keeps editing enabled and marks pending/offline
   dom.emitCloud({ status: { connectivity: 'offline' } });
@@ -525,7 +602,7 @@ test('start screen, offline UX, session expiry preservation, and status bar sync
   dom.emitCloud({ status: { connectivity: 'online' } });
   await tick();
   assert.equal(syncCalls, 1);
-  assert.equal(ide.getStatus('sync').text, '클라우드 저장됨');
+  assert.equal(ide.getStatus('sync').text, '온라인에 저장됨');
 
   // Session expiry preserves local work and shows auth_expired status
   dom.emitCloud({ account: { signedIn: false, reason: { code: 'session_expired' } } });
@@ -537,11 +614,11 @@ test('start screen, offline UX, session expiry preservation, and status bar sync
   dom.emitWorkspace({ type: 'conflict_detected', cloudWorkspaceId: 'unrelated-course', conflict });
   assert.match(ide.getStatus('sync').text, /로그인 만료/);
   dom.emitWorkspace({ type: 'conflict_detected', cloudWorkspaceId: 'ws-cloud-1', conflict });
-  assert.equal(ide.getStatus('sync').text, '충돌 발생');
+  assert.equal(ide.getStatus('sync').text, '온라인 내용과 다름');
   dom.emitCloud({ account: { signedIn: true }, status: { connectivity: 'online' } });
-  await ide.getMenus().flatMap(menu => menu.items).find(item => item.label === '지금 클라우드 동기화').run();
+  await ide.getMenus().flatMap(menu => menu.items).find(item => item.label === '지금 온라인에 저장').run();
   assert.equal(syncCalls, 2);
-  assert.equal(ide.getStatus('sync').text, '충돌 발생', 'A direct sync conflict must survive the IPC response');
+  assert.equal(ide.getStatus('sync').text, '온라인 내용과 다름', 'A direct sync conflict must survive the IPC response');
 });
 
 test('review cloud manager separates owner/shared courses and disables owner-only actions', async t => {
@@ -570,8 +647,8 @@ test('review cloud manager separates owner/shared courses and disables owner-onl
   assert.ok(unknown.text().includes('권한 확인 필요'));
   assert.equal(btn(owner,'교사 초대').disabled,false);
   assert.equal(btn(shared,'교사 초대'),undefined);
-  for(const label of ['복제','로컬 내보내기','삭제'])assert.equal(btn(shared,label).disabled,true);
-  assert.equal(btn(shared,'이름 변경').disabled,false);
+  for(const label of ['복제','PC 파일로 저장','삭제'])assert.equal(btn(shared,label).disabled,true);
+  assert.equal(btn(shared,'이름 바꾸기').disabled,false);
   assert.equal(btn(unknown,'열기').disabled,true);
   btn(shared,'삭제').dispatchEvent(new Event('click'));await flush();
   assert.ok(!calls.some(([ch])=>ch==='cloud:workspace-delete'));
@@ -645,14 +722,14 @@ test('review roster dialog pages and confirms membership termination before refr
  btn('다음 페이지').dispatchEvent(new Event('click'));await flush();
  assert.deepEqual(calls[1],['cloud:workspace-collaboration-roster',{workspaceId,cursor:pendingId}]);
  assert.ok(dom.body.text().includes('공동 관리 중'));
- btn('권한 철회').dispatchEvent(new Event('click'));await flush();
+ btn('공동 관리 끝내기').dispatchEvent(new Event('click'));await flush();
  assert.equal(confirmed,1);assert.equal(calls.length,2);
  confirm=true;
- btn('권한 철회').dispatchEvent(new Event('click'));await flush();
+ btn('공동 관리 끝내기').dispatchEvent(new Event('click'));await flush();
  assert.deepEqual(calls[2],['cloud:workspace-collaboration-end',{invitationId:acceptedId}]);
  assert.deepEqual(calls[3],['cloud:workspace-collaboration-roster',{workspaceId,cursor:null}]);
  assert.equal(changed,1);
- assert.ok(dom.body.text().includes('공동 관리 권한을 철회했습니다.'));
+ assert.ok(dom.body.text().includes('공동 관리를 끝냈습니다.'));
  dialogs.dispose();
 });
 
@@ -941,4 +1018,34 @@ test('teacher can close the open workspace and return to the start screen', asyn
   assert.equal(ide.getWorkAreaVisible(), false);
   assert.ok(ide.editorArea.find(n => n.tag === 'button' && n.dataset?.mode === 'offline'), 'start screen tabs are back');
   assert.equal(ide.sidebarTools.children.length, 0);
+});
+
+test('import progress counts confirmed blobs and ignores unrelated transfers', async t => {
+  let finishImport, payload;
+  const dom = installDom(t, async (channel, value) => {
+    if (channel !== 'cloud:workspace-import-local') return { ok: true };
+    if (value.step === 'pick') return { ok: true, path: 'C:/source.classworkspace', title: 'Import' };
+    payload = value;
+    return new Promise(resolve => { finishImport = resolve; });
+  });
+  const { openCloudImportDialog } = await import('../src/shared/cloud-workspace-ui.mjs');
+  const promise = openCloudImportDialog();
+  const dialog = dom.body.find(n => n.tag === 'dialog');
+  dialog.find(n => n.tag === 'button' && n.textContent === '파일 선택').dispatchEvent(new Event('click'));
+  await flush();
+  dialog.find(n => n.tag === 'form').dispatchEvent(new Event('submit'));
+  await flush();
+  assert.match(payload.transferId, /^[0-9a-f-]{36}$/i);
+  const event = { type:'transfer_progress', phase:'uploading_blobs', transferId:payload.transferId, blobTotal:3,
+    blobsCompleted:1, bytesTotal:300, bytesCompleted:100, bytesUploaded:100 };
+  dom.emitWorkspace({...event, transferId:'other'});
+  assert.ok(!dialog.text().includes('1 / 3개'));
+  dom.emitWorkspace(event);
+  assert.ok(dialog.text().includes('1 / 3개'));
+  dom.emitWorkspace({...event, blobsCompleted:0, bytesCompleted:0, bytesUploaded:0});
+  assert.ok(dialog.text().includes('1 / 3개'), 'late parallel events must not regress progress');
+  dom.emitWorkspace({type:'transfer_progress', phase:'uploading', step:3, transferId:payload.transferId});
+  assert.ok(dialog.text().includes('수업과 문제 정보를 저장하는 중'));
+  finishImport({ok:true, cloudWorkspaceId:'test'});
+  assert.equal((await promise).ok,true);
 });

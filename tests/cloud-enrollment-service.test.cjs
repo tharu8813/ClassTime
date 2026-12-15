@@ -32,7 +32,7 @@ afterEach(async () => {
   }
 });
 
-function makeService({ server, userData, user = STUDENT_ONE, learning = null, events = [], account = null }) {
+function makeService({ server, userData, user = STUDENT_ONE, learning = null, events = [], account = null, resetLocalProgress }) {
   let activeUser = user;
   const tokens = new Map([
     [STUDENT_ONE.id, server.issue(STUDENT_ONE).access_token],
@@ -56,6 +56,7 @@ function makeService({ server, userData, user = STUDENT_ONE, learning = null, ev
     api,
     userData,
     learning,
+    ...(resetLocalProgress ? { resetLocalProgress } : {}),
     onEvent: evt => events.push(evt)
   });
   return {
@@ -519,5 +520,56 @@ describe('cloud enrollment service & lesson assembly', () => {
     // Signed out according to the account state, or no name: also as before.
     assert.equal((await open({ account: { signedIn: false } })).opened.opened.lesson.state, 'fresh');
     assert.equal((await open({ account: { signedIn: true, displayName: '', email: '' } })).opened.opened.lesson.state, 'fresh');
+  });
+
+  // Lessons opened with an older version carry a hand-made name and password.
+  it('opens an older password-locked lesson with the account: once by password, or without it from a fresh copy', async () => {
+    fake = await startFakeEnrollmentCloud();
+    const pub = fake.seedPublication({ workspaceId: crypto.randomUUID(), code: '777999', versionNumber: 1 });
+    assert.ok(pub);
+    const keyring = { available: () => true, encrypt: b => Buffer.from(b), decrypt: b => Buffer.from(b) };
+    let enrollmentId = null;
+    const start = async () => {
+      const userData = await makeTempDir(), resets = [];
+      const files = createStudentFiles({ userData, keyring, kdf: { N: 1 << 14, r: 8, p: 1 } });
+      const account = { signedIn: false };
+      const { service } = makeService({ server: fake, userData, learning: { files, allow: () => {} }, account, resetLocalProgress: async value => { resets.push(value); } });
+      enrollmentId ??= (await service.join({ code: '777999' })).enrollment.id;
+      const { opened } = await service.open({ enrollmentId });
+      assert.equal(opened.lesson.state, 'fresh');
+      const doc = await files.setup(opened.path, { identity: { name: '옛이름', grade: '1', className: '2', number: '3' }, password: '123456', remember: false });
+      const studentId = doc.profile.id;
+      await doc.close();
+      Object.assign(account, { signedIn: true, displayName: '김온라인' });
+      return { service, files, resets, account, path: opened.path, studentId };
+    };
+    const nameOf = async (files, file) => { const doc = await files.openRemembered(file); const value = { ...doc.profile }; await doc.close(); return value; };
+
+    const first = await start();
+    assert.equal((await first.service.open({ enrollmentId })).needsPassword, true);
+    await assert.rejects(first.service.open({ enrollmentId, name: '옛이름', password: '000000' }), error => error.code === 'invalid_request' && error.message.length > 5);
+    const unlocked = await first.service.open({ enrollmentId, name: '옛이름', password: '123456' });
+    assert.equal(unlocked.opened.lesson.remembered, true);
+    assert.deepEqual(await nameOf(first.files, first.path), { id: first.studentId, name: '김온라인', grade: '-', className: '-', number: '-' }, 'same student, account name');
+    assert.deepEqual(first.resets, []);
+    first.account.displayName = '김새이름';
+    assert.equal((await first.service.open({ enrollmentId })).opened.lesson.remembered, true, 'no password from the second time on');
+    assert.equal((await nameOf(first.files, first.path)).name, '김새이름', 'a changed account name is followed');
+
+    const second = await start();
+    const before = await fs.readFile(second.path);
+    const fresh = await second.service.open({ enrollmentId, startOver: true });
+    assert.equal(fresh.opened.lesson.remembered, true);
+    assert.equal(second.resets.length, 1, 'the old sync marks are dropped, so empty code cannot overwrite the saved drafts');
+    assert.equal((await nameOf(second.files, second.path)).name, '김온라인');
+    const kept = (await fs.readdir(path.dirname(second.path))).filter(name => name.includes('.previous-'));
+    assert.equal(kept.length, 1);
+    assert.deepEqual(await fs.readFile(path.join(path.dirname(second.path), kept[0])), before, 'the old file is kept unchanged');
+
+    const third = await start();
+    await fake.close();
+    await assert.rejects(third.service.open({ enrollmentId, startOver: true }), error => error.code === 'network_unavailable');
+    assert.equal((await third.service.open({ enrollmentId })).needsPassword, true, 'offline the old file stays in place');
+    fake = null;
   });
 });

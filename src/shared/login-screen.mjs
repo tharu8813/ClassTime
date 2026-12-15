@@ -7,13 +7,13 @@ const ROLE_TEXT = Object.freeze({
   student: {
     app: 'ClassTime Student',
     icon: () => new URL('../../electron/icons/student.png', import.meta.url).href,
-    lead: '로그인하면 참여한 강의와 문제를 바로 열고, 작성한 코드가 자동으로 저장됩니다.',
+    lead: '참여한 강의를 바로 열고, 작성한 코드는 자동으로 저장됩니다.',
     offline: '선생님께 받은 .classtime 수업 파일로 학습합니다.'
   },
   teacher: {
     app: 'ClassTime Editor',
     icon: () => new URL('../../electron/icons/teacher.png', import.meta.url).href,
-    lead: '로그인하면 온라인 강의를 만들고 게시하며, 학생의 학습과 제출을 바로 확인할 수 있습니다.',
+    lead: '온라인 강의를 만들어 게시하고, 학생의 학습과 제출을 바로 확인합니다.',
     offline: '이 PC의 .classworkspace 파일로 작업합니다.'
   }
 });
@@ -72,6 +72,22 @@ export function openLoginScreen({ role = null, account = null } = {}) {
     const password = field('비밀번호', el('input', 'field-input'));
     password.type = 'password'; password.autocomplete = 'current-password'; password.maxLength = 1024; password.required = true;
     password.setAttribute('aria-label', 'ClassTime 계정 비밀번호');
+    email.placeholder = 'name@example.com';
+    // Typing mistakes are the usual reason a sign-in fails: let people look at what they typed.
+    const passwordBox = el('span', 'login-password');
+    const reveal = action('표시', () => setReveal(password.type === 'password'), 'button subtle compact');
+    password.parentElement?.append(passwordBox);
+    passwordBox.append(password, reveal);
+    function setReveal(visible) {
+      password.type = visible ? 'text' : 'password';
+      reveal.textContent = visible ? '숨기기' : '표시';
+      reveal.setAttribute('aria-label', visible ? '비밀번호 숨기기' : '비밀번호 표시');
+    }
+    setReveal(false);
+    const caps = el('p', 'small-muted login-caps', 'Caps Lock이 켜져 있습니다.'); caps.setAttribute('role', 'status'); caps.hidden = true;
+    password.addEventListener('keyup', event => { caps.hidden = event.getModifierState?.('CapsLock') !== true; });
+    password.addEventListener('blur', () => { caps.hidden = true; });
+    form.append(caps);
     const feedback = el('p', 'field-warning login-feedback'); feedback.setAttribute('role', 'alert'); feedback.hidden = true;
     const submit = el('button', 'button primary login-submit', '로그인'); submit.type = 'submit';
     form.append(feedback, submit);
@@ -82,7 +98,7 @@ export function openLoginScreen({ role = null, account = null } = {}) {
       if (result && result.ok === false) show(result.error?.message || '웹페이지를 열지 못했습니다.');
     };
     const signup = action('계정 만들기', () => openWeb('signup'), 'button subtle compact', 'link');
-    const recover = action('비밀번호 찾기', () => openWeb('recover'), 'button subtle compact');
+    const recover = action('비밀번호 찾기', () => openWeb('recover'), 'button subtle compact', 'link');
     links.append(signup, recover);
     const remember = el('p', 'small-muted login-remember', '이 PC에서는 로그인 상태를 기억할 수 없어 앱을 닫으면 다시 로그인해야 합니다.');
 
@@ -103,13 +119,14 @@ export function openLoginScreen({ role = null, account = null } = {}) {
       signup.disabled = recover.disabled = busy || !state.webConfigured;
       signup.title = recover.title = state.webConfigured ? '' : '계정 웹페이지가 아직 연결되지 않았습니다.';
       remember.hidden = state.rememberAvailable !== false;
-      email.disabled = password.disabled = submit.disabled = offlineButton.disabled = busy;
+      email.disabled = password.disabled = reveal.disabled = submit.disabled = offlineButton.disabled = busy;
       submit.textContent = busy ? '로그인하는 중…' : '로그인';
     }
     async function signIn() {
       if (busy) return;
       const credentials = { email: String(email.value || '').trim(), password: String(password.value || '') };
       password.value = '';
+      setReveal(false); caps.hidden = true;
       if (!credentials.email || !credentials.password) { show('이메일과 비밀번호를 입력하세요.'); (credentials.email ? password : email).focus?.(); return; }
       busy = true; show(''); paint();
       try {

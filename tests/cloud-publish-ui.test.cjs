@@ -100,7 +100,7 @@ test('describePublishStatus, describePublishError 및 describeEnrollmentStatus �
 
   assert.equal(describePublishStatus(null).label, '미게시');
   assert.equal(describePublishStatus({ isLive: true, hasUnpublishedChanges: false }).label, '게시 중');
-  assert.equal(describePublishStatus({ isLive: true, hasUnpublishedChanges: true }).label, '게시 중 · 미게시 변경 있음');
+  assert.equal(describePublishStatus({ isLive: true, hasUnpublishedChanges: true }).label, '게시 중 · 수정 내용 반영 전');
   assert.equal(describePublishStatus({ isLive: false, status: 'offline', snapshotId: 's1' }).label, '게시 중지');
   assert.equal(describePublishStatus({ isLive: false, status: 'scheduled' }).label, '예약 게시');
 
@@ -108,10 +108,11 @@ test('describePublishStatus, describePublishError 및 describeEnrollmentStatus �
     const info = describePublishError({ code: issue === 'plan_required' ? 'plan_required' : 'limit_exceeded', issue });
     assert.equal(info.isPlanLimit, true);
     assert.ok(info.message.length > 10);
+    assert.doesNotMatch(`${info.title} ${info.message}`, /요금제|업그레이드|Pro|구독/);
   }
 
   assert.equal(describeEnrollmentStatus('pending').label, '승인 대기');
-  assert.equal(describeEnrollmentStatus('active').label, '수강 중');
+  assert.equal(describeEnrollmentStatus('active').label, '참여 중');
   assert.equal(describeEnrollmentStatus('rejected').label, '거절됨');
   assert.equal(describeEnrollmentStatus('blocked').label, '차단됨');
 });
@@ -180,6 +181,10 @@ test('openCloudPublishDialog 게시, 6자리 코드 1회 표시·복사, 수강�
       publication = { ...publication, activeJoinCode: { hasActiveCode: true, joinCodeId: 'jc-1', createdAt: '2026-12-09T01:05:00Z', expiresAt: null } };
       return { ok: true, joinCode: { id: 'jc-1', code: '482913', expiresAt: null, createdAt: '2026-12-09T01:05:00Z' } };
     }
+    if (channel === 'cloud:publish-settings') {
+      publication = { ...publication, joinEnabled: payload.joinEnabled };
+      return { ok: true, publication };
+    }
     if (channel === 'cloud:publish-enrollments') return { ok: true, items: enrollments };
     if (channel === 'cloud:publish-enrollment-update') {
       enrollments = enrollments.map(e => e.id === payload.enrollmentId ? { ...e, status: payload.status } : e);
@@ -206,9 +211,6 @@ test('openCloudPublishDialog 게시, 6자리 코드 1회 표시·복사, 수강�
   const dialog = dom.body.find(node => node.tag === 'dialog');
   assert.ok(dialog);
   assert.ok(dialog.text().includes('게시 가능 · 문제 없음'));
-  assert.ok(dialog.text().includes('교사 승인 필수'));
-  const requiredApproval = dialog.find(n => n.tag === 'input' && n.type === 'checkbox' && n.disabled && n.checked);
-  assert.ok(requiredApproval, 'mandatory teacher approval cannot be disabled');
 
   const publishButton = () => dialog.find(n => n.tag === 'button' && n.textContent === '선택 수업 게시');
   const lessonCheck = () => dialog.find(n => n.tag === 'input' && n.getAttribute('data-publish-lesson-id') === ws.lessons[0].id);
@@ -246,7 +248,17 @@ test('openCloudPublishDialog 게시, 6자리 코드 1회 표시·복사, 수강�
   const codeTab = dialog.find(n => n.tag === 'button' && n.textContent === '입장 코드');
   codeTab.dispatchEvent(new Event('click'));
   await flush();
-  const issueBtn = dialog.find(n => n.tag === 'button' && n.textContent === '6자리 입장 코드 발급');
+  const issueBtn = dialog.find(n => n.tag === 'button' && n.textContent === '입장 코드 만들기');
+  // Approval is a fixed rule: it is stated, never offered as a switch, and always sent as true.
+  assert.ok(dialog.text().includes('교사 승인 필수'));
+  const switches = () => dialog.all(n => n.tag === 'input' && n.type === 'checkbox');
+  assert.equal(switches().length, 1, 'only 새 학생 받기 can be changed');
+  switches()[0].checked = false;
+  switches()[0].dispatchEvent(new Event('change'));
+  await flush();
+  assert.deepEqual(calls.find(c => c.channel === 'cloud:publish-settings').payload, {
+    cloudWorkspaceId: publication.workspaceId, approvalRequired: true, joinEnabled: false, scheduledStartAt: null, scheduledEndAt: null
+  });
   issueBtn.dispatchEvent(new Event('click'));
   await flush();
   assert.ok(dialog.text().includes('482913'));
@@ -255,11 +267,12 @@ test('openCloudPublishDialog 게시, 6자리 코드 1회 표시·복사, 수강�
   await flush();
   assert.deepEqual(copied, ['482913']);
 
-  // Switch to 수강생 관리 tab and approve
-  const enrTab = dialog.find(n => n.tag === 'button' && n.textContent.startsWith('수강생 관리'));
+  // Switch to 학생 tab and approve
+  const enrTab = dialog.find(n => n.tag === 'button' && n.getAttribute('role') === 'tab' && n.textContent.startsWith('학생'));
   enrTab.dispatchEvent(new Event('click'));
   await flush();
   assert.ok(dialog.text().includes('이학생'));
+  assert.ok(!dialog.text().includes('482913'), 'the one-time code is gone after leaving its tab');
   const approveBtn = dialog.find(n => n.tag === 'button' && n.textContent === '승인');
   approveBtn.dispatchEvent(new Event('click'));
   await flush();
@@ -269,13 +282,63 @@ test('openCloudPublishDialog 게시, 6자리 코드 1회 표시·복사, 수강�
   const visOpenBtn = dialog.find(n => n.tag === 'button' && n.textContent === '문제별 공개 설정');
   visOpenBtn.dispatchEvent(new Event('click'));
   await flush();
-  const hideBtn = dialog.find(n => n.tag === 'button' && n.textContent === '공개 중 (숨기기)');
+  const choices = () => dialog.all(n => n.tag === 'button' && ['공개', '숨김'].includes(n.textContent));
+  assert.deepEqual(choices().map(n => n.getAttribute('aria-pressed')), ['false', 'false'], 'a value the server did not report is not shown as set');
+  const hideBtn = choices().find(n => n.textContent === '숨김');
   hideBtn.dispatchEvent(new Event('click'));
   await flush();
   assert.ok(calls.some(c => c.channel === 'cloud:publish-visibility-set' && c.payload.problemId === probId && c.payload.visible === false));
+  assert.deepEqual(choices().map(n => n.getAttribute('aria-pressed')), ['false', 'true']);
+
+  // Deadlines: one value for every problem, after a confirmation
+  dialog.find(n => n.tag === 'button' && n.textContent === '마감').dispatchEvent(new Event('click'));
+  await flush();
+  const bulk = () => dialog.find(n => n.tag === 'button' && n.textContent === '마감 정하기');
+  assert.equal(bulk().disabled, true, 'no date, nothing to apply');
+  const bulkInput = dialog.find(n => n.getAttribute('aria-label') === '한 번에 정할 마감 시각');
+  bulkInput.value = '2099-01-02T03:04';
+  bulkInput.dispatchEvent(new Event('input'));
+  bulk().dispatchEvent(new Event('click'));
+  await flush(12);
+  assert.deepEqual(calls.filter(c => c.channel === 'cloud:publish-deadline-set').map(c => c.payload), [
+    { cloudWorkspaceId: publication.workspaceId, problemId: probId, dueAt: new Date('2099-01-02T03:04').toISOString() }]);
 
   // Close dialog
   const closeBtn = dialog.find(n => n.tag === 'button' && n.textContent === '닫기');
   closeBtn.dispatchEvent(new Event('click'));
   await dialogPromise;
+});
+
+test('대기 학생 모두 승인: 모든 쪽을 읽고 승인하며 오류가 나면 멈춘다', async t => {
+  const W = '11111111-1111-4111-8111-111111111111';
+  const approved = [];
+  let failAt = null;
+  const pages = { '': { items: ['a', 'b'].map(id => ({ id, displayName: id, status: 'pending' })), page: { nextCursor: 'next' } },
+    next: { items: [{ id: 'c', displayName: 'c', status: 'pending' }], page: { nextCursor: null } } };
+  const dom = installDom(t, async (channel, payload) => {
+    if (channel === 'window:confirm') return true;
+    if (channel === 'cloud:publish-status') return { ok: true, publication: { workspaceId: W, status: 'published', isLive: true, pendingStudents: 3, activeStudents: 0 } };
+    if (channel === 'cloud:publish-enrollments') return { ok: true, ...pages[payload.cursor || ''] };
+    if (channel === 'cloud:publish-enrollment-update') {
+      if (payload.enrollmentId === failAt) return { ok: false, error: { code: 'limit_exceeded', issue: 'student_limit' } };
+      approved.push(payload.enrollmentId);
+      return { ok: true };
+    }
+    return { ok: false, error: { code: 'not_found' } };
+  });
+  const { createCloudPublishClient } = await import('../src/shared/cloud-publish-client.mjs');
+  const { openCloudPublishDialog } = await import('../src/shared/cloud-publish-ui.mjs');
+  const done = openCloudPublishDialog({ client: createCloudPublishClient(), cloudWorkspaceId: W, initialTab: 'enrollments' });
+  await flush();
+  const dialog = dom.body.find(n => n.tag === 'dialog');
+  const press = async label => { dialog.find(n => n.tag === 'button' && n.textContent === label).dispatchEvent(new Event('click')); await flush(20); };
+  await press('모두 승인');
+  assert.deepEqual(approved, ['a', 'b', 'c']);
+  approved.length = 0;
+  failAt = 'b';
+  await press('모두 승인');
+  assert.deepEqual(approved, ['a'], 'stops at the first refusal');
+  assert.ok(dialog.text().includes('3명 중 1명을 승인하고 멈췄습니다'));
+  await press('닫기');
+  await done;
 });

@@ -43,9 +43,11 @@ test('수업 업데이트와 버전 불일치 복원: 변경 안내·취소·현
   const target = await invoke('student:file', { op: 'update-target', path: chosen.path });
   assert.equal(target.current, false);
   assert.equal(target.existing.path, mine);
-  assert.match(notices.at(-1).detail, /기존 v1 · 받은 수업 v2/);
+  assert.match(notices.at(-1).detail, /기존 수업 v1 → 받은 수업 v2/);
   await invoke('student:file', { op: 'login', path: target.existing.path, name: '테스트', password: '123456' });
+  const asked = notices.length;
   const updated = await invoke('student:import', { path: incoming.path });
+  assert.equal(notices.length, asked, '이어가기를 고른 뒤에는 같은 수업 적용을 다시 묻지 않음');
   assert.equal(updated.session.distribution.metadata.contentVersion, 2);
   assert.match(updated.session.codes.f, /submitted/);
   assert.equal((await invoke('student:import')).unchanged, true, '같은 버전은 다시 업데이트하지 않음');

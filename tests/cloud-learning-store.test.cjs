@@ -62,6 +62,23 @@ test('parallel problem state patches preserve unrelated problems, enrollments an
   assert.equal(Object.prototype.draftRevision, undefined);
 });
 
+test('replacing a lesson file forgets only the sync state of that enrollment', async t => {
+  const [store] = await fixture(t);
+  const account = 'student-a';
+  await store.updateProblemState(account, 'e1', 'p1', { draftRevision: 5, lastContentFingerprint: 'old', conflict: { serverRevision: 6 }, liveGradeSeenId: 'grade-1' });
+  await store.updateProblemState(account, 'e1', 'p2', { draftRevision: 3 });
+  await store.updateProblemState(account, 'e2', 'p1', { draftRevision: 9 });
+  await store.resetEnrollmentState(account, 'e1');
+  const p1 = await store.getProblemState(account, 'e1', 'p1');
+  assert.equal(p1.draftRevision, 0);
+  assert.equal(p1.lastContentFingerprint, null);
+  assert.equal(p1.conflict, null);
+  assert.equal(p1.liveGradeSeenId, 'grade-1', 'a grade the student has read is not announced again');
+  assert.equal((await store.getProblemState(account, 'e1', 'p2')).draftRevision, 0);
+  assert.equal((await store.getProblemState(account, 'e2', 'p1')).draftRevision, 9);
+  await store.resetEnrollmentState(account, 'unknown');
+});
+
 test('corrupt or incompatible persisted queue and state are not silently replaced', async t => {
   const [a,b] = await fixture(t);
   const account = 'student-a';

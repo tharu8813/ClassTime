@@ -3,7 +3,7 @@
 import { el } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 
-export const LIVE_SYNC_NOTICE = '온라인 수업에서는 현재 문제, 작성 중인 코드·답안, 정답 확인 기록이 선생님 화면에 동기화됩니다. 다른 프로그램이나 화면, 키 입력은 수집하지 않습니다.';
+export const LIVE_SYNC_NOTICE = '온라인 강의에서는 현재 문제, 작성 중인 코드·답안, 정답 확인 기록이 선생님 화면에 보입니다. 다른 프로그램이나 화면, 키 입력은 수집하지 않습니다.';
 
 /** 문제 목록 상태: 'correct' | 'incorrect' | 'pending' | '' */
 export function liveGradeTone(grade, { deferredGrading = false, started = false } = {}) {
@@ -60,9 +60,9 @@ export function renderLiveResultCard(host, grade) {
   card.append(el('p', 'live-result-score', `공식 점수 ${formatScore(grade.score)} / ${formatScore(grade.maxPoints)}점`));
   if (grade.feedback) card.append(el('p', 'live-result-feedback', grade.feedback));
   if (grade.reason) card.append(el('p', 'small-muted', `채점 사유: ${grade.reason}`));
-  card.append(el('p', 'small-muted', `채점 시각 ${formatTime(grade.recordedAt)} · 채점한 코드 리비전 ${grade.reviewedRevision ?? '-'}`));
+  card.append(el('p', 'small-muted', `채점 시각 ${formatTime(grade.recordedAt)}`));
   if (grade.changedSinceReview) {
-    card.append(el('p', 'warning-note', `채점 이후 코드가 바뀌었습니다(현재 리비전 ${grade.currentRevision}). 이 결과는 리비전 ${grade.reviewedRevision}의 코드 기준입니다.`));
+    card.append(el('p', 'warning-note', '채점 이후 코드를 고쳤습니다. 이 결과는 채점할 때의 코드 기준이며, 고친 코드에는 적용되지 않습니다.'));
   }
   host.append(card);
 }
@@ -112,10 +112,10 @@ export function createLiveGradeView({ getSelected, getNav, getResultHost, acknow
 /** 상태 표시줄 문구: 실제 동기화 시각과 연결 상태. */
 export function liveStatusText({ connection = null, lastSyncedAt = null, otherSessionActive = false } = {}) {
   const parts = [];
-  if (connection === 'online') parts.push('교사 화면 연결됨');
-  else if (connection === 'offline' || connection === 'error') parts.push('교사 화면 연결 끊김 · 재시도 중');
-  else if (connection === 'access_changed') parts.push('수업 접근 권한이 변경됨');
-  if (lastSyncedAt) parts.push(`마지막 동기화 ${formatTime(lastSyncedAt)}`);
+  if (connection === 'online') parts.push('선생님 화면과 연결됨');
+  else if (connection === 'offline' || connection === 'error') parts.push('선생님 화면과 연결 끊김 · 다시 연결하는 중');
+  else if (connection === 'access_changed') parts.push('강의 접근 권한이 바뀜');
+  if (lastSyncedAt) parts.push(`마지막 저장 ${formatTime(lastSyncedAt)}`);
   if (otherSessionActive) parts.push('다른 PC에서도 접속 중');
   return parts.join(' · ');
 }

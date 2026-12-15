@@ -27,6 +27,7 @@
 | `cloud:workspace-unlink` | `{}` | `unlinked: boolean` | 로컬 워크스페이스 보존한 채 클라우드 연결만 해제 |
 | `cloud:workspace-delete` | `{ cloudWorkspaceId }` | `data` | 클라우드 워크스페이스 휴지통 이동 |
 | `cloud:workspace-restore` | `{ cloudWorkspaceId }` | `data` | 클라우드 휴지통 복원 |
+| `cloud:workspace-purge` | `{ cloudWorkspaceId }` | `data` | 휴지통의 클라우드 워크스페이스 영구 삭제(되돌릴 수 없음). 이 PC의 파일은 지우지 않음 |
 | `cloud:workspace-versions` | `{ cloudWorkspaceId, cursor?, limit? }` | `items, page` | 클라우드 초안 버전 목록 |
 | `cloud:workspace-version-create` | `{ cloudWorkspaceId, label? }` | `data` | 현재 초안 버전 스냅샷 생성 |
 | `cloud:workspace-backups` | `{ cloudWorkspaceId, cursor?, limit? }` | `items, page` | 클라우드 백업 목록 |
@@ -42,7 +43,7 @@
 | `cloud:workspace-open` | `{ workspaceId \| cloudWorkspaceId }` | `filename, workspace, revision, cloud` | 클라우드 워크스페이스 다운로드·최신화 후 열기 |
 | `cloud:workspace-rename` | `{ workspaceId \| cloudWorkspaceId, title }` | `workspace` | 클라우드 워크스페이스 이름 변경 |
 | `cloud:workspace-duplicate` | `{ workspaceId \| cloudWorkspaceId, title? }` | `workspace, skippedObjectCount` | 클라우드 워크스페이스 복제 |
-| `cloud:workspace-import-local` | `{ step: 'pick' }` 또는 `{ path, title?, organizationId?, duplicateMode? }` | 선택 정보 또는 `cloudWorkspaceId, targetPath, sourcePreserved` | 로컬 `.classworkspace` 선택·업로드(원본 파일 불변) |
+| `cloud:workspace-import-local` | `{ step: 'pick' }` 또는 `{ path, title?, organizationId?, duplicateMode?, transferId? }` | 선택 정보 또는 `cloudWorkspaceId, targetPath, sourcePreserved` | 로컬 `.classworkspace` 선택·업로드(원본 파일 불변) |
 | `cloud:workspace-export-local` | `{ workspaceId \| cloudWorkspaceId, targetPath?, title?, transferId? }` | `path, targetPath, cloudWorkspaceId` | 클라우드 워크스페이스를 새 `.classworkspace`로 내보내기 |
 | `cloud:workspace-conflict-detail` | `{ workspaceId \| cloudWorkspaceId }` | `conflict: { workspaceId, local, cloud, diffs, conflict }` | 4C 충돌 해결 대화상자용 로컬/클라우드 비교 정보 |
 | `cloud:workspace-quota` | `{}` (생략 가능) | `usage` | `cloud:workspace-storage-usage` 별칭(4C UI용) |
@@ -51,7 +52,7 @@
 
 `window.classTime.onCloudWorkspaceEvent(callback)` (`cloud:workspace-event`) 및 `window.classTime.onCloudWorkspaceChange(callback)` (`cloud:workspace-changed`)로 동일 페이로드를 수신합니다. `callback`은 구독 해제 함수를 반환합니다. 이벤트 페이로드 공통 필드: `{ type, at, queue, cloudWorkspaceId?, ... }`.
 
-- `transfer_progress`: `{ transferId, phase, step?, totalSteps?, blobIndex?, blobTotal?, loaded?, total? }`
+- `transfer_progress`: `{ transferId, phase, step?, totalSteps?, blobIndex?, blobTotal?, loaded?, total?, blobsCompleted?, bytesTotal?, bytesCompleted?, bytesUploaded?, deduplicatedCount? }`
 - `synced`: `{ transferId, draftRevision, backupPath? }`
 - `downloaded`: `{ transferId, draftRevision, linked }`
 - `conflict_detected`: `{ conflict: { cloudWorkspaceId, localRevision, baseDraftRevision, remoteDraftRevision, remoteEtag, detectedAt, summary, items } }`
@@ -66,3 +67,5 @@
 2. `replace_local_with_remote` (4C 별칭: `use_cloud`): 현재 로컬 파일의 자동 백업을 먼저 생성한 뒤, 서버본을 새 로컬 리비전(`cloud-pull`)으로 적용합니다.
 3. `save_local_copy_and_pull` (4C 별칭: `save_copy`): 로컬 사본을 `copyTargetPath`에 저장하고 자동 백업을 만든 뒤, 서버본을 현재 파일에 적용합니다.
 4. `force_push_local_over_remote` (4C 별칭: `keep_local`): 현재 로컬 상태를 원격 최신 `remoteDraftRevision` 위에 강제 반영합니다.
+
+가져오기 UI는 호출마다 생성한 UUID `transferId`로 진행 이벤트를 구분한다. `blobsCompleted`와 `bytesCompleted`는 서버 저장 확인 후 누적하며 중복 재사용을 포함한다. `bytesUploaded`는 중복 재사용을 제외한 신규 저장 용량이다. 파일 처리 완료 뒤 초안 메타데이터 저장이 별도로 진행된다. 기존 파일별 `loaded`/`total` 이벤트는 전송 시도 상태이며 누적 완료량으로 간주하지 않는다.

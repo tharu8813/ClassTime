@@ -22,6 +22,11 @@ export interface WorkspaceRow {
   deleted_at: string | null;
 }
 
+export interface LanguageCountRow {
+  language: string;
+  problem_count: number;
+}
+
 export interface WorkspaceCloneRow extends WorkspaceRow {
   skipped_object_count: number;
 }
@@ -179,6 +184,15 @@ export async function listWorkspaces(ctx: DbContext, input: {
   );
 }
 
+/** Code problem counts by language for the listed workspaces. */
+export async function listWorkspaceLanguages(ctx: DbContext, workspaceIds: string[]): Promise<(LanguageCountRow & { workspace_id: string })[]> {
+  return privilegedDb(ctx).rpc<(LanguageCountRow & { workspace_id: string })[]>(
+    'list_workspace_languages',
+    { p_actor_id: ctx.actorId, p_workspace_ids: workspaceIds },
+    { schema: 'api', readOnly: true },
+  );
+}
+
 export async function getWorkspace(ctx: DbContext, workspaceId: string): Promise<WorkspaceRow | null> {
   const rows = await privilegedDb(ctx).rpc<WorkspaceRow[]>(
     'get_workspace',
@@ -276,6 +290,19 @@ export async function restoreWorkspace(ctx: DbContext, workspaceId: string): Pro
   );
   if (!Array.isArray(rows) || rows.length === 0) {
     throw new Error('restore_workspace returned no row');
+  }
+  return rows[0]!;
+}
+
+/** Permanently deletes the content of a trashed workspace. Cannot be undone. */
+export async function purgeWorkspace(ctx: DbContext, workspaceId: string): Promise<{ workspace_id: string; purged_at: string }> {
+  const rows = await privilegedDb(ctx).rpc<{ workspace_id: string; purged_at: string }[]>(
+    'purge_workspace',
+    { p_actor_id: ctx.actorId, p_workspace_id: workspaceId },
+    { schema: 'api', readOnly: false },
+  );
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error('purge_workspace returned no row');
   }
   return rows[0]!;
 }

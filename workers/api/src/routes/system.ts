@@ -20,6 +20,7 @@ export const HEALTH_BINDINGS = [
   'SUPABASE_SECRET_KEY',
   'RATE_LIMIT_PUBLIC',
   'RATE_LIMIT_USER',
+  'RATE_LIMIT_TRANSFER',
 ] as const satisfies readonly (keyof Env)[];
 
 export const systemRoutes = new Hono<AppEnv>();

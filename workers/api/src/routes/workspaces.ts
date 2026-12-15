@@ -10,6 +10,7 @@ import {
   WorkspaceCreate,
   WorkspaceDraft,
   WorkspacePatch,
+  WorkspacePurgeResult,
   WorkspaceTrashEntry,
   WorkspaceVersion,
   WorkspaceVersionCreate,
@@ -26,8 +27,10 @@ import {
   getWorkspaceDraft,
   listWorkspaceTrash,
   listReviewWorkspaceBackups,
+  listWorkspaceLanguages,
   listWorkspaceVersions,
   listWorkspaces,
+  purgeWorkspace,
   restoreWorkspace,
   trashWorkspace,
   updateWorkspace,
@@ -52,6 +55,7 @@ import { requireReviewStaff } from '../middleware/review-staff-access.ts';
 import { reviewStaffAccess, type ReviewStaffScope } from '../db/review-staff-access.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
+import { lectureLanguages } from '../services/lecture-languages.ts';
 import { waitUntilFor } from '../services/wait-until.ts';
 import { opaqueIdToUuid, uuidToOpaqueId } from '../storage/opaque-id.ts';
 import type { AppEnv } from '../context.ts';
@@ -178,7 +182,9 @@ workspaceRoutes.get('/v1/workspaces', requireAuth({ liveSession: true }), userRa
 
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
-  const data = pageRows.map(toWorkspaceDto);
+  const ctx = dbContext(c);
+  const languages = await lectureLanguages(pageRows.map((row) => row.id), (ids) => listWorkspaceLanguages(ctx, ids), (row) => row.workspace_id);
+  const data = pageRows.map((row) => Workspace.parse({ ...toWorkspaceDto(row), ...languages(row.id) }));
   const last = pageRows.at(-1);
   const nextCursor = hasMore && last ? encodeCursor({ updatedAt: isoTimestamp(last.updated_at), id: last.id }) : null;
   return c.json({ data, page: { nextCursor } });
@@ -294,6 +300,33 @@ workspaceRoutes.post('/v1/workspaces/:wsId:clone', async (c, next) => {
         ETag: `"${result.data.workspace.draftRevision}"`,
         ...(result.replayed ? { 'Idempotent-Replayed': 'true' } : {}),
       });
+    });
+  });
+});
+
+/** POST /v1/workspaces/:wsId:purge — permanently delete a trashed workspace and everything in it. */
+workspaceRoutes.post('/v1/workspaces/:wsId:purge', async (c, next) => {
+  if (!c.req.path.endsWith(':purge')) return next();
+  return requireAuth({ liveSession: true })(c, async () => {
+    await userRateLimit(c, async () => {
+      if (review !== true) await assertClassroomOwnerAgreement(dbContext(c));
+      const wsId = parseUuidParam(c.req.path.slice('/v1/workspaces/'.length).replace(/:purge$/, ''), 'wsId');
+      if (review === true) {
+        c.header('Cache-Control','no-store');
+        await checkOwner(dbContext(c), wsId);
+      }
+      const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
+      const ctx = dbContext(c);
+
+      const result = await withIdempotency(
+        { actorId: ctx.actorId, operation: operation(`workspaces.purge:${wsId}`), key, body: wsId, waitUntil: waitUntilFor(c) },
+        async () => {
+          const purged = await purgeWorkspace(ctx, wsId);
+          const data = WorkspacePurgeResult.parse({ workspaceId: purged.workspace_id, purgedAt: isoTimestamp(purged.purged_at) });
+          return { status: 200, data };
+        },
+      );
+      c.res = c.json({ data: result.data }, 200, result.replayed ? { 'Idempotent-Replayed': 'true' } : {});
     });
   });
 });

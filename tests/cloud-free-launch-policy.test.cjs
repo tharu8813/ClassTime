@@ -167,9 +167,9 @@ test('renderStorageQuotaCard hides subscription/upgrade/org UI in free_open_laun
   assert.ok(text.includes('저장 공간'));
   assert.equal(text.includes('결제'), false, 'no billing wording in private classroom use');
   assert.ok(text.includes('동시 게시 5개'));
-  assert.ok(text.includes('수업당 학생 40명'));
+  assert.ok(text.includes('강의당 학생 40명'));
   assert.ok(text.includes('무료 교육 정책 공지입니다.'));
-  assert.ok(text.includes('로컬 편집(.classtime/.classworkspace)과 오프라인 저장은 한도 없이'));
+  assert.ok(text.includes('이 PC에 저장하는 것은 한도 없이'));
 
   assert.equal(text.includes('플랜 업그레이드'), false);
   assert.equal(text.includes('Pro 플랜'), false);

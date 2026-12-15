@@ -31,11 +31,11 @@ describe('cloud learning renderer client helpers and student workspace integrati
     local.dispatchEvent(new Event('click'));
     await Promise.resolve();
     assert.equal(calls, 1);
-    assert.ok(dialog.find('답안 동기화 중…'));
+    assert.ok(dialog.find('선택한 코드를 적용하는 중…'));
     assert.equal(dialog.find('나중에 결정').disabled, true);
     wait.resolve();
     await new Promise(resolve => setImmediate(resolve));
-    assert.ok(dialog.find('미해결 1건'));
+    assert.ok(dialog.find('남은 문제 1개'));
     dialog.find('나중에 결정').dispatchEvent(new Event('click'));
     await Promise.resolve();
     assert.deepEqual(remaining.map(item => item.problemId), ['p2']);
@@ -74,7 +74,7 @@ describe('cloud learning renderer client helpers and student workspace integrati
     const codes = dialog.all().filter(n => n.tag === 'pre').map(n => n.textContent);
     assert.deepEqual(codes, ['theirs', 'mine'], 'cloud on the left, this PC on the right');
     assert.ok(dialog.find('Main.java · 다름 · 같은 파일 1개는 생략했습니다'));
-    dialog.find('클라우드 코드 적용').dispatchEvent(new Event('click'));
+    dialog.find('온라인 코드 적용').dispatchEvent(new Event('click'));
     await new Promise(resolve => setImmediate(resolve));
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(resolved, [['p1', 'use-cloud']]);
@@ -87,19 +87,19 @@ describe('cloud learning renderer client helpers and student workspace integrati
 
     assert.match(mod.formatLearningError({ issue: 'deadline_passed' }), /마감이 지났습니다/);
     assert.match(mod.formatLearningError({ issue: 'attempt_limit' }), /횟수를 모두/);
-    assert.match(mod.formatLearningError({ code: 'network_unavailable' }), /오프라인 대기열/);
+    assert.match(mod.formatLearningError({ code: 'network_unavailable' }), /이 PC에 보관했다가/);
     assert.match(mod.formatLearningError({ code: 'gone' }), /종료되었거나/);
     assert.match(mod.formatLearningError({ code: 'forbidden' }), /접근 권한/);
     assert.match(mod.formatLearningError({ code: 'upstream_unavailable' }), /일시적으로 원활하지/);
     assert.match(mod.formatLearningError({ code: 'rate_limited' }), /요청이 많아/);
 
-    assert.deepEqual(mod.describeAutosaveState({ status: 'conflict' }), { label: '클라우드 충돌', tone: 'warn' });
-    assert.deepEqual(mod.describeAutosaveState({ status: 'conflict', conflictCount: 3 }), { label: '클라우드 충돌 (3문제)', tone: 'warn' });
-    assert.deepEqual(mod.describeAutosaveState({ status: 'offline' }), { label: '오프라인 (로컬 저장됨)', tone: 'warn' });
-    assert.deepEqual(mod.describeAutosaveState({ status: 'offline', pending: 2 }), { label: '오프라인 · 대기 2건', tone: 'warn' });
-    assert.deepEqual(mod.describeAutosaveState({ status: 'access_changed' }), { label: '수업 상태 변경됨', tone: 'warn' });
-    assert.deepEqual(mod.describeAutosaveState({ pending: 2 }), { label: '오프라인 대기 2건', tone: 'warn' });
-    assert.deepEqual(mod.describeAutosaveState({ status: 'saved', draftRevision: 4 }), { label: '클라우드 저장됨 r4', tone: 'success' });
+    assert.deepEqual(mod.describeAutosaveState({ status: 'conflict' }), { label: '다른 PC와 답안이 다름', tone: 'warn' });
+    assert.deepEqual(mod.describeAutosaveState({ status: 'conflict', conflictCount: 3 }), { label: '다른 PC와 답안이 다름 (3문제)', tone: 'warn' });
+    assert.deepEqual(mod.describeAutosaveState({ status: 'offline' }), { label: '오프라인 · 이 PC에 저장됨', tone: 'warn' });
+    assert.deepEqual(mod.describeAutosaveState({ status: 'offline', pending: 2 }), { label: '오프라인 · 보낼 기록 2건', tone: 'warn' });
+    assert.deepEqual(mod.describeAutosaveState({ status: 'access_changed' }), { label: '강의 상태가 바뀜', tone: 'warn' });
+    assert.deepEqual(mod.describeAutosaveState({ pending: 2 }), { label: '보낼 기록 2건', tone: 'warn' });
+    assert.deepEqual(mod.describeAutosaveState({ status: 'saved', draftRevision: 4 }), { label: '온라인에 저장됨', tone: 'success' });
 
     const client = mod.createCloudLearningClient({ invoke: async (ch, p) => ({ ok: true, ch, p }) });
     const cmpRes = await client.compareConflict('e1', 'p1');

@@ -116,7 +116,8 @@ function createPublishClient({ api, uuid = randomUUID } = {}) {
     if (selection !== undefined && (expectedRevision === null || expectedRevision < 1)) {
       throw new CloudError('precondition_failed');
     }
-    const opts = { body: selection === undefined ? {} : { lessonIds: selection }, idempotencyKey, signal };
+    // The server seals every problem before it answers, which can take longer than the normal 10 s.
+    const opts = { body: selection === undefined ? {} : { lessonIds: selection }, idempotencyKey, signal, upload: true };
     if (ifMatch !== undefined && ifMatch !== null && String(ifMatch).trim() !== '') {
       opts.ifMatch = String(ifMatch);
     }

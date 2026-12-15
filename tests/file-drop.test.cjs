@@ -30,3 +30,22 @@ test('only a trusted native drop can send file paths to the main process', async
   await assert.rejects(bridge.invoke('file:drop', [file.nativePath]));
   assert.deepEqual(JSON.parse(JSON.stringify(requests)), [['file:drop', [file.nativePath]]]);
 });
+
+test('handler errors reach the page without the Electron IPC prefix', async () => {
+  let bridge, failure;
+  const electron = {
+    contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } },
+    ipcRenderer: { invoke: async () => { throw failure; } }, webUtils: {}
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../electron/preload.cjs'), 'utf8'), {
+    require: () => electron, process: { argv: [] }, window: { addEventListener() {} }, Error
+  });
+  for (const [message, shown] of [
+    ["Error invoking remote method 'student:run': Error: 비밀번호가 일치하지 않습니다.", '비밀번호가 일치하지 않습니다.'],
+    ["Error invoking remote method 'student:run': TypeError: x", 'TypeError: x'],
+    ['그대로 보이는 오류', '그대로 보이는 오류']
+  ]) {
+    failure = new Error(message);
+    await assert.rejects(bridge.invoke('student:run'), { message: shown });
+  }
+});

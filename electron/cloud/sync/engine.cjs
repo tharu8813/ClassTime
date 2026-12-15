@@ -9,6 +9,7 @@ const { normalizeWorkspace } = require('../../../core/workspace.cjs');
 const { WorkspaceStore } = require('../../../core/workspace-store.cjs');
 const { workspaceBackupDirectory } = require('../../../core/workspace-files.cjs');
 const { CloudError } = require('../errors.cjs');
+const { BLOB_CONCURRENCY } = require('../pool.cjs');
 const { createCloudLogger } = require('../api-client.cjs');
 const { createStorageClient, sha256Hex } = require('./storage-client.cjs');
 const { createWorkspaceClient } = require('./workspace-client.cjs');
@@ -23,7 +24,7 @@ const { createCloudCache, accountIdHash } = require('./cache.cjs');
 const { createSyncQueue } = require('./queue.cjs');
 const { compareWorkspaces, resolveConflictLocally } = require('./conflict.cjs');
 
-const MAX_CONCURRENT_BLOB_UPLOADS = 3;
+const MAX_CONCURRENT_BLOB_UPLOADS = BLOB_CONCURRENCY;
 
 function createCloudWorkspaceSyncEngine({
   auth,
@@ -167,6 +168,10 @@ function createCloudWorkspaceSyncEngine({
       seenSha256.add(blob.sha256);
       uniqueBlobs.push(blob);
     }
+    const bytesTotal = uniqueBlobs.reduce((sum, blob) => sum + blob.buffer.length, 0);
+    let bytesCompleted = 0;
+    let bytesUploaded = 0;
+    onProgress?.({ blobTotal: uniqueBlobs.length, blobsCompleted: 0, bytesTotal, bytesCompleted, bytesUploaded });
     if (uniqueBlobs.length === 0) {
       return { uploadedBlobs, uploadedCount: 0, deduplicatedCount: 0 };
     }
@@ -215,8 +220,12 @@ function createCloudWorkspaceSyncEngine({
           await cache.putBlob(accountId, blob.sha256, blob.buffer);
           checkOperation();
           uploadedBlobs.set(blob.sha256, res.objectId);
+          bytesCompleted += blob.buffer.length;
           if (res.alreadyStored) deduplicatedCount++;
-          else uploadedCount++;
+          else { uploadedCount++; bytesUploaded += blob.buffer.length; }
+          // Confirmed objects only: callbacks from parallel PUT attempts are not proof of storage.
+          onProgress?.({ blobTotal: uniqueBlobs.length, blobsCompleted: uploadedCount + deduplicatedCount,
+            bytesTotal, bytesCompleted, bytesUploaded, deduplicatedCount });
         } catch (error) {
           if (!firstError && !signal?.aborted) {
             firstError = error;
@@ -754,7 +763,7 @@ function createCloudWorkspaceSyncEngine({
   async function createCloudWorkspace({ title, description = '', settings = {}, organizationId = null } = {}) {
     requireConfigured();
     const { accountId, accHash } = requireAccount();
-    const cleanTitle = String(title || '').trim() || '새 클라우드 워크스페이스';
+    const cleanTitle = String(title || '').trim() || '새 강의';
     const localId = `ws_${uuid().replace(/-/g, '').slice(0, 16)}`;
     const initialWorkspace = normalizeWorkspace({
       kind: 'classtime.workspace',
@@ -855,7 +864,7 @@ function createCloudWorkspaceSyncEngine({
     return res;
   }
 
-  async function importLocalFile({ sourcePath, title, organizationId } = {}) {
+  async function importLocalFile({ sourcePath, title, organizationId, transferId } = {}) {
     requireConfigured();
     const { accHash } = requireAccount();
     if (!sourcePath || typeof sourcePath !== 'string' || !fs.existsSync(sourcePath)) {
@@ -869,7 +878,7 @@ function createCloudWorkspaceSyncEngine({
     try {
       const store = new WorkspaceStore(stagedPath, { readOnly: false });
       try { store.clearCloudLink(); } finally { store.close(); }
-      const uploaded = await uploadWorkspace({ filename: stagedPath, title, organizationId });
+      const uploaded = await uploadWorkspace({ filename: stagedPath, title, organizationId, transferId });
       checkOperation();
       const finalPath = managedWorkspacePath(accHash, uploaded.cloudWorkspaceId);
       if (finalPath !== stagedPath) {
@@ -938,6 +947,16 @@ function createCloudWorkspaceSyncEngine({
   async function restoreCloudWorkspace({ cloudWorkspaceId } = {}) {
     requireConfigured(); requireAccount();
     return workspaces.restoreWorkspace({ workspaceId: cloudWorkspaceId });
+  }
+
+  async function purgeCloudWorkspace({ cloudWorkspaceId } = {}) {
+    requireConfigured(); requireAccount();
+    try { return await workspaces.purgeWorkspace({ workspaceId: cloudWorkspaceId }); }
+    catch (error) {
+      // Also the answer of a server that does not have this function yet.
+      if (error?.code === 'not_found') throw new CloudError('not_found', { message: '영구 삭제하지 못했습니다. 이미 지운 강의이거나 서버가 아직 영구 삭제를 지원하지 않습니다.' });
+      throw error;
+    }
   }
 
   async function listVersions({ cloudWorkspaceId, cursor, limit } = {}) {
@@ -1197,7 +1216,7 @@ function createCloudWorkspaceSyncEngine({
   }
 
   function busyReason() {
-    if (activeTransfers.size > 0) return '클라우드 워크스페이스 동기화가 진행 중입니다.';
+    if (activeTransfers.size > 0) return '강의를 온라인에 저장하고 있습니다.';
     return null;
   }
 
@@ -1230,6 +1249,7 @@ function createCloudWorkspaceSyncEngine({
     unlinkWorkspace,
     deleteCloudWorkspace: accountOperation(deleteCloudWorkspace),
     restoreCloudWorkspace: accountOperation(restoreCloudWorkspace),
+    purgeCloudWorkspace: accountOperation(purgeCloudWorkspace),
     listVersions: accountOperation(listVersions),
     createVersion: accountOperation(createVersion),
     listBackups: accountOperation(listBackups),

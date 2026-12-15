@@ -98,9 +98,8 @@ async function buildStudentLesson({ studentLesson, manifestBuffer, downloadObjec
     }
 
     const filteredNodes = rawNodes.filter(n => visibleProblemIds.has(n?.problemId || n?.problemLegacyId));
-    let totalObjects = 0;
-    for (const lib of rawLibs) if (lib?.objectId) totalObjects++;
-    for (const n of filteredNodes) if (n?.objectId) totalObjects++;
+    // A file used in several places is downloaded once.
+    const totalObjects = new Set([...rawLibs, ...filteredNodes].map(entry => entry?.objectId).filter(Boolean)).size;
 
     let completedObjects = 0;
     const tick = () => {

@@ -307,3 +307,17 @@ html[data-reduced-motion='true'] dialog::backdrop {
 .login-offline strong { color: var(--text-strong); font-size: var(--font-label); }
 .login-offline .small-muted { word-break: keep-all; }
 @media (max-width: 480px) { .login-offline { flex-direction: column; align-items: stretch; } }
+
+/* Import progress: scoped to the existing teacher dialog and shared theme. */
+.cloud-import-dialog .cloud-import-progress-detail {
+  display: grid; gap: var(--space-3, 12px); padding: var(--space-4, 16px);
+  border: 1px solid var(--border, currentColor); border-radius: 10px; min-width: 0;
+}
+.cloud-import-dialog .cloud-import-progress-head { display:flex; align-items:center; gap:8px; }
+.cloud-import-dialog .cloud-import-percent { margin-inline-start:auto; font-variant-numeric:tabular-nums; }
+.cloud-import-dialog .cloud-import-meter { width:100%; height:8px; accent-color:var(--accent); }
+.cloud-import-dialog .cloud-import-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.cloud-import-dialog .cloud-import-metric { display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; }
+.cloud-import-dialog .cloud-import-metric strong { font-variant-numeric:tabular-nums; }
+.cloud-import-dialog .cloud-import-progress-note { margin:0; overflow-wrap:anywhere; }
+@media (max-width: 440px) { .cloud-import-dialog .cloud-import-metrics { grid-template-columns:1fr; } }

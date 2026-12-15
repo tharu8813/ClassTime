@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PageInfo, Timestamp, Uuid } from './common.ts';
 import { OpaqueId, Sha256 } from './storage.ts';
+import { LanguageCount } from './workspace.ts';
 
 export const PUBLICATION_STATUSES = ['offline', 'scheduled', 'published'] as const;
 export const ENROLLMENT_STATUSES = ['pending', 'active', 'blocked', 'withdrawn', 'rejected'] as const;
@@ -185,6 +186,7 @@ export const Enrollment = z.object({
   requestedAt: Timestamp,
   approvedAt: Timestamp.nullable(),
   statusChangedAt: Timestamp,
+  languages: z.array(LanguageCount).optional(),
 });
 export type Enrollment = z.infer<typeof Enrollment>;
 

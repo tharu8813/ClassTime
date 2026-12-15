@@ -25,6 +25,11 @@ test('반복 결과 불일치·필수 테스트 실패·실행 환경 장애를 
   const broken=await validateReferences(w,{run:async()=>({available:false,infrastructure:true})});
   assert.match(broken.issues[0].message,/환경/);
 });
+test('필수 테스트 실패 이슈는 통과하지 못한 테스트 번호와 빈 예상 출력을 알려 준다',async()=>{
+  const w=fixture();w.lessons[0].problems[0].tests[1].expectedOutput='';
+  const report=await validateReferences(w,{run:async({problem})=>{const r=result(problem.tests);r.details[1].passed=false;r.passed=false;return r;}});
+  assert.match(report.issues[0].message,/통과하지 못한 테스트: 2번\(예상 출력이 비어 있음\)$/);
+});
 test('완성 코드가 없는 기존 문제는 제외하고 외부 IDE는 반복 검증한다',async()=>{
   const w=fixture(),p=w.lessons[0].problems[0];delete p.referenceCode;
   assert.equal(referencePlan(w).skipped[0].reason,'교사 완성 코드 없음');

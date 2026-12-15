@@ -24,15 +24,26 @@ export function renderCheckMessage(host, message, tone = 'idle') {
   host.append(status);
   host.scrollTop = 0;
 }
-export function renderStudentCheck(host, { result, tests = [], language = 'java', minimal = false, practice = false, title = '' }) {
+export function renderStudentCheck(host, { result, tests = [], language = 'java', minimal = false, practice = false, theory = false, title = '' }) {
   clear(host);
+  // Reading to the end is one step, not a set of tests: show only that it was recorded.
+  if (theory && result.passed) {
+    const done = el('section', 'student-check-summary pass'), heading = el('div', 'student-check-summary-heading');
+    done.setAttribute('role', 'status');
+    heading.append(el('strong', 'student-check-outcome', '읽기 완료'));
+    if (Number.isFinite(result.score) && !practice) heading.append(el('span', 'student-check-score', result.score + '점'));
+    done.append(heading); if (title) done.append(el('div', 'student-check-title', title));
+    host.append(done);
+    return;
+  }
   const details = result.details || [];
   const tone = result.infrastructure ? 'environment' : result.passed ? 'pass' : 'fail';
   const summary = el('section', 'student-check-summary ' + tone);
   summary.setAttribute('role', 'status');
   const heading = el('div', 'student-check-summary-heading');
-  heading.append(el('strong', 'student-check-outcome', result.requiredControls ? '필수 폼·컨트롤 검사 실패' : result.infrastructure ? '채점 환경 오류' : result.passed ? '정답입니다' : '미통과'));
-  if (result.score !== undefined) heading.append(el('span', 'student-check-score', Number.isFinite(result.score) ? result.score + '점' : '채점 불가'));
+  heading.append(el('strong', 'student-check-outcome', result.requiredControls ? '필수 폼·컨트롤 검사 실패' : result.infrastructure ? '채점 환경 오류' : practice ? (result.passed ? '연습 통과' : '연습 미통과') : result.passed ? '정답입니다' : '미통과'));
+  // A practice check never changes the recorded score, so do not show one that looks earned.
+  if (result.score !== undefined && !practice) heading.append(el('span', 'student-check-score', Number.isFinite(result.score) ? result.score + '점' : '채점 불가'));
   summary.append(heading);
   if (title) summary.append(el('div', 'student-check-title', title));
   if (!minimal && details.length && !result.infrastructure) {
@@ -111,9 +122,10 @@ export function renderStudentCheck(host, { result, tests = [], language = 'java'
         body.append(comparison);
       }
     }
-    if (!body.children.length) body.append(el('p', 'student-check-note', d.passed ? '테스트를 통과했습니다.' : '추가로 표시할 상세 결과가 없습니다.'));
+    const explained = body.children.length > 0;
+    if (!explained) body.append(el('p', 'student-check-note', d.passed ? '테스트를 통과했습니다.' : '추가로 표시할 상세 결과가 없습니다.'));
     card.append(body);
-    card.open = !d.passed;
+    card.open = !d.passed && explained;
     list.append(card);
   });
   host.append(list);

@@ -230,7 +230,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
       controls.append(action('연결 해제', async () => paint(await api.invoke('ai:logout', { provider: provider.id })), 'button subtle compact', 'close'));
     } else {
       const connect = action(connectingRouter ? '브라우저에서 로그인을 계속하세요…' : 'OpenRouter로 연결', async () => {
-        const adultConfirmed = provider.adultOnly ? window.confirm('본인은 만 18세 이상이며 OpenRouter 이용약관을 충족합니다. 계속하시겠습니까?') : false;
+        const adultConfirmed = provider.adultOnly ? await confirmAction('만 18세 이상이고 OpenRouter 이용약관을 충족하나요?', '확인하고 연결') : false;
         if (provider.adultOnly && !adultConfirmed) return;
         connectingRouter = true; paint(status);
         try {
@@ -275,7 +275,8 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
     errorText.setAttribute('role', 'alert');
     errorText.hidden = true;
     const login = action('연결', async () => {
-      const adultConfirmed = provider.adultOnly ? window.confirm('본인은 만 18세 이상이며 제공자 약관을 충족합니다. Gemini API는 미성년자가 접근할 가능성이 없는 환경에서만 사용합니다. 계속하시겠습니까?') : false;
+      const adultConfirmed = provider.adultOnly ? await confirmAction('만 18세 이상이고 제공자 약관을 충족하나요?', '확인하고 연결',
+        { detail: 'Gemini API는 미성년자가 접근할 가능성이 없는 환경에서만 사용할 수 있습니다.' }) : false;
       if (provider.adultOnly && !adultConfirmed) return;
       login.disabled = true;
       key.disabled = true;

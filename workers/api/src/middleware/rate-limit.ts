@@ -3,11 +3,12 @@ import { createMiddleware } from 'hono/factory';
 import { ApiError } from '../errors.ts';
 import type { AppEnv } from '../context.ts';
 
-/** Both rate-limit bindings use a 60 s period (wrangler.jsonc). */
+/** Periods of the rate-limit bindings (wrangler.jsonc): 60 s, file transfers 10 s. */
 export const RETRY_AFTER_SECONDS = 60;
+export const TRANSFER_RETRY_AFTER_SECONDS = 10;
 
-export const rateLimitedError = () =>
-  new ApiError('rate_limited', { headers: { 'Retry-After': String(RETRY_AFTER_SECONDS) } });
+export const rateLimitedError = (retryAfterSeconds = RETRY_AFTER_SECONDS) =>
+  new ApiError('rate_limited', { headers: { 'Retry-After': String(retryAfterSeconds) } });
 
 /** Key for unauthenticated callers: a hash of CF-Connecting-IP (the raw address is never stored). */
 export async function clientIpKey(c: Context<AppEnv>): Promise<string> {
@@ -33,6 +34,13 @@ export const publicRateLimit = createMiddleware<AppEnv>(async (c, next) => {
 export const userRateLimit = createMiddleware<AppEnv>(async (c, next) => {
   const allowed = await c.get('deps').rateLimit(c.env, 'user', `user:${c.get('auth').actorId}`);
   if (!allowed) throw rateLimitedError();
+  return next();
+});
+
+/** File upload/download routes, after `requireAuth`: per user (200/10 s), separate from the general limit. */
+export const transferRateLimit = createMiddleware<AppEnv>(async (c, next) => {
+  const allowed = await c.get('deps').rateLimit(c.env, 'transfer', `transfer:${c.get('auth').actorId}`);
+  if (!allowed) throw rateLimitedError(TRANSFER_RETRY_AFTER_SECONDS);
   return next();
 });
 

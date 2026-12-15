@@ -66,3 +66,9 @@ test('authoring policy groups advanced controls, preserves scope and editing beh
     else global.document = prior;
   }
 });
+
+test('학생·교사 화면의 기본 확인 횟수는 채점 엔진 기본값과 같다', async () => {
+  const { PROGRAM_DEFAULTS } = await import('../src/shared/authoring-policy.mjs');
+  const { DEFAULT_SETTINGS } = require('../core/workspace.cjs');
+  assert.equal(PROGRAM_DEFAULTS.attemptLimit, DEFAULT_SETTINGS.attemptLimit);
+});

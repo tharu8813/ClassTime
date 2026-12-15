@@ -78,9 +78,9 @@ export function describeBatchProgress(event) {
   switch (event.phase) {
     case 'started': return `제출 ${total}건 채점을 준비하고 있습니다.`;
     case 'uploading': return `채점 결과를 저장하고 있습니다 (${done}/${total})${tail}`;
-    case 'done': return `일괄 채점을 마쳤습니다 (${done}/${total})${tail}`;
-    case 'cancelled': return `일괄 채점을 취소했습니다. 채점 실행 ${done}건${Number.isFinite(event.uploaded) ? ` · 결과 저장 ${event.uploaded}건` : ''}${tail}`;
-    default: return `공식 채점 중 (${done}/${total})${tail}`;
+    case 'done': return `채점을 마쳤습니다 (${done}/${total})${tail}`;
+    case 'cancelled': return `채점을 멈췄습니다(취소). 채점 ${done}건${Number.isFinite(event.uploaded) ? ` · 저장 ${event.uploaded}건` : ''}${tail}`;
+    default: return `채점하는 중 (${done}/${total})${tail}`;
   }
 }
 
@@ -94,10 +94,10 @@ export function limitedConfirmDetail(problems = []) {
   const kinds = problems.map(p => p?.engine ? `${p.title} (DB ${p.engine === 'mysql' ? 'MySQL' : 'SQL Server'})`
     : p?.gui ? `${p.title} (화면 앱)` : `${p?.title || '문제'} (C# 외부 프로젝트)`);
   return [
-    '다음 문제는 Windows AppContainer 대신 제한 격리(Low Integrity + Job Object)로만 실행할 수 있습니다.',
+    '다음 문제는 평소의 보호된 실행 환경 대신 보호가 약한 환경(제한 격리)에서만 실행할 수 있습니다.',
     ...kinds.slice(0, 10).map(k => `• ${k}`),
     kinds.length > 10 ? `외 ${kinds.length - 10}개` : '',
-    '파일 읽기와 네트워크까지 막지는 못하므로 신뢰할 수 있는 실습 PC에서만 진행하세요. 계속하면 한 번 더 시스템 확인 창이 열립니다.'
+    '학생 코드가 이 PC의 파일을 읽거나 네트워크를 쓰는 것까지 막지는 못합니다. 믿을 수 있는 실습 PC에서만 진행하세요. 계속하면 확인 창이 한 번 더 열립니다.'
   ].filter(Boolean).join('\n');
 }
 
@@ -105,12 +105,12 @@ export function describeGradingError(error) {
   const code = error?.code || 'internal';
   const issue = error?.issue || null;
   const map = {
-    workspace_not_linked: ['연결된 워크스페이스가 필요합니다', '공식 채점은 이 온라인 수업에 연결된 워크스페이스를 Editor에서 연 상태에서만 할 수 있습니다.'],
-    integrity_mismatch: ['제출 파일 무결성 확인 실패', '내려받은 제출 파일의 SHA-256이 기록과 다릅니다. 이 제출은 열거나 채점하지 않았습니다.'],
-    workspace_permission_required: ['채점 권한이 없습니다', '이 수업의 소유자·편집자·채점자만 제출을 보고 채점할 수 있습니다.'],
-    forbidden: ['채점 권한이 없습니다', '이 수업의 소유자·편집자·채점자만 제출을 보고 채점할 수 있습니다.'],
-    resubmission_already_open: ['이미 열린 재제출 요청이 있습니다', '기존 재제출 요청을 종료한 뒤 새로 만드세요.'],
-    revision_conflict: ['성적 변경 충돌', '다른 교사가 성적을 변경했습니다. 최신 점수를 확인하고 다시 채점하세요.'],
+    workspace_not_linked: ['이 강의를 열어야 채점할 수 있습니다', '채점할 온라인 강의를 Editor에서 연 뒤 다시 시도하세요.'],
+    integrity_mismatch: ['제출 파일을 믿을 수 없습니다', '받은 파일이 학생이 낸 내용과 다릅니다. 이 제출은 열거나 채점하지 않았습니다. 다시 시도해도 같으면 학생에게 다시 제출하도록 요청하세요.'],
+    workspace_permission_required: ['채점 권한이 없습니다', '이 강의의 소유자·편집자·채점자만 제출을 보고 채점할 수 있습니다.'],
+    forbidden: ['채점 권한이 없습니다', '이 강의의 소유자·편집자·채점자만 제출을 보고 채점할 수 있습니다.'],
+    resubmission_already_open: ['이미 다시 제출을 요청했습니다', '이전 요청을 종료한 뒤 새로 요청하세요.'],
+    revision_conflict: ['다른 선생님이 먼저 점수를 바꿨습니다', '최신 점수를 확인하고 다시 채점하세요.'],
     busy: ['다른 채점이 진행 중입니다', error?.message || '진행 중인 채점이 끝난 뒤 다시 시도하세요.'],
     sync_cancelled: ['채점을 취소했습니다', '끝난 제출의 결과만 저장했습니다.'],
     network_unavailable: ['인터넷 연결을 확인하세요', '오프라인에서는 온라인 제출을 볼 수 없습니다. 파일로 받은 제출(.classresult)은 성적표에서 계속 채점할 수 있습니다.'],
@@ -120,7 +120,7 @@ export function describeGradingError(error) {
     not_ready: ['준비되지 않았습니다', error?.message || '온라인 채점 기능을 사용할 수 없는 환경입니다.']
   };
   const key = map[issue] ? issue : code;
-  const [title, message] = map[key] || ['온라인 채점 작업 실패', error?.message || '요청을 처리하지 못했습니다. 잠시 후 다시 시도하세요.'];
+  const [title, message] = map[key] || ['요청을 처리하지 못했습니다', error?.message || '요청을 처리하지 못했습니다. 잠시 후 다시 시도하세요.'];
   return { title, message, code, issue };
 }
 

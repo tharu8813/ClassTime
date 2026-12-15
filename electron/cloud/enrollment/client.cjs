@@ -3,6 +3,7 @@
 // (docs/backend/PUBLICATION_ENROLLMENT_API_CONTRACT.md 1.2, 2.3).
 const { createHash, randomUUID } = require('node:crypto');
 const { CloudError } = require('../errors.cjs');
+const { normalizeLanguages } = require('../../../core/lecture-languages.cjs');
 
 const JOIN_CODE_RE = /^[0-9]{6}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -44,7 +45,8 @@ function sanitizeEnrollment(raw) {
     versionNumber: Number.isSafeInteger(raw.versionNumber) && raw.versionNumber > 0 ? raw.versionNumber : null,
     requestedAt: typeof raw.requestedAt === 'string' ? raw.requestedAt : null,
     approvedAt: typeof raw.approvedAt === 'string' ? raw.approvedAt : null,
-    updatedAt: typeof (raw.statusChangedAt ?? raw.updatedAt) === 'string' ? (raw.statusChangedAt ?? raw.updatedAt) : null
+    updatedAt: typeof (raw.statusChangedAt ?? raw.updatedAt) === 'string' ? (raw.statusChangedAt ?? raw.updatedAt) : null,
+    languages: normalizeLanguages(raw.languages)
   };
 }
 

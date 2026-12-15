@@ -61,6 +61,8 @@
 .run-input { flex: 1; background: transparent; border: none; color: inherit; outline: none; padding: 4px 0; font-size: 13px; }
 .run-input:disabled { opacity: .5; }
 .run-check-output { flex: 0 0 auto; max-height: 35%; overflow: auto; }
+/* The check result takes room below the console: let the output shrink so the input line is not covered. */
+.run-console:has(+ .run-check-output:not([hidden], :empty)) .run-output { min-height: 28px; }
 .run-diagnostics { display: flex; flex-direction: column; gap: 2px; }
 .run-diagnostic { display: grid; grid-template-columns: 18px auto 1fr; gap: 8px; text-align: left; background: none; border: none; color: inherit; padding: 3px 6px; cursor: pointer; border-radius: 3px; }
 .run-diagnostic:hover { background: rgba(127,127,127,.15); }

@@ -1,5 +1,5 @@
 // Operator announcements (ClassTime 운영자 콘솔 > 장애·공지) shown in Student and Editor.
-// The main process fetches them (cloud:service-notices) and raises a Windows notification for a new one;
+// The main process fetches them (cloud:service-notices) and blinks the taskbar button for a new one;
 // this card keeps the newest unconfirmed notice on screen until the user presses 확인.
 import { api, el, action } from './dom.mjs';
 

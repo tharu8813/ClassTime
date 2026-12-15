@@ -19,9 +19,12 @@ export function formatStudentSubmissionReview(summary, { saveWarning = '' } = {}
   // Reserve space for the warning and fixed delivery instructions.
   const warning = String(saveWarning).slice(0, 300);
   let displayed = 0, length = lines.join('\n').length;
-  for (const item of summary.pending) {
-    const line = `${item.status} · ${item.title}`;
-    if (length + 1 + line.length > 3300) break;
+  // One heading per state: what still needs work comes first, not mixed into the lesson order.
+  const groups = new Map([['미완료', []]]);
+  for (const item of summary.pending) groups.set(item.status, [...(groups.get(item.status) || []), item.title]);
+  list: for (const [status, titles] of groups) for (const [index, title] of titles.entries()) {
+    const line = `${index ? '' : `[${status}]\n`}· ${title}`;
+    if (length + 1 + line.length > 3300) break list;
     lines.push(line); displayed++; length += 1 + line.length;
   }
   if (displayed < summary.pending.length) lines.push(`외 ${summary.pending.length - displayed}문제 (전체 문제 수는 위 집계에 포함됨)`);

@@ -110,6 +110,19 @@ export async function getStorageObjectForActor(ctx: DbContext, requestId: string
   return Array.isArray(rows) && rows.length > 0 ? rows[0]! : null;
 }
 
+// Batch only publication test objects; SQL still checks the existing actor scope for every ID.
+export async function getPublicationTestObjectsForActor(ctx: DbContext, workspaceId: string, requestIds: string[]): Promise<ActorStorageObjectRow[]> {
+  if (!requestIds.length) return [];
+  if (requestIds.length > 250) throw new RangeError('publication test lookup batch too large');
+  const rows = await privilegedDb(ctx).rpc<ActorStorageObjectRow[]>(
+    'get_publication_test_objects_for_actor',
+    { p_actor_id: ctx.actorId, p_workspace_id: workspaceId, p_request_ids: requestIds },
+    { schema: 'api', readOnly: true },
+  );
+  if (!Array.isArray(rows)) throw new Error('Invalid publication test lookup response');
+  return rows;
+}
+
 export async function requestDeleteStorageObject(ctx: DbContext, requestId: string): Promise<Omit<CompletedObjectRow, 'object_key'>> {
   const rows = await privilegedDb(ctx).rpc<Omit<CompletedObjectRow, 'object_key'>[]>(
     'request_delete_storage_object',

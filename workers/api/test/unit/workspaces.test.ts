@@ -6,6 +6,7 @@ import {
   Workspace,
   WorkspaceCloneResult,
   WorkspaceDraft,
+  WorkspacePurgeResult,
   WorkspaceTrashEntry,
   WorkspaceVersion,
   dataEnvelope,
@@ -88,6 +89,7 @@ describe('workspaces API (/v1/workspaces*)', () => {
             can_restore: true,
           }]),
         'POST /rest/v1/rpc/restore_workspace': () => Response.json([wsRow({ deleted_at: null, draft_revision: rev })]),
+        'POST /rest/v1/rpc/purge_workspace': () => Response.json([{ workspace_id: WS_ID, purged_at: '2026-12-09T04:00:00Z' }]),
       },
     );
 
@@ -166,6 +168,34 @@ describe('workspaces API (/v1/workspaces*)', () => {
     );
     expect(restoreRes.status).toBe(200);
     expect(dataEnvelope(Workspace).parse(await restoreRes.json()).data.deletedAt).toBeNull();
+
+    // Permanent deletion: a retried request with the same key must not reach the database twice.
+    const purge = () => request(`/v1/workspaces/${WS_ID}:purge`, { method: 'POST', headers: { ...bearer(token), 'Idempotency-Key': purgeKey } }, serverEnv());
+    const purgeKey = crypto.randomUUID();
+    const purgeRes = await purge();
+    expect(purgeRes.status).toBe(200);
+    expect(dataEnvelope(WorkspacePurgeResult).parse(await purgeRes.json()).data.workspaceId).toBe(WS_ID);
+    expect((await purge()).status).toBe(200);
+    expect(db.callsTo('POST', '/rest/v1/rpc/purge_workspace')).toHaveLength(1);
+    expect((await request(`/v1/workspaces/${WS_ID}:purge`, { method: 'POST', headers: bearer(token) }, serverEnv())).status).toBe(400);
+  });
+
+  it('adds language counts to the list and still serves it when they cannot be read', async () => {
+    const list = async (languages: () => Response) => {
+      const db = fakeDb({ roles: ['teacher'] }, {
+        'POST /rest/v1/rpc/list_workspaces': () => Response.json([wsRow({ id: WS_ID }), wsRow({ id: WS2_ID })]),
+        'POST /rest/v1/rpc/list_workspace_languages': languages,
+      });
+      const { request, signer } = await makeTestApp({ fetch: db.fetch });
+      const res = await request('/v1/workspaces', { headers: bearer(await signer.sign(validClaims())) }, serverEnv());
+      expect(res.status).toBe(200);
+      return pageEnvelope(Workspace).parse(await res.json()).data.map((item) => item.languages);
+    };
+    expect(await list(() => Response.json([
+      { workspace_id: WS_ID, language: 'python', problem_count: 1 },
+      { workspace_id: WS_ID, language: 'java', problem_count: 3 },
+    ]))).toEqual([[{ language: 'java', problems: 3 }, { language: 'python', problems: 1 }], []]);
+    expect(await list(() => pgError(404, 'PGRST202', 'function not found'))).toEqual([undefined, undefined]);
   });
 
   it('handles draft GET (If-None-Match 304 + opaqueId mapping), draft PATCH (1 MiB limit, 413), and versions', async () => {

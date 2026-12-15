@@ -5,6 +5,7 @@ const { createWorkspace, migrateLesson, normalizeSettings } = require('../core/w
 const { WorkspaceStore, openWorkspace, updateWorkspace } = require('../core/workspace-store.cjs');
 const { createDistribution, readDistribution, LIMITS } = require('../core/package-engine.cjs');
 const { writeAtomic } = require('../core/atomic-file.cjs');
+const { lectureLanguages } = require('../core/lecture-languages.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
 const { listLocalBackups, restoreLocalBackup, inspectLockedWorkspace } = require('../core/workspace-recovery.cjs');
 const portableBackup = require('../core/portable-workspace-backup.cjs');
@@ -82,7 +83,7 @@ function publicationIssues(workspace) {
 
 function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), userData = null, runners = { runProblem, judge }, externalIde = null, dbService = null, shell = null, keyring = null, promptPassword = null) {
   let filename = null, lastBackup = 0, opening = false, changingPassword = false, onSavedHook = null;
-  const editLocks = new WorkspaceEditLocks();
+  const editLocks = new WorkspaceEditLocks({ recordDir: userData ? path.join(userData, 'workspace-edit-locks') : null });
   let cloudReviewPolicy = null, activeCloudAccess = null, reviewInvalidated = null, reviewChecking = null;
   const recentFile = userData ? require('node:path').join(userData, 'recent-workspaces.json') : null;
   let recent = [];
@@ -91,13 +92,34 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
   }
   async function remember(saved) {
     if (cloudReviewPolicy && !cloudReviewPolicy.recentVisible({path:filename})) return saved;
-    const record = { id: require('node:crypto').createHash('sha256').update(filename).digest('hex'), title: saved.workspace.title, path: filename };
+    const record = { id: require('node:crypto').createHash('sha256').update(filename).digest('hex'), title: saved.workspace.title, path: filename, languages: lectureLanguages(saved.workspace) };
     recent = [record, ...recent.filter(r => r.id !== record.id)].slice(0, 20);
     if (recentFile) { try { await writeAtomic(recentFile, JSON.stringify(recent)); } catch { return { ...saved, warning: '작업은 열었으나 최근 파일 목록을 저장하지 못했습니다.' }; } }
     return saved;
   }
+  /** Keeps the start-screen entry in step with the problems while a file is being edited. */
+  function refreshRecentLanguages(saved) {
+    const record = recent.find(r => r.path === filename), languages = lectureLanguages(saved.workspace);
+    if (!record || !recentFile || JSON.stringify(record.languages) === JSON.stringify(languages)) return;
+    record.languages = languages;
+    writeAtomic(recentFile, JSON.stringify(recent)).catch(() => {}); // The list is a convenience; the next save tries again.
+  }
   const visibleRecent = () => cloudReviewPolicy ? recent.filter(record => cloudReviewPolicy.recentVisible(record)) : recent;
-  ipcMain.handle('workspace:recent', () => visibleRecent());
+  /** Entries from before the languages were recorded: read once. Password-protected files are left for their next opening. */
+  function fillRecentLanguages(records) {
+    let filled = false;
+    for (const record of records) {
+      if (record.languages || !require('node:fs').existsSync(record.path)) continue;
+      try {
+        if (passwordRecord(record.path)) continue;
+        const store = new WorkspaceStore(record.path, { readOnly: true });
+        try { record.languages = lectureLanguages(store.load().workspace); filled = true; } finally { store.close(); }
+      } catch { /* A damaged or older file keeps its entry without languages. */ }
+    }
+    if (filled && recentFile) writeAtomic(recentFile, JSON.stringify(recent)).catch(() => {});
+    return records;
+  }
+  ipcMain.handle('workspace:recent', () => fillRecentLanguages(visibleRecent()));
   ipcMain.handle('workspace:open-recent', async (_e, p) => {
     const record = visibleRecent().find(r => r.id === p?.id); if (!record) throw new Error('최근 작업 기록이 없습니다.');
     return openPath(record.path);
@@ -161,12 +183,27 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if (result.canceled || !result.filePaths[0]) return null;
     return openPath(result.filePaths[0]);
   }
+  /** Takes the edit lock. Offers to release a leftover one only when its app certainly ended on this PC. */
+  async function acquireForOpen(target) {
+    try { return editLocks.acquire(target); }
+    catch (error) {
+      const abandoned = error?.code === 'CLASSTIME_WORKSPACE_LOCKED' ? editLocks.findAbandoned(target) : null;
+      if (!abandoned) throw error;
+      const { response } = await dialog.showMessageBox({ type: 'question', message: '지난번에 남은 편집 잠금을 풀고 열까요?',
+        detail: path.basename(abandoned.target) + '\n\n이 PC에서 프로그램이 갑자기 종료되어 편집 잠금이 남았습니다. 잠금을 만든 프로그램이 꺼진 것을 확인했습니다. 마지막으로 저장한 내용부터 이어서 작업합니다.',
+        buttons: ['잠금 풀고 열기', '취소'], defaultId: 1, cancelId: 1 });
+      if (response !== 0) return null;
+      editLocks.releaseAbandoned(abandoned);
+      return editLocks.acquire(target);
+    }
+  }
   async function openPath(target) {
     if (opening || changingPassword) throw new Error('워크스페이스 열기 또는 비밀번호 변경이 진행 중입니다.');
     opening = true;
     let acquired;
     try {
-      acquired = editLocks.acquire(target);
+      acquired = await acquireForOpen(target);
+      if (!acquired) return null;
       // Authorize the canonical file before reading its contents into the renderer.
       const access = cloudReviewPolicy ? await cloudReviewPolicy.authorize(acquired.target) : null;
       access?.checkFile?.();
@@ -278,6 +315,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
     if(activeCloudAccess?.reviewAccess && openWorkspace(target).workspace.id!==p?.workspace?.id)throw new Error('저장할 워크스페이스가 변경되었습니다.');
     const reason = clientSaveReason(p?.reason);
     const saved = maintain(updateWorkspace(target, store => store.save(p?.workspace, p?.revision, reason)), { force: p?.reason === 'manual' });
+    refreshRecentLanguages(saved);
     if (onSavedHook) { try { onSavedHook({ filename: target, workspace: saved.workspace, revision: saved.revision, reason }); } catch {} }
     return saved;
   });

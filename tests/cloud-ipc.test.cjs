@@ -195,7 +195,7 @@ test('preload exposes the five cloud channels and a change listener, and refuses
   // Phase 4C preload channels and workspace change listener.
   const wsChannels = [
     'cloud:workspace-list', 'cloud:workspace-trash', 'cloud:workspace-create', 'cloud:workspace-open',
-    'cloud:workspace-rename', 'cloud:workspace-duplicate', 'cloud:workspace-delete', 'cloud:workspace-restore',
+    'cloud:workspace-rename', 'cloud:workspace-duplicate', 'cloud:workspace-delete', 'cloud:workspace-restore', 'cloud:workspace-purge',
     'cloud:workspace-import-local', 'cloud:workspace-export-local', 'cloud:workspace-sync',
     'cloud:workspace-sync-status', 'cloud:workspace-conflict-detail', 'cloud:workspace-conflict-resolve',
     'cloud:workspace-quota'

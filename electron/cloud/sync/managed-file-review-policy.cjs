@@ -30,7 +30,7 @@ function inspectWorkspaceFile(filename,userData){
  }
 function assertStandaloneWorkspace(filename,userData){
  const info=inspectWorkspaceFile(filename,userData);
- if(info.managed||info.link)throw new CloudError('forbidden',{message:'클라우드 연결 파일은 로컬 복제·복구·가져오기를 사용할 수 없습니다.'});
+ if(info.managed||info.link)throw new CloudError('forbidden',{message:'온라인 강의 파일은 복제·복구·가져오기를 할 수 없습니다.'});
  return info.target;
 }
 function createManagedFileReviewPolicy({review=false,userData,auth,api,now=()=>performance.now()}={}){

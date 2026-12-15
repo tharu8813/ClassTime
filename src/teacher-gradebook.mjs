@@ -2,7 +2,7 @@ import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyM
 import { api, el, action, labeled, clear, toast, badge, formatWhen, confirmAction } from './shared/dom.mjs';
 import { svgIcon } from './shared/icons.mjs';
 import { describeVerifications, runtimeSummary } from './shared/verification-view.mjs';
-import { searchKey, searchWords, recordMatchesScope, clampPage, gradebookImportReport, operationSummary, scorePresentation, problemStatistics, studentGradeStatus, gradebookLoadMessage } from './shared/gradebook-ux.mjs';
+import { searchKey, searchWords, recordMatchesScope, clampPage, gradebookImportReport, gradingStep, awaitsDeferred, operationSummary, scorePresentation, problemStatistics, studentGradeStatus, gradebookLoadMessage } from './shared/gradebook-ux.mjs';
 import { readIdeSettings } from './shared/ide-settings.mjs';
 import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
 import { formDialog, newPassword, passwordsMatch, PASSWORD_HINT } from './shared/student-auth.mjs';
@@ -17,6 +17,9 @@ const SIGNATURE = { signed: ['등록된 서명 키 일치', 'success'], 'key-cha
 // Same wording as the CSV export (core/gradebook.cjs exportRows).
 const STATUS_LABEL = { verified: '검증 완료', unavailable: '검증 불가', 'pending-verification': '검증 대기' };
 const statusLabel = status => STATUS_LABEL[status] || status;
+const recordStatusLabel = record => awaitsDeferred(record) ? '추후 채점 남음' : statusLabel(record.status);
+// Without a final score, show what has been graded so far instead of only "미확정".
+const partialScore = record => awaitsDeferred(record) ? `${record.scoreBreakdown.confirmedScore}/${record.scoreBreakdown.confirmedMaxScore}점 + 추후 채점` : '미확정';
 const statusTone = status => status === 'verified' ? 'success' : 'warn';
 const criteriaLabel = criteria => `${criteria.mode === 'current' ? '현재 문제' : '배포 당시'} 기준 · v${criteria.version ?? '미상'}`;
 const scoreLabel = score => Number.isFinite(score) ? `${score}점` : '미확정';
@@ -322,7 +325,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     if (operationBusy() || comparing) return;
     importRunning = true; updateSelection();
     progress.hidden = false; progress.textContent = '제출 파일을 선택하고 검사하는 중…';
-    const unsubscribe = api.onVerificationProgress?.(p => { progress.textContent = `제출 검증 ${p.completed} / ${p.total}건 처리`; });
+    const unsubscribe = api.onVerificationProgress?.(p => { progress.textContent = `제출 ${p.total}건 중 ${p.completed}건 완료${gradingStep(p)}`; });
     try {
       const result = await api.invoke('teacher:import-results');
       if (!result) return;
@@ -392,8 +395,8 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     for (const record of data.records.slice(0, 8)) {
       const row = el('tr'), open = el('td');
       open.append(action('과제 확인', () => { go('submissions'); openDetail(record); }, 'button subtle compact', 'code'));
-      row.append(el('td', '', studentName(record.profile)), el('td', '', `${record.sequence}`), el('td', '', Number.isFinite(record.score) ? (record.scoreEligible === false ? `${record.score}점 (미반영)` : `${record.score}점`) : '미확정'),
-        countsCell(record.summary), (() => { const c = el('td'); c.append(badge(statusLabel(record.status), statusTone(record.status))); return c; })(),
+      row.append(el('td', '', studentName(record.profile)), el('td', '', `${record.sequence}`), el('td', '', Number.isFinite(record.score) ? (record.scoreEligible === false ? `${record.score}점 (미반영)` : `${record.score}점`) : partialScore(record)),
+        countsCell(record.summary), (() => { const c = el('td'); c.append(badge(recordStatusLabel(record), statusTone(record.status))); return c; })(),
         el('td', 'small-muted', formatWhen(record.receivedAt)), open);
       bindContextMenu(row, () => [...buttonMenuActions(open), copyMenuAction('제출 정보 복사', () => visibleText(row))]);
       body.append(row);
@@ -493,7 +496,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
       }
       const actionsCell = el('td'); actionsCell.append(tools);
       row.append(nameCell, el('td', '', student.grade || ''), el('td', '', student.className || ''), el('td', '', student.number || ''),
-        el('td', '', `${byStudent.get(student.id)?.length || 0}건`), el('td', '', latest && Number.isFinite(latest.score) ? `${latest.score}점` : latestReceived ? (latest ? '미확정' : '성적 미반영') : '—'), countsCell(latest?.summary), actionsCell);
+        el('td', '', `${byStudent.get(student.id)?.length || 0}건`), el('td', '', latest && Number.isFinite(latest.score) ? `${latest.score}점` : latestReceived ? (latest ? partialScore(latest) : '성적 미반영') : '—'), countsCell(latest?.summary), actionsCell);
       bindContextMenu(row, () => [...buttonMenuActions(tools), null, copyMenuAction('학생 이름 복사', student.name || '')]);
       return { node: row };
       } });
@@ -531,7 +534,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   }, 'button subtle compact');
   const submissions = card('제출 기록', 'file', { count: `${data.records.length}건`, tools: compareButton,
     hint: '학생이 제출할 때마다 그 시점의 코드와 진도가 그대로 저장됩니다. [과제 확인]으로 풀이를 보고, [복원용 파일 저장]으로 학생에게 그 시점을 돌려줄 수 있습니다.' });
-  const recordStatus = selectFilter('제출 검증 상태', [['all', '모든 제출'], ['verified', '검증 완료'], ['pending-verification', '검증 대기'], ['unavailable', '검증 불가'], ['official', '공식 성적 반영 대상'], ['ineligible', '성적 반영 자격 없음'], ['latest-received', '학생별 최근 접수']]);
+  const recordStatus = selectFilter('제출 검증 상태', [['all', '모든 제출'], ['verified', '검증 완료'], ['pending-verification', '검증 대기·추후 채점'], ['unavailable', '검증 불가'], ['official', '공식 성적 반영 대상'], ['ineligible', '성적 반영 자격 없음'], ['latest-received', '학생별 최근 접수']]);
   const recordSort = selectFilter('제출 정렬', [['original', '최근 접수순'], ['name', '이름순'], ['score', '점수 높은 순']]);
   setFilter(recordStatus, filters.recordStatus, ['all','verified','pending-verification','unavailable','official','ineligible','latest-received']);
   setFilter(recordSort, filters.recordSort, ['original','name','score']);
@@ -549,7 +552,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
       if (!await confirmAction(`선택한 제출 ${ids.length}건을 재채점할까요?`, '일괄 재채점', { detail: currentCriteria ? `현재 워크스페이스 v${revision}의 문제와 테스트를 적용합니다. 공식 점수가 변경될 수 있습니다.` : '각 제출의 배포 당시 채점 기준을 사용합니다. 공식 점수가 변경될 수 있습니다.', warning: true })) return;
       let completed = 0, unavailable = 0, verified = 0, failed = 0; const failures = [];
       progress.hidden = false; progress.textContent = `재채점 0/${ids.length}건 처리`;
-      const unsubscribe = api.onVerificationProgress?.(p => { progress.textContent = `재채점 ${completed + p.completed}/${ids.length}건 처리`; });
+      const unsubscribe = api.onVerificationProgress?.(p => { progress.textContent = `재채점 ${completed + p.completed}/${ids.length}건 처리${gradingStep(p)}`; });
       try {
         for (let offset = 0; offset < ids.length; offset += 300) {
           if (!root.isConnected) return;
@@ -602,7 +605,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
       el('span', 'gradebook-record-score', Number.isFinite(record.score) ? `${scorePresentation(record)} ${record.score}점${record.summary ? ` / ${record.summary.maxScore}점` : ''}` : '점수 미확정'),
       ...(byStudent.get(record.studentId)?.[0]?.id === record.id ? [badge('최근 접수', '')] : []),
       ...(record.official ? [badge('공식 성적 반영 대상', 'success')] : []),
-      badge(statusLabel(record.status), statusTone(record.status)),
+      badge(recordStatusLabel(record), statusTone(record.status)),
       badge(...(SIGNATURE[record.signature] || SIGNATURE.unsigned)),
       // Text aimed at an AI grader, or hidden control characters, in the student's work (core/ai-guard.cjs).
       // A newer unsigned / other-key submission does not replace the student's signed one in the grades.
@@ -619,7 +622,8 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     } else if (record.status !== 'pending-verification') item.append(el('p', 'small-muted', '최근 채점 기준 정보 없음'));
     if (record.status !== 'verified' && record.scoreBreakdown) {
       const b = record.scoreBreakdown;
-      item.append(el('p', 'small-muted', `이번 채점 확정 부분 ${b.confirmedScore} / ${b.confirmedMaxScore}점 · 미확정 배점 ${b.pendingMaxScore}점 · 추후 채점 ${b.deferred}개 · 환경 오류 ${b.unavailable}개 (최종 점수 아님)`));
+      if (awaitsDeferred(record)) item.append(el('p', 'small-muted', `채점한 문제 ${b.confirmedScore} / ${b.confirmedMaxScore}점 · 추후 채점 ${b.deferred}문제(${b.pendingMaxScore}점)가 남아 최종 점수는 아직 없습니다. 그 문제에 채점 테스트를 추가한 뒤 [더보기]의 [현재 문제 기준으로 재채점]을 누르세요.`));
+      else item.append(el('p', 'small-muted', `이번 채점 확정 부분 ${b.confirmedScore} / ${b.confirmedMaxScore}점 · 미확정 배점 ${b.pendingMaxScore}점 · 추후 채점 ${b.deferred}개 · 환경 오류 ${b.unavailable}개 (최종 점수 아님)`));
     }
     const compare = labeled('비교·일괄 작업 대상으로 선택'); compare.input.type = 'checkbox';
     compare.input.addEventListener('change', () => { if (operationBusy() || comparing) { compare.input.checked = selected.has(record.id); return; } if (compare.input.checked) selected.add(record.id); else selected.delete(record.id); updateSelection(); });
@@ -682,21 +686,24 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   async function regradeOne(record, currentCriteria) {
     if (operationBusy() || comparing) return;
     singleRunning = true; updateSelection();
+    let stopProgress = null;
     const revision = data.workspace.revision;
     try {
       const detail = `${studentName(record.profile)} · 제출 ${record.sequence} · 기존 점수 ${scoreLabel(record.score)}\n${currentCriteria ? `현재 워크스페이스 v${revision}` : '배포 당시'} 기준을 사용합니다. 공식 점수가 변경될 수 있습니다.`;
       if (!await confirmAction(currentCriteria ? '현재 문제 기준으로 재채점할까요?' : '배포 당시 기준으로 재채점할까요?', '재채점', { detail, warning: true })) return;
-      progress.hidden = false; progress.textContent = `${studentName(record.profile)} · 제출 ${record.sequence} 재채점 중…`;
+      const label = `${studentName(record.profile)} · 제출 ${record.sequence}`;
+      progress.hidden = false; progress.textContent = `${label} 재채점 중…`;
+      stopProgress = api.onVerificationProgress?.(p => { if (p.problem) progress.textContent = `${label} 재채점 중 · ${p.problem.index}/${p.problem.total}번째 문제`; });
       try {
         const result = await api.invoke('teacher:regrade', { id: record.id, ...(currentCriteria ? { currentCriteria: true, revision } : {}) });
         const verified = result?.status === 'verified';
-        report = { kind: 'regrade', single: true, verified: verified ? 1 : 0, unavailable: verified ? 0 : 1, failed: 0, remaining: 0, details: [progress.textContent.replace(' 재채점 중…', ''), ...(result?.warning ? [result.warning] : [])] };
+        report = { kind: 'regrade', single: true, verified: verified ? 1 : 0, unavailable: verified ? 0 : 1, failed: 0, remaining: 0, details: [label, ...(result?.warning ? [result.warning] : [])] };
         if (verified) selected.delete(record.id);
       } catch (error) {
         report = { kind: 'regrade', single: true, verified: 0, unavailable: 0, failed: 0, remaining: 1, details: [`${studentName(record.profile)} · 제출 ${record.sequence}: 결과 미확인 · ${error.message || String(error)}`] };
       }
       if (root.isConnected) { paintReport(); await refresh(); }
-    } finally { progress.hidden = true; singleRunning = false; updateSelection(); }
+    } finally { stopProgress?.(); progress.hidden = true; singleRunning = false; updateSelection(); }
   }
   async function showComparison(first, second) {
     const { files, before, after, scoreChange } = await api.invoke('teacher:compare', { first, second });

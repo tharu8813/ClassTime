@@ -41,11 +41,17 @@
     "required": ["RESEND_API_KEY", "SUPABASE_PUBLISHABLE_KEY"]
   },
 
+  // Run next to the Supabase database (Seoul, ap-northeast-2). Requests from Korea often enter Cloudflare in
+  // Los Angeles; one API call makes 3-6 database round trips, so running there took 0.7-1.2 s per call.
+  "placement": { "region": "aws:ap-northeast-2" },
+
   // Workers Rate Limiting (docs/backend/API_CONTRACT.md 1.10). Approximate, per location. New in Phase 1.
+  // TRANSFER: file upload/download only. One file is two requests, so a lecture passes the general limit in seconds.
   "ratelimits": [
     { "name": "RATE_LIMIT_PUBLIC", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } },
     { "name": "RATE_LIMIT_USER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } },
-    { "name": "RATE_LIMIT_JOIN", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } }
+    { "name": "RATE_LIMIT_JOIN", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } },
+    { "name": "RATE_LIMIT_TRANSFER", "namespace_id": "1004", "simple": { "limit": 200, "period": 10 } }
   ],
 
   // Cron trigger for background outbox dispatch and scheduled jobs (ADR-0008, Phase 7A).

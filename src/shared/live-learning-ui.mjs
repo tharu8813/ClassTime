@@ -5,14 +5,16 @@
 // - 자동 갱신은 일시 중지·다시 시작할 수 있고, 코드가 갱신돼도 같은 파일의 스크롤 위치를 유지한다.
 // - 추후 채점 문제만 정답·오답·점수·사유·피드백을 기록한다. 기록은 화면에서 확인한 초안 리비전에 고정되고,
 //   그 사이 학생 코드가 바뀌었거나 다른 교사가 먼저 채점했으면 서버가 거부(409)하고 최신 상태를 다시 불러온다.
-import { el, action, clear, toast } from './dom.mjs';
+import { el, action, toast } from './dom.mjs';
+import { svgIcon } from './icons.mjs';
+import { emptyState, field, loadingState, pill, section, segmented, select, table } from './online-ui.mjs';
 import { formatDateTime } from './cloud-workspace-client.mjs';
 import { describeGradingError, formatScore } from './cloud-grading-client.mjs';
 import { createReadOnlyCodeViewer } from './code-viewer.mjs';
 
 export const LIVE_POLL_MS = 10_000;
 
-const STATE_LABEL = { not_started: '미풀이', in_progress: '풀이 중', locally_passed: '정답 확인 통과', completed: '완료' };
+const STATE_LABEL = { not_started: '시작 전', in_progress: '푸는 중', locally_passed: '정답 확인 통과', completed: '완료' };
 
 export function percent(done, total) {
   return total > 0 ? Math.round((done / total) * 100) : 0;
@@ -35,22 +37,27 @@ export function problemResultLabel(item) {
   const grade = item.liveGrade;
   if (grade) {
     const base = grade.passed ? '정답' : '오답';
-    return item.draftRevision && grade.reviewedRevision < item.draftRevision ? `${base} · 이후 코드 변경(채점 대기)` : base;
+    return item.draftRevision && grade.reviewedRevision < item.draftRevision ? `${base} · 이후 코드 고침(채점 대기)` : base;
   }
   if (item.officialPassed !== null) return item.officialPassed ? '정답(공식)' : '오답(공식)';
   if (item.deferredGrading && item.draftRevision) return '채점 대기';
-  return STATE_LABEL[item.state] || '미풀이';
+  return STATE_LABEL[item.state] || STATE_LABEL.not_started;
 }
 
-function table(headers) {
-  const wrap = el('div', 'gradebook-table-wrap'), node = el('table', 'gradebook-table'), body = el('tbody');
-  const head = el('thead'), tr = el('tr');
-  for (const h of headers) tr.append(el('th', '', h));
-  head.append(tr); node.append(head, body); wrap.append(node);
-  return { wrap, body };
+function resultTone(item) {
+  if (item.liveGrade) return item.draftRevision && item.liveGrade.reviewedRevision < item.draftRevision ? 'warn' : item.liveGrade.passed ? 'ok' : 'err';
+  if (item.officialPassed !== null && item.officialPassed !== undefined) return item.officialPassed ? 'ok' : 'err';
+  return item.deferredGrading && item.draftRevision ? 'warn' : '';
 }
 
-export const LIVE_UNAVAILABLE_TEXT = '연결된 서버에 실시간 학습 현황 기능이 아직 적용되지 않았습니다. 서버가 갱신되면 이 탭을 다시 여세요.';
+const clock = iso => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+};
+
+const emptyForm = () => ({ passed: null, score: '', reason: '', feedback: '' });
+
+export const LIVE_UNAVAILABLE_TEXT = '이 서버에는 실시간 학습 현황이 아직 적용되지 않았습니다. 적용된 뒤 이 탭을 다시 여세요.';
 
 export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isActive, showError, monaco = null }) {
   const state = {
@@ -58,9 +65,18 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
     enrollmentId: null, detail: null, problemId: null, code: null, codeKey: null,
     // viewing: 채점 이력에서 연 과거 리비전 { gradeId, revision, objectId, sha256, code }. null이면 현재 초안.
     viewing: null, paused: false, unavailable: false,
-    history: null, form: { passed: null, score: '', reason: '', feedback: '' }, saving: false
+    history: null, saving: false, detailError: false,
+    forms: new Map() // `${enrollmentId}:${problemId}` -> what the teacher entered but did not record yet
   };
   let timer = null, stopped = true, token = 0, viewer = null;
+
+  function formFor() {
+    const key = `${state.enrollmentId}:${state.problemId}`;
+    if (!state.forms.has(key)) state.forms.set(key, emptyForm());
+    return state.forms.get(key);
+  }
+
+  function keyed(button, key) { button.setAttribute('data-focus-key', key); return button; }
 
   function codeViewer() {
     return (viewer ||= createReadOnlyCodeViewer({ monaco, label: '학생 코드 (읽기 전용)' }));
@@ -95,13 +111,13 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
   }
 
   function pauseButton() {
-    return state.paused
-      ? action('자동 갱신 다시 시작', () => setPaused(false), 'button primary compact', 'play')
-      : action('자동 갱신 일시 중지', () => setPaused(true), 'button subtle compact', 'pause');
+    return keyed(state.paused
+      ? action('자동 갱신 다시 시작', () => setPaused(false), 'button compact', 'play')
+      : action('자동 갱신 일시 중지', () => setPaused(true), 'button subtle compact', 'pause'), 'pause');
   }
 
   async function openRevision(entry) {
-    if (!entry.reviewObjectId || !entry.reviewSha256) { toast('이 채점 시점 코드를 찾을 수 없습니다.', 'error'); return; }
+    if (!entry.reviewObjectId || !entry.reviewSha256) { toast('채점했을 때의 코드를 찾을 수 없습니다.', 'error'); return; }
     state.viewing = { gradeId: entry.gradeId, revision: entry.reviewedRevision, objectId: entry.reviewObjectId, sha256: entry.reviewSha256, code: null };
     rerender();
     const res = await client.loadLiveDraftCode({ cloudWorkspaceId, draftObjectId: entry.reviewObjectId, draftSha256: entry.reviewSha256 });
@@ -111,7 +127,10 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
   }
 
   async function loadDetail({ quiet = false } = {}) {
-    const res = await client.getLiveStudent({ cloudWorkspaceId, enrollmentId: state.enrollmentId });
+    const enrollmentId = state.enrollmentId;
+    const res = await client.getLiveStudent({ cloudWorkspaceId, enrollmentId });
+    if (state.enrollmentId !== enrollmentId) return; // another student was opened meanwhile
+    state.detailError = !res?.ok && !state.detail;
     if (!res?.ok) { if (!quiet) showError(res?.error); return; }
     state.detail = res;
     if (state.problemId) await loadProblem({ quiet: true });
@@ -125,187 +144,220 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
     const item = currentItem();
     if (!item) return;
     // 초안 객체는 리비전마다 새 객체라 ID가 같으면 다시 받을 필요가 없다.
+    const here = () => state.problemId === item.problemId; // the teacher may open another problem while this loads
     const key = item.draftObjectId ? `${item.draftObjectId}:${item.draftSha256}` : null;
     if (key && key !== state.codeKey) {
       state.codeKey = key; state.code = null;
       const res = await client.loadLiveDraftCode({ cloudWorkspaceId, draftObjectId: item.draftObjectId, draftSha256: item.draftSha256 });
+      if (!here() || state.codeKey !== key) return;
       state.code = res?.ok ? res : { error: res?.error };
     } else if (!key) { state.code = null; state.codeKey = null; }
     if (item.deferredGrading && item.liveGradeCount > 0) {
       const res = await client.listLiveGrades({ cloudWorkspaceId, enrollmentId: state.enrollmentId, problemId: item.problemId });
+      if (!here()) return;
       if (res?.ok) state.history = res.items; else if (!quiet) showError(res?.error);
     } else state.history = [];
   }
 
-  async function submitGrade() {
-    const item = currentItem();
+  // `item` is what was on screen: newer code that arrived while the teacher was typing is refused by the server, not graded unseen.
+  async function submitGrade(item) {
     if (!item || state.saving) return;
-    if (state.form.passed === null) { toast('정답 또는 오답을 선택하세요.', 'error'); return; }
-    const score = state.form.score === '' ? null : Number(state.form.score);
-    if (score !== null && (!Number.isFinite(score) || score < 0 || score > (item.maxPoints ?? 10000))) { toast(`점수는 0~${formatScore(item.maxPoints)}점입니다.`, 'error'); return; }
+    const form = formFor();
+    if (form.passed === null) { toast('정답인지 오답인지 고르세요.', 'warning'); return; }
+    const score = form.score === '' ? null : Number(form.score);
+    if (score !== null && (!Number.isFinite(score) || score < 0 || score > (item.maxPoints ?? 10000))) { toast(`점수는 0~${formatScore(item.maxPoints)}점입니다.`, 'warning'); return; }
     state.saving = true; rerender();
     try {
       const res = await client.recordLiveGrade({
         cloudWorkspaceId, enrollmentId: state.enrollmentId, problemId: item.problemId,
         expectedDraftRevision: item.draftRevision, expectedPreviousGradeId: item.liveGrade?.gradeId ?? null,
-        passed: state.form.passed, score, reason: state.form.reason, feedback: state.form.feedback
+        passed: form.passed, score, reason: form.reason, feedback: form.feedback
       });
       if (res?.ok) {
-        toast(res.replayed ? '이미 기록된 채점입니다.' : '채점 결과를 기록했습니다. 학생 화면에 자동으로 반영됩니다.', 'success');
-        state.form = { passed: null, score: '', reason: '', feedback: '' };
+        toast(res.replayed ? '이미 기록된 채점입니다.' : '채점 결과를 학생에게 보냈습니다.', 'success');
+        Object.assign(form, emptyForm());
       } else if (res?.error?.code === 'revision_conflict') {
-        toast('학생 코드가 바뀌었거나 다른 선생님이 먼저 채점했습니다. 최신 내용을 불러왔으니 확인 후 다시 채점하세요.', 'error');
+        toast('그사이 학생이 코드를 고쳤거나 다른 선생님이 먼저 채점했습니다. 최신 내용을 확인하고 다시 채점하세요.', 'warning');
       } else showError(res?.error);
       await loadDetail({ quiet: true });
     } finally { state.saving = false; rerender(); }
   }
 
+  async function openStudent(enrollmentId) {
+    state.enrollmentId = enrollmentId; state.detail = null; state.detailError = false; state.problemId = null;
+    resetProblemView();
+    rerender(); await loadDetail(); rerender();
+  }
+
+  async function openProblem(problemId) {
+    if (state.problemId !== problemId) resetProblemView();
+    state.problemId = problemId; state.history = null;
+    rerender(); await loadProblem(); rerender();
+  }
+
   function renderList() {
-    const wrap = el('div', 'live-learning-list');
-    const bar = el('div', 'row-buttons cloud-grading-filters');
+    const wrap = el('div', 'live-learning-list online-section');
+    if (state.unavailable) { wrap.append(emptyState('실시간 학습 현황을 쓸 수 없습니다.', LIVE_UNAVAILABLE_TEXT)); return wrap; }
+    const bar = el('div', 'online-toolbar');
     const search = el('input', 'field-input');
     search.type = 'search'; search.placeholder = '학생 이름 검색'; search.value = state.filters.search;
     search.setAttribute('aria-label', '학생 이름 검색');
     search.addEventListener('input', () => { state.filters.search = search.value; rerender({ keepFocus: search }); });
-    const sel = (options, key, label) => {
-      const node = el('select', 'field-input'); node.setAttribute('aria-label', label);
-      for (const [v, t] of options) { const o = el('option', '', t); o.value = v; node.append(o); }
-      node.value = state.filters[key];
-      node.addEventListener('change', () => { state.filters[key] = node.value; rerender(); });
-      return node;
-    };
-    bar.append(pauseButton(), search,
-      sel([['all', '전체'], ['online', '온라인'], ['offline', '오프라인']], 'online', '접속 상태'),
-      sel([['name', '이름순'], ['progress', '진행률순'], ['pending', '채점 대기순'], ['recent', '최근 접속순']], 'sort', '정렬'));
+    const filter = (key, value) => { state.filters[key] = value; rerender(); };
+    bar.append(search,
+      segmented([['all', '전체'], ['online', '접속 중'], ['offline', '나감']], state.filters.online, v => filter('online', v), '접속 상태'),
+      select([['name', '이름 순'], ['progress', '진행률 높은 순'], ['pending', '채점 대기 많은 순'], ['recent', '최근 접속 순']], state.filters.sort, v => filter('sort', v), '정렬'),
+      pauseButton());
     wrap.append(bar);
-    if (state.unavailable) { wrap.append(el('p', 'field-warning', LIVE_UNAVAILABLE_TEXT)); return wrap; }
-    if (!state.overview) { wrap.append(el('p', 'small-muted', '학습 현황을 불러오는 중…')); return wrap; }
-    wrap.append(el('p', 'small-muted', `서버 기준 ${formatDateTime(state.overview.serverTime)} · ${state.paused ? '자동 갱신 일시 중지됨' : `${LIVE_POLL_MS / 1000}초마다 자동 갱신`} · ${state.overview.offlineAfterSeconds}초 이상 신호가 없으면 오프라인`));
-    const rows = filterLiveStudents(state.overview.items, state.filters);
-    if (!rows.length) { wrap.append(el('p', 'small-muted', '조건에 맞는 학생이 없습니다.')); return wrap; }
-    const { wrap: tw, body } = table(['학생', '상태', '마지막 접속', '현재 문제', '완료', '정답/오답', '채점 대기', '진행률', '마지막 동기화', '']);
+    if (!state.overview) { wrap.append(loadingState('학습 현황을 불러오는 중…')); return wrap; }
+    const all = state.overview.items, online = all.filter(row => row.online).length;
+    const pending = all.reduce((sum, row) => sum + (row.pendingReviewProblems || 0), 0);
+    wrap.append(el('p', 'small-muted', `학생 ${all.length}명 중 ${online}명 접속 중${pending ? ` · 채점 대기 ${pending}문제` : ''} · ${state.paused ? `자동 갱신 멈춤 (${clock(state.overview.serverTime)} 기준)` : `${clock(state.overview.serverTime)} 기준, ${LIVE_POLL_MS / 1000}초마다 갱신`}`));
+    if (!all.length) { wrap.append(emptyState('아직 참여한 학생이 없습니다.', '게시·학생 관리에서 입장 코드를 만들어 학생에게 알려 주세요.')); return wrap; }
+    const rows = filterLiveStudents(all, state.filters);
+    if (!rows.length) { wrap.append(emptyState('조건에 맞는 학생이 없습니다.', '', action('검색 조건 지우기', () => { Object.assign(state.filters, { search: '', online: 'all' }); rerender(); }, 'button'))); return wrap; }
+    const { wrap: tw, body } = table(['학생', '지금 푸는 문제', '진행', '정답 / 오답', '채점 대기', '마지막 접속', ''], { label: '학생별 학습 현황' });
     for (const row of rows) {
-      const tr = el('tr');
-      const status = row.enrollmentStatus === 'blocked' ? '참여 제한' : row.online ? '● 온라인' : '○ 오프라인';
-      tr.append(el('td', '', row.studentDisplayName), el('td', row.online ? 'live-online' : 'small-muted', status),
-        el('td', '', row.lastSeenAt ? formatDateTime(row.lastSeenAt) : '-'),
-        el('td', '', row.currentProblemTitle || '-'),
-        el('td', '', `${row.completedProblems}/${row.totalProblems}`),
-        el('td', '', `${row.correctProblems} / ${row.incorrectProblems}`),
-        el('td', row.pendingReviewProblems ? 'live-pending' : '', String(row.pendingReviewProblems)),
-        el('td', '', `${percent(row.completedProblems, row.totalProblems)}%`),
-        el('td', '', row.lastDraftSyncedAt ? formatDateTime(row.lastDraftSyncedAt) : '-'));
-      const open = el('td');
-      open.append(action('열기', async () => {
-        state.enrollmentId = row.enrollmentId; state.detail = null; state.problemId = null; resetProblemView();
-        rerender(); await loadDetail(); rerender();
-      }, 'button subtle compact'));
-      tr.append(open);
+      const tr = el('tr'), name = el('td', 'online-cell-name', row.studentDisplayName);
+      name.append(row.enrollmentStatus === 'blocked' ? pill('차단됨', 'err') : row.online ? pill('접속 중', 'ok') : pill('나감'));
+      const progress = el('td'), bar = el('progress', 'live-progress'), done = percent(row.completedProblems, row.totalProblems);
+      bar.max = 100; bar.value = done; bar.setAttribute('aria-label', `${row.studentDisplayName} 진행률 ${done}%`);
+      progress.append(bar, el('span', 'small-muted', `${row.completedProblems} / ${row.totalProblems}`));
+      const waiting = el('td');
+      if (row.pendingReviewProblems) waiting.append(pill(`${row.pendingReviewProblems}문제`, 'warn')); else waiting.textContent = '—';
+      const open = el('td', 'online-cell-action');
+      const button = keyed(action('열기', () => openStudent(row.enrollmentId), 'button compact'), `student:${row.enrollmentId}`);
+      button.setAttribute('aria-label', `${row.studentDisplayName} 학습 현황 열기`);
+      open.append(button);
+      tr.append(name, el('td', '', row.online ? row.currentProblemTitle || '—' : '—'), progress, el('td', '', `${row.correctProblems} / ${row.incorrectProblems}`), waiting,
+        el('td', 'small-muted', row.lastSeenAt ? formatDateTime(row.lastSeenAt) : '—'), open);
       body.append(tr);
     }
     wrap.append(tw);
     return wrap;
   }
 
+  function noteLine(text, ...extra) {
+    const node = el('div', 'online-note is-warn');
+    node.append(svgIcon('warning'), el('span', '', text), ...extra);
+    return node;
+  }
+
   function renderCode() {
-    const section = el('section', 'test-card cloud-grading-code');
+    const node = el('div', 'cloud-grading-code');
     const item = currentItem();
     const past = state.viewing;
     if (past) {
-      section.append(el('h3', '', `채점 시점 코드 (읽기 전용) · 리비전 ${past.revision}`));
-      const note = el('p', 'warning-note', item?.draftRevision && item.draftRevision !== past.revision
-        ? `과거 채점 기록의 코드입니다. 학생의 현재 코드는 리비전 ${item.draftRevision}입니다.`
-        : '과거 채점 기록의 코드입니다.');
-      section.append(note, action('현재 코드 보기', () => { state.viewing = null; state.codeKey = null; void loadProblem({ quiet: true }).then(() => rerender()); rerender(); }, 'button subtle compact', 'refresh'));
+      const back = action('지금 코드 보기', () => { state.viewing = null; state.codeKey = null; void loadProblem({ quiet: true }).then(() => rerender()); rerender(); }, 'button compact');
+      node.append(noteLine(item?.draftRevision && item.draftRevision !== past.revision ? '채점했을 때의 코드입니다. 학생은 그 뒤에 코드를 고쳤습니다.' : '채점했을 때의 코드입니다.', back));
     } else {
-      section.append(el('h3', '', `작성 중인 코드 (읽기 전용) · 리비전 ${item?.draftRevision ?? '-'}`));
-      if (!item?.draftObjectId) { section.append(el('p', 'small-muted', '아직 동기화된 코드가 없습니다.')); return section; }
-      section.append(el('p', 'small-muted', `마지막 동기화 ${formatDateTime(item.draftUpdatedAt)}${state.paused ? ' · 자동 갱신 일시 중지됨' : ''}`));
+      if (!item?.draftObjectId) { node.append(emptyState('아직 온라인에 저장된 코드가 없습니다.', '학생이 코드를 쓰면 여기에 나타납니다.')); return node; }
+      node.append(el('p', 'small-muted', `${formatDateTime(item.draftUpdatedAt)}에 저장된 코드${state.paused ? ' · 자동 갱신 멈춤' : ''}`));
     }
     const code = past ? past.code : state.code;
-    if (!code) { section.append(el('p', 'small-muted', '코드를 내려받아 SHA-256을 확인하는 중…')); return section; }
-    if (code.error) { section.append(el('p', 'field-warning', describeGradingError(code.error).message)); return section; }
-    if (code.manifest?.quizAnswer) section.append(el('p', '', `${past ? '채점 시점 답안' : '작성한 답안'}: ${code.manifest.quizAnswer.values.join(' · ') || '(빈 답안)'}`));
+    if (!code) { node.append(loadingState('코드를 불러오는 중…')); return node; }
+    if (code.error) {
+      const info = describeGradingError(code.error);
+      node.append(emptyState(info.title, info.message, past ? null : action('다시 시도', async () => { state.codeKey = null; state.code = null; rerender(); await loadProblem(); rerender(); }, 'button', 'refresh')));
+      return node;
+    }
+    if (code.manifest?.quizAnswer) {
+      const answer = section(past ? '채점했을 때의 답안' : '작성한 답안');
+      answer.append(el('p', 'student-feedback-body', code.manifest.quizAnswer.values.join(' · ') || '(빈 답안)'));
+      node.append(answer);
+    }
     const files = code.files || [];
-    if (!files.length) return section;
+    if (!files.length) return node;
     const view = codeViewer();
     view.setFiles(files, past ? `review:${past.objectId}` : `draft:${state.codeKey}`);
-    section.append(view.element);
-    return section;
+    node.append(view.element);
+    return node;
   }
 
   function renderGradeForm() {
     const item = currentItem();
-    const card = el('section', 'test-card');
-    card.append(el('h3', '', '추후 채점'));
-    if (!item.deferredGrading) { card.append(el('p', 'small-muted', '이 문제는 자동 채점 문제입니다. 공식 성적은 제출 목록에서 관리합니다.')); return card; }
+    const node = section('선생님 채점');
+    if (!item.deferredGrading) { node.append(el('p', 'small-muted', '자동으로 채점하는 문제입니다. 학생이 제출하면 제출 목록에서 채점하세요.')); return node; }
     if (item.liveGrade) {
-      const g = item.liveGrade;
-      card.append(el('p', '', `현재 결과: ${g.passed ? '정답' : '오답'} · ${formatScore(g.score)}/${formatScore(g.maxPoints)}점 · 리비전 ${g.reviewedRevision} 기준 · ${formatDateTime(g.recordedAt)}`));
-      if (item.draftRevision && g.reviewedRevision < item.draftRevision) card.append(el('p', 'warning-note', `채점 이후 학생 코드가 리비전 ${item.draftRevision}(으)로 바뀌었습니다. 기존 결과는 새 코드에 적용되지 않습니다.`));
+      const g = item.liveGrade, changed = item.draftRevision && g.reviewedRevision < item.draftRevision;
+      const card = el('div', `student-result${g.passed ? ' is-pass' : ' is-fail'}`), score = el('div', 'student-result-score');
+      score.append(pill(g.passed ? '정답' : '오답', g.passed ? 'ok' : 'err'), el('strong', '', formatScore(g.score, g.maxPoints)));
+      card.append(score, el('span', 'small-muted', formatDateTime(g.recordedAt)));
+      node.append(card);
+      if (changed) node.append(noteLine('채점한 뒤에 학생이 코드를 고쳤습니다. 고친 코드를 확인하고 다시 채점하세요.'));
     }
-    if (!item.draftRevision) { card.append(el('p', 'small-muted', '동기화된 코드가 있어야 채점할 수 있습니다.')); return card; }
-    const choice = el('div', 'row-buttons');
-    choice.append(
-      action('정답 처리', () => { state.form.passed = true; rerender(); }, state.form.passed === true ? 'button primary compact' : 'button subtle compact', 'check'),
-      action('오답 처리', () => { state.form.passed = false; rerender(); }, state.form.passed === false ? 'button primary compact' : 'button subtle compact', 'close'));
-    const field = (label, node) => { const l = el('label', 'field'); l.append(el('span', '', label), node); return l; };
-    const score = el('input', 'field-input'); score.type = 'number'; score.min = '0'; score.max = String(item.maxPoints ?? ''); score.step = '0.01';
-    score.placeholder = `비우면 정답 ${formatScore(item.maxPoints)}점 · 오답 0점`; score.value = state.form.score;
-    score.addEventListener('input', () => { state.form.score = score.value; });
-    const reason = el('input', 'field-input'); reason.maxLength = 2000; reason.value = state.form.reason;
-    reason.addEventListener('input', () => { state.form.reason = reason.value; });
-    const feedback = el('textarea', 'field-input'); feedback.rows = 3; feedback.maxLength = 20000; feedback.value = state.form.feedback;
-    feedback.addEventListener('input', () => { state.form.feedback = feedback.value; });
-    const submit = action(item.liveGrade ? `리비전 ${item.draftRevision} 기준으로 결과 수정` : `리비전 ${item.draftRevision} 기준으로 채점`, submitGrade, 'button primary');
-    submit.disabled = state.saving;
-    card.append(choice, field('점수(선택)', score), field('채점 사유(선택)', reason), field('학생에게 보일 피드백(선택)', feedback), submit);
+    if (!item.draftRevision) { node.append(el('p', 'small-muted', '학생이 쓴 코드가 저장되면 채점할 수 있습니다.')); return node; }
+    const draft = formFor(), form = el('div', 'online-form');
+    const choice = segmented([[true, '정답'], [false, '오답']], draft.passed, value => { draft.passed = value; rerender(); }, '채점 결과', { disabled: state.saving });
+    const bind = (input, key, options) => { Object.assign(input, options); input.value = draft[key]; input.addEventListener('input', () => { draft[key] = input.value; }); return input; };
+    const score = bind(el('input', 'field-input'), 'score', { type: 'number', min: '0', max: String(item.maxPoints ?? ''), step: '0.01', placeholder: `비우면 정답 ${formatScore(item.maxPoints)}점, 오답 0점` });
+    const feedback = bind(el('textarea', 'field-input'), 'feedback', { rows: 3, maxLength: 20000, placeholder: '학생에게 보일 설명' });
+    const reason = bind(el('input', 'field-input'), 'reason', { type: 'text', maxLength: 2000 });
+    const submit = keyed(action(state.saving ? '보내는 중…' : item.liveGrade ? '다시 채점해 보내기' : '채점 결과 보내기', () => submitGrade(item), 'button primary'), 'grade');
+    submit.disabled = state.saving || Boolean(state.viewing);
+    form.append(choice, field('점수 (선택)', score), field('피드백 (선택)', feedback), field('채점 메모 (선택)', reason, '점수를 정한 이유를 채점 이력에 남깁니다.'), submit);
+    if (state.viewing) form.append(el('p', 'small-muted', '채점하려면 먼저 지금 코드를 여세요.'));
+    node.append(form);
     if (state.history?.length) {
-      const { wrap, body } = table(['시각', '결과', '점수', '리비전', '채점자', '사유·피드백', '']);
+      const list = el('div', 'online-list');
       for (const h of state.history) {
-        const tr = el('tr');
-        if (state.viewing?.gradeId === h.gradeId) tr.setAttribute('aria-selected', 'true');
-        tr.append(el('td', '', formatDateTime(h.recordedAt)), el('td', '', h.passed ? '정답' : '오답'), el('td', '', `${formatScore(h.score)}/${formatScore(h.maxPoints)}`),
-          el('td', '', String(h.reviewedRevision)), el('td', '', h.recordedByName), el('td', '', [h.reason, h.feedback].filter(Boolean).join(' / ')));
-        const open = el('td');
-        if (h.reviewObjectId && h.reviewSha256) open.append(action('채점 시점 코드', () => openRevision(h), 'button subtle compact'));
-        tr.append(open);
-        body.append(tr);
+        const row = el('div', 'online-row'), main = el('div', 'online-row-main'), title = el('div', 'online-row-title');
+        title.append(pill(h.passed ? '정답' : '오답', h.passed ? 'ok' : 'err'), el('span', '', formatScore(h.score, h.maxPoints)));
+        main.append(title, el('span', 'small-muted', `${formatDateTime(h.recordedAt)} · ${h.recordedByName}`));
+        const words = [h.feedback, h.reason && `메모: ${h.reason}`].filter(Boolean).join('\n');
+        if (words) main.append(el('p', 'student-feedback-body', words));
+        row.append(main);
+        if (h.reviewObjectId && h.reviewSha256) {
+          const open = keyed(action('그때 코드', () => openRevision(h), 'button subtle compact'), `history:${h.gradeId}`);
+          open.disabled = state.viewing?.gradeId === h.gradeId;
+          row.append(open);
+        }
+        list.append(row);
       }
-      card.append(el('h4', '', '채점 이력'), wrap);
+      node.append(el('h4', 'online-subhead', '채점 이력'), list);
     }
-    return card;
+    return node;
   }
 
   function renderDetail() {
     const wrap = el('div', 'live-learning-detail');
     const student = state.overview?.items.find(row => row.enrollmentId === state.enrollmentId);
-    const top = el('div', 'row-buttons');
-    top.append(action('← 학생 목록', () => { state.enrollmentId = null; state.detail = null; state.problemId = null; resetProblemView(); rerender(); }, 'button subtle compact'), pauseButton());
-    wrap.append(top,
-      el('h3', '', `${student?.studentDisplayName || '학생'} · ${student?.online ? '온라인' : '오프라인'}`));
-    if (!state.detail) { wrap.append(el('p', 'small-muted', '불러오는 중…')); return wrap; }
-    const { wrap: tw, body } = table(['문제', '상태', '확인 횟수', '리비전', '마지막 동기화', '결과', '']);
-    for (const item of state.detail.items) {
-      const tr = el('tr');
-      if (item.problemId === state.problemId) tr.setAttribute('aria-selected', 'true');
-      tr.append(el('td', '', item.problemTitle || '문제'), el('td', '', STATE_LABEL[item.state] || ''),
-        el('td', '', String(item.countedAttempts)), el('td', '', item.draftRevision ? String(item.draftRevision) : '-'),
-        el('td', '', item.draftUpdatedAt ? formatDateTime(item.draftUpdatedAt) : '-'), el('td', '', problemResultLabel(item)));
-      const open = el('td');
-      open.append(action('보기', async () => {
-        if (state.problemId !== item.problemId) resetProblemView();
-        state.problemId = item.problemId; state.form = { passed: null, score: '', reason: '', feedback: '' }; state.history = null;
-        rerender(); await loadProblem(); rerender();
-      }, 'button subtle compact'));
-      tr.append(open); body.append(tr);
+    const top = el('div', 'online-section-head'), title = el('div', 'online-row-title');
+    title.append(keyed(action('학생 목록', () => { state.enrollmentId = null; state.detail = null; state.problemId = null; resetProblemView(); rerender(); }, 'button subtle compact', 'back'), 'back'),
+      el('h3', '', student?.studentDisplayName || '학생'), student?.online ? pill('접속 중', 'ok') : pill('나감'));
+    top.append(title, pauseButton());
+    wrap.append(top);
+    if (!state.detail) {
+      wrap.append(state.detailError ? emptyState('학생의 학습 현황을 불러오지 못했습니다.', '', action('다시 시도', () => openStudent(state.enrollmentId), 'button', 'refresh')) : loadingState());
+      return wrap;
     }
-    wrap.append(tw);
-    if (currentItem()) wrap.append(renderCode(), renderGradeForm());
+    if (!state.detail.items.length) { wrap.append(emptyState('이 학생에게 보이는 문제가 없습니다.')); return wrap; }
+    const split = el('div', 'live-split');
+    const list = el('div', 'online-list online-split-list'); list.setAttribute('data-scroll', 'problems');
+    for (const item of state.detail.items) {
+      const row = keyed(action('', () => openProblem(item.problemId), `online-row${item.problemId === state.problemId ? ' selected' : ''}`), `problem:${item.problemId}`);
+      if (item.problemId === state.problemId) row.setAttribute('aria-current', 'true');
+      row.setAttribute('aria-label', `${item.problemTitle || '문제'} 보기, ${problemResultLabel(item)}`);
+      const main = el('span', 'online-row-main');
+      main.append(el('span', 'online-row-title', item.problemTitle || '문제'), el('span', 'small-muted', `정답 확인 ${item.countedAttempts}번`));
+      row.append(main, pill(problemResultLabel(item), resultTone(item)));
+      list.append(row);
+    }
+    split.append(list);
+    if (currentItem()) {
+      const side = el('div', 'cloud-grading-side'); side.setAttribute('data-scroll', 'side');
+      side.append(renderGradeForm());
+      split.append(renderCode(), side);
+    } else split.append(emptyState('문제를 고르세요.', '학생이 쓴 코드와 채점 결과를 볼 수 있습니다.'));
+    wrap.append(split);
     return wrap;
   }
 
   return {
+    hasDraft: () => [...state.forms.values()].some(f => f.passed !== null || f.score !== '' || f.reason.trim() || f.feedback.trim()),
+    // The problem list and the side column scroll on their own; keep their place through the 10-second refresh.
+    scrollPositions: root => [...(root.querySelectorAll?.('[data-scroll]') || [])].map(node => [node.getAttribute('data-scroll'), node.scrollTop]),
+    restoreScroll(root, saved = []) { for (const [key, top] of saved) { const node = root.querySelector?.(`[data-scroll="${key}"]`); if (node) node.scrollTop = top; } },
     render() { return state.enrollmentId ? renderDetail() : renderList(); },
     start() { if (!stopped) return; stopped = false; state.unavailable = false; void poll(); },
     stop() { stopped = true; token++; clearTimeout(timer); timer = null; },

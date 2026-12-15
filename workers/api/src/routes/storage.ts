@@ -26,7 +26,7 @@ import { reviewStaffAccess } from '../db/review-staff-access.ts';
 import { requireReviewStaff } from '../middleware/review-staff-access.ts';
 import type { DbContext } from '../db/context.ts';
 import { reviewStorageLookup } from '../db/storage.ts';
-import { userRateLimit } from '../middleware/rate-limit.ts';
+import { transferRateLimit, userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey } from '../services/idempotency.ts';
 import { buildStorageObjectKey } from '../storage/keys.ts';
 import { createReservedObject } from '../storage/create-reserved.ts';
@@ -108,7 +108,7 @@ async function staffScope(ctx:DbContext,purpose:string,workspaceId:string|null|u
  if(!await reviewStaffAccess(ctx,{workspaceId,action:purpose==='grading'?'grade':write?'edit':'read'}))throw new ApiError('not_found');
 }
 /** POST /v1/storage/uploads — reserve quota and an object key (DB idempotency via request_id). */
-storageRoutes.post('/v1/storage/uploads', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+storageRoutes.post('/v1/storage/uploads', requireAuth({ liveSession: true }), transferRateLimit, async (c) => {
   const key = parseIdempotencyKey(c.req.header('Idempotency-Key'));
   const input = await readJsonBody(c, UploadReservationCreate);
 
@@ -163,7 +163,7 @@ storageRoutes.post('/v1/storage/uploads', requireAuth({ liveSession: true }), us
 });
 
 /** PUT /v1/storage/uploads/:uploadId — upload binary body, verify SHA-256 & size, store in R2, mark ready. */
-storageRoutes.put('/v1/storage/uploads/:uploadId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+storageRoutes.put('/v1/storage/uploads/:uploadId', requireAuth({ liveSession: true }), transferRateLimit, async (c) => {
   const contentType = (c.req.header('Content-Type') ?? '').split(';')[0]?.trim().toLowerCase();
   if (contentType !== 'application/octet-stream') {
     throw new ApiError('unsupported_media_type');
@@ -239,7 +239,7 @@ storageRoutes.put('/v1/storage/uploads/:uploadId', requireAuth({ liveSession: tr
 });
 
 /** GET /v1/storage/objects/:objectId — authorize and stream object from R2 with ETag and If-None-Match 304. */
-storageRoutes.get('/v1/storage/objects/:objectId', requireAuth({ liveSession: true }), userRateLimit, async (c) => {
+storageRoutes.get('/v1/storage/objects/:objectId', requireAuth({ liveSession: true }), transferRateLimit, async (c) => {
   const requestId = opaqueIdToUuid(c.req.param('objectId'), 'objectId');
   const ctx = dbContext(c);
   const record = await lookup(ctx, requestId, false);

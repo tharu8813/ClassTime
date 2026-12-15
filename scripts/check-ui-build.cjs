@@ -10,4 +10,6 @@ for (const role of ['student', 'teacher']) {
     process.exitCode = 1;
   }
 }
+// The confirmation layer both apps use instead of Windows message boxes (electron/app-dialogs.cjs).
+if (!fs.existsSync(path.join(dist, 'src', 'dialog.html'))) { console.error('[ClassTime] Missing dialog UI'); process.exitCode = 1; }
 if (!process.exitCode) console.log('[ClassTime] Student and Teacher UI entry files verified.');

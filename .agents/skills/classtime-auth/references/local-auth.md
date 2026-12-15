@@ -17,6 +17,7 @@ ClassTime에는 **온라인 계정이 없다.** 인증은 파일 단위다. 세�
 
 ## 온라인 계정을 만들 때 지킬 점
 
+- 온라인 강의 파일은 로그인한 계정으로 바로 열린다. 파일 비밀번호는 무작위이고 이 PC의 `safeStorage`에만 있다(`electron/cloud/enrollment/service.cjs` `setUpForAccount`, 계약은 `docs/backend/CLOUD_PUBLICATION_ENROLLMENT_IPC.md` "계정으로 바로 열기"). 계정 비밀번호를 파일에 쓰지 않는다.
 - 파일 비밀번호와 온라인 계정 비밀번호를 **연결하지 않는다.** 학생 파일은 계정 없이 계속 열려야 한다.
 - 6자리 PIN 정책은 오프라인 파일용이다. 온라인 계정 비밀번호 정책은 Supabase Auth 설정으로 따로 정한다.
 - `safeStorage` 패턴(OS 보호 저장소)을 세션 토큰 보관에 재사용한다. 평문 JSON에 refresh token을 두지 않는다.

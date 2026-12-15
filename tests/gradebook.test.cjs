@@ -157,6 +157,25 @@ test('공식 성적표는 등록 학생 최신 접수를 사용하고 미확정 
   assert.throws(() => book.exportRows('invalid'), /범위/);
 });
 
+test('성적표는 학년과 이 PC의 접수 시각을 싣고 학년·반·번호 순이며, 제출 상세는 테스트 ID 대신 번호로 부른다', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-gradebook-csv-')), book = new Gradebook(path.join(dir, 'grades.db'));
+  t.after(() => { book.close(); assert.ok(path.resolve(dir).startsWith(path.resolve(os.tmpdir()) + path.sep)); fs.rmSync(dir, { recursive: true, force: true }); });
+  const { authority, imported } = fixture();
+  for (const [id, grade, className] of [['second', '2', '1'], ['first', '1', '3']]) {
+    const next = structuredClone(imported);
+    next.manifest.id = 'submission-' + id; next.session.profile = { id, name: id, grade, className, number: '1' };
+    book.add(next, authority.id);
+  }
+  const [head, ...rows] = book.exportRows('latest');
+  assert.equal(head.at(-1), '학년');
+  assert.deepEqual(rows.map(row => [row[2], row.at(-1)]), [['first', '1'], ['second', '2']]);
+  const at = new Date(book.records().find(record => record.id === 'submission-first').receivedAt);
+  assert.match(rows[0][5], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  assert.equal(new Date(rows[0][5].replace(' ', 'T')).getTime(), Math.floor(at.getTime() / 60000) * 60000);
+  book.recordVerification('submission-first', { id: 'v', status: 'verified', score: 0, problems: [{ lessonId: 'l', problemId: 'p', state: 'wrong', score: 0, result: { details: [{ id: 't', passed: false }] } }] });
+  const names = JSON.stringify(book.detail('submission-first'));
+  assert.ok(names.includes('"name":"콘솔 테스트 1"'), names.slice(0, 2000));
+});
 test('CSV는 한글 BOM·인용·개행을 보존하고 수식 삽입을 중화한다', () => {
   const { encodeCsv } = require('../core/csv.cjs');
   const csv = encodeCsv([['한글', 'a,"b"\nc'], [' =SUM(1,2)', '\t+1', '-1', '@cmd', 'safe\0value', 0, null]]);
@@ -417,3 +436,10 @@ test('공식 채점 실행 취소 또는 호스트 종료 결과는 확정 점�
   }
 });
 
+test('공식 채점은 문제마다 진행 순서를 알린다', async () => {
+  const { authority, imported } = fixture(), steps = [];
+  const submission = { id: 's', manifest: imported.manifest, session: imported.session };
+  await verifySubmission(submission, authority, { judge: async () => ({ passed: true, score: 0, details: [] }), onProblem: step => steps.push(step) });
+  const total = authority.lessons.reduce((sum, lesson) => sum + lesson.problems.length, 0);
+  assert.ok(total > 0); assert.deepEqual(steps, Array.from({ length: total }, (_, index) => ({ index: index + 1, total })));
+});

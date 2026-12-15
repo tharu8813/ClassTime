@@ -148,7 +148,7 @@ test('student view: several results at once, current problem card + ack, other p
   ]);
   assert.equal(selected, 'p2', 'selected problem never changes');
   assert.deepEqual(acks, [['p2', '5']], 'only the visible problem is marked read');
-  assert.ok(host.text().includes('오답') && host.text().includes('출력 형식') && host.text().includes('현재 리비전 3'));
+  assert.ok(host.text().includes('오답') && host.text().includes('출력 형식') && host.text().includes('채점 이후 코드를 고쳤습니다'));
   assert.ok(nav.p1.button.classList.contains('live-unread') && nav.p1.button.text().includes('새 결과') && nav.p1.button.text().includes('정답'));
   assert.ok(nav.p3.button.classList.contains('live-unread'));
   assert.ok(!nav.p2.button.classList.contains('live-unread') && nav.p2.button.classList.contains('live-incorrect'));
@@ -210,3 +210,4 @@ test('teacher live tab shows one notice and stops polling when the server lacks 
   assert.ok(LIVE_UNAVAILABLE_TEXT.includes('아직 적용되지 않았습니다'));
   tab.stop();
 });
+

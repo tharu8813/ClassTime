@@ -1,6 +1,7 @@
 'use strict';
 const { CloudError, toPublicError } = require('./errors.cjs');
 const { ENROLLMENT_CLOUD_CHANNELS, registerCloudEnrollmentHandlers } = require('./enrollment/ipc.cjs');
+const { createLearningStore } = require('./learning/queue.cjs');
 const { LEARNING_CLOUD_CHANNELS, registerCloudLearningHandlers } = require('./learning/ipc.cjs');
 
 function registerStudentCloudHandlers(ipc, { services, userData, learning, log, onEnrollmentEvent, onLearningEvent }) {
@@ -14,7 +15,8 @@ function registerStudentCloudHandlers(ipc, { services, userData, learning, log, 
   }
 
   const options = { api, auth, status, userData, learning, log };
-  const cloudEnrollment = registerCloudEnrollmentHandlers(ipc, { ...options, onEvent: onEnrollmentEvent });
+  const cloudEnrollment = registerCloudEnrollmentHandlers(ipc, { ...options, onEvent: onEnrollmentEvent,
+    resetLocalProgress: ({ accountId, enrollmentId }) => createLearningStore({ userData }).resetEnrollmentState(accountId, enrollmentId) });
   const cloudLearning = registerCloudLearningHandlers(ipc, {
     ...options, enrollmentService: cloudEnrollment.service, onEvent: onLearningEvent
   });

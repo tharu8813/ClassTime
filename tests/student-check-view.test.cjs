@@ -41,6 +41,12 @@ test('최소 공개 피드백 및 숨겨진 입력값을 새 결과 UI에서도 
   const { renderStudentCheck } = await import('../src/shared/student-check-view.mjs');
   const host = new Element('div');
   const tests = [{ id: 'a', type: 'console', visibility: 'hidden', input: 'secret-input', expectedOutput: 'secret-answer' }];
+  renderStudentCheck(host, { theory: true, title: '개념', result: { passed: true, score: 5, details: [{ id: 'read', stage: 'answer', passed: true, label: '읽기 완료' }] } });
+  assert.equal(host.all(node => node.className === 'student-check-outcome')[0].textContent, '읽기 완료');
+  assert.equal(host.all(node => node.className === 'student-check-counts').length, 0);
+  renderStudentCheck(host, { practice: true, result: { passed: true, score: 10, details: [] } });
+  assert.equal(host.all(node => node.className === 'student-check-outcome')[0].textContent, '연습 통과');
+  assert.equal(host.all(node => node.className === 'student-check-score').length, 0, '연습 결과에 얻은 점수처럼 보이는 값을 붙이지 않는다');
   renderStudentCheck(host, { tests, minimal: true, result: { passed: false, details: [{ stage: 'compile', passed: false, stderr: 'missing ;' }] } });
   assert.ok(host.all(n => n.textContent === 'missing ;').length);
   assert.ok(!host.all(n => ['예상 출력', '실제 출력', '입력값', '통과 0', 'secret-answer'].includes(n.textContent)).length);

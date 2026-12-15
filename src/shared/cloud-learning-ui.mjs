@@ -5,7 +5,6 @@ import {
   action,
   clear,
   createDialog,
-  closeDialog,
   removeDialog,
   toast,
   formatWhen
@@ -13,12 +12,17 @@ import {
 import {
   formatLearningError,
   describeAutosaveState,
+  describeOutcome,
   describeSubmissionProblem,
   filterPublicTests
 } from './cloud-learning-client.mjs';
+import { createOnlineDialog, emptyState, loadingState, pill, section, table } from './online-ui.mjs';
 
+// Status text that changes in place: one text node, the tone as a pill colour class.
+const PILL_TONE = { ok: 'success', success: 'success', err: 'danger', warn: 'warn', info: 'blue' };
+const pillClass = tone => `pill${PILL_TONE[tone] ? ` ${PILL_TONE[tone]}` : ''}`;
 function makePill(text, tone = '') {
-  return el('span', `pill${tone ? ` ${tone}` : ''}`, text);
+  return el('span', pillClass(tone), text);
 }
 
 export function mountCloudLearningControls(container, {
@@ -33,8 +37,9 @@ export function mountCloudLearningControls(container, {
 } = {}) {
   if (!container) return { update: () => {}, dispose: () => {} };
 
-  const statusPill = makePill('클라우드 대기', '');
-  const conflictBtn = action('충돌 해결', () => { void onOpenConflicts?.(); }, 'button subtle compact', 'warning');
+  const statusPill = makePill('저장 준비됨', '');
+  statusPill.setAttribute('role', 'status');
+  const conflictBtn = action('답안 비교', () => { void onOpenConflicts?.(); }, 'button compact', 'warning');
   conflictBtn.hidden = true;
   const retrySaveBtn = action('다시 저장', () => { void onRetrySave?.(); }, 'button subtle compact', 'refresh');
   retrySaveBtn.hidden = true;
@@ -49,7 +54,7 @@ export function mountCloudLearningControls(container, {
       submitBtn.disabled = false;
     }
   }, 'button primary compact', 'export');
-  submitBtn.title = '선생님께 답안을 제출합니다. 이 PC에도 제출 파일 백업을 함께 저장합니다.';
+  submitBtn.title = '제출할 문제를 고르고 선생님에게 보냅니다.';
   const historyBtn = action('제출 기록과 채점 결과', () => { void onOpenHistory?.(); }, 'button subtle compact', 'history');
   const announceBtn = action('공지', () => { void onOpenAnnouncements?.(); }, 'button subtle compact', 'book');
   const retryBtn = action('보내지 못한 기록 보내기', () => { void onRetryQueue?.(); }, 'button subtle compact', 'refresh');
@@ -70,11 +75,11 @@ export function mountCloudLearningControls(container, {
   function update(state = {}) {
     const desc = describeAutosaveState(state);
     statusPill.textContent = desc.label;
-    statusPill.className = `pill${desc.tone ? ` ${desc.tone}` : ''}`;
+    statusPill.className = pillClass(desc.tone);
     const conflictCount = Number.isSafeInteger(state.conflictCount) ? state.conflictCount : (state.status === 'conflict' ? 1 : 0);
     conflictBtn.hidden = !(onOpenConflicts && conflictCount > 0);
     if (conflictCount > 0) {
-      conflictBtn.textContent = `충돌 해결 (${conflictCount})`;
+      conflictBtn.textContent = `답안 비교 (${conflictCount})`;
     }
     retrySaveBtn.hidden = !(onRetrySave && (state.status === 'error' || state.status === 'offline'));
     const pending = Number.isSafeInteger(state.pending) ? state.pending : 0;
@@ -98,82 +103,20 @@ export function mountCloudLearningControls(container, {
   };
 }
 
-export function openConflictResolveDialog({
-  problemTitle = '문제',
-  serverRevision,
-  serverUpdatedAt = null,
-  onResolve
-} = {}) {
-  const previous = document.activeElement;
-  const dialog = createDialog('student-cloud-dialog', { label: '클라우드 충돌 해결' });
-  const title = el('h2', '', '다른 PC와 작업 충돌이 발생했습니다');
-  const desc = el(
-    'p',
-    'small-muted',
-    `「${problemTitle}」에 서버의 더 최신 초안(리비전 ${serverRevision ?? '?'}${serverUpdatedAt ? `, ${formatWhen(serverUpdatedAt)}` : ''})이 있습니다. 로컬 코드를 자동으로 덮어쓰지 않았습니다.`
-  );
-  const note = el('p', 'small-muted', '클라우드 코드를 적용해도 현재 로컬 .classtime 스냅샷이 먼저 자동 백업됩니다.');
-  const actionsRow = el('div', 'row-buttons');
-  let busy = false;
-
-  const keepLocalBtn = action('내 로컬 코드 유지', async () => {
-    if (busy) return;
-    busy = true;
-    keepLocalBtn.disabled = useCloudBtn.disabled = cancelBtn.disabled = true;
-    try {
-      await onResolve?.('keep-local');
-      removeDialog(dialog, previous);
-    } catch (error) {
-      toast(formatLearningError(error), 'error');
-      busy = false;
-      keepLocalBtn.disabled = useCloudBtn.disabled = cancelBtn.disabled = false;
-    }
-  }, 'button subtle');
-
-  const useCloudBtn = action('클라우드 코드 적용 (로컬 스냅샷 백업)', async () => {
-    if (busy) return;
-    busy = true;
-    keepLocalBtn.disabled = useCloudBtn.disabled = cancelBtn.disabled = true;
-    try {
-      await onResolve?.('use-cloud');
-      removeDialog(dialog, previous);
-    } catch (error) {
-      toast(formatLearningError(error), 'error');
-      busy = false;
-      keepLocalBtn.disabled = useCloudBtn.disabled = cancelBtn.disabled = false;
-    }
-  }, 'button primary');
-
-  const cancelBtn = action('나중에 결정', () => {
-    if (!busy) closeDialog(dialog, previous);
-  }, 'button subtle');
-
-  actionsRow.append(keepLocalBtn, useCloudBtn, cancelBtn);
-  dialog.append(title, desc, note, actionsRow);
-  dialog.addEventListener('cancel', event => {
-    if (busy) event.preventDefault();
-    else closeDialog(dialog, previous);
-  });
-  document.body.append(dialog);
-  dialog.showModal();
-  keepLocalBtn.focus();
-  return dialog;
-}
-
 const DIFF_STATUS_META = Object.freeze({
   same: { label: '같음', tone: '' },
   modified: { label: '다름', tone: 'warn' },
   local_only: { label: '내 PC에만 있음', tone: 'info' },
-  cloud_only: { label: '클라우드에만 있음', tone: 'info' }
+  cloud_only: { label: '온라인에만 있음', tone: 'info' }
 });
 // Monaco language ids by file extension (the same ids as editor-style.mjs, which cannot load outside the app).
 const CODE_LANGUAGES = Object.freeze({ java: 'java', py: 'python', cs: 'csharp', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', sql: 'sql' });
 const isResolved = item => item.status === 'keep-local' || item.status === 'use-cloud';
-const RESOLVED_LABEL = { 'keep-local': '내 PC 코드 유지함', 'use-cloud': '클라우드 코드 적용함' };
+const RESOLVED_LABEL = { 'keep-local': '내 PC 코드 유지함', 'use-cloud': '온라인 코드 적용함' };
 
 /**
- * Cloud conflict dialog: problems on the left, the selected problem's code side by side on the right
- * (클라우드 | 내 PC, changed lines highlighted by the Monaco diff editor), and the choice under the code.
+ * Conflict dialog: problems on the left, the selected problem's code side by side on the right
+ * (온라인 | 내 PC, changed lines highlighted by the Monaco diff editor), and the choice under the code.
  */
 export function openMultiConflictResolveDialog({
   conflicts = [],
@@ -184,9 +127,9 @@ export function openMultiConflictResolveDialog({
   onClose
 } = {}) {
   const previous = document.activeElement;
-  const dialog = createDialog('app-settings-dialog student-cloud-dialog cloud-conflict-dialog', { label: '클라우드 답안 비교' });
+  const dialog = createDialog('app-settings-dialog student-cloud-dialog cloud-conflict-dialog', { label: '답안 비교' });
   const heading = el('h2', '', conflicts.length > 1 ? `다른 PC와 답안이 다른 문제 ${conflicts.length}개` : '다른 PC와 답안이 다릅니다');
-  const intro = el('p', 'small-muted', '문제마다 남길 코드를 고르세요. 클라우드 코드를 적용하면 지금 내 PC 코드는 먼저 백업됩니다.');
+  const intro = el('p', 'small-muted', '문제마다 남길 코드를 고르세요. 온라인 코드를 적용해도 지금 내 PC의 코드는 먼저 백업합니다.');
 
   const items = conflicts.map(c => ({
     ...c,
@@ -224,19 +167,19 @@ export function openMultiConflictResolveDialog({
   const note = el('p', 'small-muted');
   const choiceRow = el('div', 'row-buttons cloud-conflict-choice');
   const localBtn = action('내 PC 코드 유지', () => { void resolveSingle(items[selected], 'keep-local'); }, 'button subtle');
-  const cloudBtn = action('클라우드 코드 적용', () => { void resolveSingle(items[selected], 'use-cloud'); }, 'button primary');
+  const cloudBtn = action('온라인 코드 적용', () => { void resolveSingle(items[selected], 'use-cloud'); }, 'button primary');
   choiceRow.append(localBtn, cloudBtn);
   compareHost.append(compareHeader, sides, fileTabs, message, diffHost, note, choiceRow);
 
-  const summaryPill = makePill(`미해결 ${items.length}건`, 'warn');
+  const summaryPill = makePill(`남은 문제 ${items.length}개`, 'warn');
   summaryPill.setAttribute('role', 'status');
   const batchLocalBtn = action('남은 문제 모두 내 PC 코드 유지', () => { void resolveRemaining('keep-local'); }, 'button subtle');
-  const batchCloudBtn = action('남은 문제 모두 클라우드 적용', () => { void resolveRemaining('use-cloud'); }, 'button subtle');
+  const batchCloudBtn = action('남은 문제 모두 온라인 코드 적용', () => { void resolveRemaining('use-cloud'); }, 'button subtle');
   const laterBtn = action('나중에 결정', () => { if (!busy) close(); }, 'button subtle');
   const footer = el('div', 'row-buttons cloud-conflict-footer');
   footer.append(summaryPill, el('span', 'cloud-conflict-spacer'));
-  if (items.length > 1) footer.append(batchLocalBtn, batchCloudBtn);
   footer.append(laterBtn);
+  if (items.length > 1) footer.append(batchLocalBtn, batchCloudBtn);
 
   function close() {
     if (closed) return;
@@ -263,7 +206,7 @@ export function openMultiConflictResolveDialog({
   function statusPill(item) {
     if (isResolved(item)) return ['완료', 'success'];
     if (item.status === 'error') return ['오류', 'err'];
-    return ['미해결', 'warn'];
+    return ['고르기 전', 'warn'];
   }
 
   function renderList() {
@@ -276,7 +219,7 @@ export function openMultiConflictResolveDialog({
       const [label, tone] = statusPill(item);
       const top = el('span', 'cloud-conflict-item-title');
       top.append(el('strong', '', item.problemTitle || item.problemId), makePill(label, tone));
-      row.append(top, el('span', 'small-muted', item.serverUpdatedAt ? `클라우드 저장 ${formatWhen(item.serverUpdatedAt)}` : '클라우드에 새 코드'));
+      row.append(top, el('span', 'small-muted', item.serverUpdatedAt ? `온라인 저장 ${formatWhen(item.serverUpdatedAt)}` : '온라인에 새 코드'));
       row.addEventListener('click', () => select(index));
       listHost.append(row);
     });
@@ -285,13 +228,13 @@ export function openMultiConflictResolveDialog({
   function updateSummary() {
     const unresolved = items.filter(i => !isResolved(i)).length;
     if (busy) {
-      summaryPill.textContent = '답안 동기화 중…';
+      summaryPill.textContent = '선택한 코드를 적용하는 중…';
     } else if (unresolved === 0) {
       summaryPill.textContent = '모든 문제 해결됨';
       summaryPill.className = 'pill success';
       laterBtn.textContent = '닫기';
     } else {
-      summaryPill.textContent = `미해결 ${unresolved}건`;
+      summaryPill.textContent = `남은 문제 ${unresolved}개`;
       summaryPill.className = 'pill warn';
     }
     batchLocalBtn.disabled = batchCloudBtn.disabled = busy || unresolved === 0;
@@ -307,7 +250,7 @@ export function openMultiConflictResolveDialog({
         diffHost.append(editorHost);
         diffEditor = monaco.editor.createDiffEditor(editorHost, {
           readOnly: true, originalEditable: false, automaticLayout: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false, renderIndicators: true,
-          ignoreTrimWhitespace: false, diffWordWrap: 'on', originalAriaLabel: '클라우드 코드', modifiedAriaLabel: '내 PC 코드',
+          ignoreTrimWhitespace: false, diffWordWrap: 'on', originalAriaLabel: '온라인 코드', modifiedAriaLabel: '내 PC 코드',
           minimap: { enabled: false }, lineNumbersMinChars: 3, fontSize: 13, scrollBeyondLastLine: false,
           renderMarginRevertIcon: false, renderGutterMenu: false, renderOverviewRuler: false, stickyScroll: { enabled: false }
         });
@@ -332,12 +275,12 @@ export function openMultiConflictResolveDialog({
     compareTitle.textContent = item.problemTitle || item.problemId;
     const [label, tone] = statusPill(item);
     compareStatus.textContent = isResolved(item) ? RESOLVED_LABEL[item.status] : label;
-    compareStatus.className = `pill ${tone}`;
+    compareStatus.className = pillClass(tone);
     const comp = item.comparison;
     const cloudAt = comp?.serverUpdatedAt || item.serverUpdatedAt;
     const localAt = comp?.localSavedAt || item.localSavedAt;
-    cloudSide.textContent = `클라우드 · 다른 PC에서 저장${cloudAt ? ` ${formatWhen(cloudAt)}` : ''}`;
-    localSide.textContent = `내 PC${localAt ? ` · 마지막 동기화 ${formatWhen(localAt)}` : ''}`;
+    cloudSide.textContent = `온라인 · 다른 PC에서 저장${cloudAt ? ` ${formatWhen(cloudAt)}` : ''}`;
+    localSide.textContent = `내 PC${localAt ? ` · 마지막 저장 ${formatWhen(localAt)}` : ''}`;
     clear(fileTabs);
     clear(message);
     note.textContent = '';
@@ -345,7 +288,7 @@ export function openMultiConflictResolveDialog({
 
     if (item.errorMessage) message.append(el('p', 'field-warning', item.errorMessage));
     if (!canCompare) {
-      message.append(el('p', 'small-muted', '이 수업에서는 코드 비교를 열 수 없습니다. 남길 코드를 바로 고르세요.'));
+      message.append(el('p', 'small-muted', '이 강의에서는 코드 비교를 열 수 없습니다. 남길 코드를 바로 고르세요.'));
     } else if (item.compareError) {
       message.append(el('p', 'field-warning', item.compareError), action('다시 불러오기', () => { item.compareError = ''; void loadComparison(item); }, 'button subtle compact'));
     } else if (!comp) {
@@ -439,7 +382,7 @@ export function openMultiConflictResolveDialog({
     try {
       const ok = await resolveOne(item, resolution);
       if (ok) selectNextUnresolved();
-      if (ok && items.every(isResolved)) toast('모든 문제의 충돌을 해결했습니다.', 'success');
+      if (ok && items.every(isResolved)) toast('모든 문제의 답안을 정했습니다.', 'success');
     } finally {
       setBusy(false);
     }
@@ -456,7 +399,7 @@ export function openMultiConflictResolveDialog({
       selectNextUnresolved();
       const remaining = items.filter(i => !isResolved(i)).length;
       toast(
-        remaining === 0 ? `${succeeded}개 문제의 충돌을 모두 해결했습니다.` : `${succeeded}건 해결, ${remaining}건은 오류가 있어 남아 있습니다.`,
+        remaining === 0 ? `${succeeded}개 문제의 답안을 모두 정했습니다.` : `${succeeded}개를 정했고, ${remaining}개는 오류가 있어 남아 있습니다.`,
         remaining === 0 ? 'success' : 'warning'
       );
     } finally {
@@ -482,119 +425,129 @@ export async function openOnlineSubmitDialog({
   onSubmitted
 } = {}) {
   const previous = document.activeElement;
-  const dialog = createDialog('student-cloud-dialog', { label: '온라인 제출 검토' });
-  const heading = el('h2', '', '온라인 제출 전 검토');
-  const subtitle = el('p', 'small-muted', '제출할 문제를 선택하세요. 온라인 제출과 함께 로컬 .classresult 백업 파일도 저장됩니다.');
-  const body = el('div', 'stack-gap');
-  const statusLine = el('p', 'small-muted', '제출 가능한 문제 상태를 불러오는 중…');
-  body.append(statusLine);
+  const ui = createOnlineDialog({ id: 'online-submit-title', title: '답안 제출', subtitle: '제출할 문제를 고르세요. 마감 전에는 고쳐서 다시 낼 수 있습니다.', className: 'student-submit-dialog', compact: true });
+  const { dialog, body } = ui;
 
-  const backupLabel = el('label', 'row-buttons');
   const backupCheckbox = el('input', '');
   backupCheckbox.type = 'checkbox';
   backupCheckbox.checked = true;
-  backupLabel.append(backupCheckbox, el('span', 'small-muted', '로컬 .classresult 백업 파일 함께 저장'));
-
-  const footer = el('div', 'row-buttons');
-  const submitCurrentBtn = action('현재 문제만 제출', () => { void runSubmit('single'); }, 'button subtle');
-  const submitAllBtn = action('선택한 문제 제출', () => { void runSubmit('batch'); }, 'button primary');
-  const closeBtn = action('닫기', () => { if (!submitting) removeDialog(dialog, previous); }, 'button subtle');
-  submitCurrentBtn.disabled = true;
-  submitAllBtn.disabled = true;
-  footer.append(submitCurrentBtn, submitAllBtn, closeBtn);
-
-  dialog.append(heading, subtitle, body, backupLabel, footer);
-  document.body.append(dialog);
-  dialog.showModal();
+  const backupLabel = el('label', 'online-check');
+  backupLabel.title = '온라인 제출과 같은 내용을 제출 파일(.classresult)로도 이 PC에 저장합니다.';
+  backupLabel.append(backupCheckbox, el('span', '', '제출 파일도 이 PC에 저장'));
 
   let submitting = false;
-  let preparedProblems = [];
-  const checkboxes = new Map();
+  let problems = null;
+  let loadError = '';
+  let failures = new Map();
+  const selected = new Set();
+  const close = () => { if (!submitting) removeDialog(dialog, previous); };
+  const submittable = () => (problems || []).filter(item => item.canSubmit);
 
-  async function loadPrepare() {
-    const res = await client.prepareSubmit(enrollmentId);
-    clear(body);
-    if (!res?.ok) {
-      body.append(el('p', 'field-warning', formatLearningError(res?.error)));
-      return;
-    }
-    preparedProblems = res.problems || [];
-    if (!preparedProblems.length) {
-      body.append(el('p', 'small-muted', '제출할 수 있는 문제가 없습니다.'));
-      return;
-    }
-
-    for (const item of preparedProblems) {
-      const desc = describeSubmissionProblem(item);
-      const row = el('div', 'start-recent-row');
-      const left = el('label', 'row-buttons');
-      const cb = el('input', '');
-      cb.type = 'checkbox';
-      cb.disabled = !item.canSubmit;
-      cb.checked = item.canSubmit && (item.hasLocalChanges || !item.hasSubmission || item.hasOpenResubmission);
-      checkboxes.set(item.problemId, cb);
-
-      const titleSpan = el('strong', '', item.title || item.problemId);
-      const pill = makePill(desc.statusLabel, desc.tone);
-      left.append(cb, titleSpan, pill);
-      if (item.hasLocalChanges) {
-        left.append(makePill('변경됨', 'info'));
-      }
-
-      const rightText = item.dueAt ? `마감: ${formatWhen(item.dueAt)}` : '마감 없음';
-      row.append(left, el('span', 'small-muted', rightText));
-      body.append(row);
-    }
-
-    const currentItem = preparedProblems.find(p => p.problemId === currentProblemId);
-    submitCurrentBtn.disabled = !(currentItem && currentItem.canSubmit);
-    submitAllBtn.disabled = !preparedProblems.some(p => p.canSubmit);
+  function renderFooter() {
+    const submitBtn = action(submitting ? '제출하는 중…' : selected.size ? `${selected.size}개 문제 제출` : '제출', runSubmit, 'button primary', 'export');
+    submitBtn.disabled = submitting || !selected.size;
+    const closeBtn = action('닫기', close, 'button subtle');
+    closeBtn.disabled = backupCheckbox.disabled = submitting;
+    ui.setFooter({ start: [backupLabel], buttons: [closeBtn, submitBtn] });
   }
 
-  async function runSubmit(mode) {
-    if (submitting) return;
-    const selectedIds = mode === 'single'
-      ? (currentProblemId ? [currentProblemId] : [])
-      : preparedProblems.filter(p => checkboxes.get(p.problemId)?.checked).map(p => p.problemId);
-
-    if (!selectedIds.length) {
-      toast('제출할 문제를 한 개 이상 선택하세요.', 'warning');
-      return;
+  function render() {
+    clear(body);
+    if (loadError) body.append(emptyState('제출 상태를 확인하지 못했습니다', loadError, action('다시 시도', load, 'button compact', 'refresh')));
+    else if (!problems) body.append(loadingState('제출할 수 있는 문제를 확인하는 중…'));
+    else if (!problems.length) body.append(emptyState('제출할 문제가 없습니다', '선생님이 문제를 공개하면 여기에서 제출할 수 있습니다.'));
+    else {
+      const all = submittable();
+      const changed = all.filter(item => item.hasOpenResubmission || !item.hasSubmission || item.hasLocalChanges);
+      const pick = items => { selected.clear(); for (const item of items) selected.add(item.problemId); render(); };
+      const tools = el('div', 'online-toolbar');
+      const current = all.find(item => item.problemId === currentProblemId);
+      for (const [label, items] of [['지금 푸는 문제', current ? [current] : []], [`아직 안 냈거나 고친 문제 ${changed.length}개`, changed], ['선택 해제', []]]) {
+        if (!items.length && label !== '선택 해제') continue;
+        const button = action(label, () => pick(items), 'button subtle compact');
+        button.disabled = submitting;
+        tools.append(button);
+      }
+      const list = el('div', 'online-list');
+      for (const item of problems) {
+        const desc = describeSubmissionProblem(item);
+        const row = el('label', 'online-row');
+        const box = el('input', '');
+        box.type = 'checkbox';
+        box.disabled = submitting || !item.canSubmit;
+        box.checked = selected.has(item.problemId);
+        box.addEventListener('change', () => { if (box.checked) selected.add(item.problemId); else selected.delete(item.problemId); renderFooter(); });
+        const main = el('span', 'online-row-main');
+        const titleLine = el('span', 'online-row-title');
+        titleLine.append(el('span', '', item.title || '문제'));
+        if (item.problemId === currentProblemId) titleLine.append(pill('지금 푸는 문제', 'info'));
+        main.append(titleLine);
+        const failed = failures.get(item.problemId);
+        if (failed) main.append(el('span', 'field-warning', `제출하지 못했습니다: ${failed}`));
+        else main.append(el('span', 'small-muted', item.dueAt ? `마감 ${formatWhen(item.dueAt)}` : '마감 없음'));
+        row.append(box, main, pill(desc.statusLabel, desc.tone));
+        list.append(row);
+      }
+      body.append(tools, list);
     }
+    renderFooter();
+  }
 
+  async function load() {
+    loadError = ''; problems = null;
+    render();
+    const res = await client.prepareSubmit(enrollmentId).catch(error => ({ ok: false, error }));
+    if (!res?.ok) { loadError = formatLearningError(res?.error); render(); return; }
+    problems = res.problems || [];
+    const can = new Set(submittable().map(item => item.problemId));
+    for (const id of [...selected]) if (!can.has(id)) selected.delete(id);
+    // Start with the problem on screen only: handing in untouched problems must be a deliberate choice.
+    if (!selected.size && !failures.size && can.has(currentProblemId)) selected.add(currentProblemId);
+    render();
+  }
+
+  async function runSubmit() {
+    if (submitting || !selected.size) return;
+    const ids = (problems || []).filter(item => selected.has(item.problemId)).map(item => item.problemId);
     submitting = true;
-    submitCurrentBtn.disabled = submitAllBtn.disabled = closeBtn.disabled = true;
+    ui.clearError();
+    failures = new Map();
+    render();
     const alsoSaveLocalResult = backupCheckbox.checked;
+    let res;
     try {
-      const res = selectedIds.length === 1 && mode === 'single'
-        ? await client.submitProblem(enrollmentId, selectedIds[0], { alsoSaveLocalResult })
-        : await client.submitLesson(enrollmentId, selectedIds, { alsoSaveLocalResult });
-
-      if (!res?.ok) {
-        toast(formatLearningError(res?.error), 'error');
-        return;
-      }
-
-      if (mode === 'single') {
-        toast(res.queued ? '오프라인 상태여서 제출 대기열에 저장했습니다.' : '온라인 제출을 완료했습니다.', res.queued ? 'warning' : 'success');
-      } else {
-        const msg = `총 ${res.total}건 중 완료 ${res.succeeded}건${res.queued ? ` · 대기열 ${res.queued}건` : ''}${res.failed?.length ? ` · 실패 ${res.failed.length}건` : ''}`;
-        toast(msg, res.failed?.length ? 'warning' : 'success');
-      }
-      await onSubmitted?.(res);
-      removeDialog(dialog, previous);
+      res = ids.length === 1
+        ? await client.submitProblem(enrollmentId, ids[0], { alsoSaveLocalResult })
+        : await client.submitLesson(enrollmentId, ids, { alsoSaveLocalResult });
+    } catch (error) {
+      res = { ok: false, error };
     } finally {
       submitting = false;
-      submitCurrentBtn.disabled = submitAllBtn.disabled = closeBtn.disabled = false;
     }
+    if (!res?.ok) {
+      ui.showError('제출하지 못했습니다', formatLearningError(res?.error));
+      render();
+      return;
+    }
+    const queued = ids.length === 1 ? (res.queued ? 1 : 0) : res.queued || 0;
+    const failed = ids.length === 1 ? [] : res.failed || [];
+    const done = ids.length - queued - failed.length;
+    await onSubmitted?.(res);
+    if (!failed.length) removeDialog(dialog, previous);
+    if (queued) toast(`인터넷에 연결되면 ${queued}개 문제를 자동으로 제출합니다. 그때까지 이 PC에 보관합니다.`, 'warning');
+    if (done > 0) toast(`${done}개 문제를 제출했습니다.`, 'success');
+    if (!failed.length) return;
+    // Keep the window open on the problems that did not go through, with the reason next to each one.
+    failures = new Map(failed.map(item => [item.problemId, formatLearningError(item.error)]));
+    selected.clear();
+    for (const item of failed) selected.add(item.problemId);
+    ui.showError(`${failed.length}개 문제를 제출하지 못했습니다`, '이유를 확인한 뒤 다시 제출하세요.');
+    await load();
   }
 
-  dialog.addEventListener('cancel', event => {
-    if (submitting) event.preventDefault();
-    else removeDialog(dialog, previous);
-  });
-
-  void loadPrepare();
+  dialog.addEventListener('cancel', event => { event.preventDefault?.(); close(); });
+  ui.open();
+  void load();
   return dialog;
 }
 
@@ -605,165 +558,191 @@ export async function openSubmissionHistoryDialog({
   onResubmit
 } = {}) {
   const previous = document.activeElement;
-  const dialog = createDialog('student-cloud-dialog', { label: '내 제출 기록' });
-  const heading = el('h2', '', '내 온라인 제출 기록');
+  const ui = createOnlineDialog({ id: 'online-history-title', title: '제출 기록과 채점 결과', subtitle: '제출을 고르면 점수, 선생님 피드백, 제출한 코드를 볼 수 있습니다.', className: 'student-history-dialog' });
+  const { dialog, body } = ui;
   const titleMap = new Map(problems.map(p => [p.id, p.title]));
-  const listHost = el('div', 'stack-gap');
-  const detailHost = el('div', 'stack-gap');
-  const closeBtn = action('닫기', () => removeDialog(dialog, previous), 'button subtle');
-  dialog.append(heading, listHost, detailHost, closeBtn);
-  document.body.append(dialog);
-  dialog.showModal();
+  const titleOf = id => titleMap.get(id) || '문제';
+  const close = () => removeDialog(dialog, previous);
+  let items = null, listError = '', selectedId = null, detail = null, detailToken = 0, fileIndex = 0;
+
+  function renderFooter() {
+    ui.setFooter({ start: [action('새로 고침', loadList, 'button subtle compact', 'refresh')], buttons: [action('닫기', close, 'button')] });
+  }
+
+  function renderList() {
+    const list = el('div', 'online-list online-split-list');
+    for (const item of items) {
+      const row = el('button', `online-row${item.id === selectedId ? ' selected' : ''}`);
+      row.type = 'button';
+      if (item.id === selectedId) row.setAttribute('aria-current', 'true');
+      const main = el('span', 'online-row-main');
+      main.append(el('span', 'online-row-title', titleOf(item.problemId)), el('span', 'small-muted', `${item.order}번째 제출 · ${formatWhen(item.submittedAt)}`));
+      const marks = el('span', 'online-row-marks');
+      if (item.openResubmission?.status === 'open') marks.append(pill('재제출 요청', 'warn'));
+      else if (item.officialGrade) marks.append(pill(`${item.officialGrade.score ?? '-'}점`, item.officialGrade.passed ? 'ok' : 'err'));
+      else marks.append(pill('채점 전'));
+      row.append(main, marks);
+      row.addEventListener('click', () => { void showDetail(item.id); });
+      list.append(row);
+    }
+    return list;
+  }
+
+  function renderDetail() {
+    const host = el('div', 'online-split-detail');
+    if (!detail) { host.append(loadingState('제출 내용을 불러오는 중…')); return host; }
+    if (detail.error) { host.append(emptyState('제출 내용을 불러오지 못했습니다', detail.error, action('다시 시도', () => showDetail(selectedId), 'button compact', 'refresh'))); return host; }
+    const sub = detail.submission, grade = sub.officialGrade;
+    const result = el('section', `student-result${grade ? (grade.passed ? ' is-pass' : ' is-fail') : ''}`);
+    const resultText = el('div', 'online-row-main');
+    resultText.append(el('h3', '', titleOf(sub.problemId)), el('p', 'small-muted', `${sub.order}번째 제출 · ${formatWhen(sub.submittedAt)}`));
+    const score = el('div', 'student-result-score');
+    if (grade) score.append(el('strong', '', `${grade.score ?? '-'}`), el('span', 'small-muted', `/ ${grade.maxPoints ?? '-'}점`), pill(grade.passed ? '통과' : '미통과', grade.passed ? 'ok' : 'err'));
+    else score.append(pill('채점 전'), el('span', 'small-muted', '선생님이 채점하면 점수가 표시됩니다.'));
+    result.append(resultText, score);
+    host.append(result);
+
+    if (detail.resubmissionRequest?.status === 'open') {
+      const note = el('div', 'online-note is-warn');
+      const text = el('div', '');
+      text.append(el('strong', '', '선생님이 다시 제출해 달라고 요청했습니다'), el('p', '', detail.resubmissionRequest.message || '코드를 고친 뒤 다시 제출해 주세요.'));
+      note.append(text);
+      if (onResubmit) note.append(action('이 문제 다시 제출', () => { close(); void onResubmit(sub.problemId); }, 'button primary compact', 'export'));
+      host.append(note);
+    }
+
+    if (detail.feedback?.length) {
+      const block = section('선생님 피드백');
+      const list = el('div', 'online-list');
+      for (const fb of detail.feedback) {
+        const row = el('div', 'online-row');
+        const main = el('div', 'online-row-main');
+        main.append(el('p', 'student-feedback-body', fb.body), el('span', 'small-muted', fb.filePath ? `${fb.filePath}${fb.lineStart ? ` ${fb.lineStart}줄` : ''}` : '제출 전체'));
+        row.append(main);
+        list.append(row);
+      }
+      block.append(list);
+      host.append(block);
+    }
+
+    const publicTests = filterPublicTests(detail.publicTests);
+    if (publicTests.length) {
+      const passed = publicTests.filter(t => t.outcome === 'passed').length;
+      const block = section('공개 테스트', { detail: `${publicTests.length}개 중 ${passed}개 통과` });
+      const { wrap, body: rows } = table(['테스트', '결과', '점수'], { label: '공개 테스트 결과' });
+      for (const tc of publicTests) {
+        const meta = describeOutcome(tc.outcome);
+        const tr = el('tr'), cell = el('td');
+        cell.append(pill(meta.label, meta.tone));
+        const known = tc.earnedPoints !== null && tc.earnedPoints !== undefined;
+        tr.append(el('td', '', tc.testRef), cell, el('td', '', known ? `${tc.earnedPoints} / ${tc.maxPoints ?? '-'}` : '—'));
+        rows.append(tr);
+      }
+      block.append(wrap);
+      host.append(block);
+    }
+
+    const files = detail.files || [];
+    if (files.length) {
+      const block = section('제출한 코드', { detail: '제출할 때의 코드입니다. 여기에서는 고칠 수 없습니다.' });
+      if (files.length > 1) {
+        const tabs = el('div', 'online-toolbar');
+        files.forEach((file, index) => {
+          const tab = action(file.path, () => { fileIndex = index; render(); }, 'online-segment');
+          tab.setAttribute('aria-pressed', String(index === fileIndex));
+          tabs.append(tab);
+        });
+        block.append(tabs);
+      } else block.append(el('p', 'small-muted', files[0].path));
+      block.append(el('pre', 'code-preview', files[Math.min(fileIndex, files.length - 1)].content || ''));
+      host.append(block);
+    }
+    return host;
+  }
+
+  function render() {
+    const listScroll = body.querySelector?.('.online-split-list')?.scrollTop || 0;
+    clear(body);
+    if (listError) body.append(emptyState('제출 기록을 불러오지 못했습니다', listError, action('다시 시도', loadList, 'button compact', 'refresh')));
+    else if (!items) body.append(loadingState('제출 기록을 불러오는 중…'));
+    else if (!items.length) body.append(emptyState('아직 제출한 기록이 없습니다', '문제를 풀고 [제출]을 누르면 여기에 기록이 남습니다.'));
+    else {
+      const split = el('div', 'online-split');
+      const list = renderList();
+      split.append(list, renderDetail());
+      body.append(split);
+      if (listScroll) list.scrollTop = listScroll;
+    }
+    renderFooter();
+  }
+
+  // The list is rebuilt with the detail; keyboard users stay on the row they chose.
+  function renderKeepingFocus(inList) {
+    render();
+    if (inList) body.querySelector?.('.online-split-list [aria-current="true"]')?.focus();
+  }
 
   async function showDetail(submissionId) {
-    clear(detailHost);
-    detailHost.append(el('p', 'small-muted', '제출 상세 정보를 불러오는 중…'));
-    const res = await client.getSubmissionDetail(enrollmentId, submissionId);
-    clear(detailHost);
-    if (!res?.ok) {
-      detailHost.append(el('p', 'field-warning', formatLearningError(res?.error)));
-      return;
-    }
-
-    const card = el('section', 'answer-card');
-    const sub = res.submission;
-    card.append(el('h3', '', `${titleMap.get(sub.problemId) || '문제'} · #${sub.order}차 제출 (${formatWhen(sub.submittedAt)})`));
-
-    if (sub.officialGrade) {
-      const g = sub.officialGrade;
-      card.append(makePill(`공식 성적: ${g.score ?? '-'} / ${g.maxPoints ?? '-'} (${g.passed ? '통과' : '미통과'})`, g.passed ? 'success' : 'warn'));
-    } else {
-      card.append(makePill('교사 채점 대기 중', ''));
-    }
-
-    if (res.resubmissionRequest && res.resubmissionRequest.status === 'open') {
-      const reqCard = el('div', 'test-card');
-      reqCard.append(
-        el('strong', '', '선생님의 재제출 요청'),
-        el('p', 'small-muted', res.resubmissionRequest.message || '코드를 수정한 뒤 다시 제출해 주세요.')
-      );
-      if (onResubmit) {
-        reqCard.append(action('다시 제출하기', () => {
-          removeDialog(dialog, previous);
-          void onResubmit(sub.problemId);
-        }, 'button primary compact'));
-      }
-      card.append(reqCard);
-    }
-
-    const publicTests = filterPublicTests(res.publicTests);
-    if (publicTests.length) {
-      const testsWrap = el('div', 'stack-gap');
-      testsWrap.append(el('h4', '', '공개 테스트 결과'));
-      for (const tc of publicTests) {
-        const line = el('p', 'small-muted', `${tc.testRef}: ${tc.outcome}${tc.earnedPoints !== null ? ` (${tc.earnedPoints}/${tc.maxPoints ?? '-'})` : ''}`);
-        testsWrap.append(line);
-      }
-      card.append(testsWrap);
-    }
-
-    if (Array.isArray(res.feedback) && res.feedback.length) {
-      const fbWrap = el('div', 'stack-gap');
-      fbWrap.append(el('h4', '', '교사 피드백'));
-      for (const fb of res.feedback) {
-        const loc = fb.filePath ? `${fb.filePath}${fb.lineStart ? `:${fb.lineStart}` : ''} · ` : '';
-        fbWrap.append(el('p', 'small-muted', `${loc}${fb.body}`));
-      }
-      card.append(fbWrap);
-    }
-
-    if (Array.isArray(res.files) && res.files.length) {
-      const filesWrap = el('div', 'stack-gap');
-      filesWrap.append(el('h4', '', '제출 시점 코드 (읽기 전용)'));
-      for (const file of res.files) {
-        filesWrap.append(el('p', 'small-muted', file.path));
-        filesWrap.append(el('pre', 'code-preview', file.content || ''));
-      }
-      card.append(filesWrap);
-    }
-
-    detailHost.append(card);
+    const token = ++detailToken;
+    const inList = () => Boolean(document.activeElement?.closest?.('.online-split-list'));
+    selectedId = submissionId; detail = null; fileIndex = 0;
+    renderKeepingFocus(inList());
+    const res = await client.getSubmissionDetail(enrollmentId, submissionId).catch(error => ({ ok: false, error }));
+    if (token !== detailToken) return;
+    detail = res?.ok ? res : { error: formatLearningError(res?.error) };
+    renderKeepingFocus(inList());
   }
 
   async function loadList() {
-    clear(listHost);
-    listHost.append(el('p', 'small-muted', '제출 이력을 불러오는 중…'));
-    const res = await client.listSubmissions(enrollmentId);
-    clear(listHost);
-    if (!res?.ok) {
-      listHost.append(el('p', 'field-warning', formatLearningError(res?.error)));
-      return;
-    }
-    const items = res.items || [];
-    if (!items.length) {
-      listHost.append(el('p', 'small-muted', '아직 온라인으로 제출한 기록이 없습니다.'));
-      return;
-    }
-
-    for (const item of items) {
-      const row = el('div', 'start-recent-row');
-      const left = el('div', 'row-buttons');
-      left.append(
-        el('strong', '', `${titleMap.get(item.problemId) || '문제'} · #${item.order}차`),
-        el('span', 'small-muted', formatWhen(item.submittedAt))
-      );
-      if (item.officialGrade) {
-        left.append(makePill(`${item.officialGrade.score ?? '-'}점`, item.officialGrade.passed ? 'success' : 'warn'));
-      }
-      if (item.hasFeedback) left.append(makePill('피드백', 'info'));
-      if (item.openResubmission?.status === 'open') left.append(makePill('재제출 요청', 'warn'));
-      row.append(left, action('상세 보기', () => { void showDetail(item.id); }, 'button subtle compact'));
-      listHost.append(row);
-    }
+    items = null; listError = '';
+    render();
+    const res = await client.listSubmissions(enrollmentId).catch(error => ({ ok: false, error }));
+    if (!res?.ok) { listError = formatLearningError(res?.error); render(); return; }
+    items = res.items || [];
+    const first = items.find(item => item.id === selectedId) || items.find(item => item.openResubmission?.status === 'open') || items[0];
+    if (first) await showDetail(first.id); else render();
   }
 
-  dialog.addEventListener('cancel', () => removeDialog(dialog, previous));
+  dialog.addEventListener('cancel', event => { event.preventDefault?.(); close(); });
+  ui.open();
   void loadList();
   return dialog;
 }
 
 export async function openAnnouncementsDialog({ client, cloudWorkspaceId } = {}) {
   const previous = document.activeElement;
-  const dialog = createDialog('student-cloud-dialog', { label: '수업 공지사항' });
-  const heading = el('h2', '', '수업 공지사항');
-  const listHost = el('div', 'stack-gap');
-  const footer = el('div', 'row-buttons');
-  const refreshBtn = action('새로 고침', () => { void loadAnnouncements(); }, 'button subtle compact', 'refresh');
-  const closeBtn = action('닫기', () => removeDialog(dialog, previous), 'button subtle');
-  footer.append(refreshBtn, closeBtn);
-  dialog.append(heading, listHost, footer);
-  document.body.append(dialog);
-  dialog.showModal();
+  const ui = createOnlineDialog({ id: 'online-notice-title', title: '공지', subtitle: '선생님이 이 강의에 올린 공지입니다.', compact: true });
+  const { dialog, body } = ui;
+  const close = () => removeDialog(dialog, previous);
+  const refreshBtn = action('새로 고침', () => load(), 'button subtle compact', 'refresh');
+  ui.setFooter({ start: [refreshBtn], buttons: [action('닫기', close, 'button')] });
 
-  async function loadAnnouncements() {
-    clear(listHost);
-    listHost.append(el('p', 'small-muted', '공지사항을 불러오는 중…'));
+  async function load() {
+    clear(body);
+    body.append(loadingState('공지를 불러오는 중…'));
     refreshBtn.disabled = true;
-    const res = await client.listAnnouncements(cloudWorkspaceId);
+    const res = await client.listAnnouncements(cloudWorkspaceId).catch(error => ({ ok: false, error }));
     refreshBtn.disabled = false;
-    clear(listHost);
+    clear(body);
     if (!res?.ok) {
-      listHost.append(el('p', 'field-warning', formatLearningError(res?.error)));
-      listHost.append(action('다시 시도', () => { void loadAnnouncements(); }, 'button subtle compact', 'refresh'));
+      body.append(emptyState('공지를 불러오지 못했습니다', formatLearningError(res?.error), action('다시 시도', () => load(), 'button compact', 'refresh')));
       return;
     }
-    const activeItems = (res.items || []).filter(item => !item.withdrawnAt);
-    if (!activeItems.length) {
-      listHost.append(el('p', 'small-muted', '등록된 공지사항이 없습니다.'));
-      return;
+    const active = (res.items || []).filter(item => !item.withdrawnAt);
+    if (!active.length) { body.append(emptyState('아직 공지가 없습니다', '선생님이 공지를 올리면 여기에 표시됩니다.')); return; }
+    const list = el('div', 'online-list');
+    for (const item of active) {
+      const row = el('article', 'online-row online-notice');
+      const main = el('div', 'online-row-main');
+      main.append(el('strong', 'online-row-title', item.title || '공지'), el('span', 'small-muted', item.createdAt ? formatWhen(item.createdAt) : ''), el('p', '', item.body || ''));
+      row.append(main);
+      list.append(row);
     }
-    for (const item of activeItems) {
-      const card = el('section', 'answer-card');
-      card.append(
-        el('strong', '', item.title || '공지'),
-        el('p', 'small-muted', item.createdAt ? formatWhen(item.createdAt) : ''),
-        el('p', '', item.body || '')
-      );
-      listHost.append(card);
-    }
+    body.append(list);
   }
 
-  dialog.addEventListener('cancel', () => removeDialog(dialog, previous));
-  await loadAnnouncements();
+  dialog.addEventListener('cancel', event => { event.preventDefault?.(); close(); });
+  ui.open();
+  await load();
   return dialog;
 }

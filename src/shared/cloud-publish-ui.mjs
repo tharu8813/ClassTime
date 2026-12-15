@@ -1,7 +1,8 @@
-// Phase 5B: Online Publication, 6-Digit Join Code, Enrollment & Visibility/Deadline Management UI.
-import { api, el, action, clear, createDialog, closeDialog, confirmAction, toast } from './dom.mjs';
+// 게시·학생 관리: what is published, the join code, the students and the deadlines of one online lecture.
+import { api, el, action, clear, closeDialog, confirmAction, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { formatDateTime } from './cloud-workspace-client.mjs';
+import { createOnlineDialog, emptyState, field, loadingState, moreMenu, pill, section, segmented, select } from './online-ui.mjs';
 import {
   describeEnrollmentStatus,
   describePublishError,
@@ -11,18 +12,17 @@ import {
 const ENROLLMENT_FILTERS = Object.freeze([
   ['', '전체'],
   ['pending', '승인 대기'],
-  ['active', '수강 중'],
+  ['active', '참여 중'],
   ['rejected', '거절됨'],
   ['blocked', '차단됨']
 ]);
-
-function createStatusPill(text, tone = '', iconName = '') {
-  const pill = el('span', `pill cloud-ws-pill${tone ? ` ${tone}` : ''}`);
-  if (tone) pill.setAttribute('data-tone', tone);
-  if (iconName) pill.append(svgIcon(iconName, 'cloud-ws-pill-icon'));
-  pill.append(el('span', '', text));
-  return pill;
-}
+const ENROLLMENT_ORDER = { pending: 0, active: 1, rejected: 2, blocked: 3, withdrawn: 4 };
+const SUBTITLES = {
+  publish: '학생에게 보일 수업을 고르고 게시합니다.',
+  'join-code': '학생이 이 강의에 들어올 때 쓰는 숫자 6자리입니다.',
+  enrollments: '참여 신청을 승인하고 학생별로 볼 수 있는 문제를 정합니다.',
+  deadlines: '문제마다 제출 마감 시각을 정합니다.'
+};
 
 function toLocalDateTimeValue(iso) {
   if (!iso) return '';
@@ -40,21 +40,12 @@ function toIsoOrNull(localValue) {
   return new Date(ms).toISOString();
 }
 
-function collectProblems(workspace) {
-  const list = [];
-  const lessons = Array.isArray(workspace?.lessons) ? workspace.lessons : [];
-  for (const lesson of lessons) {
-    const lessonTitle = lesson?.title || '수업';
-    for (const problem of (Array.isArray(lesson?.problems) ? lesson.problems : [])) {
-      if (!problem?.id) continue;
-      list.push({
-        id: problem.id,
-        title: problem.title || '이름 없는 문제',
-        lessonTitle
-      });
-    }
-  }
-  return list;
+function dateTimeInput(value, label) {
+  const input = el('input', 'field-input');
+  input.type = 'datetime-local';
+  input.value = value || '';
+  input.setAttribute('aria-label', label);
+  return input;
 }
 
 export function createPublishStatusBadge(publication, { onClick } = {}) {
@@ -76,109 +67,104 @@ export async function openCloudPublishDialog({
 } = {}) {
   return new Promise(resolve => {
     const previous = document.activeElement;
-    const dialog = createDialog('app-settings-dialog cloud-publish-dialog', { labelledBy: 'cloud-publish-title' });
-    const shell = el('div', 'lesson-settings-form cloud-publish-shell');
-
-    const header = el('header', 'add-problem-head');
-    const title = el('h2', '', '게시·학생 관리');
-    title.id = 'cloud-publish-title';
-    const subtitle = el('p', 'small-muted', workspace?.title ? `「${workspace.title}」` : '온라인 강의');
-    header.append(title, subtitle);
-
-    const errorBanner = el('div', 'test-card field-warning cloud-publish-error-banner');
-    errorBanner.setAttribute('role', 'alert');
-    errorBanner.hidden = true;
-
-    const tabsNav = el('div', 'row-buttons cloud-publish-tabs');
-    tabsNav.setAttribute('role', 'tablist');
-    const body = el('div', 'lesson-settings-body cloud-publish-body');
-    const footer = el('footer', 'lesson-settings-foot');
-    const closeBtn = action('닫기', () => finish(state.publication), 'button subtle');
-    const footerButtons = el('div', 'row-buttons');
-    footerButtons.append(closeBtn);
-    footer.append(footerButtons);
-
-    shell.append(header, errorBanner, tabsNav, body, footer);
-    dialog.append(shell);
+    const ui = createOnlineDialog({ id: 'cloud-publish-title', title: '게시·학생 관리', subtitle: SUBTITLES.publish, className: 'cloud-publish-dialog' });
+    const { dialog, body } = ui;
 
     const state = {
-      activeTab: initialTab,
+      tab: SUBTITLES[initialTab] ? initialTab : 'publish',
       busy: false,
+      busyText: '',
       publication: null,
+      statusError: '',
       validation: null,
+      validationError: '',
       selection: null,
       selectionError: null,
-      selectionLoading: false,
+      selectionLoading: true,
       selectedLessonIds: new Set(),
-      oneTimeJoinCode: null, // Shown once immediately after issuance, cleared on close.
-      enrollments: [],
+      oneTimeJoinCode: null, // Shown once immediately after issuance, cleared on tab change and close.
+      enrollments: null,
+      enrollmentsError: '',
+      enrollmentCursor: null,
       enrollmentFilter: '',
-      expandedVisibilityId: null,
-      visibilityMap: new Map(), // `${enrollmentId}:${problemId}` -> boolean
-      snapshots: [],
-      deadlineValues: new Map() // problemId -> iso string | null
+      enrollmentQuery: '',
+      visibilityFor: null,
+      visibilityMap: new Map(), // `${enrollmentId}:${problemId}` -> boolean, only what was set in this window
+      snapshots: null,
+      snapshotsError: '',
+      deadlineSaved: new Map(), // problemId -> iso string | null, only what was saved in this window
+      deadlineDrafts: new Map(),
+      bulkScope: '',
+      bulkValue: ''
     };
 
-    const problems = collectProblems(workspace);
     const lessons = Array.isArray(workspace?.lessons) ? workspace.lessons.filter(l => typeof l?.id === 'string' && l.id) : [];
+    const problemsOf = lesson => (Array.isArray(lesson?.problems) ? lesson.problems : []).filter(p => p?.id);
+    const problemCount = lessons.reduce((n, lesson) => n + problemsOf(lesson).length, 0);
     let closed = false;
-
-    function clearError() {
-      clear(errorBanner);
-      errorBanner.hidden = true;
-    }
+    let enrollmentToken = 0;
 
     function showPublishError(err) {
       const info = describePublishError(err);
-      clear(errorBanner);
-      errorBanner.append(
-        el('strong', '', info.title),
-        el('p', 'small-muted', info.message)
-      );
-      errorBanner.hidden = false;
-      toast(info.message, info.isPlanLimit ? 'warning' : 'error');
+      ui.showError(info.title, info.message);
     }
 
-    function finish(result) {
+    function finish() {
       if (closed || state.busy) return;
       closed = true;
       state.oneTimeJoinCode = null;
       closeDialog(dialog, previous);
-      resolve(result);
+      resolve(state.publication);
     }
 
-    function renderTabs() {
-      clear(tabsNav);
-      const pendingCount = state.publication?.pendingStudents || 0;
-      const tabDefs = [
-        ['publish', '게시 및 설정'],
-        ['join-code', '입장 코드'],
-        ['enrollments', pendingCount > 0 ? `수강생 관리 (${pendingCount} 대기)` : '수강생 관리'],
-        ['schedule-history', '마감 · 이력']
-      ];
-      for (const [id, label] of tabDefs) {
-        const btn = action(label, () => {
-          if (state.busy) return;
-          state.activeTab = id;
-          if (id !== 'join-code') state.oneTimeJoinCode = null;
-          renderTabs();
-          renderBody();
-          if (id === 'enrollments') loadEnrollments();
-          if (id === 'schedule-history') loadSnapshots();
-        }, state.activeTab === id ? 'button primary compact' : 'button subtle compact');
-        btn.disabled = state.busy;
-        btn.setAttribute('role', 'tab');
-        btn.setAttribute('aria-selected', state.activeTab === id ? 'true' : 'false');
-        tabsNav.append(btn);
+    // One write at a time: every control is disabled while it runs and a thrown error is shown like a refused one.
+    async function run(text, task) {
+      if (state.busy) return;
+      ui.clearError();
+      state.busy = true;
+      state.busyText = text;
+      render();
+      try {
+        await task();
+      } catch (error) {
+        showPublishError(error);
+      } finally {
+        state.busy = false;
+        state.busyText = '';
+        render();
       }
     }
+
+    function setPublication(publication) {
+      state.publication = publication;
+      onUpdated(publication);
+    }
+
+    async function refreshStatus() {
+      const res = await client.getStatus(cloudWorkspaceId);
+      if (res?.ok) { state.statusError = ''; setPublication(res.publication); }
+      return res;
+    }
+
+    function selectTab(id) {
+      if (state.busy) return;
+      state.tab = id;
+      state.oneTimeJoinCode = null;
+      state.visibilityFor = null;
+      ui.clearError();
+      body.scrollTop = 0;
+      render();
+      if (id === 'enrollments') void loadEnrollments();
+    }
+
+    // ---------- 게시 ----------
 
     async function loadSelection() {
       state.selection = null;
       state.selectionError = null;
       state.selectedLessonIds = new Set();
       state.selectionLoading = true;
-      if (!closed && state.activeTab === 'publish') renderBody();
+      render();
       try {
         const res = await client.getLessonSelection(cloudWorkspaceId);
         if (closed) return;
@@ -203,592 +189,678 @@ export async function openCloudPublishDialog({
         state.selectionError = error;
       } finally {
         state.selectionLoading = false;
-        if (!closed && state.activeTab === 'publish') renderBody();
+        render();
       }
+    }
+
+    const hasSchedule = () => state.publication?.status === 'scheduled' || !!state.publication?.scheduledStartAt || !!state.publication?.scheduledEndAt;
+    const selectionComplete = selection => selection.complete === true && selection.missingCloudIds.length === 0;
+    const publishBlocked = () => state.busy || !state.selection || !selectionComplete(state.selection) || hasSchedule();
+
+    function renderStatusStrip() {
+      const pub = state.publication;
+      if (!pub) return state.statusError
+        ? emptyState('게시 상태를 확인하지 못했습니다', state.statusError, action('다시 시도', () => loadAll(), 'button compact', 'refresh'))
+        : loadingState('게시 상태를 확인하는 중…');
+      const meta = describePublishStatus(pub);
+      const strip = el('div', `online-note cloud-publish-status${meta.tone === 'warn' ? ' is-warn' : ''}`);
+      const text = el('div', 'online-row-main');
+      const line = el('span', 'online-row-title');
+      line.append(pill(meta.label, meta.tone, meta.icon));
+      text.append(line, el('span', '', meta.detail));
+      strip.append(text);
+      if (pub.isLive && !pub.activeJoinCode?.hasActiveCode) {
+        strip.append(action('입장 코드 만들기', () => selectTab('join-code'), 'button compact', 'key'));
+      }
+      return strip;
     }
 
     function renderLessonSelection() {
-      const card = el('section', 'test-card cloud-publish-validation-card');
-      const head = el('div', 'row-buttons');
       const refresh = action('게시 목록 새로고침', async () => {
         if (state.busy || state.selectionLoading) return;
-        if (state.selection && !await confirmAction('게시 목록을 다시 불러올까요?', '새로고침', {
-          detail: '현재 선택 변경 사항은 사라지고 서버의 게시 목록으로 돌아갑니다.'
+        const changed = state.selection && (state.selection.localIds.length !== state.selectedLessonIds.size
+          || state.selection.localIds.some(id => !state.selectedLessonIds.has(id)));
+        if (changed && !await confirmAction('게시 목록을 다시 불러올까요?', '새로고침', {
+          detail: '지금 바꾼 선택은 사라지고 현재 게시된 목록으로 돌아갑니다.'
         })) return;
-        clearError();
+        ui.clearError();
         await loadSelection();
       }, 'button subtle compact', 'refresh');
       refresh.disabled = state.busy || state.selectionLoading;
-      head.append(el('strong', '', '게시할 수업 선택'), refresh);
-      card.append(head);
-      if (state.selectionLoading) {
-        card.append(el('p', 'small-muted', '서버의 게시 수업 목록을 확인하는 중…'));
-        return card;
-      }
       const selection = state.selection;
-      if (!selection) {
-        const msg = state.selectionError?.code === 'precondition_failed'
-          ? '저장 및 클라우드 동기화를 완료한 뒤 게시 관리 화면을 다시 열어 주세요.'
-          : state.selectionError ? describePublishError(state.selectionError).message : '게시 목록을 불러오지 못했습니다.';
-        card.append(el('p', 'field-warning', msg), el('p', 'small-muted', '목록 확인 전에는 게시하지 않습니다.'));
-        return card;
-      }
-      const complete = selection.complete === true && selection.missingCloudIds.length === 0;
-      const scheduled = state.publication?.status === 'scheduled' || !!state.publication?.scheduledStartAt || !!state.publication?.scheduledEndAt;
-      const blocked = state.busy || !complete || scheduled;
-      if (!complete) card.append(el('p', 'field-warning', `현재 초안에서 기존 게시 수업 ${selection.missingCloudIds.length}개를 찾지 못했습니다. 누락 수업을 복원하기 전에는 게시할 수 없습니다.`));
-      if (scheduled) card.append(el('p', 'field-warning', '예약 게시 설정을 먼저 정리해 주세요.'));
-      const selected = state.selectedLessonIds;
-      const published = new Set(selection.localIds);
-      const row = el('div', 'row-buttons');
-      const all = action('전체 선택', () => {
-        if (blocked || state.busy) return;
-        state.selectedLessonIds = new Set(lessons.map(l => l.id));
-        renderBody();
-      }, 'button subtle compact');
-      const none = action('선택 해제', () => {
-        if (blocked || state.busy) return;
-        state.selectedLessonIds = new Set();
-        renderBody();
-      }, 'button subtle compact');
+      const blocked = publishBlocked();
+      const pick = ids => { if (publishBlocked()) return; state.selectedLessonIds = new Set(ids); render(); };
+      const all = action('전체 선택', () => pick(lessons.map(l => l.id)), 'button subtle compact');
+      const none = action('선택 해제', () => pick([]), 'button subtle compact');
       all.disabled = none.disabled = blocked;
-      row.append(all, none);
-      card.append(row);
+      const block = section('게시할 수업', { detail: '선택한 수업만 학생에게 보입니다.', tools: [selection && all, selection && none, refresh] });
+      if (state.selectionLoading) {
+        block.append(loadingState('게시된 수업을 확인하는 중…'));
+        return block;
+      }
+      if (!selection) {
+        const message = state.selectionError?.code === 'precondition_failed'
+          ? '강의 저장이 아직 끝나지 않았습니다. 저장이 끝난 뒤 다시 불러오세요.'
+          : state.selectionError ? describePublishError(state.selectionError).message : '잠시 후 다시 시도하세요.';
+        block.append(emptyState('게시 목록을 확인하지 못했습니다', `${message} 목록을 확인하기 전에는 게시하지 않습니다.`));
+        return block;
+      }
+      if (!selectionComplete(selection)) block.append(el('p', 'online-note is-warn', `게시된 수업 ${selection.missingCloudIds.length}개가 지금 강의에 없습니다. 지운 수업을 되돌려야 게시할 수 있습니다.`));
+      if (hasSchedule()) block.append(el('p', 'online-note is-warn', '예약이 걸려 있어 지금은 게시할 수 없습니다. 아래 [예약 게시]에서 예약을 지우세요.'));
+      if (!lessons.length) {
+        block.append(emptyState('게시할 수업이 없습니다', '강의에 수업과 문제를 먼저 추가하세요.'));
+        return block;
+      }
+      const published = new Set(selection.localIds);
+      const list = el('div', 'online-list');
       for (const lesson of lessons) {
-        const label = el('label', 'field checkbox-field');
+        const row = el('label', 'online-row');
         const check = el('input');
         check.type = 'checkbox';
-        check.checked = selected.has(lesson.id);
+        check.checked = state.selectedLessonIds.has(lesson.id);
         check.disabled = blocked;
         check.setAttribute('data-publish-lesson-id', lesson.id);
+        check.setAttribute('data-focus-key', `lesson:${lesson.id}`);
         check.addEventListener('change', () => {
-          if (blocked || state.busy) return;
-          if (check.checked) selected.add(lesson.id); else selected.delete(lesson.id);
-          renderBody();
-          // Preserve keyboard focus when the panel is reconstructed.
-          Array.from(body.querySelectorAll?.('[data-publish-lesson-id]') || []).find(node => node.getAttribute('data-publish-lesson-id') === lesson.id)?.focus();
+          if (publishBlocked()) return;
+          if (check.checked) state.selectedLessonIds.add(lesson.id); else state.selectedLessonIds.delete(lesson.id);
+          render();
         });
-        label.append(check, el('span', '', `${lesson.title || '이름 없는 수업'} · 문제 ${lesson.problems?.length || 0}개`),
-          createStatusPill(published.has(lesson.id) ? '현재 게시본 포함' : '미게시', published.has(lesson.id) ? 'ok' : ''));
-        card.append(label);
+        const main = el('span', 'online-row-main');
+        main.append(el('span', 'online-row-title', lesson.title || '이름 없는 수업'), el('span', 'small-muted', `문제 ${problemsOf(lesson).length}개`));
+        const on = state.selectedLessonIds.has(lesson.id), was = published.has(lesson.id);
+        row.append(check, main, was && !on ? pill('게시에서 빠짐', 'warn') : was ? pill('게시 중', 'ok') : on ? pill('새로 게시', 'info') : pill('게시 안 함'));
+        list.append(row);
       }
+      block.append(list);
+      return block;
+    }
+
+    function renderValidation() {
+      const recheck = action('다시 점검', () => run('점검하는 중…', async () => {
+        const res = await client.validate(cloudWorkspaceId);
+        if (res?.ok) { state.validation = res; state.validationError = ''; } else showPublishError(res?.error);
+      }), 'button subtle compact', 'refresh');
+      recheck.disabled = state.busy;
+      const block = section('게시 전 점검', { tools: [recheck] });
+      if (!state.validation) {
+        block.append(el('p', 'small-muted', state.validationError || '점검하는 중…'));
+        return block;
+      }
+      const { valid, issues = [], summary = {} } = state.validation;
+      const line = el('div', 'online-toolbar');
+      line.append(
+        !issues.length ? pill('게시 가능 · 문제 없음', 'ok', 'checkCircle')
+          : pill(valid ? `확인할 점 ${issues.length}개 · 게시 가능` : '고쳐야 할 오류 있음', valid ? 'warn' : 'err', 'warning'),
+        el('span', 'small-muted', `수업 ${summary.lessonsCount ?? 0}개 · 문제 ${summary.problemsCount ?? 0}개 · 학생에게 숨긴 채점 테스트 ${summary.hiddenTestsCount ?? 0}개`));
+      block.append(line);
+      if (issues.length) {
+        const list = el('div', 'online-list');
+        for (const issue of issues) {
+          const row = el('div', 'online-row');
+          row.append(pill(issue.level === 'error' ? '오류' : '확인', issue.level === 'error' ? 'err' : 'warn'), el('span', 'online-row-main', issue.message));
+          list.append(row);
+        }
+        block.append(list);
+      }
+      return block;
+    }
+
+    function details(summaryText, note, open, onOpen) {
+      const node = el('details', 'online-details');
+      const summary = el('summary', '', summaryText);
+      if (note) summary.append(el('span', 'small-muted', note));
+      node.append(summary);
+      node.open = Boolean(open);
+      node.addEventListener('toggle', () => onOpen?.(node.open));
+      return node;
+    }
+
+    function saveSettings(message, changes) {
+      return run('설정을 저장하는 중…', async () => {
+        const pub = state.publication;
+        const res = await client.updateSettings({
+          cloudWorkspaceId,
+          approvalRequired: true,
+          joinEnabled: pub?.joinEnabled !== false,
+          scheduledStartAt: pub?.scheduledStartAt ?? null,
+          scheduledEndAt: pub?.scheduledEndAt ?? null,
+          ...changes
+        });
+        if (!res?.ok) { showPublishError(res?.error); return; }
+        setPublication(res.publication);
+        toast(message, 'success');
+        // The settings revision changed, so the next publish needs a fresh selection.
+        await loadSelection();
+      });
+    }
+
+    function renderSchedule() {
+      const pub = state.publication;
+      const scheduled = hasSchedule();
+      const node = details('예약 게시', scheduled
+        ? [pub.scheduledStartAt && `시작 ${formatDateTime(pub.scheduledStartAt)}`, pub.scheduledEndAt && `종료 ${formatDateTime(pub.scheduledEndAt)}`].filter(Boolean).join(' · ')
+        : '정한 시각에 자동으로 시작하고 끝냅니다', scheduled || state.scheduleOpen, open => { state.scheduleOpen = open; });
+      const form = el('div', 'online-form');
+      const grid = el('div', 'online-form-grid');
+      const startInput = dateTimeInput(toLocalDateTimeValue(pub?.scheduledStartAt), '게시 시작 시각');
+      const endInput = dateTimeInput(toLocalDateTimeValue(pub?.scheduledEndAt), '게시 종료 시각');
+      grid.append(field('시작 (비우면 예약 없음)', startInput), field('종료 (비우면 계속 게시)', endInput));
+      const buttons = el('div', 'row-buttons');
+      const save = action('예약 저장', () => saveSettings('예약을 저장했습니다.', { scheduledStartAt: toIsoOrNull(startInput.value), scheduledEndAt: toIsoOrNull(endInput.value) }), 'button compact');
+      const remove = action('예약 지우기', () => saveSettings('예약을 지웠습니다.', { scheduledStartAt: null, scheduledEndAt: null }), 'button subtle compact');
+      save.disabled = remove.disabled = startInput.disabled = endInput.disabled = state.busy || !pub;
+      buttons.append(save);
+      if (scheduled) buttons.append(remove);
+      form.append(grid, buttons);
+      node.append(form);
+      return node;
+    }
+
+    async function loadSnapshots() {
+      if (state.snapshots) return;
+      const res = await client.listSnapshots({ cloudWorkspaceId });
+      if (res?.ok) { state.snapshots = res.items || []; state.snapshotsError = ''; }
+      else state.snapshotsError = describePublishError(res?.error).message;
+      render();
+    }
+
+    function renderHistory() {
+      const node = details('게시 기록', '', state.historyOpen, open => {
+        if (state.historyOpen === open) return;
+        state.historyOpen = open;
+        if (open) void loadSnapshots();
+      });
+      if (state.snapshotsError) node.append(el('p', 'field-warning', state.snapshotsError));
+      else if (!state.snapshots) node.append(el('p', 'small-muted', '불러오는 중…'));
+      else if (!state.snapshots.length) node.append(el('p', 'small-muted', '아직 게시한 적이 없습니다.'));
+      else {
+        const list = el('div', 'online-list');
+        state.snapshots.forEach((snap, index) => {
+          const row = el('div', 'online-row');
+          row.append(el('span', 'online-row-main', `${snap.versionNumber ?? '?'}번째 게시`), el('span', 'small-muted', formatDateTime(snap.sealedAt || snap.createdAt)));
+          if (!index && state.publication?.isLive) row.append(pill('지금 게시 중', 'ok'));
+          list.append(row);
+        });
+        node.append(list);
+      }
+      return node;
+    }
+
+    async function publishSelection() {
+      const selection = state.selection, selected = state.selectedLessonIds;
+      if (publishBlocked() || !selected.size) return;
+      const ids = lessons.filter(l => selected.has(l.id)).map(l => l.id);
+      if (!ids.length || ids.length !== selected.size) return;
       const removed = selection.localIds.filter(id => !selected.has(id));
-      const count = lessons.filter(l => selected.has(l.id)).reduce((n,l) => n + (l.problems?.length || 0), 0);
-      const summary = el('p', 'small-muted', `선택 ${selected.size}/${lessons.length}개 수업 · 문제 ${count}개`);
-      summary.setAttribute('role', 'status');
-      card.append(summary);
-      if (removed.length) card.append(el('p', 'field-warning', `기존 게시 수업 ${removed.length}개가 새 게시본에서 제외됩니다. 기존 학습 기록을 삭제하는 작업은 아닙니다.`));
-      const publishBtn = action('선택 수업 게시', async () => {
-        if (state.busy || blocked || !selected.size || state.selection !== selection) return;
-        const ids = lessons.filter(l => selected.has(l.id)).map(l => l.id);
-        if (!ids.length || ids.length !== selected.size) return;
-        state.busy = true;
-        clearError();
-        renderTabs(); renderBody();
+      await run('게시하는 중…', async () => {
+        const detail = removed.length
+          ? `게시 중이던 수업 ${removed.length}개가 학생 화면에서 빠집니다. 학생이 제출한 기록은 지워지지 않습니다.`
+          : `선택한 수업 ${ids.length}개를 최신 내용으로 학생에게 보여 줍니다.`;
+        if (!await confirmAction(`수업 ${ids.length}개를 게시할까요?`, '게시', { detail, warning: removed.length > 0 })) return;
+        if (closed) return;
+        let res;
         try {
-          const detail = removed.length
-            ? `기존 게시 수업 ${removed.length}개가 새 게시본에서 제외됩니다. 선택한 ${ids.length}개 수업만 게시할까요?`
-            : `선택한 ${ids.length}개 수업만 새 게시본에 포함합니다.`;
-          if (!await confirmAction('선택한 수업을 게시할까요?', '게시', { detail, warning: removed.length > 0 })) return;
-          if (closed) return;
-          const res = await client.publishLocalSelection({ cloudWorkspaceId, localLessonIds: ids,
+          res = await client.publishLocalSelection({ cloudWorkspaceId, localLessonIds: ids,
             expectedDraftRevision: selection.draftRevision, expectedLocalRevision: selection.localRevision,
             expectedSettingsRevision: selection.settingsRevision });
-          // Never retry an uncertain or failed write using a newer revision.
-          state.selection = null;
-          state.selectedLessonIds = new Set();
-          if (!res?.ok) {
-            state.selectionError = res?.error || { code: 'invalid_response' };
-            showPublishError(state.selectionError);
-            return;
-          }
-          state.publication = res.publication;
-          onUpdated(state.publication);
-          toast('선택한 수업을 온라인으로 게시했습니다.', 'success');
-          await loadSelection();
         } catch (error) {
-          state.selection = null;
-          state.selectionError = error;
-          showPublishError(error);
-        } finally {
-          state.busy = false;
-          if (!closed) { renderTabs(); renderBody(); }
+          res = { ok: false, error };
         }
-      }, 'button primary', 'export');
-      publishBtn.disabled = blocked || !selected.size || selected.size > 500;
-      card.append(publishBtn);
-      return card;
+        // Never retry an uncertain or failed write using a newer revision.
+        state.selection = null;
+        state.selectedLessonIds = new Set();
+        if (!res?.ok) {
+          state.selectionError = res?.error || { code: 'invalid_response' };
+          showPublishError(state.selectionError);
+          return;
+        }
+        setPublication(res.publication);
+        state.snapshots = null;
+        if (state.historyOpen) void loadSnapshots();
+        toast('선택한 수업을 게시했습니다.', 'success');
+        await loadSelection();
+      });
+    }
+
+    async function stopPublishing() {
+      if (!await confirmAction('온라인 게시를 중지할까요?', '게시 중지', {
+        detail: '새 학생이 참여할 수 없고, 학생이 최신 내용을 받을 수 없습니다. 제출 기록은 그대로 남으며 언제든 다시 게시할 수 있습니다.', warning: true
+      })) return;
+      await run('게시를 중지하는 중…', async () => {
+        const res = await client.unpublish(cloudWorkspaceId);
+        if (!res?.ok) { showPublishError(res?.error); return; }
+        setPublication(res.publication);
+        toast('온라인 게시를 중지했습니다.', 'info');
+        await loadSelection();
+      });
     }
 
     function renderPublishTab() {
-      const pub = state.publication;
-      const statusMeta = describePublishStatus(pub);
-
-      const statusCard = el('section', 'test-card cloud-publish-status-card');
-      const statusRow = el('div', 'row-buttons');
-      // Plain state, not revision numbers: has the latest edit reached students or not.
-      statusRow.append(
-        createStatusPill(statusMeta.label, statusMeta.tone, statusMeta.icon),
-        el('span', 'small-muted', pub?.publishedDraftRevision == null
-          ? '아직 게시한 적이 없습니다'
-          : statusMeta.hasUnpublishedChanges ? '게시 후 수정한 내용이 있습니다' : '게시된 내용이 최신입니다')
-      );
-      statusCard.append(statusRow, el('p', 'small-muted', statusMeta.detail));
-
-      if (statusMeta.hasUnpublishedChanges) {
-        const notice = el('p', 'field-warning', '마지막 게시 이후 수업을 수정했습니다. 다시 게시하면 학생 화면에 반영됩니다.');
-        notice.setAttribute('role', 'status');
-        statusCard.append(notice);
+      body.append(renderStatusStrip(), renderLessonSelection(), renderValidation(), renderSchedule(), renderHistory());
+      const start = [], buttons = [];
+      if (state.publication?.isLive || state.publication?.status === 'scheduled') {
+        const stop = action('게시 중지', stopPublishing, 'button subtle danger', 'pause');
+        stop.disabled = state.busy;
+        start.push(stop);
       }
-
-      const actionsRow = el('div', 'row-buttons');
-      if (pub?.isLive || pub?.status === 'scheduled') {
-        const stopBtn = action('게시 중지', async () => {
-          if (state.busy) return;
-          if (!await confirmAction('온라인 게시를 중지할까요?', '게시 중지', {
-            detail: '중지하면 새 학생이 입장 코드로 참여할 수 없으며, 언제든 다시 게시할 수 있습니다.'
-          })) return;
-          clearError();
-          state.busy = true;
-          renderBody();
-          try {
-            const res = await client.unpublish(cloudWorkspaceId);
-            if (!res?.ok) { showPublishError(res?.error); return; }
-            state.publication = res.publication;
-            onUpdated(state.publication);
-            toast('온라인 게시를 중지했습니다.', 'info');
-            await loadSelection();
-          } finally {
-            state.busy = false;
-            if (!closed) { renderTabs(); renderBody(); }
-          }
-        }, 'button danger');
-        stopBtn.disabled = state.busy;
-        actionsRow.append(stopBtn);
+      let status = '';
+      if (state.selection) {
+        const selected = lessons.filter(l => state.selectedLessonIds.has(l.id));
+        status = `선택 ${selected.length}/${lessons.length}개 수업 · 문제 ${selected.reduce((n, l) => n + problemsOf(l).length, 0)}개`;
+        const publish = action('선택 수업 게시', publishSelection, 'button primary', 'export');
+        publish.disabled = publishBlocked() || !selected.length || selected.length > 500;
+        buttons.push(publish);
       }
-
-      statusCard.append(actionsRow);
-      body.append(statusCard, renderLessonSelection());
-
-      // Pre-publish validation section
-      const valCard = el('section', 'test-card cloud-publish-validation-card');
-      const valHead = el('div', 'row-buttons');
-      valHead.append(
-        el('strong', '', '게시 전 점검'),
-        action('다시 검사', async () => {
-          clearError();
-          const res = await client.validate(cloudWorkspaceId);
-          if (res?.ok) { state.validation = res; renderBody(); }
-          else showPublishError(res?.error);
-        }, 'button subtle compact', 'refresh')
-      );
-      valCard.append(valHead, el('p', 'small-muted', '강의 전체를 점검한 결과입니다. 게시할 때는 선택한 수업만 다시 점검합니다.'));
-      if (!state.validation) {
-        valCard.append(el('p', 'small-muted', '점검하는 중…'));
-      } else {
-        const { valid, issues = [], summary = {} } = state.validation;
-        valCard.append(el('p', 'small-muted',
-          `수업 ${summary.lessonsCount ?? 0}개 · 문제 ${summary.problemsCount ?? 0}개 · 학생에게 숨긴 채점 테스트 ${summary.hiddenTestsCount ?? 0}개`));
-        if (!issues.length) {
-          valCard.append(createStatusPill('게시 가능 · 문제 없음', 'ok', 'checkCircle'));
-        } else {
-          valCard.append(createStatusPill(valid ? '경고 있음 (게시 가능)' : '오류 수정 필요', valid ? 'warn' : 'err', 'warning'));
-          const ul = el('ul', 'cloud-publish-issue-list');
-          for (const issue of issues) {
-            const li = el('li', issue.level === 'error' ? 'field-warning' : 'small-muted',
-              `${issue.level === 'error' ? '[오류] ' : '[경고] '}${issue.message}`);
-            ul.append(li);
-          }
-          valCard.append(ul);
-        }
-      }
-      body.append(valCard);
-
-      // Publication settings section
-      const settingsCard = el('section', 'test-card cloud-publish-settings-card');
-      settingsCard.append(el('strong', '', '게시 설정'));
-
-      const approvalLabel = el('label', 'field checkbox-field');
-      const approvalCheck = el('input');
-      approvalCheck.type = 'checkbox';
-      approvalCheck.checked = true;
-      approvalCheck.disabled = true;
-      approvalLabel.append(approvalCheck, el('span', '', '교사 승인 필수 (승인 후 수강 시작)'));
-
-      const joinLabel = el('label', 'field checkbox-field');
-      const joinCheck = el('input');
-      joinCheck.type = 'checkbox';
-      joinCheck.checked = pub?.joinEnabled !== false;
-      joinLabel.append(joinCheck, el('span', '', '입장 코드로 새 학생 참여 허용'));
-
-      const startField = el('label', 'field');
-      const startInput = el('input', 'field-input');
-      startInput.type = 'datetime-local';
-      startInput.value = toLocalDateTimeValue(pub?.scheduledStartAt);
-      startField.append(el('span', 'field-label', '예약 게시 시작 시각 (선택 · Pro 이상)'), startInput);
-
-      const endField = el('label', 'field');
-      const endInput = el('input', 'field-input');
-      endInput.type = 'datetime-local';
-      endInput.value = toLocalDateTimeValue(pub?.scheduledEndAt);
-      endField.append(el('span', 'field-label', '예약 게시 종료 시각 (선택 · Pro 이상)'), endInput);
-
-      const saveSettingsBtn = action('설정 저장', async () => {
-        if (state.busy) return;
-        clearError();
-        state.busy = true;
-        try {
-          const res = await client.updateSettings({
-            cloudWorkspaceId,
-            approvalRequired: true,
-            joinEnabled: joinCheck.checked,
-            scheduledStartAt: toIsoOrNull(startInput.value),
-            scheduledEndAt: toIsoOrNull(endInput.value)
-          });
-          if (!res?.ok) { showPublishError(res?.error); return; }
-          state.publication = res.publication;
-          onUpdated(state.publication);
-          toast('게시 설정을 저장했습니다.', 'success');
-          await loadSelection();
-        } finally {
-          state.busy = false;
-          if (!closed) { renderTabs(); renderBody(); }
-        }
-      }, 'button subtle');
-      saveSettingsBtn.disabled = state.busy;
-
-      const settingsActions = el('div', 'row-buttons');
-      settingsActions.append(saveSettingsBtn);
-      settingsCard.append(approvalLabel, joinLabel, startField, endField, settingsActions);
-      body.append(settingsCard);
+      setFooter({ start, status, buttons });
     }
+
+    // ---------- 입장 코드 ----------
 
     function renderJoinCodeTab() {
       const pub = state.publication;
-      const meta = pub?.activeJoinCode;
-      const card = el('section', 'test-card cloud-publish-joincode-card');
-      card.append(el('strong', '', '6자리 입장 코드'));
-      card.append(el('p', 'small-muted', '학생은 ClassTime Student 시작 화면에서 6자리 숫자 입장 코드를 입력해 이 수업에 참여할 수 있습니다.'));
-
-      if (meta?.hasActiveCode) {
-        const info = el('div', 'cloud-publish-joincode-meta');
-        info.append(
-          createStatusPill('활성 입장 코드 있음', 'ok', 'key'),
-          el('p', 'small-muted', `발급 시각: ${formatDateTime(meta.createdAt)} · 만료: ${meta.expiresAt ? formatDateTime(meta.expiresAt) : '만료 없음'}`),
-          el('p', 'small-muted', '보안을 위해 발급이 끝난 코드는 다시 조회할 수 없습니다. 새 코드를 발급하면 기존 코드는 폐기됩니다.')
-        );
-        card.append(info);
-      } else {
-        card.append(el('p', 'small-muted', '현재 활성화된 입장 코드가 없습니다.'));
+      if (!pub) { body.append(renderStatusStrip()); setFooter(); return; }
+      const meta = pub.activeJoinCode, hasCode = Boolean(meta?.hasActiveCode);
+      if (!pub.isLive) {
+        const note = el('div', 'online-note is-warn');
+        note.append(el('span', '', '아직 게시하지 않은 강의입니다. 먼저 게시해야 학생이 입장 코드로 들어올 수 있습니다.'), action('게시하러 가기', () => selectTab('publish'), 'button compact'));
+        body.append(note);
       }
 
-      if (state.oneTimeJoinCode?.code) {
-        const onceBox = el('div', 'test-card cloud-publish-joincode-once');
-        onceBox.setAttribute('role', 'status');
-        const codeText = el('strong', 'cloud-publish-joincode-value', state.oneTimeJoinCode.code);
-        const copyBtn = action('코드 복사', async () => {
+      const code = state.oneTimeJoinCode?.code;
+      const card = el('section', 'cloud-join-code');
+      if (code) {
+        const value = el('strong', 'cloud-publish-joincode-value', code);
+        value.setAttribute('role', 'status');
+        value.setAttribute('aria-label', `입장 코드 ${code.split('').join(' ')}`);
+        const copy = action('코드 복사', async () => {
           try {
-            await clipboardWrite(state.oneTimeJoinCode.code);
-            toast('6자리 입장 코드를 클립보드에 복사했습니다.', 'success');
+            await clipboardWrite(code);
+            toast('입장 코드를 복사했습니다.', 'success');
           } catch {
-            toast('클립보드에 복사하지 못했습니다.', 'error');
+            toast('복사하지 못했습니다. 숫자를 직접 적어 주세요.', 'error');
           }
-        }, 'button primary compact');
-        const codeRow = el('div', 'row-buttons');
-        codeRow.append(codeText, copyBtn);
-        onceBox.append(
-          el('p', 'small-muted', '새 입장 코드가 발급되었습니다 (이 창을 닫으면 원문은 다시 볼 수 없습니다):'),
-          codeRow
-        );
-        card.append(onceBox);
+        }, 'button primary', 'copy');
+        card.append(value, copy, el('p', 'small-muted', '지금 학생에게 알려 주세요. 이 화면을 벗어나면 숫자를 다시 볼 수 없습니다.'));
+      } else if (hasCode) {
+        card.append(el('strong', 'cloud-join-code-hidden', '••••••'), pill('사용 중', 'ok'),
+          el('p', 'small-muted', `${formatDateTime(meta.createdAt)}에 만든 코드${meta.expiresAt ? `이며 ${formatDateTime(meta.expiresAt)}에 만료됩니다` : '이며 만료되지 않습니다'}. 보안을 위해 숫자는 만들 때 한 번만 보여 줍니다. 잊었다면 새 코드를 만드세요.`));
+      } else {
+        card.append(el('strong', '', '아직 입장 코드가 없습니다'), el('p', 'small-muted', '코드를 만들어 학생에게 알려 주면 학생이 시작 화면에서 입력해 참여를 신청합니다.'));
       }
-
-      const actions = el('div', 'row-buttons');
-      const issueLabel = meta?.hasActiveCode ? '새 입장 코드 재발급' : '6자리 입장 코드 발급';
-      const issueBtn = action(issueLabel, async () => {
-        if (state.busy) return;
-        clearError();
-        state.busy = true;
-        renderBody();
-        try {
-          const res = await client.issueJoinCode({
-            cloudWorkspaceId,
-            revokeExisting: Boolean(meta?.hasActiveCode)
-          });
+      const buttons = el('div', 'row-buttons');
+      const issue = action(hasCode ? '새 코드로 바꾸기' : '입장 코드 만들기', async () => {
+        if (hasCode && !await confirmAction('입장 코드를 새로 만들까요?', '새 코드 만들기', {
+          detail: '지금 쓰는 코드는 바로 사용할 수 없게 됩니다. 이미 참여한 학생에게는 영향이 없습니다.', warning: true
+        })) return;
+        await run('입장 코드를 만드는 중…', async () => {
+          const res = await client.issueJoinCode({ cloudWorkspaceId, revokeExisting: hasCode });
           if (!res?.ok) { showPublishError(res?.error); return; }
           state.oneTimeJoinCode = res.joinCode;
-          const refreshed = await client.getStatus(cloudWorkspaceId);
-          if (refreshed?.ok) {
-            state.publication = refreshed.publication;
-            onUpdated(state.publication);
-          }
-          toast('6자리 입장 코드를 발급했습니다.', 'success');
-        } finally {
-          state.busy = false;
-          if (!closed) { renderTabs(); renderBody(); }
-        }
-      }, 'button primary', 'key');
-      issueBtn.disabled = state.busy;
-      actions.append(issueBtn);
-
-      if (meta?.hasActiveCode && meta.joinCodeId) {
-        const revokeBtn = action('입장 코드 폐기', async () => {
-          if (state.busy) return;
-          if (!await confirmAction('현재 입장 코드를 즉시 폐기할까요?', '코드 폐기', {
-            detail: '폐기된 코드로는 더 이상 새 학생이 입장할 수 없습니다.'
+          await refreshStatus();
+        });
+      }, code || hasCode ? 'button' : 'button primary', 'key');
+      issue.disabled = state.busy;
+      buttons.append(issue);
+      if (hasCode && meta.joinCodeId) {
+        const revoke = action('코드 없애기', async () => {
+          if (!await confirmAction('지금 입장 코드를 없앨까요?', '코드 없애기', {
+            detail: '이 코드로는 더 이상 참여할 수 없습니다. 이미 참여한 학생에게는 영향이 없습니다.', warning: true
           })) return;
-          clearError();
-          state.busy = true;
-          renderBody();
-          try {
+          await run('입장 코드를 없애는 중…', async () => {
             const res = await client.revokeJoinCode({ cloudWorkspaceId, joinCodeId: meta.joinCodeId });
             if (!res?.ok) { showPublishError(res?.error); return; }
             state.oneTimeJoinCode = null;
-            const refreshed = await client.getStatus(cloudWorkspaceId);
-            if (refreshed?.ok) {
-              state.publication = refreshed.publication;
-              onUpdated(state.publication);
-            }
-            toast('입장 코드를 폐기했습니다.', 'info');
-          } finally {
-            state.busy = false;
-            if (!closed) { renderTabs(); renderBody(); }
-          }
-        }, 'button danger');
-        revokeBtn.disabled = state.busy;
-        actions.append(revokeBtn);
+            await refreshStatus();
+            toast('입장 코드를 없앴습니다.', 'info');
+          });
+        }, 'button subtle danger');
+        revoke.disabled = state.busy;
+        buttons.append(revoke);
       }
+      card.append(buttons);
 
-      card.append(actions);
-      body.append(card);
+      const rules = section('참여 방식');
+      const list = el('div', 'online-list');
+      const joinRow = el('label', 'online-row');
+      const joinCheck = el('input');
+      joinCheck.type = 'checkbox';
+      joinCheck.checked = pub.joinEnabled !== false;
+      joinCheck.disabled = state.busy;
+      joinCheck.setAttribute('data-focus-key', 'join-enabled');
+      joinCheck.addEventListener('change', () => {
+        const on = joinCheck.checked;
+        void saveSettings(on ? '새 학생을 받습니다.' : '새 학생을 받지 않습니다.', { joinEnabled: on });
+      });
+      const joinText = el('span', 'online-row-main');
+      joinText.append(el('span', 'online-row-title', '새 학생 받기'), el('span', 'small-muted', '끄면 입장 코드가 있어도 새로 참여할 수 없습니다. 바꾸면 바로 저장됩니다.'));
+      joinRow.append(joinCheck, joinText);
+      const approvalRow = el('div', 'online-row');
+      const approvalText = el('div', 'online-row-main');
+      approvalText.append(el('span', 'online-row-title', '교사 승인 필수'), el('span', 'small-muted', '코드를 입력한 학생은 [학생]에서 승인한 뒤에 강의를 열 수 있습니다.'));
+      approvalRow.append(svgIcon('lock', 'online-row-icon'), approvalText);
+      list.append(joinRow, approvalRow);
+      rules.append(list);
+      body.append(card, rules);
+      setFooter();
     }
 
-    async function loadEnrollments() {
+    // ---------- 학생 ----------
+
+    async function loadEnrollments({ more = false } = {}) {
+      const token = ++enrollmentToken;
+      if (!more) { state.enrollmentCursor = null; state.enrollmentsError = ''; }
       const res = await client.listEnrollments({
         cloudWorkspaceId,
-        ...(state.enrollmentFilter ? { status: state.enrollmentFilter } : {})
+        ...(state.enrollmentFilter ? { status: state.enrollmentFilter } : {}),
+        ...(more && state.enrollmentCursor ? { cursor: state.enrollmentCursor } : {})
       });
-      if (!res?.ok) { showPublishError(res?.error); return; }
-      state.enrollments = res.items || [];
-      if (!closed && state.activeTab === 'enrollments') renderBody();
+      if (closed || token !== enrollmentToken) return;
+      if (res?.ok) {
+        state.enrollments = more ? [...(state.enrollments || []), ...(res.items || [])] : res.items || [];
+        state.enrollmentCursor = res.page?.nextCursor || null;
+      } else if (state.enrollments) showPublishError(res?.error);
+      else state.enrollmentsError = describePublishError(res?.error).message;
+      render();
     }
 
-    async function handleEnrollmentStatus(enrollmentId, status) {
-      if (state.busy) return;
-      clearError();
-      state.busy = true;
-      renderBody();
-      try {
-        const res = await client.updateEnrollment({ cloudWorkspaceId, enrollmentId, status });
+    async function setEnrollmentStatus(enrollment, status, message) {
+      await run('학생 상태를 바꾸는 중…', async () => {
+        const res = await client.updateEnrollment({ cloudWorkspaceId, enrollmentId: enrollment.id, status });
         if (!res?.ok) { showPublishError(res?.error); return; }
-        const refreshed = await client.getStatus(cloudWorkspaceId);
-        if (refreshed?.ok) {
-          state.publication = refreshed.publication;
-          onUpdated(state.publication);
-        }
+        await refreshStatus();
         await loadEnrollments();
-        toast('수강생 상태를 변경했습니다.', 'success');
-      } finally {
-        state.busy = false;
-        if (!closed) { renderTabs(); renderBody(); }
+        toast(message, 'success');
+      });
+    }
+
+    async function approveAll(count) {
+      if (!await confirmAction(`승인을 기다리는 학생 ${count}명을 모두 승인할까요?`, '모두 승인', { detail: '승인한 학생은 바로 강의를 열 수 있습니다. 모르는 이름이 없는지 먼저 확인하세요.' })) return;
+      await run('승인할 학생을 확인하는 중…', async () => {
+        const waiting = [];
+        let cursor = null;
+        do {
+          const res = await client.listEnrollments({ cloudWorkspaceId, status: 'pending', ...(cursor ? { cursor } : {}) });
+          if (!res?.ok) { showPublishError(res?.error); return; }
+          waiting.push(...(res.items || []));
+          cursor = res.page?.nextCursor || null;
+        } while (cursor && waiting.length < 1000);
+        let done = 0, failure = null;
+        for (const item of waiting) {
+          state.busyText = `승인하는 중… ${done}/${waiting.length}`;
+          renderFooterOnly();
+          const res = await client.updateEnrollment({ cloudWorkspaceId, enrollmentId: item.id, status: 'active' });
+          if (!res?.ok) { failure = res?.error || {}; break; }
+          done += 1;
+        }
+        await refreshStatus();
+        await loadEnrollments();
+        if (failure) {
+          const info = describePublishError(failure);
+          ui.showError(`${waiting.length}명 중 ${done}명을 승인하고 멈췄습니다`, info.message);
+        } else toast(`학생 ${done}명을 승인했습니다.`, 'success');
+      });
+    }
+
+    function renderEnrollmentRow(enrollment) {
+      const meta = describeEnrollmentStatus(enrollment.status);
+      const name = enrollment.displayName || '이름 없음';
+      const row = el('div', 'online-row');
+      const main = el('div', 'online-row-main');
+      const title = el('div', 'online-row-title');
+      title.append(el('span', '', name), pill(meta.label, meta.tone));
+      main.append(title, el('span', 'small-muted', `${formatDateTime(enrollment.requestedAt)} 신청`));
+      const buttons = el('div', 'online-row-actions');
+      const approve = label => action(label, () => setEnrollmentStatus(enrollment, 'active', `${name} 학생을 승인했습니다.`), 'button primary compact');
+      const extras = [];
+      if (enrollment.status === 'pending') {
+        buttons.append(approve('승인'), action('거절', () => setEnrollmentStatus(enrollment, 'rejected', `${name} 학생의 신청을 거절했습니다.`), 'button subtle compact'));
+      } else if (enrollment.status === 'blocked') {
+        buttons.append(action('차단 해제', () => setEnrollmentStatus(enrollment, 'active', `${name} 학생의 차단을 풀었습니다.`), 'button compact'));
+      } else if (enrollment.status !== 'active') {
+        extras.push(action('승인하기', () => setEnrollmentStatus(enrollment, 'active', `${name} 학생을 승인했습니다.`), 'button subtle compact'));
+      }
+      if (problemCount) extras.push(action('문제별 공개 설정', () => { state.visibilityFor = enrollment; ui.clearError(); body.scrollTop = 0; render(); }, 'button subtle compact'));
+      if (enrollment.status !== 'blocked') extras.push(action('차단', async () => {
+        if (!await confirmAction(`${name} 학생을 차단할까요?`, '차단', { detail: '이 학생은 강의를 열거나 제출할 수 없습니다. 이미 제출한 기록은 남고, 나중에 차단을 풀 수 있습니다.', warning: true })) return;
+        await setEnrollmentStatus(enrollment, 'blocked', `${name} 학생을 차단했습니다.`);
+      }, 'button subtle compact danger'));
+      for (const button of [...(buttons.children || []), ...extras]) button.disabled = state.busy;
+      if (extras.length) buttons.append(moreMenu(`${name} 작업 더 보기`, extras));
+      row.append(main, buttons);
+      return row;
+    }
+
+    const visibleEnrollments = () => {
+      const query = state.enrollmentQuery.trim().toLowerCase();
+      return (state.enrollments || [])
+        .filter(item => !query || String(item.displayName || '').toLowerCase().includes(query))
+        .map((item, index) => [item, index])
+        .sort(([a, i], [b, j]) => (ENROLLMENT_ORDER[a.status] ?? 9) - (ENROLLMENT_ORDER[b.status] ?? 9) || i - j)
+        .map(([item]) => item);
+    };
+
+    function fillEnrollmentList(host) {
+      clear(host);
+      if (state.enrollmentsError) { host.append(emptyState('학생 목록을 불러오지 못했습니다', state.enrollmentsError, action('다시 시도', () => loadEnrollments(), 'button compact', 'refresh'))); return; }
+      if (!state.enrollments) { host.append(loadingState('학생을 불러오는 중…')); return; }
+      const rows = visibleEnrollments();
+      if (!rows.length) {
+        host.append(state.enrollmentQuery || state.enrollmentFilter
+          ? emptyState('조건에 맞는 학생이 없습니다')
+          : emptyState('아직 참여한 학생이 없습니다', '입장 코드를 학생에게 알려 주면 참여 신청이 여기에 표시됩니다.', action('입장 코드 보기', () => selectTab('join-code'), 'button compact', 'key')));
+      } else {
+        const list = el('div', 'online-list');
+        for (const enrollment of rows) list.append(renderEnrollmentRow(enrollment));
+        host.append(list);
+      }
+      if (state.enrollmentCursor) {
+        const more = action('학생 더 불러오기', () => loadEnrollments({ more: true }), 'button subtle compact');
+        more.disabled = state.busy;
+        host.append(more);
       }
     }
 
     function renderEnrollmentsTab() {
-      const pub = state.publication;
-      const limitText = pub?.studentLimit != null
-        ? `${pub.activeStudents ?? 0} / ${pub.studentLimit}명`
-        : `${pub?.activeStudents ?? 0}명`;
-      const summary = el('div', 'row-buttons cloud-publish-enrollment-summary');
-      summary.append(
-        el('span', 'small-muted', `활성 수강생: ${limitText}`),
-        el('span', 'small-muted', `승인 대기: ${pub?.pendingStudents ?? 0}명`)
-      );
-      body.append(summary);
-
-      const filterBar = el('div', 'row-buttons cloud-publish-filter-bar');
-      for (const [value, label] of ENROLLMENT_FILTERS) {
-        const btn = action(label, () => {
-          state.enrollmentFilter = value;
-          loadEnrollments();
-        }, state.enrollmentFilter === value ? 'button primary compact' : 'button subtle compact');
-        filterBar.append(btn);
+      if (state.visibilityFor) { renderVisibility(state.visibilityFor); return; }
+      const pub = state.publication, waiting = pub?.pendingStudents ?? 0;
+      if (waiting > 0) {
+        const note = el('div', 'online-note is-warn');
+        const all = action('모두 승인', () => approveAll(waiting), 'button compact');
+        all.disabled = state.busy;
+        note.append(el('span', '', `학생 ${waiting}명이 승인을 기다리고 있습니다.`), all);
+        body.append(note);
       }
-      filterBar.append(action('새로 고침', loadEnrollments, 'button subtle compact', 'refresh'));
-      body.append(filterBar);
+      const tools = el('div', 'online-toolbar');
+      const listHost = el('div', 'online-section');
+      const search = el('input', 'field-input');
+      search.type = 'search';
+      search.placeholder = '학생 이름 찾기';
+      search.value = state.enrollmentQuery;
+      search.setAttribute('aria-label', '학생 이름 찾기');
+      search.setAttribute('data-focus-key', 'student-search');
+      search.addEventListener('input', () => { state.enrollmentQuery = search.value; fillEnrollmentList(listHost); });
+      const filter = select(ENROLLMENT_FILTERS, state.enrollmentFilter, value => {
+        state.enrollmentFilter = value;
+        state.enrollments = null;
+        render();
+        void loadEnrollments();
+      }, '학생 상태');
+      filter.setAttribute('data-focus-key', 'student-filter');
+      const refresh = action('새로 고침', () => Promise.all([refreshStatus(), loadEnrollments()]), 'button subtle compact', 'refresh');
+      filter.disabled = refresh.disabled = state.busy;
+      tools.append(search, filter, refresh);
+      fillEnrollmentList(listHost);
+      body.append(tools, listHost);
+      setFooter({ status: pub ? `참여 중 ${pub.activeStudents ?? 0}${pub.studentLimit != null ? ` / ${pub.studentLimit}` : ''}명 · 승인 대기 ${waiting}명` : '' });
+    }
 
-      if (!state.enrollments.length) {
-        body.append(el('p', 'empty-message small-muted', '해당 조건의 수강생이 없습니다.'));
-        return;
-      }
-
-      for (const enrollment of state.enrollments) {
-        const row = el('section', 'test-card cloud-publish-enrollment-row');
-        const statusInfo = describeEnrollmentStatus(enrollment.status);
-        const top = el('div', 'row-buttons');
-        top.append(
-          el('strong', '', enrollment.displayName),
-          createStatusPill(statusInfo.label, statusInfo.tone),
-          el('span', 'small-muted', `요청: ${formatDateTime(enrollment.requestedAt)}`)
-        );
-
-        const rowActions = el('div', 'row-buttons');
-        if (enrollment.status !== 'active') {
-          const approveBtn = action('승인', () => handleEnrollmentStatus(enrollment.id, 'active'), 'button primary compact');
-          approveBtn.disabled = state.busy;
-          rowActions.append(approveBtn);
-        }
-        if (enrollment.status === 'pending') {
-          const rejectBtn = action('거절', () => handleEnrollmentStatus(enrollment.id, 'rejected'), 'button subtle compact');
-          rejectBtn.disabled = state.busy;
-          rowActions.append(rejectBtn);
-        }
-        if (enrollment.status !== 'blocked') {
-          const blockBtn = action('차단', () => handleEnrollmentStatus(enrollment.id, 'blocked'), 'button danger compact');
-          blockBtn.disabled = state.busy;
-          rowActions.append(blockBtn);
-        }
-        if (problems.length) {
-          const visOpen = state.expandedVisibilityId === enrollment.id;
-          rowActions.append(action(visOpen ? '문제 공개 닫기' : '문제별 공개 설정', () => {
-            state.expandedVisibilityId = visOpen ? null : enrollment.id;
-            renderBody();
-          }, 'button subtle compact'));
-        }
-
-        row.append(top, rowActions);
-
-        if (state.expandedVisibilityId === enrollment.id && problems.length) {
-          const visBox = el('div', 'cloud-publish-visibility-box');
-          visBox.append(el('p', 'small-muted', '이 학생에게 개별 문제를 공개하거나 숨길 수 있습니다:'));
-          for (const problem of problems) {
-            const key = `${enrollment.id}:${problem.id}`;
-            const currentVisible = state.visibilityMap.has(key) ? state.visibilityMap.get(key) : true;
-            const item = el('div', 'row-buttons');
-            item.append(el('span', 'small-muted', `${problem.lessonTitle} · ${problem.title}`));
-            const toggleBtn = action(currentVisible ? '공개 중 (숨기기)' : '숨김 (공개하기)', async () => {
-              clearError();
-              const nextVisible = !currentVisible;
-              const res = await client.setProblemVisibility({
-                cloudWorkspaceId,
-                enrollmentId: enrollment.id,
-                problemId: problem.id,
-                visible: nextVisible
-              });
+    // One student's problems. The server does not return saved values, so nothing is pressed until it is set here.
+    function renderVisibility(enrollment) {
+      const name = enrollment.displayName || '이름 없음';
+      const back = action('학생 목록', () => { state.visibilityFor = null; render(); }, 'button subtle compact', 'back');
+      back.disabled = state.busy;
+      body.append(section(`${name} · 문제별 공개`, { detail: '따로 정하지 않은 문제는 공개됩니다. 이전에 정한 값은 여기에 표시되지 않으며, 누르면 그 값으로 바로 저장됩니다.', tools: [back] }));
+      for (const lesson of lessons) {
+        const items = problemsOf(lesson);
+        if (!items.length) continue;
+        const block = section(lesson.title || '수업');
+        const list = el('div', 'online-list');
+        for (const problem of items) {
+          const key = `${enrollment.id}:${problem.id}`;
+          const title = problem.title || '이름 없는 문제';
+          const row = el('div', 'online-row');
+          row.append(el('span', 'online-row-main', title),
+            segmented([[true, '공개'], [false, '숨김']], state.visibilityMap.has(key) ? state.visibilityMap.get(key) : null, visible => run('저장하는 중…', async () => {
+              const res = await client.setProblemVisibility({ cloudWorkspaceId, enrollmentId: enrollment.id, problemId: problem.id, visible });
               if (!res?.ok) { showPublishError(res?.error); return; }
-              state.visibilityMap.set(key, nextVisible);
-              toast(`${problem.title} 문제를 ${nextVisible ? '공개' : '숨김'} 처리했습니다.`, 'info');
-              renderBody();
-            }, currentVisible ? 'button subtle compact' : 'button primary compact');
-            item.append(toggleBtn);
-            visBox.append(item);
-          }
-          row.append(visBox);
+              state.visibilityMap.set(key, visible);
+            }), `${title} 공개 여부`, { disabled: state.busy }));
+          list.append(row);
         }
-
-        body.append(row);
+        block.append(list);
+        body.append(block);
       }
+      setFooter();
     }
 
-    async function loadSnapshots() {
-      const res = await client.listSnapshots({ cloudWorkspaceId });
-      if (!res?.ok) { showPublishError(res?.error); return; }
-      state.snapshots = res.items || [];
-      if (!closed && state.activeTab === 'schedule-history') renderBody();
+    // ---------- 마감 ----------
+
+    async function confirmPast(iso) {
+      return !iso || Date.parse(iso) > Date.now()
+        || confirmAction('이미 지난 시각입니다. 이대로 저장할까요?', '지난 시각으로 저장', { detail: '저장하면 학생이 바로 제출할 수 없게 됩니다.', warning: true });
     }
 
-    function renderScheduleHistoryTab() {
-      const deadlineCard = el('section', 'test-card cloud-publish-deadlines-card');
-      deadlineCard.append(el('strong', '', '문제별 마감 시각'));
-      if (!problems.length) {
-        deadlineCard.append(el('p', 'small-muted', '마감 시각을 설정할 문제가 없습니다.'));
-      } else {
-        for (const problem of problems) {
-          const row = el('div', 'row-buttons cloud-publish-deadline-row');
-          const input = el('input', 'field-input');
-          input.type = 'datetime-local';
-          input.value = toLocalDateTimeValue(state.deadlineValues.get(problem.id));
-          input.setAttribute('aria-label', `${problem.title} 마감 시각`);
-          const saveBtn = action('마감 저장', async () => {
-            clearError();
+    async function writeDeadline(problem, dueAt) {
+      const res = await client.setProblemDeadline({ cloudWorkspaceId, problemId: problem.id, dueAt });
+      if (!res?.ok) return res?.error || {};
+      state.deadlineSaved.set(problem.id, res.deadline?.dueAt ?? null);
+      state.deadlineDrafts.delete(problem.id);
+      return null;
+    }
+
+    async function applyDeadlineToMany() {
+      const dueAt = toIsoOrNull(state.bulkValue);
+      const targets = lessons.filter(l => !state.bulkScope || l.id === state.bulkScope).flatMap(problemsOf);
+      if (!dueAt || !targets.length || !await confirmPast(dueAt)) return;
+      if (!await confirmAction(`문제 ${targets.length}개의 마감을 ${formatDateTime(dueAt)}로 정할까요?`, '마감 정하기', { detail: '이미 정해 둔 마감이 있으면 이 시각으로 바뀝니다.' })) return;
+      await run('마감을 저장하는 중…', async () => {
+        let done = 0;
+        for (const problem of targets) {
+          state.busyText = `마감을 저장하는 중… ${done}/${targets.length}`;
+          renderFooterOnly();
+          const failure = await writeDeadline(problem, dueAt);
+          if (failure) { ui.showError(`문제 ${targets.length}개 중 ${done}개를 저장하고 멈췄습니다`, describePublishError(failure).message); return; }
+          done += 1;
+        }
+        toast(`문제 ${done}개의 마감을 저장했습니다.`, 'success');
+      });
+    }
+
+    function renderDeadlinesTab() {
+      setFooter();
+      if (!problemCount) { body.append(emptyState('마감을 정할 문제가 없습니다', '강의에 문제를 먼저 추가하세요.')); return; }
+      const bulk = section('한 번에 정하기', { detail: '여러 문제에 같은 마감을 정합니다.' });
+      const bulkRow = el('div', 'online-toolbar');
+      const bulkInput = dateTimeInput(state.bulkValue, '한 번에 정할 마감 시각');
+      const bulkApply = action('마감 정하기', applyDeadlineToMany, 'button');
+      const scope = select([['', `강의 전체 (${problemCount}문제)`], ...lessons.filter(l => problemsOf(l).length).map(l => [l.id, `${l.title || '수업'} (${problemsOf(l).length}문제)`])],
+        state.bulkScope, value => { state.bulkScope = value; }, '마감을 정할 범위');
+      bulkInput.addEventListener('input', () => { state.bulkValue = bulkInput.value; bulkApply.disabled = state.busy || !toIsoOrNull(bulkInput.value); });
+      scope.disabled = bulkInput.disabled = state.busy;
+      bulkApply.disabled = state.busy || !toIsoOrNull(state.bulkValue);
+      bulkRow.append(scope, bulkInput, bulkApply);
+      bulk.append(bulkRow);
+      body.append(bulk, el('p', 'online-note', '전에 저장한 마감은 이 화면에 표시되지 않습니다. 빈칸이 마감 없음을 뜻하지는 않습니다.'));
+
+      for (const lesson of lessons) {
+        const items = problemsOf(lesson);
+        if (!items.length) continue;
+        const block = section(lesson.title || '수업');
+        const list = el('div', 'online-list');
+        for (const problem of items) {
+          const title = problem.title || '이름 없는 문제';
+          const known = state.deadlineSaved.has(problem.id), saved = state.deadlineSaved.get(problem.id) ?? null;
+          const savedValue = toLocalDateTimeValue(saved);
+          const row = el('div', 'online-row cloud-deadline-row');
+          const main = el('div', 'online-row-main');
+          main.append(el('span', 'online-row-title', title));
+          if (known) main.append(el('span', 'small-muted', saved ? `저장됨 · ${formatDateTime(saved)}` : '저장됨 · 마감 없음'));
+          const input = dateTimeInput(state.deadlineDrafts.get(problem.id) ?? savedValue, `${title} 마감 시각`);
+          input.setAttribute('data-focus-key', `deadline:${problem.id}`);
+          const changed = () => Boolean(toIsoOrNull(input.value)) && input.value !== savedValue;
+          const save = action('저장', async () => {
             const dueAt = toIsoOrNull(input.value);
-            const res = await client.setProblemDeadline({
-              cloudWorkspaceId,
-              problemId: problem.id,
-              dueAt
+            if (!dueAt || !await confirmPast(dueAt)) return;
+            await run('마감을 저장하는 중…', async () => {
+              const failure = await writeDeadline(problem, dueAt);
+              if (failure) showPublishError(failure); else toast(`「${title}」 마감을 저장했습니다.`, 'success');
             });
-            if (!res?.ok) { showPublishError(res?.error); return; }
-            state.deadlineValues.set(problem.id, res.deadline?.dueAt ?? null);
-            toast(`${problem.title} 마감 시각을 저장했습니다.`, 'success');
-          }, 'button subtle compact');
-          const clearBtn = action('해제', async () => {
-            clearError();
-            input.value = '';
-            const res = await client.setProblemDeadline({
-              cloudWorkspaceId,
-              problemId: problem.id,
-              dueAt: null
-            });
-            if (!res?.ok) { showPublishError(res?.error); return; }
-            state.deadlineValues.set(problem.id, null);
-            toast(`${problem.title} 마감 시각을 해제했습니다.`, 'info');
-          }, 'button subtle compact');
-          row.append(el('span', 'small-muted', `${problem.lessonTitle} · ${problem.title}`), input, saveBtn, clearBtn);
-          deadlineCard.append(row);
+          }, 'button compact');
+          const remove = action('마감 없애기', () => run('마감을 없애는 중…', async () => {
+            const failure = await writeDeadline(problem, null);
+            if (failure) showPublishError(failure); else toast(`「${title}」 마감을 없앴습니다.`, 'info');
+          }), 'button subtle compact');
+          input.addEventListener('input', () => { state.deadlineDrafts.set(problem.id, input.value); save.disabled = state.busy || !changed(); });
+          input.disabled = state.busy;
+          save.disabled = state.busy || !changed();
+          remove.disabled = state.busy || (known && !saved);
+          const controls = el('div', 'online-row-actions');
+          controls.append(input, save, remove);
+          row.append(main, controls);
+          list.append(row);
         }
+        block.append(list);
+        body.append(block);
       }
-      body.append(deadlineCard);
-
-      const historyCard = el('section', 'test-card cloud-publish-snapshots-card');
-      historyCard.append(el('strong', '', '게시 스냅샷 이력'));
-      if (!state.snapshots.length) {
-        historyCard.append(el('p', 'small-muted', '생성된 게시 스냅샷이 없습니다.'));
-      } else {
-        for (const snap of state.snapshots) {
-          const item = el('div', 'row-buttons');
-          item.append(
-            createStatusPill(`v${snap.versionNumber ?? '?'}`, '', 'history'),
-            el('span', 'small-muted', `초안 r${snap.sourceDraftRevision ?? '?'}`),
-            el('span', 'small-muted', `봉인: ${formatDateTime(snap.sealedAt || snap.createdAt)}`)
-          );
-          historyCard.append(item);
-        }
-      }
-      body.append(historyCard);
     }
 
-    function renderBody() {
+    // ---------- frame ----------
+
+    let footerOptions = {};
+    function setFooter(options = {}) { footerOptions = options; renderFooterOnly(); }
+    function renderFooterOnly() {
+      if (closed) return;
+      const close = action('닫기', finish, footerOptions.buttons?.length ? 'button subtle' : 'button');
+      close.disabled = state.busy;
+      ui.setFooter({ start: footerOptions.start, status: state.busyText || footerOptions.status, buttons: [close, ...(footerOptions.buttons || [])] });
+    }
+
+    function render() {
+      if (closed) return;
+      const waiting = state.publication?.pendingStudents || 0;
+      ui.lead.textContent = [workspace?.title ? `「${workspace.title}」` : '', SUBTITLES[state.tab]].filter(Boolean).join(' · ');
+      ui.setTabs([['publish', '게시'], ['join-code', '입장 코드'], ['enrollments', waiting ? `학생 (${waiting}명 대기)` : '학생'], ['deadlines', '마감']],
+        state.tab, selectTab, { disabled: state.busy });
+      // The panel is rebuilt after every change: keep the scroll position and the focused control.
+      const scroll = body.scrollTop, focusKey = document.activeElement?.getAttribute?.('data-focus-key');
       clear(body);
-      if (state.activeTab === 'publish') renderPublishTab();
-      else if (state.activeTab === 'join-code') renderJoinCodeTab();
-      else if (state.activeTab === 'enrollments') renderEnrollmentsTab();
-      else renderScheduleHistoryTab();
+      body.setAttribute('aria-busy', String(state.busy));
+      if (state.tab === 'publish') renderPublishTab();
+      else if (state.tab === 'join-code') renderJoinCodeTab();
+      else if (state.tab === 'enrollments') renderEnrollmentsTab();
+      else renderDeadlinesTab();
+      if (scroll) body.scrollTop = scroll;
+      if (focusKey) Array.from(body.querySelectorAll?.('[data-focus-key]') || []).find(node => node.getAttribute('data-focus-key') === focusKey)?.focus();
     }
 
-    dialog.addEventListener('cancel', event => { event.preventDefault(); finish(state.publication); });
-    dialog.addEventListener('close', () => finish(state.publication));
-    document.body.append(dialog);
-    if (typeof dialog.showModal === 'function') dialog.showModal();
-    else dialog.open = true;
-
-    renderTabs();
-    renderBody();
-
-    Promise.all([
-      client.getStatus(cloudWorkspaceId),
-      client.validate(cloudWorkspaceId)
-    ]).then(([pubRes, valRes]) => {
+    async function loadAll() {
+      state.statusError = state.validationError = '';
+      render();
+      const attempt = promise => promise.catch(error => ({ ok: false, error }));
+      const [pubRes, valRes] = await Promise.all([attempt(client.getStatus(cloudWorkspaceId)), attempt(client.validate(cloudWorkspaceId))]);
       if (closed) return;
       if (pubRes?.ok) state.publication = pubRes.publication;
-      else if (pubRes?.error) showPublishError(pubRes.error);
+      else state.statusError = describePublishError(pubRes?.error).message;
       if (valRes?.ok) state.validation = valRes;
-      renderTabs();
-      renderBody();
+      else state.validationError = describePublishError(valRes?.error).message;
       void loadSelection();
-      if (state.activeTab === 'enrollments') loadEnrollments();
-      if (state.activeTab === 'schedule-history') loadSnapshots();
-    }).catch(err => {
-      if (!closed) showPublishError(err);
-    });
+      if (state.tab === 'enrollments') void loadEnrollments();
+    }
+
+    dialog.addEventListener('cancel', event => { event.preventDefault(); finish(); });
+    dialog.addEventListener('close', () => finish());
+    ui.open();
+    void loadAll();
   });
 }

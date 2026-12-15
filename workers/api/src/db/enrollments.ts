@@ -1,6 +1,7 @@
 import type { DbContext } from './context.ts';
 import { privilegedDb } from './privileged.ts';
 import { ApiError } from '../errors.ts';
+import type { LanguageCountRow } from './workspaces.ts';
 
 /**
  * Grade R repository for student enrollments, join code attempts, withdrawal, and lesson manifest lookup.
@@ -67,6 +68,15 @@ export async function listMyEnrollments(ctx: DbContext, input: {
       p_cursor_requested_at: input.cursorRequestedAt ?? null,
       p_cursor_id: input.cursorId ?? null,
     },
+    { schema: 'api', readOnly: true },
+  );
+}
+
+/** Languages of the published problems the student may see, for the listed enrollments. */
+export async function listEnrollmentLanguages(ctx: DbContext, enrollmentIds: string[]): Promise<(LanguageCountRow & { enrollment_id: string })[]> {
+  return privilegedDb(ctx).rpc<(LanguageCountRow & { enrollment_id: string })[]>(
+    'list_enrollment_languages',
+    { p_actor_id: ctx.actorId, p_enrollment_ids: enrollmentIds },
     { schema: 'api', readOnly: true },
   );
 }

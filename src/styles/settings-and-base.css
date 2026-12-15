@@ -284,6 +284,8 @@ html[data-reduced-motion='true'] .settings-content { scroll-behavior: auto; }
 html, body, #app { margin: 0; width: 100%; height: 100%; overflow: hidden; }
 body { background: var(--bg); color: var(--text); }
 button, textarea, input, select { font: inherit; color: inherit; }
+/* Output and answers must show the characters as typed: <= may not turn into one ≤ glyph. The code editor keeps its own setting. */
+pre:not(.settings-font-preview), code, kbd, .terminal, .quiz-blank { font-variant-ligatures: none; }
 button { cursor: pointer; }
 button:disabled { opacity: .45; cursor: not-allowed; }
 :is(button, input, textarea, select, summary, a, [tabindex]):focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: -2px; }

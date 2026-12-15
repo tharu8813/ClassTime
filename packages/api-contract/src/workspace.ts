@@ -56,6 +56,13 @@ export const WorkspaceCloneRequest = z.strictObject({
 });
 export type WorkspaceCloneRequest = z.infer<typeof WorkspaceCloneRequest>;
 
+/** `components.schemas.LanguageCount`: code problems per language, for the language bar in the lecture lists. */
+export const LanguageCount = z.object({
+  language: z.enum(CODE_LANGUAGES),
+  problems: z.int().min(1),
+});
+export type LanguageCount = z.infer<typeof LanguageCount>;
+
 /** `components.schemas.Workspace` */
 export const Workspace = z.object({
   id: Uuid,
@@ -70,6 +77,7 @@ export const Workspace = z.object({
   createdAt: Timestamp,
   updatedAt: Timestamp,
   deletedAt: Timestamp.nullable(),
+  languages: z.array(LanguageCount).optional(),
 });
 export type Workspace = z.infer<typeof Workspace>;
 
@@ -91,6 +99,13 @@ export const WorkspaceTrashEntry = z.object({
   canRestore: z.boolean(),
 });
 export type WorkspaceTrashEntry = z.infer<typeof WorkspaceTrashEntry>;
+
+/** `components.schemas.WorkspacePurgeResult` */
+export const WorkspacePurgeResult = z.object({
+  workspaceId: Uuid,
+  purgedAt: Timestamp,
+});
+export type WorkspacePurgeResult = z.infer<typeof WorkspacePurgeResult>;
 
 /** `components.schemas.WorkspaceVersionCreate` */
 export const WorkspaceVersionCreate = z.strictObject({

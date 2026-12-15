@@ -11,8 +11,16 @@ export function recordMatchesScope(record, scope) {
 export function clampPage(page, count, size) {
   return Math.max(0, Math.min(Number.isInteger(page) ? page : 0, Math.max(0, Math.ceil(count / size) - 1)));
 }
+/** Which student and problem is being graded now, after a count such as "제출 1/30건": '' between submissions. */
+export function gradingStep({ student, problem } = {}) {
+  return problem ? ` · ${student ? `${student} ` : ''}${problem.index}/${problem.total}번째 문제 채점 중` : '';
+}
+/** Everything that can be graded was graded; only 추후 채점 problems are left. Not a failure and not worth retrying as is. */
+export function awaitsDeferred({ status, scoreBreakdown } = {}) {
+  return status === 'pending-verification' && scoreBreakdown?.deferred > 0 && !scoreBreakdown.unavailable;
+}
 export function gradebookImportReport(entries) {
-  const result = { kind: 'import', added: 0, duplicate: 0, verified: 0, pending: 0, failed: 0, details: [] };
+  const result = { kind: 'import', added: 0, duplicate: 0, verified: 0, deferred: 0, pending: 0, failed: 0, details: [] };
   for (const entry of entries) {
     if (entry.error) {
       result.failed++;
@@ -21,6 +29,7 @@ export function gradebookImportReport(entries) {
     else if (entry.id) {
       result.added++;
       if (entry.verificationStatus === 'verified') result.verified++;
+      else if (awaitsDeferred({ status: entry.verificationStatus, scoreBreakdown: entry.scoreBreakdown })) result.deferred++;
       else result.pending++;
       if (entry.verificationError) result.details.push(`등록 완료 · 재채점 필요: ${entry.verificationError}`);
     }
@@ -30,7 +39,7 @@ export function gradebookImportReport(entries) {
 }
 export function operationSummary(report) {
   if (report.unknown) return '가져오기 결과 미확인 · 새로 고쳐 등록 여부를 확인하세요.';
-  if (report.kind === 'import') return `등록 ${report.added}건 · 중복(기존 기록 유지) ${report.duplicate}건 · 검증 완료 ${report.verified}건 · 검증 미완료 ${report.pending}건 · 등록 실패 ${report.failed}건`;
+  if (report.kind === 'import') return `등록 ${report.added}건 · 중복(기존 기록 유지) ${report.duplicate}건 · 검증 완료 ${report.verified}건${report.deferred ? ` · 추후 채점만 남음 ${report.deferred}건` : ''} · 검증 미완료 ${report.pending}건 · 등록 실패 ${report.failed}건`;
   return `검증 완료 ${report.verified}건 · 검증 미완료 ${report.unavailable}건 · 요청 실패 ${report.failed}건 · 결과 미확인 ${report.remaining}건`;
 }
 export function scorePresentation(record) {
@@ -68,6 +77,7 @@ export function problemStatistics(results, expectedCount) {
 export function studentGradeStatus(latest, received) {
   if (!received) return '미제출';
   if (!latest) return '성적 반영 대상 없음';
+  if (awaitsDeferred(latest)) return '추후 채점 남음';
   if (latest.status === 'pending-verification') return Number.isFinite(latest.score) ? '검증 대기 · 이전 점수 유지' : '검증 대기';
   if (latest.status === 'unavailable') return Number.isFinite(latest.score) ? '검증 불가 · 이전 점수 유지' : '검증 불가';
   return Number.isFinite(latest.score) ? '점수 확정' : '점수 미확정';

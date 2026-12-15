@@ -190,7 +190,7 @@ export function mountMarkdownEditor(host, field, textarea) {
     preview.hidden = !isPreview;
     if (isPreview) renderMarkdown(preview, textarea.value);
   };
-  const codeTab = el('button', 'markdown-editor-tab', '코드');
+  const codeTab = el('button', 'markdown-editor-tab', '편집');
   const previewTab = el('button', 'markdown-editor-tab', '미리보기');
   for (const tab of [codeTab, previewTab]) {
     tab.type = 'button';

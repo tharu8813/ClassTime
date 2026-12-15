@@ -2,7 +2,7 @@
 // Do not forward legacy classroom credentials into student code runner environments.
 delete process.env.CLASSTIME_WORKERS_AI_KEY;
 delete process.env.CLASSTIME_WORKERS_AI_URL;
-const { app, BrowserWindow, dialog: electronDialog, ipcMain, protocol, net, session, safeStorage, nativeImage, clipboard, Notification } = require('electron');
+const { app, BrowserWindow, Menu, WebContentsView, dialog: electronDialog, ipcMain, protocol, net, session, safeStorage, nativeImage, clipboard } = require('electron');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
@@ -15,7 +15,8 @@ const { JavaLanguageServer } = require('../core/java-language-server.cjs');
 const { CSharpCompletionServer } = require('../core/csharp-completion.cjs');
 const { determineRole } = require('./role.cjs');
 const { appPageUrl } = require('./app-page.cjs');
-const { createNativeDialogs } = require('./native-dialogs.cjs');
+const { createNativeDialogs, createConfirm } = require('./native-dialogs.cjs');
+const { createAppDialogs } = require('./app-dialogs.cjs');
 const { resetOptions, resetSelection, applyReset, clearManagedRuntimes } = require('./app-reset.cjs');
 const { createAppUpdater, installerArguments, INSTALLER_SPAWN_OPTIONS } = require('./app-update.cjs');
 const { createOllamaManager } = require('../core/ai/ollama.cjs');
@@ -41,10 +42,16 @@ let collaborationReviewIsolatedProfile = false, collaborationReviewEnabled = fal
 const APP_TITLE = ROLE === 'teacher' ? 'ClassTime Editor' : 'ClassTime Student';
 const APP_ICON = path.join(__dirname, 'icons', `${ROLE}.png`);
 app.setName(ROLE === 'teacher' ? 'ClassTime Teacher' : 'ClassTime Student');
-const nativeDialogs = createNativeDialogs(electronDialog, {
+const openMainWindow = () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null);
+// Every message box is drawn inside the ClassTime window (app-dialogs.cjs). Windows' own box is only the fallback.
+const windowsDialogs = createNativeDialogs(electronDialog, {
   title: APP_TITLE, icon: nativeImage.createFromPath(APP_ICON),
-  getFocusedWindow: () => BrowserWindow.getFocusedWindow() || (mainWindow?.isDestroyed() ? null : mainWindow)
+  getFocusedWindow: () => BrowserWindow.getFocusedWindow() || openMainWindow()
 });
+const appDialogs = createAppDialogs({ WebContentsView, BrowserWindow, ipcMain, native: windowsDialogs.showMessageBox,
+  role: ROLE, title: APP_TITLE, icon: APP_ICON, devTools: !app.isPackaged,
+  getOwner: () => [BrowserWindow.getFocusedWindow(), openMainWindow()], log: message => settingsService?.log(message) });
+const nativeDialogs = { showMessageBox: appDialogs.showMessageBox, confirm: createConfirm(appDialogs.showMessageBox) };
 const dialog = {
   showOpenDialog: (...args) => electronDialog.showOpenDialog(...args),
   showSaveDialog: (...args) => electronDialog.showSaveDialog(...args),
@@ -206,7 +213,7 @@ ipcMain.handle('settings:reset', async (event, id) => {
     detail: all
       ? '이 앱의 모든 프로필 설정, 시작 마법사 기록, 내보내기 위치, 최근 목록, 로그인, 복구 사본·이전 진도, 외부 도구 설정, 캐시·로그와 공유 실행 환경 사본을 지웁니다. 복구 사본에만 있는 작업은 사라집니다. 다른 ClassTime 창을 먼저 닫아 주세요.\n\n직접 저장한 수업·워크스페이스·제출 파일과 외부 DB는 보존됩니다.'
       : option.detail,
-    ...(all ? { checkboxLabel: '삭제 범위를 확인했습니다.' } : {})
+    ...(all ? { checkboxLabel: '삭제 범위를 확인했습니다.', checkboxRequired: true } : {})
   }, mainWindow);
   if (response !== 0 || resetPending || updatePending || updatePreparing || mainWindow?.isDestroyed()) return false;
   if (all && !checkboxChecked) throw new Error('완전 초기화 확인 창에서 삭제 범위를 확인해 주세요.');
@@ -472,10 +479,15 @@ async function registerHandlers() {
         return { workspace, submissions: [{ error: error.message }] };
       }
     }
+    // Null when the user cancelled the password or the leftover edit lock question.
+    const openWorkspaceFile = async target => {
+      const workspace = await workspaceApi.openPath(target);
+      return workspace ? { workspace } : null;
+    };
     guardedIpc.handle('file:drop', async (event, targets) => {
       if (!fromMainWindow(event)) return null;
       await require('./file-drop-security.cjs').validateDroppedPaths(targets, { role: ROLE });
-      if (targets.length === 1 && /\.classworkspace$/i.test(targets[0])) return { workspace: await workspaceApi.openPath(targets[0]) };
+      if (targets.length === 1 && /\.classworkspace$/i.test(targets[0])) return openWorkspaceFile(targets[0]);
       if (!targets.every(target => /\.classresult$/i.test(target))) {
         throw new Error('.classworkspace 파일 한 개 또는 .classresult 제출 파일만 함께 놓아 주세요.');
       }
@@ -488,7 +500,7 @@ async function registerHandlers() {
       if (event.sender !== mainWindow?.webContents || !launchFile) return null;
       const target = path.resolve(launchFile);
       launchFile = null;
-      if (/\.classworkspace$/i.test(target)) return { workspace: await workspaceApi.openPath(target) };
+      if (/\.classworkspace$/i.test(target)) return openWorkspaceFile(target);
       const workspace = await workspaceApi.chooseWorkspace(`${path.basename(target)} 제출을 가져올 워크스페이스 선택`);
       if (!workspace) return null;
       return importDroppedResults(event, [target], workspace);
@@ -543,12 +555,13 @@ async function registerHandlers() {
   cloudServices = require('./cloud/ipc.cjs').createCloudServices({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged,
     userData: app.getPath('userData'), safeStorage, fetch: (url, init) => cloudSession.fetch(url, init), isOnline: () => net.isOnline(),
     log: message => settingsService?.log(message),
-    // A new operator announcement raises one Windows notification; clicking it brings the window forward.
-    onServiceNotice: (notice, count) => {
-      if (!Notification.isSupported()) return;
-      const alert = new Notification({ title: count > 1 ? `ClassTime 공지 ${count}건` : 'ClassTime 공지', body: notice.title, silent: false });
-      alert.on('click', () => { if (mainWindow && !mainWindow.isDestroyed()) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });
-      alert.show();
+    // A new operator announcement is shown by the page's own card (src/shared/service-notices.mjs). When the
+    // person is in another program, the taskbar button blinks until they come back.
+    onServiceNotice: () => {
+      const win = openMainWindow();
+      if (!win || win.isFocused()) return;
+      win.flashFrame(true);
+      win.once('focus', () => { if (!win.isDestroyed()) win.flashFrame(false); });
     },
     notify: payload => {
       if(collaborationReviewEnabled)workspaceApi?.checkActiveCloudAccess?.({offline:payload?.status?.connectivity==='offline'});
@@ -649,6 +662,7 @@ async function installRuntimeFromCommandLine(file) {
   app.exit(code);
 }
 app.whenReady().then(async () => {
+  require('./app-menu.cjs').installAppMenu({ Menu, packaged: app.isPackaged });
   const installArgument = process.argv.indexOf('--install-runtime');
   if (installArgument >= 0) { await installRuntimeFromCommandLine(process.argv[installArgument + 1]); return; }
   let resetNotice = null;

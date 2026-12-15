@@ -12,6 +12,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const file = require('./classtime-file.cjs');
 const { newSession, recoverPending, profile: checkProfile } = require('./learning.cjs');
 const { writeAtomic, writeIfUnchanged, fingerprint } = require('./atomic-file.cjs');
+const { lectureLanguages } = require('./lecture-languages.cjs');
 
 const TIMELINE_LIMIT = 200, TIMELINE_MERGE_MS = 60_000, SNAPSHOT_LIMIT = 20, RECOVERY_COPIES = 5;
 const SAVE_DELAY_MS = 800, RECOVERY_EVERY_MS = 2 * 60_000;
@@ -44,6 +45,13 @@ class StudentDocument {
   snapshot(session, reason) {
     this.data.snapshots.push({ id: randomUUID(), reason, createdAt: new Date().toISOString(), session: structuredClone(session) });
     this.data.snapshots.splice(0, Math.max(0, this.data.snapshots.length - SNAPSHOT_LIMIT)); this.changed();
+  }
+  /** Show another name for the same student (an online lesson follows its account). Keys, signature and student ID stay. */
+  setIdentity(identity) {
+    const next = { ...checkProfile({ ...this.profile, ...identity }), id: this.profile.id };
+    this.data.profile = next;
+    this.data.session = { ...this.data.session, profile: structuredClone(next) };
+    this.changed();
   }
   replace(session, reason) { this.snapshot(this.data.session, reason); this.put(session); return session; }
   history(profileId, workspaceId) { this.check(profileId, workspaceId); return this.data.snapshots.map(({ id, reason, createdAt }) => ({ id, reason, createdAt })).reverse(); }
@@ -213,8 +221,8 @@ function createStudentFiles({ userData, keyring = null, write = writeAtomic, kdf
 
   // ---- recent files (paths and titles only; never names) ----------------------------------------
   function recent() { const list = readJson(recentFile, []); return Array.isArray(list) ? list.filter(e => typeof e?.path === 'string').map(e => ({ ...e, exists: fsSync.existsSync(e.path) })) : []; }
-  async function remember(filename, header) {
-    const entry = { path: path.resolve(filename), title: header.title, workspaceId: header.workspaceId, state: header.state, openedAt: new Date().toISOString() };
+  async function remember(filename, header, workspace) {
+    const entry = { path: path.resolve(filename), title: header.title, workspaceId: header.workspaceId, state: header.state, openedAt: new Date().toISOString(), languages: lectureLanguages(workspace) };
     const list = [entry, ...recent().filter(e => path.resolve(e.path).toLowerCase() !== entry.path.toLowerCase()).map(({ exists, ...e }) => e)].slice(0, 20);
     await writeAtomic(recentFile, JSON.stringify(list, null, 1));
   }
@@ -339,7 +347,7 @@ function createStudentFiles({ userData, keyring = null, write = writeAtomic, kdf
     }
     await writeIfUnchanged(filename, locked.buffer, fingerprint(original), write);
     const opened = file.parse(locked.buffer);
-    await storeKey(opened.header, locked.dek, keep); await remember(filename, opened.header);
+    await storeKey(opened.header, locked.dek, keep); await remember(filename, opened.header, locked.data.session.workspace);
     return document(filename, opened, locked.dek, locked.data, fingerprint(locked.buffer));
   }
 
@@ -358,8 +366,9 @@ function createStudentFiles({ userData, keyring = null, write = writeAtomic, kdf
     }
     await clearLogin(key);
     if (useRecovery) parsed = await recoveryInstead(parsed, dek);
-    await storeKey(parsed.header, dek, keep); await remember(filename, parsed.header);
-    const doc = document(filename, parsed, dek, file.decrypt(parsed, dek), fingerprint(original));
+    await storeKey(parsed.header, dek, keep); const data = file.decrypt(parsed, dek);
+    await remember(filename, parsed.header, data.session.workspace);
+    const doc = document(filename, parsed, dek, data, fingerprint(original));
     if (useRecovery && parsed.header.savedAt > file.parse(original).header.savedAt) doc.changed();
     return doc;
   }
@@ -371,8 +380,9 @@ function createStudentFiles({ userData, keyring = null, write = writeAtomic, kdf
     if (parsed.header.state !== 'locked') return null;
     const dek = rememberedKey(parsed.header); if (!dek) return null;
     if (useRecovery) parsed = await recoveryInstead(parsed, dek);
-    await remember(filename, parsed.header);
-    const doc = document(filename, parsed, dek, file.decrypt(parsed, dek), fingerprint(original));
+    const data = file.decrypt(parsed, dek);
+    await remember(filename, parsed.header, data.session.workspace);
+    const doc = document(filename, parsed, dek, data, fingerprint(original));
     if (useRecovery && parsed.header.savedAt > file.parse(original).header.savedAt) doc.changed();
     return doc;
   }

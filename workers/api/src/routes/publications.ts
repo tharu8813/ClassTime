@@ -38,7 +38,8 @@ import {
   type PublicationSnapshotRow,
   type WorkspaceEnrollmentRow,
 } from '../db/publications.ts';
-import { completeStorageObject, getStorageObjectForActor, reserveStorageObject } from '../db/storage.ts';
+import { completeStorageObject, getPublicationTestObjectsForActor, reserveStorageObject } from '../db/storage.ts';
+import { hydratePublicPublicationTests } from '../services/publication-test-hydration.ts';
 import { isoTimestamp } from '../db/upstream.ts';
 import { getWorkspaceDraft } from '../db/workspaces.ts';
 import { ApiError } from '../errors.ts';
@@ -237,30 +238,9 @@ publicationRoutes.post('/v1/workspaces/:wsId/snapshots', requireAuth({ liveSessi
 
       if (lessonIds !== undefined) draft = selectSnapshotLessons(draft, lessonIds);
 
-      // Inline public test payloads from R2 into the student manifest so students never need `purpose = 'test'` R2 access.
-      const probModes = new Map<string, string>();
-      for (const p of draft.problems) {
-        probModes.set(String(p['id'] ?? ''), String(p['assessmentMode'] ?? 'learning'));
-      }
-      const hydratedTests = await Promise.all(
-        draft.tests.map(async (rawTest) => {
-          const mode = probModes.get(String(rawTest['problemId'] ?? '')) ?? 'learning';
-          const isPublic = mode !== 'assessment' && rawTest['visibility'] !== 'hidden' && rawTest['officialOnly'] !== true;
-          const reqId = typeof rawTest['objectRequestId'] === 'string' ? rawTest['objectRequestId'] : null;
-          if (!isPublic || !reqId || rawTest['config']) return rawTest;
-          const obj = await getStorageObjectForActor(ctx, reqId, false);
-          if (!obj || obj.status !== 'ready') return rawTest;
-          const r2Obj = await bucket.get(obj.object_key);
-          if (!r2Obj) return rawTest;
-          try {
-            const parsedConfig = JSON.parse(await r2Obj.text()) as Record<string, unknown>;
-            return { ...rawTest, config: parsedConfig };
-          } catch {
-            return rawTest;
-          }
-        }),
-      );
-      draft.tests = hydratedTests;
+      // Batch authorization lookups; bounded R2 reads; fail closed on missing or corrupt public tests.
+      draft.tests = await hydratePublicPublicationTests(draft, wsId, bucket,
+        ids => getPublicationTestObjectsForActor(ctx, wsId, ids));
 
       const snapshotId = crypto.randomUUID();
       const built = await buildSnapshotManifests(draft, snapshotId);

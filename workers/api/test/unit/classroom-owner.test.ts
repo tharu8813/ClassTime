@@ -29,6 +29,7 @@ describe('private classroom staff boundary', () => {
       ['POST', '/v1/workspaces'],
       ['POST', '/v1/workspaces/' + WS + ':clone'],
       ['POST', '/v1/workspaces/' + WS + ':restore'],
+      ['POST', '/v1/workspaces/' + WS + ':purge'],
       ['PATCH', '/v1/workspaces/' + WS + '/draft'],
       ['POST', '/v1/workspaces/' + WS + '/publication:publish'],
       ['GET', '/v1/workspaces/' + WS + '/enrollments'],

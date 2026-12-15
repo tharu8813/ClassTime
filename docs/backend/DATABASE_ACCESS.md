@@ -101,6 +101,7 @@ Phase 3 상태(2026-12-08): **M-01·M-03·M-09·M-11 파일 작성, 원격 미�
 | M-07 | `api.accept_invitation(p_actor_id, p_token_hash)` | 초대 수락 + 구성원 + 이메일 삭제 | 4B |
 | M-08 | `api.reserve_storage_object(…)` / `api.complete_storage_object(…)` | 예약·완료·조회·삭제·사용량 (`20261208130000_classtime_storage_api_rpcs.sql`, 저장소만) | 4A |
 | Phase 4A | `api.create_workspace` 외 11개 (`20261208130100_classtime_workspace_api_rpcs.sql`, 저장소만) | 워크스페이스·초안·복제·휴지통·버전 | 4A |
+| 영구 삭제·언어 | `api.purge_workspace`(security definer, 소유자·휴지통 조건을 함수가 검사), `api.list_workspace_languages`, `api.list_enrollment_languages` (`20261215090002`·`20261215090003`, 원격 미적용) | service_role만 실행. 제출·성적 표의 DELETE 권한은 service_role에 주지 않음. 봉인된 게시본과 보존 기한 내 이력의 삭제 금지 트리거는 이 함수만 쓸 수 있는 `workspace_trash.purged_at` 표시가 있는 워크스페이스에서만 예외를 둠 |
 | M-09 | `api.list_my_sessions(p_actor_id)` — `auth.sessions`에서 본인 세션의 생성 시각·user agent만 | 기기 관리 | 3 |
 | M-10 | `api.lease_email_deliveries(p_limit)` / `api.lease_automation(…)` | Cron 임대 | 7 |
 | M-11 | 성능 INFO의 복합 FK 인덱스 6건 처리 | 데이터가 쌓이기 전 | 3 |
@@ -119,7 +120,7 @@ Phase 3 상태(2026-12-08): **M-01·M-03·M-09·M-11 파일 작성, 원격 미�
 | 데이터 | 기본 | 근거 |
 |---|---|---|
 | 계정 | 탈퇴 요청 → `privacy_requests` 워크플로 → 보존 의무가 없는 데이터 삭제, 성적·결제 기록은 법정·기관 보존 기간 후 | 보존 기간은 **사용자 결정(법률 검토)** |
-| 워크스페이스 | 휴지통(`workspace_trash`, 요금제 `trash_retention_days`) 후 정리 | DB 트리거 |
+| 워크스페이스 | 휴지통(`workspace_trash`, 요금제 `trash_retention_days`) 동안 복구 가능. 이후에도 자동으로 지우지 않으며 소유자가 `api.purge_workspace`로 영구 삭제 | DB 트리거 |
 | 학생 제출·성적 | 요금제 `submission_retention_days`(NULL = 무제한) | 카탈로그 |
 | 저장 객체 | `delete_pending` → 참조 없음 확인 → R2 삭제 → `deleted` | [STORAGE_ARCHITECTURE.md](STORAGE_ARCHITECTURE.md) |
 | 감사 로그 | 추가 전용, 보존 기간 **미정** | 사용자 결정 |

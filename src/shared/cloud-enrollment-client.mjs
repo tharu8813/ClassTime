@@ -12,20 +12,20 @@ const STATUS_DESCRIPTORS = Object.freeze({
 });
 
 const ISSUE_MESSAGES = Object.freeze({
-  join_code_not_found: '입장 코드를 찾을 수 없습니다. 코드가 만료되었거나 수업이 아직 게시되지 않았을 수 있습니다.',
+  join_code_not_found: '입장 코드를 찾을 수 없습니다. 숫자를 다시 확인하고, 계속 안 되면 선생님에게 새 코드를 받으세요.',
   join_code_locked: '입장 코드 입력 시도가 너무 많습니다. 잠시 후 다시 시도하세요.',
-  student_limit: '이 수업의 참여 가능 인원이 가득 찼습니다. 선생님께 문의하세요.',
-  enrollment_blocked: '이 수업에 참여할 수 없는 상태(차단됨)입니다. 선생님께 문의하세요.',
-  joining_disabled: '현재 이 수업은 새 참여를 받지 않고 있습니다.'
+  student_limit: '이 강의의 정원이 가득 찼습니다. 선생님에게 문의하세요.',
+  enrollment_blocked: '선생님이 참여를 차단한 강의입니다. 선생님에게 문의하세요.',
+  joining_disabled: '이 강의는 지금 새 학생을 받지 않습니다.'
 });
 
 const CODE_MESSAGES = Object.freeze({
-  not_found: '입장 코드 또는 수업을 찾을 수 없습니다.',
+  not_found: '입장 코드 또는 강의를 찾을 수 없습니다.',
   rate_limited: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.',
-  limit_exceeded: '이 수업의 참여 가능 인원이 가득 찼습니다.',
+  limit_exceeded: '이 강의의 정원이 가득 찼습니다.',
   unauthorized: 'ClassTime 계정으로 먼저 로그인하세요.',
   session_expired: '로그인이 만료되었습니다. 다시 로그인하세요.',
-  network_unavailable: '인터넷에 연결할 수 없습니다. 오프라인 캐시된 수업은 계속 열 수 있습니다.',
+  network_unavailable: '인터넷에 연결할 수 없습니다. 이 PC에 받아 둔 강의는 계속 열 수 있습니다.',
   network_timeout: '서버 응답 시간이 초과되었습니다. 인터넷 연결을 확인하세요.'
 });
 
@@ -38,7 +38,7 @@ export function describeEnrollmentStatus(item) {
   const status = String(item?.status || 'pending');
   if (status === 'active' && item?.isLive === false) {
     return {
-      label: item?.offlineCached ? '게시 종료 · 캐시됨' : '게시 종료',
+      label: item?.offlineCached ? '게시 중지 · 받아 둔 내용으로 학습' : '게시 중지',
       tone: 'warn',
       canOpen: Boolean(item?.offlineCached),
       canWithdraw: true

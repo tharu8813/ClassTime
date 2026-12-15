@@ -330,6 +330,8 @@ test('클라우드 워크스페이스 삭제·복원, 버전, 백업 및 취소 
   assert.equal((await h.engine.listCloudWorkspaces()).items.length, 0);
   await h.engine.restoreCloudWorkspace({ cloudWorkspaceId: up.cloudWorkspaceId });
   assert.equal((await h.engine.listCloudWorkspaces()).items.length, 1);
+  // A server without the permanent deletion endpoint answers 404: the message says so, nothing is lost.
+  await assert.rejects(h.engine.purgeCloudWorkspace({ cloudWorkspaceId: up.cloudWorkspaceId }), /영구 삭제하지 못했습니다/);
 
   // Cancellation during upload
   h.fake.state.faults.delayUploadMs = 150;
@@ -362,8 +364,8 @@ function makeManyBlobsWorkspace(title, blobCount, { prefix = 'blob', startIndex 
   return ws;
 }
 
-test('블롭 병렬 업로드 동시성 상한(MAX_CONCURRENT_BLOB_UPLOADS = 3) 및 RATE_LIMIT_USER 한도 준수', async t => {
-  assert.equal(MAX_CONCURRENT_BLOB_UPLOADS, 3);
+test('블롭 병렬 업로드 동시성 상한(MAX_CONCURRENT_BLOB_UPLOADS = 6) 및 RATE_LIMIT_USER 한도 준수', async t => {
+  assert.equal(MAX_CONCURRENT_BLOB_UPLOADS, 6);
   let inFlight = 0;
   let maxInFlight = 0;
   let totalApiRequests = 0;
@@ -403,10 +405,16 @@ test('블롭 병렬 업로드 동시성 상한(MAX_CONCURRENT_BLOB_UPLOADS = 3) 
 
   const uploaded = await h.engine.uploadWorkspace({ filename: file });
   assert.equal(uploaded.status, 'synced');
-  assert.equal(maxInFlight, MAX_CONCURRENT_BLOB_UPLOADS, 'concurrent PUT uploads must reach MAX_CONCURRENT_BLOB_UPLOADS (3)');
+  assert.equal(maxInFlight, MAX_CONCURRENT_BLOB_UPLOADS, 'concurrent PUT uploads must reach MAX_CONCURRENT_BLOB_UPLOADS (6)');
   assert.ok(maxInFlight <= MAX_CONCURRENT_BLOB_UPLOADS, 'concurrent PUT uploads must not exceed cap');
   assert.ok(totalApiRequests <= 120, `total API requests (${totalApiRequests}) must stay well within RATE_LIMIT_USER (120/60s)`);
   assert.equal(h.fake.state.calls.filter(c => c.method === 'PUT' && c.path.startsWith('/v1/storage/uploads/')).length, 10);
+  const progress = h.events.filter(e => e.type === 'transfer_progress' && e.phase === 'uploading_blobs' && Number.isSafeInteger(e.blobsCompleted));
+  assert.deepEqual(progress.map(e => e.blobsCompleted), Array.from({length:11}, (_, i) => i));
+  assert.equal(progress.at(-1).blobTotal, 10);
+  assert.equal(progress.at(-1).bytesCompleted, progress.at(-1).bytesTotal);
+  assert.equal(progress.at(-1).bytesUploaded, progress.at(-1).bytesTotal);
+  assert.equal(new Set(progress.map(e => e.transferId)).size, 1);
 
   const downloadedFile = path.join(h.dir, 'parallel-10-dl.classworkspace');
   await h.engine.downloadWorkspace({ cloudWorkspaceId: uploaded.cloudWorkspaceId, targetPath: downloadedFile });

@@ -112,6 +112,13 @@ function createWorkspaceClient({ api, uuid = randomUUID } = {}) {
     return res.data;
   }
 
+  /** Permanent: the server deletes the content of a trashed lecture. */
+  async function purgeWorkspace({ workspaceId, idempotencyKey = uuid(), signal } = {}) {
+    const id = assertUuid(workspaceId);
+    const res = await api.request('POST', `/v1/workspaces/${id}:purge`, { idempotencyKey, signal });
+    return res.data;
+  }
+
   async function listVersions({ workspaceId, limit, cursor, signal } = {}) {
     const id = assertUuid(workspaceId);
     const res = await api.request('GET', `/v1/workspaces/${id}/versions${query({ limit, cursor })}`, { signal });
@@ -149,7 +156,7 @@ function createWorkspaceClient({ api, uuid = randomUUID } = {}) {
 
   return {
     listWorkspaces, listTrash, createWorkspace, patchWorkspace, cloneWorkspace, getWorkspace, getDraft, patchDraft,
-    deleteWorkspace, restoreWorkspace, listVersions, createVersion, listBackups, createBackup
+    deleteWorkspace, restoreWorkspace, purgeWorkspace, listVersions, createVersion, listBackups, createBackup
   };
 }
 

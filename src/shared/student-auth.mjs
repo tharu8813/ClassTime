@@ -26,7 +26,7 @@ const checkbox = (label, { checked = false, disabled = false, hint } = {}) => {
  * @param submit  async (values, checks) → result; a thrown error is shown in the dialog. The dialog resolves
  *                with the result, or null when cancelled.
  */
-export function formDialog({ title, lead, icon = 'lock', groups, checks = [], notes = [], submitLabel, submit, validate = () => null, resetProgress }) {
+export function formDialog({ title, lead, icon = 'lock', groups, checks = [], notes = [], submitLabel, submit, validate = () => null, resetProgress, alternative = null }) {
   return new Promise(resolve => {
     const focused = document.activeElement;
     const dialog = createDialog('app-settings-dialog auth-dialog', { label: title });
@@ -42,12 +42,14 @@ export function formDialog({ title, lead, icon = 'lock', groups, checks = [], no
     for (const [, box] of boxes) form.append(box.wrap);
     for (const note of notes) form.append(el('p', 'small-muted auth-note', note));
     const error = el('p', 'field-warning auth-error'); error.setAttribute('role', 'alert');
-    const buttons = el('div', 'row-buttons');
+    const buttons = el('div', 'row-buttons dialog-actions');
     const ok = el('button', 'button primary', submitLabel); ok.type = 'submit';
     const cancel = el('button', 'button subtle', '취소'); cancel.type = 'button';
-    const reset = resetProgress && el('button', 'button danger', '진행 상황 초기화');
+    // One rarely used way out at the left edge: start the file over, or another way to open it.
+    const resetLabel = alternative?.label || '진행 상황 초기화', resetRun = alternative?.run || resetProgress;
+    const reset = resetRun && el('button', `button subtle dialog-actions-start${alternative ? '' : ' danger-text'}`, resetLabel);
     if (reset) { reset.type = 'button'; buttons.append(reset); }
-    buttons.append(ok, cancel); form.append(error, buttons);
+    buttons.append(cancel, ok); form.append(error, buttons);
     dialog.append(heading);
     if (lead) dialog.append(el('p', 'muted auth-lead', lead));
     dialog.append(form);
@@ -82,7 +84,7 @@ export function formDialog({ title, lead, icon = 'lock', groups, checks = [], no
         if (button === reset && !closed) reset.focus();
       }
     }
-    reset?.addEventListener('click', () => run(resetProgress, reset, '진행 상황 초기화'));
+    reset?.addEventListener('click', () => run(resetRun, reset, resetLabel));
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (working) return;
@@ -157,6 +159,23 @@ export async function askLogin(info, invoke) {
     submit: ({ name, password }, { remember, useRecovery }) => invoke('student:file', { op: 'login', path: info.path, name, password, remember, useRecovery: !!useRecovery })
   });
   return result?.state === 'fresh' ? askSetup(result, invoke) : result;
+}
+
+/**
+ * An online lesson that an older version locked with a hand-made password. Either choice ends the question for good:
+ * the password once (this PC keeps the login), or a fresh start from the answers saved online (the old file is kept).
+ * Resolves to the open result, or null when cancelled.
+ */
+export function askOnlineUnlock(info, open) {
+  return formDialog({
+    title: '예전 비밀번호로 잠긴 강의입니다', icon: 'lock', submitLabel: '비밀번호로 열기',
+    lead: `「${info.title}」은 이전 버전에서 정한 이름과 비밀번호로 잠겨 있습니다. 한 번만 확인하면 다음부터는 로그인한 계정으로 바로 열립니다.`,
+    groups: [[{ key: 'name', label: '그때 입력한 이름', autocomplete: 'name' }], [currentPassword('password', '그때 정한 비밀번호')]],
+    notes: [info.offline ? '비밀번호를 잊었다면 인터넷에 연결한 뒤 다시 열어 주세요. 온라인에 저장된 답안으로 시작할 수 있습니다.'
+      : '비밀번호를 잊었다면 온라인에 저장된 답안으로 시작하세요. 온라인에 저장되기 전의 코드는 옮겨지지 않으며, 예전 파일은 이 PC에 남겨 둡니다.'],
+    ...(info.offline ? {} : { alternative: { label: '비밀번호 없이 시작', run: () => open({ startOver: true }) } }),
+    submit: ({ name, password }) => open({ name, password })
+  });
 }
 
 export function askChangePassword(invoke) {

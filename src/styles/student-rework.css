@@ -198,7 +198,7 @@ body[data-role="student"] .start-page.student-start-page {
 .student-start-tile:hover { border-color: var(--focus); background: var(--bg-hover); }
 .student-start-tile:has(.button:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .student-start-tile.is-primary { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); background: color-mix(in srgb, var(--accent) 14%, var(--bg-raised)); }
-.student-start-primary .student-start-tile > .button {
+.student-start-page .student-start-primary .student-start-tile > .button {
   position: static; justify-content: flex-start; min-height: 0; padding: 0; gap: 10px;
   border: 0; background: transparent; color: var(--text-strong); font-size: var(--font-section); font-weight: 700; box-shadow: none;
 }

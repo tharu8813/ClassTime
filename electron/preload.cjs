@@ -1,6 +1,14 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 let dropId = 0, droppedPaths = [], droppedAt = 0;
+// Electron prefixes a handler's error with "Error invoking remote method '<channel>': Error: ". That is for
+// developers; every page shows error.message to a teacher or student, so it is removed once, here.
+const readable = error => {
+  const message = String(error?.message || error || '');
+  const text = message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
+  return Promise.reject(text === message && error instanceof Error ? error : new Error(text || '요청을 처리하지 못했습니다.'));
+};
+const call = (channel, payload) => ipcRenderer.invoke(channel, payload).catch(readable);
 const allow = new Set([
   'app:info', 'lesson:open', 'app-update:status', 'app-update:check', 'app-update:download', 'app-update:retry',
   'app-update:cancel-download', 'app-update:install', 'app-update:settings', 'app-update:clear-cache',
@@ -37,7 +45,7 @@ const allow = new Set([
   'ai:agent-send', 'ai:agent-approve', 'ai:agent-answer', 'ai:agent-mode', 'ai:agent-cancel', 'ai:agent-reset',
   'cloud:auth-state', 'cloud:auth-sign-in', 'cloud:auth-sign-out', 'cloud:auth-open-web', 'cloud:status', 'cloud:entitlements', 'cloud:service-notices',
   'cloud:workspace-list', 'cloud:workspace-trash', 'cloud:workspace-create', 'cloud:workspace-open', 'cloud:workspace-rename',
-  'cloud:workspace-duplicate', 'cloud:workspace-delete', 'cloud:workspace-restore', 'cloud:workspace-import-local',
+  'cloud:workspace-duplicate', 'cloud:workspace-delete', 'cloud:workspace-restore', 'cloud:workspace-purge', 'cloud:workspace-import-local',
   'cloud:workspace-export-local', 'cloud:workspace-sync', 'cloud:workspace-sync-status', 'cloud:workspace-conflict-detail',
   'cloud:workspace-conflict-resolve', 'cloud:workspace-quota',
   'cloud:workspace-status', 'cloud:workspace-upload', 'cloud:workspace-pull', 'cloud:workspace-download',
@@ -91,18 +99,18 @@ contextBridge.exposeInMainWorld('classTime', Object.freeze({
     }
     const paths = droppedPaths;
     droppedPaths = [];
-    return ipcRenderer.invoke('file:drop', paths);
+    return call('file:drop', paths);
   },
   invoke(channel, payload) {
     if (!allow.has(channel)) return Promise.reject(new Error('지원하지 않는 동작입니다.'));
     if (process.argv.includes('--classtime-preview')) {
       if (channel.startsWith('cloud:')) return Promise.reject(new Error('학생 미리보기에서는 ClassTime 계정을 사용할 수 없습니다.'));
       if (channel === 'app:info') return Promise.all([
-        ipcRenderer.invoke('app:info'), ipcRenderer.invoke('preview:info')
+        call('app:info'), call('preview:info')
       ]).then(([appInfo, previewInfo]) => ({ ...appInfo, ...previewInfo, role: 'student' }));
-      if (channel.startsWith('student:')) return ipcRenderer.invoke(channel.replace('student:', 'preview:'), payload);
+      if (channel.startsWith('student:')) return call(channel.replace('student:', 'preview:'), payload);
     }
-    return ipcRenderer.invoke(channel, payload);
+    return call(channel, payload);
   },
   onAppUpdate(callback) {
     if (typeof callback !== 'function') return () => {};

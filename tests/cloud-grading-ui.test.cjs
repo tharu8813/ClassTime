@@ -74,9 +74,9 @@ test('순수 도우미: 상태·점수·줄 선택·진행률·제한 격리 안
   assert.equal(m.batchPercent({ total: 4, completed: 1, skipped: 1 }), 50);
   assert.match(m.describeBatchProgress({ phase: 'cancelled', total: 5, completed: 2 }), /취소/);
   assert.match(m.limitedConfirmDetail([{ title: '계산기', gui: true }, { title: '성적DB', engine: 'mysql' }]), /계산기 \(화면 앱\)[\s\S]*성적DB \(DB MySQL\)/);
-  assert.equal(m.describeGradingError({ code: 'integrity_mismatch' }).title, '제출 파일 무결성 확인 실패');
-  assert.equal(m.describeGradingError({ code: 'conflict', issue: 'resubmission_already_open' }).title, '이미 열린 재제출 요청이 있습니다');
-  assert.equal(m.describeGradingError({ code: 'workspace_not_linked' }).title, '연결된 워크스페이스가 필요합니다');
+  assert.equal(m.describeGradingError({ code: 'integrity_mismatch' }).title, '제출 파일을 믿을 수 없습니다');
+  assert.equal(m.describeGradingError({ code: 'conflict', issue: 'resubmission_already_open' }).title, '이미 다시 제출을 요청했습니다');
+  assert.equal(m.describeGradingError({ code: 'workspace_not_linked' }).title, '이 강의를 열어야 채점할 수 있습니다');
 });
 
 test('온라인 제출 대화상자: 목록·필터·일괄 채점 진행률·코드 열람·줄 피드백·수동 성적·제한 격리 확인·성적표', async t => {
@@ -84,7 +84,7 @@ test('온라인 제출 대화상자: 목록·필터·일괄 채점 진행률·�
   const SUB = '9a2b7c1d-0000-4000-8000-0000000000a1';
   const PROB = '9a2b7c1d-0000-4000-8000-0000000000b1';
   const calls = [];
-  let gradeAttempts = 0;
+  let gradeAttempts = 0, confirmAnswer = true;
   const rows = [
     { id: SUB, enrollmentId: 'e1', studentName: '김학생', problemId: PROB, problemTitle: '윈폼 계산기', order: 1, submittedAt: '2026-12-09T01:00:00Z', status: 'submitted', officialScore: null, maxPoints: 10, isLate: true, hasFeedback: false, openResubmission: null },
     { id: null, enrollmentId: 'e2', studentName: '이학생', problemId: PROB, problemTitle: '윈폼 계산기', status: 'not_submitted', maxPoints: 10 }
@@ -120,7 +120,7 @@ test('온라인 제출 대화상자: 목록·필터·일괄 채점 진행률·�
       case 'cloud:grading-grade-submission':
         gradeAttempts++;
         return payload.confirmLimitedExternal ? { ok: true, requiresLimitedConfirm: false, verification: { status: 'verified', score: 10, maxScore: 10 } } : { ok: true, requiresLimitedConfirm: true, gradingRun: null };
-      case 'window:confirm': return true;
+      case 'window:confirm': return confirmAnswer;
       default: return { ok: true, feedback: {}, officialGrade: {} };
     }
   };
@@ -151,7 +151,7 @@ test('온라인 제출 대화상자: 목록·필터·일괄 채점 진행률·�
   const batch = calls.find(c => c.channel === 'cloud:grading-grade-batch');
   assert.deepEqual(batch.payload.submissionIds, [SUB]);
   assert.equal(batch.payload.recordAsOfficialGrade, true);
-  assert.ok(dialog.text().includes('일괄 채점을 마쳤습니다'));
+  assert.ok(dialog.text().includes('채점을 마쳤습니다'));
 
   // Open detail: code is text only, hidden tests are labeled
   click(button(dialog, '열기'));
@@ -166,7 +166,7 @@ test('온라인 제출 대화상자: 목록·필터·일괄 채점 진행률·�
   assert.ok(dialog.text().includes('Program.cs 2줄'));
   const feedbackBox = dialog.find(n => n.tag === 'textarea' && n.placeholder === '학생에게 보낼 피드백을 입력하세요.');
   feedbackBox.value = '주석을 정리하세요.';
-  click(button(dialog, '피드백 남기기'));
+  click(button(dialog, '피드백 보내기'));
   await flush();
   const fb = calls.find(c => c.channel === 'cloud:grading-add-feedback');
   assert.deepEqual([fb.payload.filePath, fb.payload.lineStart, fb.payload.lineEnd, fb.payload.body], ['Program.cs', 2, 2, '주석을 정리하세요.']);
@@ -174,11 +174,11 @@ test('온라인 제출 대화상자: 목록·필터·일괄 채점 진행률·�
   // Manual grade requires a reason
   const score = dialog.find(n => n.tag === 'input' && n.type === 'number');
   score.value = '8';
-  click(button(dialog, '수동 성적 저장'));
+  click(button(dialog, '점수 저장'));
   await flush();
   assert.ok(!calls.some(c => c.channel === 'cloud:grading-record-manual-grade'));
   dialog.find(n => n.tag === 'textarea' && n.placeholder.startsWith('예: 채점 환경')).value = '부분 점수';
-  click(button(dialog, '수동 성적 저장'));
+  click(button(dialog, '점수 저장'));
   await flush();
   const manual = calls.find(c => c.channel === 'cloud:grading-record-manual-grade');
   assert.deepEqual([manual.payload.score, manual.payload.reason], [8, '부분 점수']);
@@ -195,14 +195,14 @@ test('온라인 제출 대화상자: 목록·필터·일괄 채점 진행률·�
   await flush();
   click(button(dialog, '온라인 성적표'));
   await flush();
-  assert.ok(dialog.text().includes('수강생'));
+  assert.ok(dialog.text().includes('학생별 공식 점수'));
   assert.ok(dialog.text().includes('현재 설정된 마감 시각을 기준으로'));
   click(button(dialog, 'CSV로 내보내기'));
   await flush();
   assert.ok(calls.some(c => c.channel === 'cloud:grading-export-gradebook-csv' && c.payload.cloudWorkspaceId === WS));
 
   // Announcements tab: list, create, edit, withdraw
-  click(button(dialog, '수업 공지'));
+  click(button(dialog, '공지'));
   await flush();
   assert.ok(dialog.text().includes('기존 공지'));
   const annTitle = dialog.find(n => n.tag === 'input' && n.type === 'text');
@@ -214,6 +214,57 @@ test('온라인 제출 대화상자: 목록·필터·일괄 채점 진행률·�
   assert.ok(calls.some(c => c.channel === 'cloud:grading-create-announcement' && c.payload.title === '새 공지 제목'));
   assert.ok(dialog.text().includes('새 공지 제목'));
 
+  // A typed but unsent notice is not lost by closing: the teacher is asked first.
+  const unsent = dialog.find(n => n.tag === 'textarea');
+  unsent.value = '보내지 않은 공지';
+  unsent.dispatchEvent(new Event('input'));
+  const asked = calls.filter(c => c.channel === 'window:confirm').length;
+  confirmAnswer = false;
+  click(button(dialog, '닫기'));
+  await flush();
+  assert.equal(calls.filter(c => c.channel === 'window:confirm').length, asked + 1);
+  assert.equal(dialog.isConnected, true);
+  assert.equal(dialog.find(n => n.tag === 'textarea').value, '보내지 않은 공지');
+  confirmAnswer = true;
+  click(button(dialog, '닫기'));
+  await done;
+});
+
+test('목록 전체 채점: 이미 채점한 제출은 확인을 받고, 검색 입력은 목록이 갱신돼도 같은 칸에 남는다', async t => {
+  const WS = '9a2b7c1d-0000-4000-8000-000000000001';
+  const row = (id, status) => ({ id, enrollmentId: 'e', studentName: id, problemId: 'p', problemTitle: '문제', order: 1, submittedAt: '2026-12-09T01:00:00Z', status, officialScore: status === 'graded' ? 7 : null, maxPoints: 10 });
+  const batches = [];
+  let confirmed = false, asked = 0;
+  const dom = installDom(t, async (channel, payload) => {
+    if (channel === 'cloud:grading-list-submissions') return { ok: true, items: [row('A', 'graded'), row('B', 'submitted')], page: { nextCursor: null } };
+    if (channel === 'cloud:grading-get-gradebook') return { ok: false, error: { code: 'network_unavailable' } };
+    if (channel === 'cloud:grading-grade-batch') { batches.push(payload.submissionIds); return { ok: true, jobId: 'j', total: payload.submissionIds.length, completed: payload.submissionIds.length, uploaded: payload.submissionIds.length, failed: 0, skippedLimited: [], cancelled: false }; }
+    if (channel === 'window:confirm') { asked++; return confirmed; }
+    return { ok: true };
+  });
+  const { createCloudGradingClient } = await import('../src/shared/cloud-grading-client.mjs');
+  const { openCloudGradingDialog } = await import('../src/shared/cloud-grading-ui.mjs');
+  const done = openCloudGradingDialog({ client: createCloudGradingClient(), cloudWorkspaceId: WS, workspace: { title: '수업' } });
+  await flush();
+  const dialog = dom.body.find(n => n.tag === 'dialog');
+  const search = dialog.find(n => n.type === 'search');
+  click(button(dialog, '목록 전체 채점'));
+  await flush();
+  assert.deepEqual([asked, batches.length], [1, 0], 'refusing keeps the existing grade');
+  click(button(dialog, '채점 안 된 제출 1건 선택'));
+  await flush();
+  click(button(dialog, '선택한 1건 채점'));
+  await flush(12);
+  assert.deepEqual([asked, batches], [1, [['B']]]);
+  confirmed = true;
+  click(button(dialog, '목록 전체 채점'));
+  await flush(12);
+  assert.deepEqual(batches.at(-1), ['A', 'B']);
+  assert.equal(dialog.find(n => n.type === 'search'), search, 'the search box is not rebuilt while the list reloads');
+  // A gradebook that could not be loaded offers a retry instead of loading forever.
+  click(button(dialog, '온라인 성적표'));
+  await flush();
+  assert.ok(button(dialog, '다시 시도'));
   click(button(dialog, '닫기'));
   await done;
 });

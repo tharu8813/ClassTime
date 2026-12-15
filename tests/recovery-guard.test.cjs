@@ -52,6 +52,33 @@ test('앱을 닫으면 열린 학습 파일을 저장하고, 원래 파일이 �
   assert.ok(copies.some(name => name.endsWith('.classtime')));
 });
 
+test('계정으로 만든 온라인 강의 파일은 저장된 로그인을 지우지 못하게 한다', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-account-login-'));
+  const handlers = new Map();
+  const ipc = { handle: (channel, handler) => handlers.set(channel, handler) };
+  const workspace = createWorkspace('온라인 강의');
+  const fresh = classtimeFile.encodeFresh({ workspace, distribution: { id: 'd1', contentHash: 'a'.repeat(64), metadata: { workspaceId: workspace.id, contentVersion: 1 } } });
+  const files = ['online.classtime', 'offline.classtime'].map(name => path.join(root, name));
+  for (const name of files) await fs.writeFile(name, fresh);
+  let chosen = files[0];
+  const dialog = { showMessageBox: async () => ({ response: 1 }), showOpenDialog: async () => ({ canceled: false, filePaths: [chosen] }) };
+  const keyring = { available: () => true, encrypt: value => Buffer.from(value), decrypt: value => Buffer.from(value) };
+  const learning = registerLearningHandlers(ipc, dialog, path.join(root, 'app'), undefined, null, null, { kdf: { N: 1 << 14, r: 8, p: 1 }, keyring });
+  t.after(async () => { await learning.close(); await fs.rm(root, { recursive: true, force: true }); });
+  const invoke = data => handlers.get('student:file')({}, data);
+  const setup = async (filename, identity) => {
+    chosen = filename;
+    const info = await invoke({ op: 'choose' });
+    await invoke({ op: 'setup', path: info.path, identity, password: '123456', remember: true });
+  };
+  await setup(files[0], { name: '이학생', grade: '-', className: '-', number: '-' });
+  await assert.rejects(invoke({ op: 'remember-login', remember: false }), /로그인한 계정으로 열리므로/);
+  await invoke({ op: 'close' });
+  assert.ok(await invoke({ op: 'remembered', path: files[0] }), '비밀번호 없이 다시 열린다');
+  await setup(files[1], { name: '김학생', grade: '1', className: '2', number: '3' });
+  await invoke({ op: 'remember-login', remember: false });
+});
+
 test('교사 학생 정보 변경 전에 워크스페이스 DB의 이전 상태를 백업한다', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ct-grade-guard-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));

@@ -58,13 +58,23 @@
 | `cloud:enrollment-join` | `{ code }` | `enrollment: { id, workspaceId, lessonTitle, status, isLive, approvalRequired, snapshotId, versionNumber }` | 6자리 입장 코드로 수업 참여 신청/즉시 입장 |
 | `cloud:enrollment-list` | `{ cursor?, limit? }` | `items, page, cached: boolean, updatedAt?` | 내 참여 수업 목록(오프라인 시 계정 캐시 반환) |
 | `cloud:enrollment-withdraw` | `{ enrollmentId }` | `enrollment` | 수강 취소 |
-| `cloud:enrollment-open` | `{ enrollmentId, password? }` | `opened` (기존 `student:file` (`op: 'open'`) 호환 결과 + `cloud: { enrollmentId, snapshotId, versionNumber, syncedAt }`) | 온라인 수업 다운로드·로컬 `.classtime` 캐시 생성/병합 후 열기 |
+| `cloud:enrollment-open` | `{ enrollmentId, password?, name?, startOver? }` | `opened` (기존 `student:file` (`op: 'open'`) 호환 결과 + `cloud: { enrollmentId, snapshotId, versionNumber, syncedAt }`) | 온라인 수업 다운로드·로컬 `.classtime` 캐시 생성/병합 후 열기. 이 PC에서 바로 열 수 없는 예전 잠금 파일이면 열지 않고 `{ needsPassword: true, title, offline }`를 돌려준다(아래 "계정으로 바로 열기") |
 | `cloud:enrollment-sync` | `{ enrollmentId }` | `updated: boolean, previousVersion?, currentVersion?, preservedProblemsCount` | 게시된 수업 변경 사항 확인 및 학생 코드·진도 보존 병합 |
 | `cloud:enrollment-status` | `{}` | `activeEnrollment: { enrollmentId, snapshotId, versionNumber, isLive, lastSyncedAt, offlineCached } \| null` | 현재 열린 온라인 수업의 동기화 상태 |
 
 ### 학생 이벤트 (`cloud:enrollment-event`)
 `window.classTime.onCloudEnrollmentEvent(callback)`로 수신:
 - `{ type: 'download_progress' | 'lesson_updated' | 'enrollment_status_changed' | 'sync_error', enrollmentId, at, ... }`
+
+---
+
+### 계정으로 바로 열기 (2026-12-15)
+
+- 온라인 강의 파일은 로그인한 계정의 표시 이름으로 만들고, 비밀번호는 무작위로 정해 이 PC의 Windows 보안 저장소에만 둔다(`setUpForAccount`). 학생에게 이름·비밀번호를 묻지 않는다. 계정 이름이 바뀌면 다음에 열 때 파일의 이름도 맞추며 학생 ID와 서명 키는 그대로다.
+- 예전 버전에서 이름·비밀번호를 정했고 이 PC에 로그인이 저장되지 않은 파일은 한 번만 확인한다. `name`+`password`가 맞으면 로그인을 저장해 다음부터 바로 연다.
+- 비밀번호를 잊었으면 `startOver: true`(온라인일 때만)로 새 파일을 만들어 온라인에 저장된 답안으로 이어간다. 예전 파일은 지우지 않고 같은 폴더에 `.previous-<시각>.classtime`으로 남기며, 그 수강의 동기화 상태만 초기화한다.
+- 계정으로 만든 파일에서는 저장된 로그인 지우기를 거부한다(지우면 열 방법이 없다). Windows 보안 저장소를 쓸 수 없는 PC에서는 예전처럼 이름과 비밀번호를 정한다.
+- 이 PC의 같은 Windows 사용자로 ClassTime에 로그인한 상태여야 한다. 다른 계정의 파일은 계정별 폴더로 나뉘어 열리지 않는다.
 
 ---
 

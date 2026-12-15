@@ -4,6 +4,7 @@
 const { createHash } = require('node:crypto');
 const { normalizeWorkspace } = require('../../../core/workspace.cjs');
 const { CloudError } = require('../errors.cjs');
+const { mapPool } = require('../pool.cjs');
 
 const LARGE_TEXT_THRESHOLD_BYTES = 32 * 1024;
 const DATA_URI_IMAGE_RE = /data:image\/(?:png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=]{64,})/g;
@@ -296,7 +297,21 @@ function chunkDraftChanges(changes, { maxItems = 500, maxBytes = 900_000 } = {})
   return batches;
 }
 
+// Blobs are fetched in parallel: a first pass with a recording resolver finds every blob the draft needs,
+// then each distinct one is loaded once and the workspace is built from memory.
 async function reconstructWorkspaceFromDraft(draft, { resolveBlob } = {}) {
+  if (!resolveBlob) return normalizeWorkspace(await buildWorkspaceFromDraft(draft));
+  const keyOf = ref => `${ref.objectId}:${ref.expectedSha256 || ''}`;
+  const refs = new Map();
+  await buildWorkspaceFromDraft(draft, { resolveBlob: async ref => { refs.set(keyOf(ref), ref); return Buffer.alloc(0); } });
+  const keys = [...refs.keys()];
+  const buffers = await mapPool(keys, key => resolveBlob(refs.get(key)));
+  const loaded = new Map(keys.map((key, index) => [key, buffers[index]]));
+  return normalizeWorkspace(await buildWorkspaceFromDraft(draft, { resolveBlob: async ref => loaded.get(keyOf(ref)) }));
+}
+
+// Not validated here: the recording pass has empty blobs.
+async function buildWorkspaceFromDraft(draft, { resolveBlob } = {}) {
   if (!draft || typeof draft !== 'object' || !draft.workspace) throw new CloudError('invalid_response');
   const wsMeta = draft.workspace;
   const libraries = [];
@@ -470,7 +485,7 @@ async function reconstructWorkspaceFromDraft(draft, { resolveBlob } = {}) {
     });
   }
 
-  return normalizeWorkspace({
+  return {
     kind: 'classtime.workspace',
     schemaVersion: wsMeta.sourceSchemaVersion || wsMeta.schemaVersion || 3,
     id: wsMeta.legacyId || wsMeta.localWorkspaceId || wsMeta.id,
@@ -478,7 +493,7 @@ async function reconstructWorkspaceFromDraft(draft, { resolveBlob } = {}) {
     settings: wsMeta.settings || {},
     libraries,
     lessons
-  });
+  };
 }
 
 module.exports = {

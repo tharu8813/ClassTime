@@ -516,7 +516,7 @@ function createLearningService({
 
     if (resolution === 'use-cloud') {
       if (!remote.draftObjectId) {
-        throw new CloudError('not_found', { message: '클라우드에 저장된 초안이 없습니다.' });
+        throw new CloudError('not_found', { message: '온라인에 저장된 코드가 없습니다.' });
       }
       const downloaded = await downloadManifestWithFiles({
         client,

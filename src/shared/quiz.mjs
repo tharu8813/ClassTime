@@ -15,13 +15,16 @@ export function problemFormat(problem) {
 export const answerFileId = problem => `answer.${problem.id}`;
 const BLANK = /\{\{([^{}]*)\}\}/g;
 
-/** A new quiz of the given type with a small example the teacher edits. */
+/**
+ * A new quiz of the given type with a small example the teacher edits. 객관식 starts empty: "보기 1" as the
+ * saved answer would count as ready and could be published without the teacher ever opening the answer tab.
+ */
 export function newQuiz(type) {
   if (type === 'theory') return {};
   const id = () => `o${Math.random().toString(36).slice(2, 10)}`;
   if (type === 'choice') return { multiple: false, shuffle: false, options: [
-    { id: id(), text: '보기 1', correct: true }, { id: id(), text: '보기 2', correct: false },
-    { id: id(), text: '보기 3', correct: false }, { id: id(), text: '보기 4', correct: false }] };
+    { id: id(), text: '', correct: false }, { id: id(), text: '', correct: false },
+    { id: id(), text: '', correct: false }, { id: id(), text: '', correct: false }] };
   if (type === 'blank') return { template: 'int total = {{}};\nfor (int i = 1; i {{}} 10; i++) total += i;', code: true, caseSensitive: false,
     blanks: [{ answers: ['0'] }, { answers: ['<='] }] };
   return { answers: [''], caseSensitive: false, multiline: false };
@@ -167,7 +170,7 @@ export function renderQuizSolver(host, problem, { values = [], onChange = () => 
   let checkButton = null;
   if (onCheck) {
     const foot = el('div', 'row-buttons quiz-foot');
-    const check = action(checkLabel, onCheck, 'button primary quiz-check', 'checkCircle');
+    const check = action(checkLabel, onCheck, 'button green quiz-check', 'checkCircle');
     check.disabled = disabled;
     checkButton = check;
     foot.append(check); box.append(foot);

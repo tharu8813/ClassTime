@@ -23,7 +23,6 @@
 .nav-task-difficulty-beginner { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .nav-task-difficulty-intermediate { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
 .nav-task-difficulty-advanced { color: var(--err); background: color-mix(in srgb, var(--err) 14%, transparent); }
-.nav-task-difficulty-unset { color: var(--text-dim); background: var(--bg-input); border-color: var(--border); }
 /* Gradebook: the student's signing-key state as a small tag instead of a sentence after the name. */
 .student-key-tag { margin-left: 6px; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: var(--font-caption); color: var(--text-dim); white-space: nowrap; }
 .gradebook-callout { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border: 1px solid var(--border); border-left: 3px solid var(--warn, #e0a040); border-radius: var(--card-radius); background: var(--bg-raised); }

@@ -112,8 +112,14 @@ test('교사: [문제 추가]에서 객관식·빈칸·단답형을 고르고 �
   assert.ok(!host.find(node => node.textContent === '파일 추가'));
   const rows = () => host.all(node => node.className === 'quiz-option-row');
   assert.equal(rows().length, 4);
-  const text = rows()[1].find(node => node.tag === 'input' && node.className?.includes('quiz-option-text-input'));
-  text.value = 'int'; text.dispatchEvent(new Event('input'));
+  // A new 객관식 has no answer yet, so it cannot be published untouched.
+  const { newQuiz, quizIssue } = await import('../src/shared/quiz.mjs');
+  assert.ok(quizIssue({ type: 'choice', quiz: newQuiz('choice') }));
+  for (const [index, value] of [[0, 'String'], [1, 'int'], [2, 'char']]) {
+    const text = rows()[index].find(node => node.tag === 'input' && node.className?.includes('quiz-option-text-input'));
+    assert.equal(text.value, '');
+    text.value = value; text.dispatchEvent(new Event('input'));
+  }
   const correct = rows()[1].find(node => node.className === 'quiz-correct');
   correct.checked = true; correct.dispatchEvent(new Event('change'));
   await click(rows()[3].find(node => node.textContent === '보기 삭제'));
@@ -146,7 +152,7 @@ test('교사: [문제 추가]에서 객관식·빈칸·단답형을 고르고 �
   const [choice, blank, short, theory] = saved.lessons[0].problems;
   assert.deepEqual([choice.type, blank.type, short.type], ['choice', 'blank', 'short']);
   assert.deepEqual([choice.files, choice.tests, choice.settings], [[], [], {}]);
-  assert.deepEqual(choice.quiz.options.map(o => [o.text, o.correct]), [['보기 1', false], ['int', true], ['보기 3', false]]);
+  assert.deepEqual(choice.quiz.options.map(o => [o.text, o.correct]), [['String', false], ['int', true], ['char', false]]);
   assert.equal(blank.quiz.template, 'print({{}})\nx = {{}}');
   assert.deepEqual(blank.quiz.blanks, [{ answers: ['"안녕"'] }, { answers: ['10'] }]);
   assert.deepEqual(short.quiz.answers, ['서울', '서울특별시']);
@@ -220,7 +226,8 @@ test('학생: 정답 이후 비코딩 문제와 답안을 가리지 않고 읽�
   const workspace = normalizeWorkspace(w), problem = workspace.lessons[0].problems[0];
   const session = newSession({ id: 'preview', name: '학생', className: '1', number: '1' }, workspace, { metadata: { workspaceId: workspace.id } });
   session.selectedProblem = problem.id;
-  session.progress[problem.id].currentPassed = true;
+  // Passed with the last check: nothing is left to check, but it is not practice either.
+  Object.assign(session.progress[problem.id], { currentPassed: true, used: 1000 });
   const host = new Element('main'); host.querySelector = () => null;
   global.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), getElementById: () => host, body: host };
   global.localStorage = { getItem: () => null, setItem() {} };
@@ -236,6 +243,7 @@ test('학생: 정답 이후 비코딩 문제와 답안을 가리지 않고 읽�
   assert.ok(pane.children[0].className.includes('quiz-statement'));
   assert.ok(pane.children[1].className.includes('quiz-answer-pane'));
   assert.ok(center.children.some(node => node.className === 'student-passed-banner'));
+  assert.ok(!host.find(node => /연습 확인은/.test(node.textContent || '')), '통과한 문제에는 연습 확인 안내를 띄우지 않는다');
   assert.ok(!center.children.some(node => node.className === 'student-feedback-overlay passed'));
   assert.notEqual(pane.inert, true);
   assert.equal(pane.find(node => node.tag === 'input').disabled, true);

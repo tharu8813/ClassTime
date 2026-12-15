@@ -59,8 +59,9 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     updateWorkspace(filename, () => {});
     const book = new Gradebook(filename, { shared: true }); try { return callback(book); } finally { book.close(); }
   }
-  async function verify(filename, id, currentCriteria = false, expectedRevision) {
+  async function verify(filename, id, currentCriteria = false, expectedRevision, report = () => {}) {
     const submission = withBook(filename, book => book.submission(id));
+    const student = submission.session?.profile?.name || '';
     let authority, version, gradingToolchains = [], gradingEnvironments = null;
     if (currentCriteria) {
       const saved = openWorkspace(filename);
@@ -77,7 +78,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
         version = deployment?.manifest?.metadata?.contentVersion ?? null;
       } finally { store.close(); }
     }
-    const result = await withOfficialGrading(() => verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria, gradingToolchains, gradingEnvironments, captureEnvironment }),
+    const result = await withOfficialGrading(() => verifySubmission(submission, authority, { toolchains: getToolchains(), judgeExternal, databaseFor, currentCriteria, gradingToolchains, gradingEnvironments, captureEnvironment, onProblem: problem => report({ student, problem }) }),
       { confirmLimitedExternal: options => confirmLimitedExternal(filename, authority, options),
         withOfficialDatabase: (process.env.CLASSTIME_GRADING_MYSQL==='1'||process.env.CLASSTIME_GRADING_MSSQL==='1') ? (problem,task) => {
           const engine=problem.externalIde?.database?.engine;
@@ -186,6 +187,11 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     if (choice.canceled) return null;
     return importResults(event, filename, choice.filePaths);
   }));
+  // One submission can take minutes (time limits, builds), so the page also hears which problem is being graded.
+  const notifyVerification = (event, payload) => {
+    if (!event?.sender || event.sender.isDestroyed?.()) return;
+    try { event.sender.send('teacher:verification', payload); } catch {}
+  };
   async function importResults(event, filename, paths) {
     const workspaceId = openWorkspace(filename).workspace.id;
     processing++;
@@ -206,15 +212,15 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
           if (!added.duplicate) {
             changed = true;
             try {
-              queue = queue.catch(() => {}).then(() => verify(filename, added.id));
-              const verified = await queue; added.verificationStatus = verified.status;
+              queue = queue.catch(() => {}).then(() => verify(filename, added.id, false, undefined, detail => notifyVerification(event, { completed: results.length, total: Math.min(paths.length, 300), ...detail })));
+              const verified = await queue; added.verificationStatus = verified.status; added.scoreBreakdown = verified.scoreBreakdown;
             } catch (error) {
               added.verificationStatus = 'pending-verification'; added.verificationError = error.message;
             }
           }
           results.push(added);
         } catch (error) { results.push({ filename: selected, error: error.message }); }
-        if (event.sender && !event.sender.isDestroyed()) event.sender.send('teacher:verification', { completed: results.length, total: Math.min(paths.length, 300) });
+        notifyVerification(event, { completed: results.length, total: Math.min(paths.length, 300) });
       }
       for (const selected of skipped) results.push({ filename: selected, error: `한 번에 ${300}개까지만 가져옵니다. 나머지는 다시 선택해 주세요.` });
       if (changed) {
@@ -240,11 +246,11 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     return { path: target };
   }));
   ipcMain.handle('teacher:verification-history', (_e, p) => withBook(workspaceApi.getFilename(), book => book.history(p?.id)));
-  ipcMain.handle('teacher:regrade', async (_e, p) => {
+  ipcMain.handle('teacher:regrade', async (event, p) => {
     const filename = workspaceApi.getFilename(); processing++; queue = queue.catch(() => {}).then(async () => {
       if (p?.workspaceId !== undefined && openWorkspace(filename).workspace.id !== p.workspaceId) throw new Error('워크스페이스가 바뀌었습니다. 재채점 대상을 다시 선택하세요.');
       protect(filename, false, true);
-      const result = await verify(filename, p?.id, p?.currentCriteria === true, p?.revision);
+      const result = await verify(filename, p?.id, p?.currentCriteria === true, p?.revision, detail => notifyVerification(event, { completed: 0, total: 1, ...detail }));
       const warning = checkpoint(filename);
       return warning ? { ...result, warning } : result;
     }).finally(() => { processing--; }); return queue;
@@ -274,13 +280,11 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
         for (const id of ids) {
           if (event?.sender?.isDestroyed?.() || workspaceApi.getFilename() !== filename) break;
           try {
-            const result = await verify(filename, id, payload.currentCriteria === true, payload.revision);
+            const result = await verify(filename, id, payload.currentCriteria === true, payload.revision, detail => notifyVerification(event, { completed: results.length, total: ids.length, ...detail }));
             results.push({ id, status: result.status }); dirty++;
           } catch (error) { results.push({ id, error: error.message }); }
           if ((dirty >= 10 && !warning) || (dirty && Date.now() - lastCheckpoint >= 60_000)) saveCheckpoint();
-          if (event?.sender && !event.sender.isDestroyed?.()) {
-            try { event.sender.send('teacher:verification', { completed: results.length, total: ids.length }); } catch {}
-          }
+          notifyVerification(event, { completed: results.length, total: ids.length });
         }
       } finally { saveCheckpoint(); }
       return { results, remaining: ids.length - results.length, warning };

@@ -3,6 +3,7 @@
 // Contract: docs/backend/CLOUD_LEARNING_GRADING_IPC.md 3 · API: docs/backend/LEARNING_SUBMISSION_API_CONTRACT.md 1.2.
 const { createHash, randomUUID } = require('node:crypto');
 const { CloudError } = require('../errors.cjs');
+const { mapPool } = require('../pool.cjs');
 const { createStorageClient } = require('../sync/storage-client.cjs');
 const { createGradingClient, sanitizeGradebook, BATCH_LIMIT } = require('./client.cjs');
 const {
@@ -183,9 +184,8 @@ function createCloudGradingService({
     }
     if (manifest.workspaceId && manifest.workspaceId !== cloudWorkspaceId) throw new CloudError('integrity_mismatch');
     if (manifest.files.length > MAX_FILES) throw new CloudError('file_too_large');
-    const files = [];
     let total = 0;
-    for (const entry of manifest.files) {
+    const files = await mapPool(manifest.files, async entry => {
       const path = safePath(entry?.path);
       if (!path || !SHA256.test(entry?.sha256 || '')) throw new CloudError('integrity_mismatch');
       let buffer;
@@ -200,14 +200,14 @@ function createCloudGradingService({
       if (buffer.length > MAX_FILE_BYTES) throw new CloudError('file_too_large');
       total += buffer.length;
       if (total > MAX_TOTAL_BYTES) throw new CloudError('file_too_large');
-      files.push({
+      return {
         fileId: typeof entry.fileId === 'string' ? entry.fileId.slice(0, 200) : null,
         path,
         content: buffer.toString('utf8'),
         sha256: entry.sha256,
         origin: ORIGINS.has(entry.origin) ? entry.origin : 'student'
-      });
-    }
+      };
+    });
     const result = {
       manifest: {
         problemId: typeof manifest.problemId === 'string' ? manifest.problemId : null,

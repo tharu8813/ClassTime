@@ -49,8 +49,18 @@ async function readLesson(buffer) {
   if (buffer.subarray(0, 16).toString('ascii') === 'SQLite format 3\0') {
     throw new Error('이 파일은 선생님의 작업 원본(.classworkspace)입니다. 선생님이 [학생용 수업 파일 만들기]로 만든 .classtime 파일을 열어 주세요.');
   }
-  if (buffer[0] === 31 && buffer[1] === 139) return { ...(await readDistribution(buffer)), recoveryKey: null, legacy: true };
-  const workspace = migrateLesson(buffer.toString('utf8').replace(/^﻿/, ''));
+  if (buffer[0] === 31 && buffer[1] === 139) {
+    try { return { ...(await readDistribution(buffer)), recoveryKey: null, legacy: true }; }
+    catch (error) {
+      if (await readSubmission(buffer).then(() => true, () => false)) {
+        throw new Error('선생님께 보내는 제출 파일(.classresult)입니다. 문제를 풀려면 수업 파일(.classtime)을 선택하세요.');
+      }
+      throw error;
+    }
+  }
+  const json = buffer.toString('utf8').replace(/^﻿/, '');
+  try { JSON.parse(json); } catch { throw new Error('수업 파일이 아니거나 손상된 파일입니다. 선생님께 받은 .classtime 파일을 다시 선택하세요.'); }
+  const workspace = migrateLesson(json);
   for (const l of workspace.lessons) for (const p of l.problems) p.teacherNotes = '';
   const digest = sha(JSON.stringify(workspace));
   return { workspace, distribution: { id: `legacy-${digest}`, contentHash: digest, metadata: { workspaceId: workspace.id, contentVersion: 1 } }, recoveryKey: null, legacy: true };
@@ -59,7 +69,7 @@ async function readLesson(buffer) {
 function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () => ({}), externalIde = null, db = null, { keyring = null, kdf, documents = userData, shell = null } = {}) {
   const files = createStudentFiles({ userData, keyring, ...(kdf ? { kdf } : {}) });
   let doc = null, execution = null, submitting = false, resetting = false, sender = null, syncing = Promise.resolve(), launchPath = null;
-  let ideEdit = null;
+  let ideEdit = null, approvedUpdate = null;
   // Paths the renderer may open: chosen in a dialog, passed on the command line, or in the recent list.
   const allowed = new Set();
   const allow = filename => { allowed.add(path.resolve(filename).toLowerCase()); return path.resolve(filename); };
@@ -87,6 +97,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
   };
   const info = () => doc && { path: doc.filename, title: doc.data.session.workspace.title, profile: doc.profile,
     remembered: files.isRemembered(doc), canRemember: files.canRemember(), canRecover: !!doc.header.student.recovery };
+  const accountOnly = profile => profile.grade === '-' && profile.className === '-' && profile.number === '-';
   const opened = () => ({ session: display(requireSession()), file: info() });
 
   // ---- C5: Eclipse / Visual Studio project folders ------------------------------------------
@@ -347,6 +358,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       }
       case 'inspect': return files.inspect(checkPath(p.path));
       case 'update-target': {
+        approvedUpdate = null;
         const incoming = await files.inspect(checkPath(p.path));
         if (incoming.state !== 'fresh') return null;
         const current = doc?.workspaceId === incoming.workspaceId ? info() : null;
@@ -354,9 +366,11 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
         if (!target) return null;
         const existing = await files.inspect(target.path).catch(() => null);
         if (existing?.state !== 'locked' || existing.workspaceId !== incoming.workspaceId) return null;
-        const { response } = await dialog.showMessageBox({ type: 'question', message: '기존 학습을 이어서 할까요?',
-          detail: `학습 파일: ${existing.path}\n기존 v${existing.contentVersion ?? '미상'} · 받은 수업 v${incoming.contentVersion ?? '미상'}\n코드와 진도를 유지하면서 받은 수업을 적용할 수 있습니다.`,
+        const { response } = await dialog.showMessageBox({ type: 'question', message: '이 PC에 같은 수업의 학습 파일이 있습니다. 이어서 할까요?',
+          detail: `기존 학습 파일: ${existing.path}\n기존 수업 v${existing.contentVersion ?? '미상'} → 받은 수업 v${incoming.contentVersion ?? '미상'}\n\n· 기존 학습 이어가기: 코드와 진도를 그대로 두고 받은 수업을 적용합니다. 적용 전 상태는 [학습 기록]의 [복원 및 이관]에서 되돌릴 수 있습니다.\n· 새 학습 시작: 받은 파일로 처음부터 시작합니다. 다른 학생이면 이쪽을 고르세요.`,
           buttons: ['기존 학습 이어가기', '새 학습 시작', '취소'], defaultId: 0, cancelId: 2 });
+        // Continuing already means applying this lesson to that file, so the import does not ask again.
+        if (response === 0) approvedUpdate = { incoming: incoming.path, target: existing.path, contentVersion: incoming.contentVersion };
         return response === 0 ? { existing, current: !!current } : { canceled: response !== 1 };
       }
       case 'setup': {
@@ -393,7 +407,9 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       }
       case 'close': await closeDoc(); return true;
       case 'forget': await files.forgetRecent(checkPath(p.path)); return files.recent();
-      case 'remember-login': await files.rememberLogin(requireDoc(), p.remember === true); return info();
+      // An online lesson's password is random and known to nobody: dropping the saved login would lock the student out.
+      case 'remember-login': if (p.remember !== true && accountOnly(requireDoc().profile)) throw new Error('온라인 강의는 로그인한 계정으로 열리므로 저장된 로그인을 지울 수 없습니다.');
+        await files.rememberLogin(requireDoc(), p.remember === true); return info();
       case 'change-password': {
         requireIdle(); const target = requireDoc();
         await classtimeFile.unlockWithPassword(classtimeFile.parse(target.encode()), target.profile.name, p.current);
@@ -469,7 +485,8 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     if (payload.targetPath && !sameFile(previous.filename, checkPath(payload.targetPath))) throw new Error('열린 학습 파일이 바뀌었습니다. 다시 시도하세요.');
     const buffer = await readRegularFile(filename, classtimeFile.MAX_FILE_SIZE);
     sameView(previous);
-    return updateLesson(event, { buffer });
+    const approved = approvedUpdate; approvedUpdate = null;
+    return updateLesson(event, { buffer, approved: approved && sameFile(approved.incoming, filename) && sameFile(approved.target, previous.filename) ? approved : null });
   });
   async function updateLesson(event, dropped) {
     requireIdle(); const previous = requireDoc();
@@ -482,8 +499,9 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     if (!incoming.legacy && incoming.distribution.metadata.contentVersion < existing.distribution.metadata.contentVersion) {
       throw new Error('현재 수업보다 이전 버전입니다. 선생님이 배포한 최신 파일을 선택하세요.');
     }
-    const decision = await dialog.showMessageBox({ type: 'question', buttons: ['업데이트', '취소'], defaultId: 1, cancelId: 1,
-      message: '받은 수업을 적용할까요?', detail: `학습 파일: ${previous.filename}\n기존 v${existing.distribution.metadata.contentVersion} → 받은 수업 v${incoming.distribution.metadata.contentVersion}\n코드와 진도는 유지됩니다. 업데이트 전 상태는 [작업 기록]에서 되돌릴 수 있습니다.` });
+    const agreed = chosen.approved && chosen.approved.contentVersion === incoming.distribution.metadata.contentVersion;
+    const decision = agreed ? { response: 0 } : await dialog.showMessageBox({ type: 'question', buttons: ['수업 적용', '취소'], defaultId: 1, cancelId: 1,
+      message: '받은 수업을 적용할까요?', detail: `학습 파일: ${previous.filename}\n기존 v${existing.distribution.metadata.contentVersion} → 받은 수업 v${incoming.distribution.metadata.contentVersion}\n코드와 진도는 유지됩니다. 업데이트 전 상태는 [학습 기록]의 [복원 및 이관]에서 되돌릴 수 있습니다.` });
     if (decision.response !== 0) return null;
     sameView(previous);
     const session = updateSession(requireSession(), incoming.workspace, incoming.distribution);
@@ -751,7 +769,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
       ? `\n제출 버전 ${imported.session.distribution.metadata.contentVersion} → 현재 수업 버전 ${installed.distribution.metadata.contentVersion}\n현재 수업의 설정을 유지하며 코드를 옮깁니다. 삭제된 문제는 보관하고 시작 코드 충돌은 표시합니다.` : '';
     const signerNotice = imported.signer ? '' : '\n이전 버전에서 만든 제출 파일이라 누가 만들었는지 확인할 수 없습니다.';
     const confirmation = await dialog.showMessageBox({ type: 'warning', buttons: ['복원', '취소'], defaultId: 1, cancelId: 1,
-      message: '제출 파일의 코드와 진도로 되돌릴까요?', detail: `수업: ${imported.session.workspace.title}${versionNotice}${signerNotice}\n지금 상태는 [작업 기록]에서 되돌릴 수 있습니다.` });
+      message: '제출 파일의 코드와 진도로 되돌릴까요?', detail: `수업: ${imported.session.workspace.title}${versionNotice}${signerNotice}\n지금 상태는 [학습 기록]의 [복원 및 이관]에서 되돌릴 수 있습니다.` });
     if (confirmation.response !== 0) return null;
     sameView(target);
     const existing = requireSession();
