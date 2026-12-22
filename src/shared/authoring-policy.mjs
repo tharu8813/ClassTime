@@ -6,7 +6,7 @@ export const PROGRAM_DEFAULTS = Object.freeze({ attemptLimit: 10, exhaustionActi
 // Same rule as normalizeSettings mainClass in core/workspace.cjs.
 const JAVA_CLASS = /^(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*$/;
 /** Marks a field invalid (native validity blocks a dialog's submit) and shows the reason under it. */
-function flag(field, message) {
+export function flag(field, message) {
   field.input.setCustomValidity?.(message);
   field.input.setAttribute?.('aria-invalid', message ? 'true' : 'false');
   if (!field.warning) { if (!message) return; field.warning = el('span', 'field-warning', ''); field.warning.setAttribute?.('role', 'alert'); field.wrap.append(field.warning); }

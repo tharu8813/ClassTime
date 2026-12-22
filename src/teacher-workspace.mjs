@@ -6,7 +6,7 @@ import { createCodeWorkbench } from './shared/code-workbench.mjs';
 import { readIdeSettings, writeIdeSettings } from './shared/ide-settings.mjs';
 import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
 import { openAppSettings } from './shared/app-settings.mjs';
-import { authoringPolicy, PROGRAM_DEFAULTS } from './shared/authoring-policy.mjs';
+import { authoringPolicy, PROGRAM_DEFAULTS, flag as markField } from './shared/authoring-policy.mjs';
 import { renderExternalIdeOptions, describeResult } from './shared/external-ide.mjs';
 import { renderGuiScenarioEditor, renderRequiredControls, guiForms } from './shared/gui-scenario.mjs';
 import { createProblemRunApi, createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
@@ -938,6 +938,14 @@ export async function flushWorkspace(reason = 'autosave') {
   return persist(reason);
 }
 window.__classtimeFlush = async (close = true) => { await flushWorkspace(); if (close) closing = true; };
+// Same limits as the test checks in core/workspace.cjs normalizeWorkspace.
+const QUALIFIED_NAME = /^(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*$/;
+export function testFieldIssue(key, value) {
+  if (key === 'input' || key === 'expectedOutput') return value.length > 10000 ? `10,000자 이하로 입력하세요(현재 ${value.length.toLocaleString('ko-KR')}자).` : null;
+  if (key === 'className') return value.length <= 200 && QUALIFIED_NAME.test(value) ? null : '패키지를 포함한 이름을 입력하세요(예: Main, app.Solution).';
+  if (key === 'methodName') return value.length <= 100 && /^[A-Za-z_$][\w$]*$/.test(value) ? null : '메서드·함수 이름을 영문·숫자·_로 입력하세요.';
+  return null;
+}
 function edit(host, title, value, change) {
   const field = labeled(title, value);
   field.input.maxLength = 150;
@@ -3177,7 +3185,15 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             continue;
           }
           const multi = test.type === 'console';
-          const f = labeled(title, test[key], multi); f.input.addEventListener('input', () => { test[key] = f.input.value; problem.gradingVersion++; changed(); });
+          const f = labeled(title, test[key], multi);
+          f.input.addEventListener('input', () => {
+            // A value the workspace refuses (half-typed "app.", a pasted 20,000-line output) would fail every
+            // later autosave. Keep the last valid one until the field is fixed.
+            const problemText = testFieldIssue(key, f.input.value);
+            markField(f, problemText ? `${problemText} 고칠 때까지 이전 값을 씁니다.` : '');
+            if (problemText) return;
+            test[key] = f.input.value; problem.gradingVersion++; changed();
+          });
           if (multi) { f.input.spellcheck = false; f.input.classList?.add('code-input'); f.input.rows = 4; io.append(f.wrap); if (key === 'expectedOutput') expectedField = f.input; } else body.append(f.wrap);
         }
         // C5: DB state check after the student's program ran (external-IDE DB problems).

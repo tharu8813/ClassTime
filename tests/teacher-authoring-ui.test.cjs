@@ -496,3 +496,25 @@ test('배포 취소·실패·재시도와 검토 중 편집 변경을 구분하�
   await click(button('학생 화면 미리보기')); assert.deepEqual(previews, ['p', 'p']);
   previewResolve(); await flushWorkspace();
 });
+
+test('테스트 입력 칸은 워크스페이스가 거부하는 값을 저장 대상에 넣지 않는다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage };
+  t.after(() => Object.assign(global, original));
+  global.document = { createElement: tag => new Element(tag) };
+  global.window = { addEventListener() {}, classTime: { invoke: async () => [] } };
+  const { testFieldIssue } = await import('../src/teacher-workspace.mjs?test-field');
+  assert.equal(testFieldIssue('input', 'x'.repeat(10000)), null);
+  assert.match(testFieldIssue('expectedOutput', 'x'.repeat(10001)), /10,000자/);
+  assert.match(testFieldIssue('className', 'app.'), /패키지/);
+  assert.equal(testFieldIssue('className', 'app.Solution'), null);
+  assert.equal(testFieldIssue('className', 'package.solution'), null);
+  assert.match(testFieldIssue('methodName', 'solve()'), /메서드/);
+  assert.equal(testFieldIssue('methodName', 'solve'), null);
+  // Whatever the field lets through, the workspace accepts.
+  const { normalizeWorkspace } = require('../core/workspace.cjs');
+  const w = createWorkspace();
+  w.lessons = [{ id: 'l', title: '수업', settings: {}, problems: [{ id: 'p', title: '문제', description: '', type: 'method', points: 10, settings: { language: 'java' },
+    files: [{ id: 'f', path: 'Main.java', content: 'class Main {}', readOnly: false }],
+    tests: [{ id: 't', type: 'method', weight: 1, required: true, className: 'app.Solution', methodName: 'solve', arguments: [], expected: null, isStatic: true, expectedException: '' }] }] }];
+  assert.doesNotThrow(() => normalizeWorkspace(w));
+});
