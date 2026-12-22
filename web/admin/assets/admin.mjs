@@ -85,6 +85,7 @@ function environmentLabel(base) {
 
 let auth = null;
 let expiryTimer = null;
+let pendingReply = { fingerprint: '', key: '' };
 
 class AdminApiError extends Error {
   constructor(message, status) {
@@ -199,16 +200,24 @@ async function adminFetch(path, options = {}) {
 }
 
 // 버튼을 잠근 채 요청하고, 성공하면 onDone을 부른다. 같은 버튼의 중복 요청을 막는다.
-function runAction(button, task, { confirmText, onDone, success } = {}) {
-  if (confirmText && !globalThis.confirm(confirmText)) return;
+// success가 함수면 결과를 받아 { text, kind }를 돌려준다(일부만 불러온 경우 등). onError는 화면 되돌리기용.
+function runAction(button, task, { confirmText, onDone, success, onError } = {}) {
+  if (confirmText && !globalThis.confirm(confirmText)) {
+    onError?.();
+    return;
+  }
   if (button) button.disabled = true;
   Promise.resolve()
     .then(task)
     .then(async (result) => {
-      if (success) setStatus(success, 'ok');
+      const done = typeof success === 'function' ? success(result) : success ? { text: success, kind: 'ok' } : null;
+      if (done?.text) setStatus(done.text, done.kind);
       if (onDone) await onDone(result);
     })
-    .catch((err) => setStatus(err.message, 'error'))
+    .catch((err) => {
+      onError?.(err);
+      setStatus(err.message, 'error');
+    })
     .finally(() => {
       if (button && button.isConnected) button.disabled = false;
     });
@@ -374,7 +383,12 @@ function renderComponents(components) {
               method: 'PATCH',
               body: JSON.stringify({ status: select.value }),
             }),
-          { success: `${comp.name}: ${label('componentStatus', select.value)}`, onDone: loadAllPanels },
+          {
+            success: `${comp.name}: ${label('componentStatus', select.value)}`,
+            onDone: loadAllPanels,
+            // 저장하지 못했으면 선택 상자를 서버 값으로 되돌린다(바뀐 것처럼 보이지 않게).
+            onError: () => { select.value = comp.status; },
+          },
         ),
       );
       const field = el('div', 'ops-field');
@@ -557,37 +571,61 @@ function supportQuery() {
   return status ? `?status=${encodeURIComponent(status)}` : '';
 }
 
+// 콘솔이 한 번에 불러오는 화면. 한 곳이 실패해도 나머지는 보여 준다(오류 로그 하나 때문에 로그인이 막히지 않게).
+const PANEL_LOADS = [
+  ['개요', () => adminFetch('/v1/admin/overview'), (res) => renderOverview(res.data)],
+  ['운영 플래그', () => adminFetch('/v1/admin/feature-flags'), (res) => renderFlags(res.data || [])],
+  ['구성 요소', () => adminFetch('/v1/admin/components'), (res) => renderComponents(res.data || [])],
+  ['장애', () => adminFetch('/v1/admin/incidents'), (res) => renderIncidents(res.data || [])],
+  ['공지', () => adminFetch('/v1/admin/announcements'), (res) => renderAnnouncements(res.data || [])],
+  ['고객 문의', () => adminFetch(`/v1/admin/support-tickets${supportQuery()}`), (res) => renderTickets(res.data || [])],
+  ['탈퇴·개인정보', () => adminFetch('/v1/admin/privacy-requests'), (res) => renderPrivacy(res.data || [])],
+  ['오류 로그', () => adminFetch('/v1/admin/errors'), (res) => renderErrors(res.data || [])],
+  ['감사 로그', () => adminFetch('/v1/admin/audit-logs'), (res) => renderAudit(res)],
+  ['계정', () => loadUsers(), () => {}],
+];
+
+/**
+ * 화면별 결과를 모은다. 인증(401)·권한(403) 오류나 모두 실패한 경우는 fatal로 돌려 세션 처리를 맡기고,
+ * 그 밖의 실패는 이름만 모아 알린다.
+ * @param {PromiseSettledResult<unknown>[]} results
+ * @param {string[]} names
+ */
+function summarizePanelLoads(results, names) {
+  const rejected = results.map((r, i) => (r.status === 'rejected' ? { name: names[i], error: r.reason } : null)).filter(Boolean);
+  const authError = rejected.find((r) => r.error instanceof AdminApiError && (r.error.status === 401 || r.error.status === 403));
+  const fatal = authError?.error || (rejected.length && rejected.length === results.length ? rejected[0].error : null);
+  return { fatal, failed: rejected.map((r) => r.name) };
+}
+
 async function loadAllPanels() {
   setConnection('busy', '불러오는 중');
-  try {
-    const [overview, flags, components, incidents, announcements, tickets, privacy, errors, audits] = await Promise.all([
-      adminFetch('/v1/admin/overview'),
-      adminFetch('/v1/admin/feature-flags'),
-      adminFetch('/v1/admin/components'),
-      adminFetch('/v1/admin/incidents'),
-      adminFetch('/v1/admin/announcements'),
-      adminFetch(`/v1/admin/support-tickets${supportQuery()}`),
-      adminFetch('/v1/admin/privacy-requests'),
-      adminFetch('/v1/admin/errors'),
-      adminFetch('/v1/admin/audit-logs'),
-    ]);
-    renderOverview(overview.data);
-    renderFlags(flags.data || []);
-    renderComponents(components.data || []);
-    renderIncidents(incidents.data || []);
-    renderAnnouncements(announcements.data || []);
-    renderTickets(tickets.data || []);
-    renderPrivacy(privacy.data || []);
-    renderErrors(errors.data || []);
-    renderAudit(audits);
-    await loadUsers();
-    setConnected(true);
-    setConnection('ok', '연결됨');
-  } catch (err) {
+  const results = await Promise.allSettled(PANEL_LOADS.map(([, load]) => load()));
+  const outcome = summarizePanelLoads(results, PANEL_LOADS.map(([name]) => name));
+  if (outcome.fatal) {
     setConnection('error', '연결 오류');
-    throw err;
+    throw outcome.fatal;
   }
+  results.forEach((r, i) => {
+    if (r.status === 'fulfilled') PANEL_LOADS[i][2](r.value);
+  });
+  setConnected(true);
+  if (outcome.failed.length) {
+    setConnection('error', '일부 오류');
+    setStatus(partialLoadText(outcome.failed), 'error');
+  } else {
+    setConnection('ok', '연결됨');
+  }
+  return outcome;
 }
+
+function partialLoadText(failed) {
+  return `불러오지 못한 화면이 있습니다: ${failed.join(', ')}. [새로 고침]으로 다시 시도하세요.`;
+}
+
+// 로그인·새로 고침 성공 알림. 일부 화면이 실패했으면 그 안내를 덮어쓰지 않는다.
+const loadedStatus = (text) => (outcome) =>
+  outcome?.failed?.length ? { text: partialLoadText(outcome.failed), kind: 'error' } : { text, kind: 'ok' };
 
 async function loadTickets() {
   const res = await adminFetch(`/v1/admin/support-tickets${supportQuery()}`);
@@ -645,6 +683,12 @@ function userStatus(user) {
   return { text: '-', tone: '' };
 }
 
+// 표시 이름이 비어 있는 계정도 확인 창·알림에 "undefined"가 나오지 않게 한다.
+function userLabel(user) {
+  const name = typeof user?.displayName === 'string' ? user.displayName.trim() : '';
+  return name || `(이름 없음 · ${shortId(user?.id)})`;
+}
+
 function userRow(user) {
   const row = el('tr');
   row.dataset.userId = user.id;
@@ -653,7 +697,7 @@ function userRow(user) {
   idLine.append(
     el('span', 'ops-mono ops-muted', shortId(user.id)),
     button('ID 복사', (node) =>
-      runAction(node, () => navigator.clipboard.writeText(user.id), { success: `${user.displayName}의 ID를 복사했습니다.` }), 'quiet ops-btn-xs'),
+      runAction(node, () => navigator.clipboard.writeText(user.id), { success: `${userLabel(user)}의 ID를 복사했습니다.` }), 'quiet ops-btn-xs'),
   );
   name.append(el('strong', '', user.displayName || '(이름 없음)'), idLine);
   name.title = user.id;
@@ -676,9 +720,9 @@ function userRow(user) {
         }),
       {
         confirmText: suspend
-          ? `${user.displayName} 계정의 이용을 제한합니다. 로그인한 세션도 끊깁니다. 계속할까요?`
-          : `${user.displayName} 계정의 제한을 해제할까요?`,
-        success: `${user.displayName}: ${suspend ? '이용 제한' : '제한 해제'}`,
+          ? `${userLabel(user)} 계정의 이용을 제한합니다. 로그인한 세션도 끊깁니다. 계속할까요?`
+          : `${userLabel(user)} 계정의 제한을 해제할까요?`,
+        success: `${userLabel(user)}: ${suspend ? '이용 제한' : '제한 해제'}`,
         onDone: () => loadUsers(),
       },
     );
@@ -804,8 +848,9 @@ async function signInAndLoad() {
     setConnection('error', '로그인 실패');
     throw new Error(AUTH_MESSAGES[result.code] || AUTH_MESSAGES.unavailable);
   }
+  let outcome;
   try {
-    await loadAllPanels();
+    outcome = await loadAllPanels();
   } catch (err) {
     // 학생·일반 계정 등 운영자가 아니면 서버가 403으로 거부한다. 세션을 바로 끝낸다.
     const denied = err instanceof AdminApiError && err.status === 403;
@@ -814,6 +859,7 @@ async function signInAndLoad() {
     throw err;
   }
   showSignedIn(auth.session());
+  return outcome;
 }
 
 function resetPanels() {
@@ -888,7 +934,7 @@ function init() {
 
   document.getElementById('login-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
-    runAction(document.getElementById('btn-login'), signInAndLoad, { success: '로그인했습니다.' });
+    runAction(document.getElementById('btn-login'), signInAndLoad, { success: loadedStatus('로그인했습니다.') });
   });
 
   document.getElementById('btn-logout')?.addEventListener('click', () => {
@@ -896,7 +942,7 @@ function init() {
   });
 
   document.getElementById('btn-refresh')?.addEventListener('click', (e) => {
-    runAction(e.currentTarget, loadAllPanels, { success: '새로 고쳤습니다.' });
+    runAction(e.currentTarget, loadAllPanels, { success: loadedStatus('새로 고쳤습니다.') });
   });
 
   document.getElementById('btn-collect-usage')?.addEventListener('click', (e) => {
@@ -1021,7 +1067,10 @@ function init() {
     const id = state.activeTicketId;
     const visibility = document.getElementById('admin-reply-vis')?.value || 'customer';
     const body = document.getElementById('admin-reply-body')?.value.trim() || '';
-    const idempotencyKey = crypto.randomUUID();
+    // 실패한 답변을 같은 내용으로 다시 보내면 같은 키를 써서 서버가 이미 받은 답변이 두 번 등록되지 않게 한다.
+    const fingerprint = JSON.stringify([id, visibility, body]);
+    if (pendingReply.fingerprint !== fingerprint) pendingReply = { fingerprint, key: crypto.randomUUID() };
+    const idempotencyKey = pendingReply.key;
     runAction(
       form.querySelector('button[type="submit"]'),
       () =>
@@ -1033,6 +1082,7 @@ function init() {
       {
         success: visibility === 'internal' ? '내부 메모를 남겼습니다.' : '답변을 등록했습니다.',
         onDone: () => {
+          pendingReply = { fingerprint: '', key: '' };
           form.reset();
           return loadAdminTicket(id);
         },
@@ -1045,4 +1095,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('DOMContentLoaded', init);
 }
 
-export { formatBytes, featureFlagAction, formatDateTime, environmentLabel, label, tone, PRIVACY_NEXT, passwordResetUrl, usersQuery, userStatus };
+export { summarizePanelLoads, userLabel, AdminApiError, formatBytes, featureFlagAction, formatDateTime, environmentLabel, label, tone, PRIVACY_NEXT, passwordResetUrl, usersQuery, userStatus };
