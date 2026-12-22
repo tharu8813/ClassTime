@@ -6,7 +6,7 @@ import './shared/context-menu.css';
 import { renderTeacherWorkspace, flushWorkspace, withWorkspaceSwitch, disposeWorkspaceEditor, hasOpenWorkspace, onWorkspaceStateChange, aiWorkspaceContext, applyAiWorkspace,
   saveAiWorkspace, restoreAiWorkspace, checkAiWorkspaceTarget, revealAiWorkspaceTarget, setOpenedWorkspace, setPreferOnline,
   onlineManageContext, notePublication } from './teacher-workspace.mjs';
-import { renderOnlineManage, ONLINE_MANAGE_PAGES, ONLINE_MANAGE_LABELS } from './teacher-online-manage.mjs';
+import { renderOnlineManage, leaveManageModeOnClose, ONLINE_MANAGE_PAGES, ONLINE_MANAGE_LABELS } from './teacher-online-manage.mjs';
 import { createAiAssistant } from './shared/ai-assistant.mjs';
 import { renderGradebook, disposeGradebook, GRADEBOOK_PAGES } from './teacher-gradebook.mjs';
 import { renderReviewWindow } from './teacher-review.mjs';
@@ -49,7 +49,10 @@ function updateClioVisibility(open = hasOpenWorkspace()) {
   if (clioLauncher) clioLauncher.hidden = !open;
   if (!open) assistant?.close?.();
 }
-onWorkspaceStateChange(open => { updateGradebookTab(open); updateClioVisibility(open); assistant?.refreshScope(); });
+onWorkspaceStateChange(open => {
+  updateGradebookTab(open); updateClioVisibility(open); assistant?.refreshScope();
+  if (ide && leaveManageModeOnClose(mode, open)) { mode = 'workspace'; layout(); }
+});
 function layout() {
   disposeWorkspaceEditor();
   disposeGradebook();

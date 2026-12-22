@@ -1098,3 +1098,26 @@ test('import progress counts confirmed blobs and ignores unrelated transfers', a
   finishImport({ok:true, cloudWorkspaceId:'test'});
   assert.equal((await promise).ok,true);
 });
+
+// 강의 운영 draws the IDE without the workspace page, so the page redraw that used to report the close never ran:
+// the online pages kept working on a lecture another account had just closed.
+test('closing a lecture while the workspace page is not drawn still tells the mode switch', async t => {
+  installDom(t, async (channel, payload) => {
+    if (channel === 'workspace:save') return { workspace: payload.workspace, revision: payload.revision + 1 };
+    return { ok: true };
+  });
+  const { closeWorkspace, setOpenedWorkspace, onWorkspaceStateChange, hasOpenWorkspace } = await import('../src/teacher-workspace.mjs');
+  const { leaveManageModeOnClose } = await import('../src/teacher-online-manage.mjs');
+  await closeWorkspace({ force: true });
+  const reports = [];
+  onWorkspaceStateChange(open => reports.push(open));
+  t.after(() => onWorkspaceStateChange(null));
+  setOpenedWorkspace({ workspace: createWorkspace('온라인 강의'), revision: 1, cloud: { workspaceId: 'ws-cloud-1' } });
+  assert.equal(hasOpenWorkspace(), true);
+  assert.equal(await closeWorkspace({ force: true }), true);
+  // (A workspace page another test left drawn may report it too: once or twice, always closed.)
+  assert.ok(reports.length >= 1 && reports.every(open => open === false), JSON.stringify(reports));
+  assert.equal(leaveManageModeOnClose('gradebook', false), true, '강의 운영/성적 관리 → back to the workspace');
+  assert.equal(leaveManageModeOnClose('gradebook', true), false);
+  assert.equal(leaveManageModeOnClose('workspace', false), false, 'the workspace view redraws itself');
+});

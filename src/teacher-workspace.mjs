@@ -150,6 +150,8 @@ export async function closeWorkspace({ force = false } = {}) {
   refreshPublishBadge();
   status('워크스페이스를 닫았습니다.');
   rerenderWorkspace();
+  // Outside the workspace view the redraw above does not run; 강의 운영 must still learn the lecture is gone.
+  workspaceStateListener?.(false);
   return true;
 }
 let activeProblem = null, workbench = null, referenceBench = null, teacherRun = null;
