@@ -53,6 +53,15 @@ export function parsePageLimit(raw: string | undefined): number {
   return n;
 }
 
+/**
+ * A timestamp read back from a page cursor. Cursors come from the client, so the value is checked before it reaches a
+ * PostgREST filter or an RPC argument: only timestamp characters (no `,` `(` `)` that would change an `or=(...)` filter)
+ * and a parsable date, otherwise 400 `invalid_cursor` instead of an upstream error.
+ */
+export const CursorTimestamp = z.string().max(40).regex(/^\d{4}-\d{2}-\d{2}[T ][\d:.]+(?:Z|[+-]\d{2}(?::?\d{2})?)?$/)
+  .refine((value) => !Number.isNaN(Date.parse(value.replace(' ', 'T')
+    .replace(/([+-]\d{2})(\d{2})$/, '$1:$2').replace(/([+-]\d{2})$/, '$1:00'))));
+
 export function encodeCursor(payload: unknown): string {
   const json = JSON.stringify(payload);
   const bytes = new TextEncoder().encode(json);

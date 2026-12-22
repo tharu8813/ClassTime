@@ -4,7 +4,7 @@ import { AnnouncementCreate, Uuid } from '../../../../packages/api-contract/src/
 import { dbContext } from '../db/context.ts';
 import { createAnnouncement, listAnnouncements, reviewListAnnouncements, withdrawAnnouncement } from '../db/announcements.ts';
 import { readJsonBody } from '../http/body.ts';
-import { decodeCursor, encodeCursor, parsePageLimit, parseUuidParam } from '../http/headers.ts';
+import { CursorTimestamp, decodeCursor, encodeCursor, parsePageLimit, parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import { requireClassroomOwner, assertMixedReadOwnerAgreement } from '../middleware/classroom-owner.ts';
 import { requireReviewStaff } from '../middleware/review-staff-access.ts';
@@ -20,7 +20,7 @@ import type { AppEnv } from '../context.ts';
  */
 
 
-const AnnouncementCursor = z.strictObject({ createdAt: z.string(), id: Uuid });
+const AnnouncementCursor = z.strictObject({ createdAt: CursorTimestamp, id: Uuid });
 
 /** Shared routes; review mode is chosen only by isolated app construction. */
 export function createAnnouncementRoutes(review = false): Hono<AppEnv> {

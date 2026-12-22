@@ -40,7 +40,7 @@ import {
 } from '../db/workspaces.ts';
 import { ApiError } from '../errors.ts';
 import { readJsonBody } from '../http/body.ts';
-import {
+import { CursorTimestamp,
   decodeCursor,
   encodeCursor,
   matchesIfNoneMatch,
@@ -67,8 +67,8 @@ import { createReviewWorkspaceVersion } from '../services/workspace-version-sour
  */
 
 
-const WorkspaceListCursor = z.strictObject({ updatedAt: z.string(), id: Uuid });
-const TrashListCursor = z.strictObject({ deletedAt: z.string(), id: Uuid });
+const WorkspaceListCursor = z.strictObject({ updatedAt: CursorTimestamp, id: Uuid });
+const TrashListCursor = z.strictObject({ deletedAt: CursorTimestamp, id: Uuid });
 const VersionListCursor = z.strictObject({ revision: z.int().min(1) });
 // Preserve the DB timestamp's microseconds in the cursor, not JS Date rounding.
 const BackupTimestamp = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/).refine(value => Number.isFinite(Date.parse(value)));

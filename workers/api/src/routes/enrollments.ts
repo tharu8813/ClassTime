@@ -19,7 +19,7 @@ import {
 import { isoTimestamp } from '../db/upstream.ts';
 import { ApiError } from '../errors.ts';
 import { readJsonBody } from '../http/body.ts';
-import {
+import { CursorTimestamp,
   decodeCursor,
   encodeCursor,
   matchesIfNoneMatch,
@@ -43,7 +43,7 @@ import { readReviewSafePublicPublication } from '../services/publication-read-ga
 export function createEnrollmentRoutes(review=false):Hono<AppEnv>{
 const enrollmentRoutes = new Hono<AppEnv>();
 
-const EnrollmentCursor = z.strictObject({ requestedAt: z.string(), id: Uuid });
+const EnrollmentCursor = z.strictObject({ requestedAt: CursorTimestamp, id: Uuid });
 
 function toEnrollmentDto(row: StudentEnrollmentRow): Enrollment {
   return Enrollment.parse({

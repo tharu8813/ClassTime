@@ -3,6 +3,28 @@
 (() => {
   const API = 'https://api-dev.class-time.app/v1/service-status';
   const REFRESH_MS = 60_000;
+
+  /** Newest public update of an incident (the API lists them oldest first). */
+  const latestUpdate = updates => (updates || []).reduce((best, u) => {
+    const at = Date.parse(u?.createdAt);
+    if (!u || Number.isNaN(at)) return best;
+    return !best || at >= Date.parse(best.createdAt) ? u : best;
+  }, null);
+
+  /** Short reason shown when the status could not be read. */
+  const failureText = (status, retryAfter) => {
+    if (status === 429) {
+      const seconds = Number(retryAfter);
+      return Number.isFinite(seconds) && seconds > 0
+        ? `확인 요청이 너무 많습니다. ${Math.ceil(seconds)}초 뒤 다시 확인하세요.`
+        : '확인 요청이 너무 많습니다. 잠시 뒤 다시 확인하세요.';
+    }
+    if (status >= 500) return '서버가 응답하지 않습니다. 잠시 뒤 다시 확인하세요.';
+    return '인터넷 연결을 확인하거나 잠시 뒤 다시 확인하세요.';
+  };
+  if (typeof globalThis !== 'undefined') globalThis.ClassTimeStatus = { latestUpdate, failureText };
+
+  if (typeof document === 'undefined') return;
   const $ = id => document.getElementById(id);
   const overall = $('status-overall');
   if (!overall) return;
@@ -19,7 +41,7 @@
     degraded: '일부 서비스가 느리거나 불안정합니다',
     outage: '일부 서비스에 장애가 있습니다',
     maintenance: '서비스 점검 중입니다',
-    error: '서버에 연결하지 못했습니다'
+    error: '서버 상태를 확인하지 못했습니다'
   };
   const SEVERITY = { minor: '경미', major: '주요', critical: '심각' };
   const PHASE = { investigating: '원인 확인 중', identified: '원인 확인됨', monitoring: '모니터링 중', resolved: '해결됨' };
@@ -54,7 +76,7 @@
     $('status-incidents').replaceChildren(...incidents.map(i => {
       const item = node('li', 'status-note');
       item.append(node('strong', '', i.title), node('span', 'status-meta', `${SEVERITY[i.severity] || ''} · ${PHASE[i.status] || ''} · ${time(i.openedAt)}`));
-      const last = (i.updates || [])[0];
+      const last = latestUpdate(i.updates);
       if (last?.body) item.append(node('p', '', last.body));
       return item;
     }));
@@ -69,20 +91,44 @@
     }));
   }
 
+  // Never leave the last good component list under a failure title: mark every row as not checked.
+  function showFailure(status, retryAfter) {
+    overall.dataset.state = 'error';
+    $('status-title').textContent = OVERALL.error;
+    $('status-checked').textContent = failureText(status, retryAfter);
+    for (const item of $('status-components').children) {
+      item.dataset.state = 'unknown';
+      const badge = item.querySelector('.status-badge');
+      if (badge) badge.textContent = LABEL.unknown;
+    }
+  }
+
+  let loading = false;
+  let lastLoad = 0;
   async function load() {
+    if (loading) return;
+    loading = true;
+    lastLoad = Date.now();
+    const button = $('status-refresh');
+    if (button) button.disabled = true;
     try {
       const res = await fetch(API, { headers: { Accept: 'application/json' }, cache: 'no-store' });
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok) { showFailure(res.status, res.headers.get('Retry-After')); return; }
       const body = await res.json();
       render(body.data || body);
     } catch {
-      overall.dataset.state = 'error';
-      $('status-title').textContent = OVERALL.error;
-      $('status-checked').textContent = '인터넷 연결을 확인하거나 잠시 뒤 다시 확인하세요.';
+      showFailure(0);
+    } finally {
+      loading = false;
+      if (button) button.disabled = false;
     }
   }
 
   $('status-refresh')?.addEventListener('click', load);
   load();
   setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
+  // Coming back to a background tab: refresh at once instead of showing a result up to a minute old.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Date.now() - lastLoad > REFRESH_MS / 2) load();
+  });
 })();

@@ -63,7 +63,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 | `Idempotency-Key` | 요청 | 상태를 바꾸는 POST에 필수(UUID). 24시간 동안 같은 키 + 같은 본문 → 같은 결과, 다른 본문 → 409 `idempotency_conflict` |
 | `If-Match: "<revision>"` / `ETag` | 양방향 | 동시 수정 대상 리소스 |
 | `ClassTime-Client: student/2.1.0 (win32-x64)` | 요청 | 클라이언트 호환성 판정. 개인정보 없음 |
-| `Retry-After` | 응답 | 429·503 |
+| `Retry-After` | 응답 | 429·503. 오류를 던진 쪽이 값을 정하지 않으면 공통 오류 처리기가 429는 60초, 503은 30초를 넣는다 |
 | `Cache-Control` | 응답 | 카탈로그 `public, max-age=300`, 그 밖 `no-store` |
 
 ### 1.7 페이지네이션·검색·필터
@@ -102,6 +102,7 @@ DB 가드 예외 → 오류 코드 매핑은 `workers/api/src/errors.ts`에 표�
 - 오프라인 대기열은 처음 만든 키를 재전송 때 그대로 쓴다.
 - 비공개 운영의 `POST /v1/enrollments:join`은 캐시 hit 시 동일 키·본문 충돌 검사 이후 현재 본인의 수강 정보를 기존 읽기 RPC로 재조회한다. 이전 성공은 참여 권한 증명이 아니다. active/pending은 현재 DTO와 원래 HTTP 성공 코드, withdrawn/rejected는 현재 DTO와 200, blocked는 403, 없는 등록은 404. 최대 1000개 범위에서 찾지 못하고 페이지가 남거나 DB 조회 실패하면 stale 성공 대신 오류로 종료한다. 캐시 hit에서 재가입/쓰기 RPC를 호출하지 않는다. 캐시 miss/만료는 기존 DB join 정책을 따른다.
 - `POST /v1/enrollments/{enrollmentId}:withdraw`의 캐시 hit도 현재 본인 수강 정보를 재조회한다. withdrawn이면 현재 DTO와 200, blocked면 403, 없으면 404, 재참여 등으로 상태가 달라졌으면 409 `state_conflict` (`enrollment_status_changed`). 이전 취소를 다시 실행하지 않으며, 새로운 취소 의도는 새 키를 사용한다. 위 조회 상한 및 오류 처리 동일. 캐시 miss/만료에서 DB 자체의 영구 멱등성을 보장하지 않는다.
+- 고객 문의 `POST /v1/support/tickets`·`.../messages`는 `Idempotency-Key`를 DB `request_id`(요청자·문의별 UNIQUE)로도 쓴다. 캐시가 없거나 만료된 재시도에서 이미 저장된 문의·메시지가 있으면 같은 내용일 때 저장된 결과를 돌려주고(문의 첫 메시지가 빠졌으면 채운다), 다른 내용이면 409 `idempotency_conflict`. 캐시 hit 응답에는 `Idempotent-Replayed: true`를 붙인다.
 
 ### 1.12 타임아웃·재시도
 | 구간 | 타임아웃 | 재시도 |
