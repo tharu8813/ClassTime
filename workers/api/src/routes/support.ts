@@ -33,7 +33,7 @@ supportRoutes.post('/v1/support/tickets', requireAuth({ liveSession: true }), us
   const body = await readJsonBody(c, SupportTicketCreate);
   const ctx = dbContext(c);
 
-  const { status, data } = await withIdempotency(
+  const { status, data, replayed } = await withIdempotency(
     {
       actorId: ctx.actorId,
       operation: 'support_ticket:create',
@@ -52,7 +52,7 @@ supportRoutes.post('/v1/support/tickets', requireAuth({ liveSession: true }), us
     },
   );
 
-  return c.json({ data }, status as 200 | 201);
+  return c.json({ data }, status as 200 | 201, replayed ? { 'Idempotent-Replayed': 'true' } : {});
 });
 
 /** GET /v1/support/tickets — list caller's own support tickets. */
@@ -99,7 +99,7 @@ supportRoutes.post(
     const body = await readJsonBody(c, SupportMessageCreate);
     const ctx = dbContext(c);
 
-    const { status, data } = await withIdempotency(
+    const { status, data, replayed } = await withIdempotency(
       {
         actorId: ctx.actorId,
         operation: `support_message:${ticketId}`,
@@ -117,6 +117,6 @@ supportRoutes.post(
       },
     );
 
-    return c.json({ data }, status as 200 | 201);
+    return c.json({ data }, status as 200 | 201, replayed ? { 'Idempotent-Replayed': 'true' } : {});
   },
 );

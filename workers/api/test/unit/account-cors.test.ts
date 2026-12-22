@@ -56,17 +56,18 @@ describe('account web CORS', () => {
     } });
     expect(preflight.headers.get('Access-Control-Allow-Origin')).toBeNull();
   });
-  it('lets the public homepage read the service status and nothing else', async () => {
+  it.each(['https://class-time.app', 'https://tharu8813.github.io'])('lets the public homepage %s read the service status and nothing else', async (origin) => {
     const { request } = await makeTestApp();
-    const origin = 'https://tharu8813.github.io';
     const status = await request('/v1/service-status', { headers: { Origin: origin } });
     expect(status.headers.get('Access-Control-Allow-Origin')).toBe(origin);
     for (const path of ['/v1/me', '/v1/me/profile', '/v1/admin/overview', '/v1/version']) {
       const other = await request(path, { headers: { Origin: origin } });
       expect(other.headers.get('Access-Control-Allow-Origin')).toBeNull();
     }
-    const lookalike = await request('/v1/service-status', { headers: { Origin: 'https://tharu8813.github.io.evil.example' } });
-    expect(lookalike.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    for (const lookalike of [`${origin}.evil.example`, origin.replace('https:', 'http:'), 'https://www.class-time.app']) {
+      const res = await request('/v1/service-status', { headers: { Origin: lookalike } });
+      expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    }
   });
   it('preserves native clients without Origin', async () => {
     const { request } = await makeTestApp();

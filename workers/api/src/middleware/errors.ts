@@ -4,6 +4,9 @@ import type { ErrorResponse } from '../../../../packages/api-contract/src/index.
 import { ApiError } from '../errors.ts';
 import type { AppEnv } from '../context.ts';
 
+/** Default `Retry-After` (seconds) for retryable statuses whose error did not set one. */
+export const DEFAULT_RETRY_AFTER_SECONDS: Readonly<Record<number, number>> = { 429: 60, 503: 30 };
+
 /** Builds the common error body. Never includes SQL, stack traces or upstream text. */
 export function errorResponse(c: Context<AppEnv>, error: ApiError): Response {
   const requestId = c.get('requestId') ?? crypto.randomUUID();
@@ -17,6 +20,9 @@ export function errorResponse(c: Context<AppEnv>, error: ApiError): Response {
   };
   const response = c.json(body, error.status as 400);
   for (const [name, value] of Object.entries(error.headers)) response.headers.set(name, value);
+  // API_CONTRACT.md 1.6: every 429 and 503 tells the client when to retry, even when the thrower set no value.
+  const retryAfter = DEFAULT_RETRY_AFTER_SECONDS[error.status];
+  if (retryAfter !== undefined && !response.headers.has('Retry-After')) response.headers.set('Retry-After', String(retryAfter));
   response.headers.set('X-Request-Id', requestId);
   response.headers.set('Cache-Control', 'no-store');
   return response;
