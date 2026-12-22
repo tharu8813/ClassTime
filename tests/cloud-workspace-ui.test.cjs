@@ -621,6 +621,45 @@ test('start screen, offline UX, session expiry preservation, and status bar sync
   assert.equal(ide.getStatus('sync').text, '온라인 내용과 다름', 'A direct sync conflict must survive the IPC response');
 });
 
+test('teacher: the status bar says 온라인에 저장됨 only after the server has the edit; reopening sends what was left', async t => {
+  let syncCalls = 0, unsent = true;
+  const stored = createWorkspace('클라우드 수업');
+  const dom = installDom(t, async (channel, payload) => {
+    if (channel === 'cloud:workspace-open') return { workspace: structuredClone(stored), revision: 2, cloud: { workspaceId: payload.workspaceId } };
+    if (channel === 'cloud:auth-state') return { configured: true, apiConfigured: true, signedIn: true, email: 't@example.test', loginGeneration: 1 };
+    if (channel === 'cloud:workspace-list') return { ok: true, items: [{ id: 'ws-cloud-7', title: '온라인 수업', updatedAt: '2026-12-08T09:00:00Z', createdAt: '2026-12-08T09:00:00Z' }] };
+    if (channel === 'workspace:save') { unsent = true; return { workspace: payload.workspace, revision: payload.revision + 1 }; }
+    if (channel === 'cloud:workspace-sync-status') return { ok: true, status: { linked: true, hasLocalChanges: unsent, hasConflict: false } };
+    if (channel === 'cloud:workspace-sync') { syncCalls++; unsent = false; return { ok: true, status: 'synced', cloud: { workspaceId: payload.workspaceId } }; }
+    return { ok: true };
+  });
+  const { renderTeacherWorkspace, closeWorkspace, flushWorkspace } = await import('../src/teacher-workspace.mjs');
+  await closeWorkspace({ force: true });
+  const ide = createFakeIde();
+  renderTeacherWorkspace(ide);
+  await tick(); await tick();
+  dom.emitCloud({ account: { configured: true, signedIn: true, email: 't@example.test', loginGeneration: 1 }, status: { connectivity: 'online' } });
+  ide.editorArea.find(n => n.tag === 'button' && n.dataset?.mode === 'online').dispatchEvent(new Event('click'));
+  const findRow = () => ide.editorArea.find(n => n.tag === 'article' && n.className?.includes?.('cloud-workspace-row') && n.text().includes('온라인 수업'));
+  for (let i = 0; i < 20 && !findRow(); i++) await flush();
+  findRow().find(n => n.tag === 'button' && n.textContent === '열기').dispatchEvent(new Event('click'));
+  await flush(); await flush();
+  assert.equal(syncCalls, 1, 'an edit left on this PC is sent when the lecture is opened again');
+  assert.equal(ide.getStatus('sync').text, '온라인에 저장됨');
+
+  await flushWorkspace();
+  assert.equal(ide.getStatus('sync').text, '온라인 저장 대기', 'saved on this PC is not saved online');
+  dom.emitWorkspace({ type: 'sync_error', cloudWorkspaceId: 'ws-cloud-7', code: 'quota_exceeded', message: '저장 용량 한도를 넘었습니다.' });
+  dom.emitWorkspace({ type: 'queue_updated' });
+  await flush();
+  assert.equal(ide.getStatus('sync').text, '온라인에 저장하지 못함', 'a failed automatic save stays visible');
+  unsent = false;
+  dom.emitWorkspace({ type: 'synced', cloudWorkspaceId: 'ws-cloud-7', draftRevision: 3 });
+  await flush();
+  assert.equal(ide.getStatus('sync').text, '온라인에 저장됨');
+  await closeWorkspace({ force: true });
+});
+
 test('teacher: signing in again after a remote sign-out resumes saving; a lecture deleted elsewhere stops it with one notice', async t => {
   let syncCalls = 0, syncAnswer = { ok: true };
   const confirms = [];

@@ -282,6 +282,64 @@ test('오프라인 편집, 자동 동기화 debounce·병합, 재연결 시 자�
   } finally { exportStore.close(); }
 });
 
+const editTitle = (file, title) => updateWorkspace(file, store => {
+  const cur = store.load(), next = structuredClone(cur.workspace);
+  next.title = title;
+  return store.save(next, cur.revision, 'autosave');
+});
+async function linkedFile(h, title) {
+  await h.auth.signIn({ email: TEACHER_USER.email, password: TEACHER_USER.password });
+  const file = path.join(h.dir, 'linked.classworkspace');
+  const s = new WorkspaceStore(file, { create: true });
+  s.save(makeSampleWorkspace(title), 0, 'create'); s.close();
+  await h.engine.uploadWorkspace({ filename: file });
+  return file;
+}
+
+test('교사 앱은 자동 온라인 저장을 켠 채로 시작한다', () => {
+  const main = fs.readFileSync(path.join(__dirname, '../electron/main.cjs'), 'utf8');
+  assert.match(main, /autoSyncDefault: !collaborationReviewEnabled/);
+});
+
+test('같은 강의의 동기화가 겹쳐도 다른 PC의 수정으로 오인하지 않는다', async t => {
+  const h = await createTestHarness(t);
+  const file = await linkedFile(h, '겹침 검증');
+  editTitle(file, '겹친 저장');
+  const results = await Promise.all([1, 2, 3].map(() => h.engine.syncWorkspace({ filename: file })));
+  assert.deepEqual(results.map(r => r.status), ['synced', 'up_to_date', 'up_to_date']);
+  assert.equal(h.engine.getStatus(file).hasConflict, false);
+  assert.equal(h.engine.getStatus(file).hasLocalChanges, false);
+});
+
+test('백그라운드 전송은 열린 강의를 서버 내용으로 바꾸지 않는다', async t => {
+  const h = await createTestHarness(t);
+  const file = await linkedFile(h, '열린 강의');
+  const id = h.engine.getStatus(file).cloudWorkspaceId;
+  h.engine.enqueueSync(file);
+  h.fake.state.workspaces.get(id).draftRevision++;
+  const before = fs.readFileSync(file);
+  await h.engine.flushQueue();
+  assert.deepEqual(fs.readFileSync(file), before);
+  assert.equal(h.engine.getQueueState().pending, 0);
+});
+
+test('일시 오류로 실패한 자동 저장은 다시 고치지 않아도 재시도한다', async t => {
+  const h = await createTestHarness(t);
+  const file = await linkedFile(h, '재시도');
+  h.engine.setAutoSync({ enabled: true, debounceMs: 100 });
+  const saved = editTitle(file, '재시도할 수정');
+  // The API client retries a few times by itself, so the outage has to last longer than one answer.
+  let down = true;
+  Object.defineProperty(h.fake.state.faults, 'nextPatchStatus', { get: () => (down ? 503 : null), set() {} });
+  h.engine.notifyLocalSave({ filename: file, workspace: saved.workspace, revision: saved.revision, reason: 'autosave' });
+  const [failed] = await once(h.eventBus, 'sync_error', { signal: AbortSignal.timeout(10_000) });
+  assert.equal(failed.code, 'upstream_unavailable');
+  assert.ok(failed.message);
+  down = false;
+  await once(h.eventBus, 'synced', { signal: AbortSignal.timeout(10_000) });
+  assert.equal(h.engine.getStatus(file).hasLocalChanges, false);
+});
+
 test('계정 전환 시 캐시·대기열 격리 및 세션 만료 시 로컬 작업 보호', async t => {
   const h = await createTestHarness(t);
   await h.auth.signIn({ email: TEACHER_USER.email, password: TEACHER_USER.password });

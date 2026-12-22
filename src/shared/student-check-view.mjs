@@ -49,7 +49,7 @@ export function renderStudentCheck(host, { result, tests = [], language = 'java'
   if (!minimal && details.length && !result.infrastructure) {
     const passed = details.filter(d => d.passed).length;
     const counts = el('div', 'student-check-counts');
-    counts.append(el('span', 'pass', '통과 ' + passed), el('span', 'fail', '미통과 ' + (details.length - passed)),
+    counts.append(el('span', 'pass', '통과 ' + passed), el('span', passed < details.length ? 'fail' : '', '미통과 ' + (details.length - passed)),
       el('span', '', '전체 ' + details.length));
     const bar = el('div', 'student-check-bar');
     bar.setAttribute('aria-hidden', 'true');

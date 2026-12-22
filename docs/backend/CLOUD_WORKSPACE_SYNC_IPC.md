@@ -36,7 +36,7 @@
 | `cloud:workspace-queue-state` | `{}` | `items, pending` | 현재 계정의 오프라인 동기화 대기열 상태 |
 | `cloud:workspace-queue-retry` | `{ id? }` | `retried` | 보류·실패된 대기열 항목 재시도 |
 | `cloud:workspace-queue-flush` | `{}` | `processed` | 대기열 즉시 전송 |
-| `cloud:workspace-auto-sync` | `{ enabled?, debounceMs? }` | `autoSync: { enabled, debounceMs }` | 자동 동기화 설정 조회·변경(기본 꺼짐) |
+| `cloud:workspace-auto-sync` | `{ enabled?, debounceMs? }` | `autoSync: { enabled, debounceMs }` | 자동 동기화 설정 조회·변경(교사 앱은 켠 채로 시작, 공동 관리 검토 모드는 꺼짐) |
 | `cloud:workspace-sync-status` | `{ workspaceId? }` | `status` | `cloud:workspace-status` 별칭(4C UI용) |
 | `cloud:workspace-trash` | `{ cursor?, limit? }` | `items, page` | 휴지통 워크스페이스 목록 조회 |
 | `cloud:workspace-create` | `{ title, description?, settings?, organizationId? }` | `filename, workspace, revision, cloud` | 새 클라우드 워크스페이스 생성 후 로컬 캐시 연결·열기 |

@@ -24,7 +24,7 @@
 .wiki-nav h4:first-child { margin-top: 0; }
 .wiki-nav ol { margin: 0; padding: 0; list-style: none; }
 .wiki-nav a { display: flex; gap: .55rem; align-items: baseline; padding: .42rem .6rem; border-radius: .5rem; color: #384056; font-size: .9rem; font-weight: 600; line-height: 1.4; text-decoration: none; }
-.wiki-nav a span { flex: none; min-width: 1.3rem; color: #9aa0b4; font: 700 .72rem var(--mono); }
+.wiki-nav a span { flex: none; min-width: 1.3rem; color: #666d82; font: 700 .72rem var(--mono); }
 .wiki-nav a:hover { background: var(--paper); color: var(--ink); }
 .wiki-nav a[aria-current="page"] { background: var(--blue-soft); color: var(--blue); font-weight: 800; }
 .wiki-nav a[aria-current="page"] span { color: var(--blue); }

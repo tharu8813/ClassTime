@@ -278,12 +278,20 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   // -- bottom panel -----------------------------------------------------
   const panelBodies = new Map();
   const panelButtons = new Map();
+  // A short window (1366x768 at 125% scaling is about 614px high) leaves the code editor one line or none when the
+  // panel is open. There it starts folded and opens when a run, a check or the user asks for it. This is a state of
+  // the window, not a preference: it is never saved, and a taller window shows the panel as the user left it.
+  const shortWindow = globalThis.window?.matchMedia?.('(max-height: 700px)') ?? null;
+  let shortFold = !!shortWindow?.matches;
+  const isPanelFolded = () => !!settings.panelCollapsed || shortFold;
+  const onShortWindow = event => { shortFold = event.matches; applyLayout(); };
+  shortWindow?.addEventListener?.('change', onShortWindow);
   const panelLabels = { ...(role === 'teacher' ? { ...PANEL_LABELS, tests: '테스트 편집' } : PANEL_LABELS), ...panelNames };
   function showPanelTab(id, { restore = false } = {}) {
     if (!panelBodies.has(id) || panelButtons.get(id)?.hidden || (!workAreaVisible && !restore)) return;
     if (!restore) setStudentFocus(false);
     settings.activePanelTab = id;
-    if (!restore) settings.panelCollapsed = false;
+    if (!restore) { settings.panelCollapsed = false; shortFold = false; }
     writeIdeSettings(settings);
     updateTabs(panelBodies, panelButtons, id);
     applyLayout();
@@ -305,7 +313,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     button.addEventListener('click', () => showPanelTab(id));
     panelButtons.set(id, button);
     panelTabList.append(button);
-    bindContextMenu(button, () => [menuAction((panelLabels[id] || id) + ' 열기', () => showPanelTab(id), button.hidden), menuAction(settings.panelCollapsed ? '하단 패널 표시' : '하단 패널 숨기기', togglePanel)]);
+    bindContextMenu(button, () => [menuAction((panelLabels[id] || id) + ' 열기', () => showPanelTab(id), button.hidden), menuAction(isPanelFolded() ? '하단 패널 표시' : '하단 패널 숨기기', togglePanel)]);
   }
   panel.hidden = panels.length === 0;
   bindTabKeys(panelTabList, panelButtons, { select: showPanelTab });
@@ -322,7 +330,9 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   function togglePanel() {
     if (!workAreaVisible || !panelBodies.size) return;
     if (studentFocus) { setStudentFocus(false); return; }
-    settings.panelCollapsed = !settings.panelCollapsed;
+    if (isPanelFolded()) settings.panelCollapsed = shortFold = false;
+    else if (shortWindow?.matches) shortFold = true;
+    else settings.panelCollapsed = true;
     writeIdeSettings(settings);
     applyLayout();
   }
@@ -560,7 +570,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     outer.classList.toggle('side-left', side === 'left');
     outer.classList.toggle('side-right', side === 'right');
     outer.classList.toggle('sidebar-collapsed', !!settings.sidebarCollapsed);
-    outer.classList.toggle('panel-collapsed', !!settings.panelCollapsed);
+    outer.classList.toggle('panel-collapsed', isPanelFolded());
     outer.style?.setProperty('--ide-sidebar-width', `${settings.sidebarWidth}px`);
     outer.style?.setProperty('--ide-ai-panel-width', `${settings.aiPanelWidth}px`);
     outer.style?.setProperty('--ide-panel-height', `${settings.outputHeight}px`);
@@ -568,10 +578,10 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
     sidebar.hidden = sideSplit.handle.hidden = !workAreaVisible || pages || settings.sidebarCollapsed || !viewBodies.size;
     panel.hidden = !workAreaVisible || ![...panelButtons.values()].some(button => !button.hidden);
     layoutAiPanel();
-    panelBody.hidden = settings.panelCollapsed;
-    panelSplit.handle.hidden = panel.hidden || settings.panelCollapsed;
-    panelFold.setAttribute?.('aria-expanded', String(!settings.panelCollapsed));
-    panelFold.title = settings.panelCollapsed ? '하단 패널 펼치기' : '하단 패널 접기';
+    panelBody.hidden = isPanelFolded();
+    panelSplit.handle.hidden = panel.hidden || isPanelFolded();
+    panelFold.setAttribute?.('aria-expanded', String(!isPanelFolded()));
+    panelFold.title = isPanelFolded() ? '하단 패널 펼치기' : '하단 패널 접기';
     panelFold.setAttribute('aria-label', panelFold.title);
     sideSplit.handle.setAttribute?.('aria-valuenow', String(settings.sidebarWidth));
     sideSplit.handle.setAttribute?.('aria-valuemin', '180');
@@ -611,8 +621,8 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   const maxPanelBodyHeight = () => {
     if (!(main.clientHeight > 0) || !(panel.offsetHeight > 0) || !(panelBody.offsetHeight > 0)) return 640;
     const chrome = Math.max(0, panel.offsetHeight - panelBody.offsetHeight);
-    // Match .ide-panel's 58% limit, excluding tabs and border.
-    return Math.max(90, Math.min(640, Math.floor(main.clientHeight * 0.58 - chrome)));
+    // Match .ide-panel's height limit (58%, 40% in a short window), excluding tabs and border.
+    return Math.max(90, Math.min(640, Math.floor(main.clientHeight * (shortWindow?.matches ? 0.4 : 0.58) - chrome)));
   };
   const panelSplit = dragHandle('ide-splitter-horizontal', (event, origin) => {
     const max = maxPanelBodyHeight();
@@ -1029,6 +1039,7 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
       statementPopup?.remove();
       globalThis.window?.removeEventListener?.('resize', keepStatementInView);
       globalThis.window?.removeEventListener?.('resize', syncStudentLayoutButtons);
+      shortWindow?.removeEventListener?.('change', onShortWindow);
       stopSettings();
       stopAppUpdates?.(); stopCloudAccount?.();
       sideSplit.release(); aiSplit.release(); panelSplit.release(); closeMenus(); palette.close();

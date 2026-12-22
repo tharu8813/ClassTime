@@ -4,7 +4,7 @@ import { applyIdeChrome, readIdeSettings, writeIdeSettings } from './ide-setting
 const roles = {
   student: {
     name: 'ClassTime Student',
-    purpose: '선생님이 보낸 수업 파일을 열고, 문제를 풀고, 결과를 파일로 제출하는 오프라인 코딩 학습 앱입니다.',
+    purpose: '온라인 강의에 참여하거나 선생님이 보낸 수업 파일을 열어, 문제를 풀고 제출하는 코딩 학습 앱입니다.',
     icon: new URL('../../electron/icons/student.png', import.meta.url).href,
     screenshot: new URL('../../docs/screenshots/student.png', import.meta.url).href,
     caption: '학생 화면 예시 · 왼쪽 문제 목록, 가운데 코드 편집기, 오른쪽 문제 설명',
@@ -18,7 +18,7 @@ const roles = {
   },
   teacher: {
     name: 'ClassTime Editor',
-    purpose: '코딩 수업과 채점 테스트를 만들고, 수업을 파일로 배포해 학생 제출물을 채점하는 오프라인 수업 제작 앱입니다.',
+    purpose: '코딩 수업과 채점 테스트를 만들어 온라인 강의나 수업 파일로 나눠 주고, 학생 제출물을 채점하는 수업 제작 앱입니다.',
     icon: new URL('../../electron/icons/teacher.png', import.meta.url).href,
     screenshot: new URL('../../docs/screenshots/teacher.png', import.meta.url).href,
     caption: '교사 화면 예시 · 왼쪽 수업 목록, 가운데 채점 테스트, 오른쪽 위 수업 파일 만들기',

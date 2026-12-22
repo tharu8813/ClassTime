@@ -63,6 +63,7 @@ export async function openCloudPublishDialog({
   workspace = null,
   initialTab = 'publish',
   onUpdated = () => {},
+  settleSync = null,
   clipboardWrite = text => api.invoke?.('clipboard:write-text', text),
   // Page mode (강의 운영): drawn into host, limited to some tabs; a link to another tab asks onNavigate.
   host = null,
@@ -179,6 +180,9 @@ export async function openCloudPublishDialog({
       state.selectionLoading = true;
       render();
       try {
+        // The list is compared with the saved lecture: send the last edits first instead of refusing.
+        await settleSync?.();
+        if (closed) return;
         const res = await client.getLessonSelection(cloudWorkspaceId);
         if (closed) return;
         if (!res?.ok || !res.selection) {

@@ -5,6 +5,7 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { writeAtomic } = require('../../../core/atomic-file.cjs');
+const { serializeFile } = require('../file-queue.cjs');
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -76,7 +77,7 @@ function createCloudCache({ userData } = {}) {
 
   async function saveWorkspaceList(accountId, list) {
     const file = path.join(accountDir(accountId), 'workspaces.json');
-    await writeAtomic(file, JSON.stringify({ updatedAt: new Date().toISOString(), items: list }));
+    await serializeFile(file, () => writeAtomic(file, JSON.stringify({ updatedAt: new Date().toISOString(), items: list })));
     return file;
   }
 

@@ -86,7 +86,7 @@ export function renderOnlineManage(host, { ide, controller, context, monaco = nu
       onController: ctl => { entry.ctl = ctl; }
     };
     const done = spec.kind === 'publish'
-      ? openCloudPublishDialog({ ...common, client: context.publishClient, onUpdated: updated,
+      ? openCloudPublishDialog({ ...common, client: context.publishClient, settleSync: context.settleSync, onUpdated: updated,
         onNavigate: tab => { const target = onlineManagePageFor(tab); if (target) ide.showView(target); } })
       : openCloudGradingDialog({ ...common, client: context.gradingClient, monaco });
     Promise.resolve(done).catch(showError);

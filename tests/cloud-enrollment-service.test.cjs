@@ -383,6 +383,39 @@ describe('cloud enrollment service & lesson assembly', () => {
     assert.equal(list.items[0].versionNumber, 3);
   });
 
+  it('answers overlapping list calls and keeps the per-lecture sync record', async () => {
+    fake = await startFakeEnrollmentCloud();
+    const userData = await makeTempDir();
+    fake.seedPublication({ code: '313131' });
+    const { service } = makeService({ server: fake, userData });
+    const { enrollment } = await service.join({ code: '313131' });
+    await service.open({ enrollmentId: enrollment.id });
+
+    // Joining refreshes twice at once; on Windows two renames onto the same index failed with EPERM.
+    for (let round = 0; round < 5; round++) {
+      const lists = await Promise.all(Array.from({ length: 6 }, () => service.list()));
+      for (const list of lists) {
+        assert.equal(list.items.length, 1);
+        assert.equal(list.items[0].localVersion, 1);
+        assert.ok(list.items[0].lastOpenedAt);
+      }
+    }
+  });
+
+  it('shows the list from the server even when the offline copy cannot be saved', async () => {
+    fake = await startFakeEnrollmentCloud();
+    const userData = await makeTempDir();
+    fake.seedPublication({ code: '323232' });
+    const { service } = makeService({ server: fake, userData });
+    await service.join({ code: '323232' });
+    const index = path.join(userData, 'cloud-lessons', accountIdHash(STUDENT_ONE.id), 'enrollments-index.json');
+    fsSync.rmSync(index);
+    fsSync.mkdirSync(path.join(index, 'blocked'), { recursive: true });
+    const list = await service.list();
+    assert.equal(list.cached, false);
+    assert.equal(list.items.length, 1);
+  });
+
   it('falls back to cached enrollment list and local .classtime when offline', async () => {
     fake = await startFakeEnrollmentCloud();
     const userData = await makeTempDir();
