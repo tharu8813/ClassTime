@@ -108,7 +108,7 @@ async function buildProject({ workspace, problem, files, settings, toolchains, t
   let compilation = null, launch = null, guiError = null;
   const dependencyFailure = message => ({ dependencyError: message });
   const buildCsharp = (binary, args, dir) => {
-    if (!nativeAvailable) return runBinary(binary, args, dir, '', BUILD_LIMIT, signal, undefined, { env: buildEnvironment(dir) });
+    if (!nativeAvailable) return runBinary(binary, args, dir, '', BUILD_LIMIT, signal, undefined, { env: buildEnvironment(dir, process.env, { binary }) });
     environment.compileIsolation = 'lowintegrity';
     return require('../../windows-sandbox.cjs').runInSandbox({ binary: path.resolve(binary), args, cwd: dir, input:'', limit:BUILD_LIMIT, signal,
       roots:[path.dirname(path.resolve(binary))], language:'native', isolation:'lowintegrity', helper:toolchains.sandboxHelper, memoryMb:2048 });

@@ -30,6 +30,32 @@ test('MSBuild compiler environment contains only OS values and temporary profile
   assert.equal(env.Path,'bin');assert.equal(env.SystemRoot,'Windows');assert.equal(env.TEMP,'work');assert.equal(env.USERPROFILE,'work');
   assert.equal(env.OPENAI_API_KEY,undefined);assert.equal(env.MSBuildExtensionsPath,undefined);assert.equal(env.JAVA_TOOL_OPTIONS,undefined);
 });
+test('MSBuild alone keeps the pre-18.9 resource rule so designer .resx files still build', () => {
+  const source = {Path:'bin',msbuilddisablefeaturesfromversion:'99.0'};
+  const msbuild = buildEnvironment('work',source,{binary:'C:\\VS\\MSBuild\\Current\\Bin\\MSBuild.exe'});
+  assert.equal(msbuild.MSBUILDDISABLEFEATURESFROMVERSION,'18.9');
+  assert.equal(Object.keys(msbuild).filter(key => key.toLowerCase() === 'msbuilddisablefeaturesfromversion').length,1);
+  for (const binary of [undefined,'C:\\jdk\\bin\\javac.exe','C:\\Windows\\csc.exe','C:\\x\\MSBuild.exe.config'])
+    assert.equal(Object.keys(buildEnvironment('work',{Path:'bin'},{binary})).some(key => /^msbuilddisablefeaturesfromversion$/i.test(key)),false,String(binary));
+});
+test('Windows sandbox gives the MSBuild change-wave value only to MSBuild.exe', {skip:process.platform!=='win32',timeout:120000}, async t => {
+  const path=require('node:path'),fs=require('node:fs'),os=require('node:os'),{spawnSync}=require('node:child_process');
+  const {runInSandbox}=require('../core/windows-sandbox.cjs');
+  const helper=require('../scripts/build-sandbox.cjs').buildSandbox();
+  const work=fs.mkdtempSync(path.join(os.tmpdir(),'ct-msbuild-env-'));
+  t.after(()=>fs.rmSync(work,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+  const source=path.join(work,'Program.cs');
+  fs.writeFileSync(source,'class Program { static void Main(){ System.Console.WriteLine(System.Environment.GetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION") ?? "none"); }}');
+  const csc=path.join(process.env.SystemRoot||'C:\\Windows','Microsoft.NET','Framework64','v4.0.30319','csc.exe');
+  const expected={'MSBuild.exe':'18.9','Student.exe':'none'};
+  for(const [name,value] of Object.entries(expected)){
+    const dir=fs.mkdtempSync(path.join(work,'bin-')),binary=path.join(dir,name);
+    assert.equal(spawnSync(csc,['/nologo','/out:'+binary,source],{windowsHide:true,encoding:'utf8'}).status,0);
+    const run=await runInSandbox({binary,args:[],cwd:dir,input:'',limit:10000,language:'native',isolation:'lowintegrity',helper});
+    assert.equal(run.exitCode,0,JSON.stringify(run));
+    assert.equal(run.stdout.trim(),value,name);
+  }
+});
 test('required sandbox missing aborts before layout, compiler and database callbacks', async () => {
   assert.throws(() => assertProtectedExternal({requireIsolation:true,sandboxHelper:'missing'}, {platform:'win32',exists:()=>false}), /중단/);
   assert.doesNotThrow(() => assertProtectedExternal({requireIsolation:true,sandboxHelper:'helper'}, {platform:'win32',exists:()=>true}));

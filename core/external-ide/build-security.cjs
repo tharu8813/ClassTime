@@ -47,13 +47,21 @@ function safePackage(pkg) {
     typeof pkg.version === 'string' && /^\d+(?:\.\d+){1,3}(?:-[\w.]+)?$/.test(pkg.version) &&
     safeRelative(pkg.file) && /\.dll$/i.test(pkg.file);
 }
-function buildEnvironment(work, source = process.env) {
+// MSBuild 18.9+ rejects any typed <data> in a .resx when the zone check fails (MSB3821), which
+// breaks ordinary WinForms designer resources. validateBuildXml checks every .resx against a
+// stricter allowlist before the build, so MSBuild keeps the pre-18.9 rule. The native sandbox
+// (EnvironmentBlock in native/ClassTimeSandbox.cs) sets the same value for MSBuild.exe.
+const MSBUILD_CHANGE_WAVE = Object.freeze({ MSBUILDDISABLEFEATURESFROMVERSION: '18.9' });
+function setVariable(env, key, value) {
+  for (const existing of Object.keys(env)) if (existing.toLowerCase() === key.toLowerCase()) delete env[existing];
+  env[key] = value;
+}
+function buildEnvironment(work, source = process.env, { binary } = {}) {
   const env = inheritedEnvironment(source);
   // The build may need these paths but must not inherit the real profile or provider tokens.
-  for (const key of ['TEMP','TMP','USERPROFILE','HOME','APPDATA','LOCALAPPDATA']) {
-    for (const existing of Object.keys(env)) if (existing.toLowerCase() === key.toLowerCase()) delete env[existing];
-    env[key] = work;
-  }
+  for (const key of ['TEMP','TMP','USERPROFILE','HOME','APPDATA','LOCALAPPDATA']) setVariable(env, key, work);
+  if (typeof binary === 'string' && /^msbuild\.exe$/i.test(path.win32.basename(binary)))
+    for (const [key, value] of Object.entries(MSBUILD_CHANGE_WAVE)) setVariable(env, key, value);
   return env;
 }
 // Resource generation happens during build, before the student executable runs.

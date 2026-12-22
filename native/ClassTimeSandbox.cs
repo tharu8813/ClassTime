@@ -294,7 +294,7 @@ internal static class ClassTimeSandbox {
 
     // The only environment a student program sees: fixed per language, never inherited and
     // never taken from the request, so a forged request cannot inject variables.
-    static string EnvironmentBlock(string language,string work,string root,Dictionary<string,object> db=null) {
+    static string EnvironmentBlock(string language,string work,string root,Dictionary<string,object> db=null,string binary=null) {
         SortedDictionary<string,string> env=new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         string system=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         env["SystemRoot"]=system; env["WINDIR"]=system;
@@ -317,6 +317,11 @@ internal static class ClassTimeSandbox {
             env["DOTNET_NOLOGO"]="1";env["DOTNET_CLI_TELEMETRY_OPTOUT"]="1";env["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"]="1";
             env["DOTNET_GENERATE_ASPNET_CERTIFICATE"]="false";env["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"]="false";env["DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE"]="1";
         }
+        // MSBuild 18.9+ rejects any typed <data> in a .resx when the zone check fails (MSB3821), which
+        // breaks ordinary WinForms designer resources. Every .resx is validated against a stricter
+        // allowlist before the build (core/external-ide/build-security.cjs), so keep the pre-18.9 rule.
+        if(language=="native"&&binary!=null&&string.Equals(Path.GetFileName(binary),"MSBuild.exe",StringComparison.OrdinalIgnoreCase))
+            env["MSBUILDDISABLEFEATURESFROMVERSION"]="18.9";
         if(db!=null){
             string database=Text(db,"database",""),user=Text(db,"user",""),password=Text(db,"password","");
             if(!System.Text.RegularExpressions.Regex.IsMatch(database,@"^ct_grade_[0-9a-f]{32}$")||!System.Text.RegularExpressions.Regex.IsMatch(user,@"^ctdb_[0-9a-f]{24}$")||!System.Text.RegularExpressions.Regex.IsMatch(password,@"^Ct!9[0-9a-f]{48}$"))throw new Exception("Invalid temporary DB connection");
@@ -478,7 +483,7 @@ internal static class ClassTimeSandbox {
                 db=dbValue as Dictionary<string,object>;
                 if(db==null||aiCli||isolation!="lowintegrity")throw new Exception("Invalid temporary DB execution policy");
             }
-            envMemory=Marshal.StringToHGlobalUni(aiCli?CliEnvironmentBlock(cwd):EnvironmentBlock(language,workDrive+"\\",primaryRoot==null?null:primaryRoot.TrimEnd('\\'),db));
+            envMemory=Marshal.StringToHGlobalUni(aiCli?CliEnvironmentBlock(cwd):EnvironmentBlock(language,workDrive+"\\",primaryRoot==null?null:primaryRoot.TrimEnd('\\'),db,binary));
             if(WaitForSingleObject(ownerHandle,0)!=258)throw new Exception("Sandbox owner has exited");
             if(lowToken!=IntPtr.Zero)Check(CreateProcessAsUser(lowToken,aliases.Apply(binary),command,IntPtr.Zero,IntPtr.Zero,true,creation,envMemory,workDrive+"\\",ref startup,out process));
             else Check(CreateProcess(aliases.Apply(binary),command,IntPtr.Zero,IntPtr.Zero,true,creation,envMemory,workDrive+"\\",ref startup,out process));

@@ -595,3 +595,7 @@ R1·R2를 먼저 하는 이유: 실행 세션(R3)은 "어떤 런타임을 어디
 ### 레거시 C# 빌드 프로세스 수명 (2026-12-10)
 
 `core/multi-runner.cjs`의 호환용 임시 프로젝트 MSBuild 경로에는 `--disable-build-servers`, `-p:UseSharedCompilation=false`, `-nr:false`를 명시한다. Windows CI에서 동일 30초 컴파일 timeout이 반복되고 job 정리 시 VBCSCompiler 프로세스가 남은 것을 관찰했다. 빌드 서버/파이프 재사용이 원인일 가능성을 줄이기 위한 변경이며 원인 확정은 아니다. 기존 컴파일 30초, 실행 5초, 오프라인 NuGet 설정 및 실제 코드 실행·채점 검증은 유지한다. 현대 격리 컴파일러 및 VS 프로젝트 경로는 변경하지 않는다.
+
+### Visual Studio 프로젝트의 MSBuild 18.9 리소스 규칙 (2026-12-22)
+
+MSBuild 18.9부터는 `.resx`의 `<data>`에 `type` 속성이 하나라도 있으면 파일이 인터넷 영역으로 판정될 때 빌드를 거부한다(MSB3821). WinForms 디자이너가 만드는 `System.Drawing.Size` 같은 일반 리소스도 막혀 Visual Studio 18.13 CI 러너에서 공식 WinForms 채점이 실패했다. 이 PC의 18.11에서는 재현되지 않으며, 러너에서 영역이 왜 인터넷으로 판정되는지는 확인하지 못했다. ClassTime은 빌드 전에 `validateBuildXml`(`core/external-ide/build-security.cjs`)로 모든 `.resx`를 더 엄격한 허용 목록(표준 형식·신뢰된 프레임워크 어셈블리만, `ResXFileRef`·직렬화 객체 거부)으로 검사한다. 그래서 MSBuild를 실행할 때만 `MSBUILDDISABLEFEATURESFROMVERSION=18.9`를 넣어 18.9 이전 규칙을 쓴다. 격리 실행은 `native/ClassTimeSandbox.cs`의 `EnvironmentBlock`이 실행 파일 이름이 `MSBuild.exe`일 때만, 격리하지 않는 경로는 `buildEnvironment(dir, env, { binary })`가 넣는다. 이 값은 18.9에 들어온 다른 MSBuild 변경도 함께 끈다. 2026-12-22 사용자 승인으로 적용했다. 회귀: `tests/external-build-security.test.cjs`, `tests/official-security.test.cjs`의 WinForms 디자이너 리소스 공식 채점.
