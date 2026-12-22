@@ -925,6 +925,27 @@ async function syncWorkspaceNow() {
     if (res?.cloud) cloudMeta = res.cloud;
   }
   updateSyncStatusBar();
+  if (res?.status === 'remote_newer') void offerNewerCopy();
+}
+let newerCopyAsked = false;
+/** Another PC changed the lecture and nothing here is unsent: load that copy only when the teacher agrees. */
+async function offerNewerCopy() {
+  if (newerCopyAsked) return;
+  newerCopyAsked = true;
+  const session = generation, workspaceId = cloudMeta?.workspaceId;
+  try {
+    const load = await confirmAction('다른 PC에서 고친 새 내용이 온라인에 있습니다.', '새 내용 불러오기', {
+      detail: '지금 열린 내용은 이 PC에 백업한 뒤 바꿉니다. 불러오지 않고 계속 고치면 나중에 어느 쪽을 남길지 골라야 합니다.'
+    });
+    if (!load || session !== generation || !state) return;
+    await withWorkspaceSwitch(async () => {
+      const loaded = await getCloudClient().openWorkspace({ workspaceId });
+      if (session !== generation) return;
+      if (loaded?.ok === false) { toast(loaded.error?.message || '새 내용을 불러오지 못했습니다.', 'error'); return; }
+      if (loaded?.workspace) { setOpenedWorkspace(loaded); rerenderWorkspace(); toast('온라인의 새 내용을 불러왔습니다.', 'success'); }
+    });
+  } catch (error) { showError(error); }
+  finally { newerCopyAsked = false; }
 }
 function status(message, tone = '') {
   saveStatus = message; saveTone = tone;

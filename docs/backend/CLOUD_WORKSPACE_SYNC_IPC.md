@@ -18,11 +18,11 @@
 | `cloud:workspace-status` | `{}` (생략 가능) | `status: { linked, cloudWorkspaceId, lastSyncedRevision, lastSyncedAt, localRevision, hasLocalChanges, accountMismatch, hasConflict, conflict, autoSync, queue }` | 현재 열린 워크스페이스의 클라우드 연결·동기화 상태 |
 | `cloud:workspace-list` | `{ cursor?, limit? }` | `items, page, cached, updatedAt?` | 클라우드 워크스페이스 목록(오프라인 시 계정 캐시 반환) |
 | `cloud:workspace-upload` | `{ title?, organizationId?, transferId? }` | `status: 'synced' \| 'conflict', cloudWorkspaceId, draftRevision, link` | 현재 열린 `.classworkspace`를 클라우드로 최초 업로드 및 연결 |
-| `cloud:workspace-sync` | `{ force?, transferId? }` | `status: 'synced' \| 'up_to_date' \| 'pulled' \| 'conflict', ...` | 증분 동기화(변경 엔티티·새 블롭만 전송) |
+| `cloud:workspace-sync` | `{ force?, transferId? }` | `status: 'synced' \| 'up_to_date' \| 'remote_newer' \| 'conflict', ...` | 증분 동기화(변경 엔티티·새 블롭만 전송). 열린 파일을 서버본으로 바꾸지 않고 `remote_newer`로 알리며, 화면은 교사가 동의하면 `cloud:workspace-open`으로 불러온다 |
 | `cloud:workspace-pull` | `{ transferId? }` | `status: 'pulled' \| 'up_to_date' \| 'conflict', backupPath?, ...` | 원격 변경 가져오기(적용 전 자동 로컬 백업 생성) |
 | `cloud:workspace-download` | `{ cloudWorkspaceId, targetPath?, title?, transferId? }` | `status: 'downloaded', targetPath, cloudWorkspaceId, draftRevision, link` | 클라우드 워크스페이스를 새 `.classworkspace`로 내려받고 연결 |
 | `cloud:workspace-export` | `{ cloudWorkspaceId, targetPath?, title?, transferId? }` | `status: 'downloaded', targetPath, link: null` | 연결 없는 순수 오프라인 `.classworkspace`로 내보내기 |
-| `cloud:workspace-conflict-resolve` | `{ strategy, copyTargetPath?, transferId? }` | `status: 'resolved', strategy, ...` | 충돌 해결 (`keep_local_save_remote_copy`, `replace_local_with_remote`, `force_push_local_over_remote`, `save_local_copy_and_pull`) |
+| `cloud:workspace-conflict-resolve` | `{ strategy, copyTargetPath?, transferId? }` | `status: 'resolved', strategy, ...`, 로컬 파일이 바뀌었으면 `workspace`, `revision`, `cloud` 포함 | 충돌 해결 (`keep_local_save_remote_copy`, `replace_local_with_remote`, `force_push_local_over_remote`, `save_local_copy_and_pull`) |
 | `cloud:workspace-cancel` | `{ transferId }` | `cancelled: boolean` | 진행 중인 업로드/다운로드/동기화 취소 (`sync_cancelled`) |
 | `cloud:workspace-unlink` | `{}` | `unlinked: boolean` | 로컬 워크스페이스 보존한 채 클라우드 연결만 해제 |
 | `cloud:workspace-delete` | `{ cloudWorkspaceId }` | `data` | 클라우드 워크스페이스 휴지통 이동 |

@@ -660,6 +660,41 @@ test('teacher: the status bar says 온라인에 저장됨 only after the server 
   await closeWorkspace({ force: true });
 });
 
+test('teacher: a newer copy from another PC is loaded only after the teacher agrees, and the editor shows it', async t => {
+  let agree = false, opens = 0;
+  const confirms = [];
+  const dom = installDom(t, async (channel, payload) => {
+    if (channel === 'cloud:workspace-open') { opens++; return { workspace: createWorkspace(opens === 1 ? '처음 내용' : '다른 PC에서 고친 내용'), revision: opens === 1 ? 2 : 9, cloud: { workspaceId: payload.workspaceId } }; }
+    if (channel === 'cloud:auth-state') return { configured: true, apiConfigured: true, signedIn: true, email: 't@example.test', loginGeneration: 1 };
+    if (channel === 'cloud:workspace-list') return { ok: true, items: [{ id: 'ws-cloud-8', title: '온라인 수업', updatedAt: '2026-12-08T09:00:00Z', createdAt: '2026-12-08T09:00:00Z' }] };
+    if (channel === 'workspace:save') return { workspace: payload.workspace, revision: payload.revision + 1 };
+    if (channel === 'cloud:workspace-sync-status') return { ok: true, status: { linked: true, hasLocalChanges: false, hasConflict: false } };
+    if (channel === 'cloud:workspace-sync') return { ok: true, status: 'remote_newer', draftRevision: 1 };
+    if (channel === 'window:confirm') { confirms.push(payload); return agree; }
+    return { ok: true };
+  });
+  const { renderTeacherWorkspace, closeWorkspace, onlineManageContext } = await import('../src/teacher-workspace.mjs');
+  await closeWorkspace({ force: true });
+  const ide = createFakeIde();
+  renderTeacherWorkspace(ide);
+  await tick(); await tick();
+  dom.emitCloud({ account: { configured: true, signedIn: true, email: 't@example.test', loginGeneration: 1 }, status: { connectivity: 'online' } });
+  ide.editorArea.find(n => n.tag === 'button' && n.dataset?.mode === 'online').dispatchEvent(new Event('click'));
+  const findRow = () => ide.editorArea.find(n => n.tag === 'article' && n.className?.includes?.('cloud-workspace-row') && n.text().includes('온라인 수업'));
+  for (let i = 0; i < 20 && !findRow(); i++) await flush();
+  findRow().find(n => n.tag === 'button' && n.textContent === '열기').dispatchEvent(new Event('click'));
+  await flush(); await flush();
+  const save = async () => { await ide.getMenus().flatMap(menu => menu.items).find(item => item.label === '지금 온라인에 저장').run(); await flush(); await flush(); };
+  await save();
+  assert.equal(confirms.length, 1);
+  assert.equal(onlineManageContext().workspace.title, '처음 내용', 'declined: the open lecture stays');
+  agree = true;
+  await save();
+  assert.equal(opens, 2);
+  assert.equal(onlineManageContext().workspace.title, '다른 PC에서 고친 내용');
+  await closeWorkspace({ force: true });
+});
+
 test('teacher: signing in again after a remote sign-out resumes saving; a lecture deleted elsewhere stops it with one notice', async t => {
   let syncCalls = 0, syncAnswer = { ok: true };
   const confirms = [];

@@ -177,7 +177,8 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
     try {
       assertKeys(payload, ['force', 'transferId', 'workspaceId', 'workspace', 'revision']);
       const filename = workspaceApi.getFilename();
-      return { ok: true, ...(await engine.syncWorkspace({ filename, force: payload?.force === true, transferId: payload?.transferId })) };
+      // The lecture is open in the editor: a newer server copy is reported (remote_newer), never written under it.
+      return { ok: true, ...(await engine.syncWorkspace({ filename, force: payload?.force === true, transferId: payload?.transferId, background: true })) };
     } catch (error) { return failure(error); }
   });
 
@@ -289,7 +290,11 @@ function registerCloudWorkspaceHandlers(ipc, { engine, workspaceApi, dialog = nu
       }
       current();
       if(workspaceApi.getFilename()!==filename)throw new CloudError('sync_cancelled');
-      return { ok: true, ...(await engine.resolveConflict({ filename, strategy, copyTargetPath, transferId: payload?.transferId })) };
+      const resolved = await engine.resolveConflict({ filename, strategy, copyTargetPath, transferId: payload?.transferId });
+      if (!resolved.localChanged) return { ok: true, ...resolved };
+      // The file now holds the server copy: hand it to the editor, which still shows the old content.
+      const opened = (workspaceApi.openPath && await workspaceApi.openPath(filename)) || { workspace: resolved.saved.workspace, revision: resolved.saved.revision };
+      return { ok: true, ...resolved, ...opened, cloud: { workspaceId: resolved.cloudWorkspaceId } };
     } catch (error) { return failure(error); }
   });
 

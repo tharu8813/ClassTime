@@ -100,6 +100,11 @@ describe('cloud learning renderer client helpers and student workspace integrati
     assert.deepEqual(mod.describeAutosaveState({ status: 'access_changed' }), { label: '강의 상태가 바뀜', tone: 'warn' });
     assert.deepEqual(mod.describeAutosaveState({ pending: 2 }), { label: '보낼 기록 2건', tone: 'warn' });
     assert.deepEqual(mod.describeAutosaveState({ status: 'saved', draftRevision: 4 }), { label: '온라인에 저장됨', tone: 'success' });
+    // A failed save says why, and that the answer is still on this PC.
+    assert.equal(mod.describeAutosaveProblem({ status: 'error', code: 'quota_exceeded' }), '강의의 저장 공간이 가득 찼습니다. 선생님에게 알려 주세요. 작성한 내용은 이 PC에 그대로 남아 있습니다.');
+    assert.match(mod.describeAutosaveProblem({ status: 'error', code: 'internal' }), /다시 저장.*이 PC에 그대로/);
+    assert.equal(mod.describeAutosaveProblem({ status: 'access_changed', code: 'gone' }).match(/이 PC/g).length, 1);
+    assert.equal(mod.describeAutosaveProblem({ status: 'saved' }), '');
 
     const client = mod.createCloudLearningClient({ invoke: async (ch, p) => ({ ok: true, ch, p }) });
     const cmpRes = await client.compareConflict('e1', 'p1');

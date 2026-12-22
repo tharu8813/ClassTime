@@ -43,6 +43,13 @@ export function formatLearningError(error) {
   return error.message || '요청을 처리하지 못했습니다.';
 }
 
+/** Why the last online save failed and that the answer is safe here; '' while there is nothing to explain. */
+export function describeAutosaveProblem({ status = 'idle', code = null } = {}) {
+  if (status !== 'error' && status !== 'access_changed') return '';
+  const reason = CODE_MESSAGES[code] || (status === 'error' ? '온라인에 저장하지 못했습니다. 잠시 후 [다시 저장]을 누르세요.' : '강의 상태가 바뀌었습니다. 선생님에게 확인하세요.');
+  return reason.includes('이 PC') ? reason : `${reason} 작성한 내용은 이 PC에 그대로 남아 있습니다.`;
+}
+
 export function describeAutosaveState({ status = 'idle', pending = 0, draftRevision = null, conflictCount = 0 } = {}) {
   if (conflictCount > 0 || status === 'conflict') {
     return { label: conflictCount > 1 ? `다른 PC와 답안이 다름 (${conflictCount}문제)` : '다른 PC와 답안이 다름', tone: 'warn' };

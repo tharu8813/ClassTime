@@ -406,9 +406,9 @@ export function openSyncConflictDialog(conflict, { client = createCloudWorkspace
       const card = el('section', 'cloud-version-card');
       const list = el('dl', 'cloud-conflict-meta');
       const add = (k, v) => { list.append(el('dt', '', k), el('dd', '', v)); };
-      add('마지막 수정', formatDateTime(info.updatedAt));
+      if (info.updatedAt) add('마지막 수정', formatDateTime(info.updatedAt));
       if (info.lessonCount !== undefined || info.problemCount !== undefined) add('내용', `수업 ${info.lessonCount ?? 0}개, 문제 ${info.problemCount ?? 0}개`);
-      if (info.summary) add('요약', info.summary);
+      if (info.summary) add('제목', info.summary);
       card.append(el('h3', '', label), list, el('p', 'small-muted', effect), button);
       return card;
     };

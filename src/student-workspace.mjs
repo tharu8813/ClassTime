@@ -181,6 +181,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         cloudLearningState = {
           ...cloudLearningState,
           status: payload.status || 'idle',
+          code: payload.code || null,
           ...(Number.isSafeInteger(payload.draftRevision) ? { draftRevision: payload.draftRevision } : {})
         };
         stopCloudLearningControls?.update?.(cloudLearningState);
