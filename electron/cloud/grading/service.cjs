@@ -457,7 +457,8 @@ function createCloudGradingService({
   }
 
   function gradebookStats(book) {
-    const scores = book.students.map(s => s.officialScoreTotal).filter(Number.isFinite);
+    // A student without any official score yet has a total of 0; that is not a score to average.
+    const scores = book.students.filter(s => s.problems.some(p => Number.isFinite(p.officialScore))).map(s => s.officialScoreTotal).filter(Number.isFinite);
     const maxTotal = book.problems.reduce((sum, p) => sum + (Number(p.maxPoints) || 0), 0);
     const cells = book.students.flatMap(s => s.problems);
     const count = status => cells.filter(p => p.status === status).length;
@@ -488,7 +489,7 @@ function createCloudGradingService({
     const computed = gradebookStats(book);
     const server = book.stats || {};
     const stats = { ...computed };
-    for (const key of Object.keys(computed)) if (Number.isFinite(Number(server[key]))) stats[key] = Number(server[key]);
+    for (const key of Object.keys(computed)) if (server[key] !== null && Number.isFinite(Number(server[key]))) stats[key] = Number(server[key]);
     return { problems: book.problems, students: book.students, problemStats: book.problemStats || [], stats };
   }
 

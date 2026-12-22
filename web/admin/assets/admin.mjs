@@ -86,6 +86,12 @@ function environmentLabel(base) {
 let auth = null;
 let expiryTimer = null;
 let pendingReply = { fingerprint: '', key: '' };
+// 문의별로 쓰다 만 답변. 다른 문의를 열어도 섞이지 않고, 돌아오면 이어서 쓴다. 메모리에만 두고 로그아웃 때 지운다.
+const replyDrafts = new Map();
+// 늦게 온 이전 응답이 나중에 고른 목록·문의를 덮어쓰지 않게 하는 요청 번호.
+const requestSeq = { users: 0, tickets: 0, ticket: 0 };
+// 목록 API가 한 번에 주는 최대 개수(다음 쪽이 없는 목록).
+const LIST_LIMIT = 200;
 
 class AdminApiError extends Error {
   constructor(message, status) {
@@ -93,6 +99,9 @@ class AdminApiError extends Error {
     this.status = status;
   }
 }
+
+// 로그아웃했거나 다시 로그인한 뒤에 도착한 이전 세션의 응답. 화면에 그리지도, 알리지도 않는다.
+class StaleSessionError extends Error {}
 
 const SESSION_EXPIRED = '세션이 만료되었습니다. 다시 로그인하세요.';
 const NOT_OPERATOR = '운영자 권한이 없는 계정입니다. 이 콘솔은 ClassTime 운영자만 쓸 수 있습니다.';
@@ -173,6 +182,8 @@ async function adminFetch(path, options = {}) {
   if (!base) throw new Error('API 주소가 설정되지 않았습니다. 배포 설정(config.js)을 확인하세요.');
   const token = getToken();
   if (!token) {
+    // 로그아웃과 거의 동시에 누른 버튼은 '세션 만료'로 알리지 않는다.
+    if (!state.connected) throw new StaleSessionError('로그아웃한 뒤의 요청입니다.');
     endSession({ message: SESSION_EXPIRED });
     throw new AdminApiError(SESSION_EXPIRED, 401);
   }
@@ -188,6 +199,10 @@ async function adminFetch(path, options = {}) {
     throw new Error('서버에 연결하지 못했습니다. 네트워크와 API 주소를 확인하세요.');
   }
   const json = await res.json().catch(() => null);
+  if (getToken() !== token) {
+    if (!auth?.session() && state.connected) endSession({ message: SESSION_EXPIRED });
+    throw new StaleSessionError('이전 세션의 응답입니다.');
+  }
   if (!res.ok) {
     if (res.status === 401) {
       endSession({ message: SESSION_EXPIRED });
@@ -215,6 +230,7 @@ function runAction(button, task, { confirmText, onDone, success, onError } = {})
       if (onDone) await onDone(result);
     })
     .catch((err) => {
+      if (err instanceof StaleSessionError) return;
       onError?.(err);
       setStatus(err.message, 'error');
     })
@@ -265,6 +281,7 @@ function fill(rootId, nodes, emptyText) {
   if (!root) return;
   root.replaceChildren(...nodes);
   if (nodes.length === 0) root.append(el('p', 'ops-empty', emptyText));
+  if (nodes.length >= LIST_LIMIT) root.append(el('p', 'ops-note', `최근 ${LIST_LIMIT}건만 표시합니다. 더 오래된 항목은 이 목록에 나오지 않습니다.`));
 }
 
 function setCount(id, value) {
@@ -369,7 +386,16 @@ function renderComponents(components) {
     components.map((comp) => {
       const select = el('select');
       select.setAttribute('aria-label', `${comp.name} 상태`);
-      for (const value of ['operational', 'degraded', 'maintenance', 'outage']) {
+      const choices = ['operational', 'degraded', 'maintenance', 'outage'];
+      if (!choices.includes(comp.status)) {
+        // 아직 정하지 않은 상태가 첫 항목(정상)으로 보이지 않게 하고, 정상도 고를 수 있게 한다.
+        const current = el('option', '', label('componentStatus', comp.status));
+        current.value = comp.status;
+        current.disabled = true;
+        current.selected = true;
+        select.append(current);
+      }
+      for (const value of choices) {
         const opt = el('option', '', label('componentStatus', value));
         opt.value = value;
         opt.selected = value === comp.status;
@@ -413,7 +439,7 @@ function renderIncidents(incidents) {
       const next = nextStatus[inc.status];
       if (next) {
         actions.push(
-          button(next === 'resolved' ? '해결 완료' : `${label('incidentStatus', next)}(으)로`, (node) =>
+          button(next === 'resolved' ? '해결 완료' : `${label('incidentStatus', next)} 단계로`, (node) =>
             runAction(
               node,
               () =>
@@ -527,6 +553,7 @@ function renderPrivacy(requests) {
         title: `${label('privacyKind', req.kind)} 요청`,
         pills: [pill(label('privacyStatus', req.status), tone('privacyStatus', req.status))],
         sub: `사용자 ${shortId(req.subjectUserId)} · 접수 ${formatDateTime(req.createdAt)}`,
+        body: req.status === 'processing' ? '실제 처리를 마친 뒤 완료·거절은 운영 절차에 따라 기록합니다. 이 콘솔에서는 바꿀 수 없습니다.' : '',
         actions,
       });
     }),
@@ -567,8 +594,10 @@ function renderAudit(page, append = false) {
 }
 
 function supportQuery() {
+  const params = new URLSearchParams({ limit: String(LIST_LIMIT) });
   const status = document.getElementById('support-filter')?.value || '';
-  return status ? `?status=${encodeURIComponent(status)}` : '';
+  if (status) params.set('status', status);
+  return `?${params}`;
 }
 
 // 콘솔이 한 번에 불러오는 화면. 한 곳이 실패해도 나머지는 보여 준다(오류 로그 하나 때문에 로그인이 막히지 않게).
@@ -576,10 +605,10 @@ const PANEL_LOADS = [
   ['개요', () => adminFetch('/v1/admin/overview'), (res) => renderOverview(res.data)],
   ['운영 플래그', () => adminFetch('/v1/admin/feature-flags'), (res) => renderFlags(res.data || [])],
   ['구성 요소', () => adminFetch('/v1/admin/components'), (res) => renderComponents(res.data || [])],
-  ['장애', () => adminFetch('/v1/admin/incidents'), (res) => renderIncidents(res.data || [])],
-  ['공지', () => adminFetch('/v1/admin/announcements'), (res) => renderAnnouncements(res.data || [])],
-  ['고객 문의', () => adminFetch(`/v1/admin/support-tickets${supportQuery()}`), (res) => renderTickets(res.data || [])],
-  ['탈퇴·개인정보', () => adminFetch('/v1/admin/privacy-requests'), (res) => renderPrivacy(res.data || [])],
+  ['장애', () => adminFetch(`/v1/admin/incidents?limit=${LIST_LIMIT}`), (res) => renderIncidents(res.data || [])],
+  ['공지', () => adminFetch(`/v1/admin/announcements?limit=${LIST_LIMIT}`), (res) => renderAnnouncements(res.data || [])],
+  ['고객 문의', () => loadTickets(), () => {}],
+  ['탈퇴·개인정보', () => adminFetch(`/v1/admin/privacy-requests?limit=${LIST_LIMIT}`), (res) => renderPrivacy(res.data || [])],
   ['오류 로그', () => adminFetch('/v1/admin/errors'), (res) => renderErrors(res.data || [])],
   ['감사 로그', () => adminFetch('/v1/admin/audit-logs'), (res) => renderAudit(res)],
   ['계정', () => loadUsers(), () => {}],
@@ -601,6 +630,8 @@ function summarizePanelLoads(results, names) {
 async function loadAllPanels() {
   setConnection('busy', '불러오는 중');
   const results = await Promise.allSettled(PANEL_LOADS.map(([, load]) => load()));
+  const stale = results.find((r) => r.reason instanceof StaleSessionError);
+  if (stale) throw stale.reason;
   const outcome = summarizePanelLoads(results, PANEL_LOADS.map(([name]) => name));
   if (outcome.fatal) {
     setConnection('error', '연결 오류');
@@ -628,13 +659,32 @@ const loadedStatus = (text) => (outcome) =>
   outcome?.failed?.length ? { text: partialLoadText(outcome.failed), kind: 'error' } : { text, kind: 'ok' };
 
 async function loadTickets() {
+  const seq = ++requestSeq.tickets;
   const res = await adminFetch(`/v1/admin/support-tickets${supportQuery()}`);
+  if (seq !== requestSeq.tickets) return;
   renderTickets(res.data || []);
 }
 
+// 답변 칸을 지금 문의의 초안으로 바꾼다. 다른 사용자에게 쓰던 답변이 새로 연 문의에 남지 않게 한다.
+function switchReplyDraft(nextId) {
+  const body = document.getElementById('admin-reply-body');
+  const visibility = document.getElementById('admin-reply-vis');
+  if (!body || !visibility || state.activeTicketId === nextId) return;
+  if (state.activeTicketId) {
+    if (body.value.trim()) replyDrafts.set(state.activeTicketId, { body: body.value, visibility: visibility.value });
+    else replyDrafts.delete(state.activeTicketId);
+  }
+  const draft = replyDrafts.get(nextId);
+  body.value = draft?.body ?? '';
+  visibility.value = draft?.visibility ?? 'customer';
+}
+
 async function loadAdminTicket(ticketId) {
+  const seq = ++requestSeq.ticket;
   const res = await adminFetch(`/v1/admin/support-tickets/${ticketId}`);
+  if (seq !== requestSeq.ticket) return;
   const detail = res.data;
+  switchReplyDraft(detail.ticket.id);
   state.activeTicketId = detail.ticket.id;
   const box = document.getElementById('support-admin-detail');
   if (box) box.hidden = false;
@@ -652,7 +702,8 @@ async function loadAdminTicket(ticketId) {
     (detail.messages || []).map((msg) =>
       makeItem({
         title: label('sender', msg.senderKind),
-        pills: [pill(label('visibility', msg.visibility), msg.visibility === 'internal' ? 'warn' : '')],
+        // 공개 답변·내부 메모 구분은 운영자가 쓴 글에만 붙인다.
+        pills: msg.senderKind === 'requester' ? [] : [pill(label('visibility', msg.visibility), msg.visibility === 'internal' ? 'warn' : '')],
         sub: formatDateTime(msg.createdAt),
         body: msg.body,
       }),
@@ -762,8 +813,10 @@ function renderUsers(items, { more }) {
 }
 
 async function loadUsers({ append = false } = {}) {
+  const seq = ++requestSeq.users;
   const query = usersQuery({ role: state.users.role, q: state.users.q, cursor: append ? state.users.cursor : null });
   const res = await adminFetch(`/v1/admin/users${query}`);
+  if (seq !== requestSeq.users) return;
   const items = append ? [...state.users.items, ...(res.data || [])] : res.data || [];
   state.users.items = items;
   state.users.cursor = res.page?.nextCursor || null;
@@ -883,6 +936,14 @@ function resetPanels() {
   for (const id of ['count-incidents', 'count-support', 'count-privacy']) setCount(id, 0);
   state.activeTicketId = null;
   state.auditCursor = null;
+  // 숨기기만 하면 문의 본문과 쓰던 답변이 로그아웃한 화면에 남는다.
+  replyDrafts.clear();
+  pendingReply = { fingerprint: '', key: '' };
+  document.getElementById('admin-ticket-subject')?.replaceChildren();
+  document.getElementById('admin-ticket-messages')?.replaceChildren();
+  document.getElementById('admin-reply-form')?.reset();
+  const search = document.getElementById('user-search-q');
+  if (search) search.value = '';
   const detail = document.getElementById('support-admin-detail');
   if (detail) detail.hidden = true;
   const empty = document.getElementById('support-admin-empty');
@@ -1003,7 +1064,7 @@ function init() {
   });
 
   document.getElementById('support-filter')?.addEventListener('change', () => {
-    if (state.connected) loadTickets().catch((err) => setStatus(err.message, 'error'));
+    if (state.connected) runAction(null, loadTickets);
   });
 
   document.getElementById('user-search-form')?.addEventListener('submit', (e) => {
@@ -1044,7 +1105,7 @@ function init() {
       {
         success,
         onDone: async () => {
-          await loadAdminTicket(id);
+          if (state.activeTicketId === id) await loadAdminTicket(id);
           await loadTickets();
         },
       },
@@ -1081,10 +1142,15 @@ function init() {
         }),
       {
         success: visibility === 'internal' ? '내부 메모를 남겼습니다.' : '답변을 등록했습니다.',
-        onDone: () => {
+        onDone: async () => {
           pendingReply = { fingerprint: '', key: '' };
-          form.reset();
-          return loadAdminTicket(id);
+          replyDrafts.delete(id);
+          // 보내는 동안 다른 문의를 열었으면 그 문의의 초안과 화면을 그대로 둔다.
+          if (state.activeTicketId === id) {
+            form.reset();
+            await loadAdminTicket(id);
+          }
+          return loadTickets();
         },
       },
     );
@@ -1095,4 +1161,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('DOMContentLoaded', init);
 }
 
-export { summarizePanelLoads, userLabel, AdminApiError, formatBytes, featureFlagAction, formatDateTime, environmentLabel, label, tone, PRIVACY_NEXT, passwordResetUrl, usersQuery, userStatus };
+export { state, switchReplyDraft, summarizePanelLoads, userLabel, AdminApiError, formatBytes, featureFlagAction, formatDateTime, environmentLabel, label, tone, PRIVACY_NEXT, passwordResetUrl, usersQuery, userStatus };

@@ -8,7 +8,8 @@ const path = require('node:path');
 const { normalizeWorkspace } = require('../../../core/workspace.cjs');
 const { WorkspaceStore } = require('../../../core/workspace-store.cjs');
 const { workspaceBackupDirectory } = require('../../../core/workspace-files.cjs');
-const { CloudError } = require('../errors.cjs');
+const { CloudError, toPublicError } = require('../errors.cjs');
+const { serializeFile } = require('../file-queue.cjs');
 const { BLOB_CONCURRENCY } = require('../pool.cjs');
 const { createCloudLogger } = require('../api-client.cjs');
 const { createStorageClient, sha256Hex } = require('./storage-client.cjs');
@@ -65,6 +66,7 @@ function createCloudWorkspaceSyncEngine({
   const activeTransfers = new Map(); // transferId -> { controller, kind, cloudWorkspaceId }
   const conflicts = new Map(); // filename -> { conflict, baseWorkspace, localWorkspace, remoteWorkspace, localRevision, link }
   const debounceTimers = new Map(); // filename -> Timeout
+  let retryTimer = null;
   let autoSync = { enabled: Boolean(autoSyncDefault), debounceMs: debounceMsDefault };
   let lastAccountId = auth.getAccountId?.() || null;
   let accountGeneration = 0;
@@ -373,7 +375,7 @@ function createCloudWorkspaceSyncEngine({
       assertCurrent();
       // Review collaboration lists must be authoritative. Never persist or
       // replay stale membership/title/permissions from an offline cache.
-      if (collaborationReview !== true && !cursor) await cache.saveWorkspaceList(accountId, res.items);
+      if (collaborationReview !== true && !cursor) await cache.saveWorkspaceList(accountId, res.items).catch(() => {}); // offline copy only
       assertCurrent();
       return { ...res, cached: false };
     } catch (error) {
@@ -454,7 +456,12 @@ function createCloudWorkspaceSyncEngine({
     }
   }
 
-  async function syncWorkspace({ filename, transferId: externalTransferId, force = false } = {}) {
+  // The automatic save, [지금 온라인에 저장] and publishing may ask at the same moment. Two syncs from one base
+  // revision would make the second look like an edit from another PC, so each file is synced one at a time.
+  const syncWorkspace = (options = {}) => serializeFile(`cloud-sync:${options.filename}`, () => syncWorkspaceFile(options));
+
+  // background: the lecture is open in the editor, so a newer server copy is never pulled over it unasked.
+  async function syncWorkspaceFile({ filename, transferId: externalTransferId, force = false, background = false } = {}) {
     requireConfigured();
     const { accountId, accHash } = requireAccount();
     const localState = readLocalState(filename);
@@ -480,6 +487,7 @@ function createCloudWorkspaceSyncEngine({
         if ((remote.workspace?.draftRevision ?? localState.link.lastSyncedRevision) === localState.link.lastSyncedRevision) {
           return { status: 'up_to_date', cloudWorkspaceId, draftRevision: localState.link.lastSyncedRevision, unchangedCount: previewDiff.unchangedCount };
         }
+        if (background) return { status: 'remote_newer', cloudWorkspaceId, draftRevision: localState.link.lastSyncedRevision };
         return await pullWorkspace({ filename, transferId: externalTransferId });
       }
 
@@ -533,7 +541,7 @@ function createCloudWorkspaceSyncEngine({
       };
     } catch (error) {
       const wrapped = wrapTransferError(error, signal);
-      emit('sync_error', { transferId, cloudWorkspaceId, code: wrapped.code || 'internal' });
+      emit('sync_error', { transferId, cloudWorkspaceId, ...toPublicError(wrapped) });
       throw wrapped;
     } finally {
       finishTransfer(transferId);
@@ -1109,6 +1117,16 @@ function createCloudWorkspaceSyncEngine({
     debounceTimers.set(filename, timer);
   }
 
+  // A failed transfer waits in the queue with a back-off time; nothing else wakes it when the teacher stops editing.
+  function scheduleRetry(accHash) {
+    clearTimeout(retryTimer); retryTimer = null;
+    if (closed || !autoSync.enabled) return;
+    const times = queue.list({ accountIdHash: accHash, status: 'pending' }).map(item => item.nextAttemptAt);
+    if (!times.length) return;
+    retryTimer = setTimeout(() => { retryTimer = null; if (!closed) void flushQueue(); }, Math.max(1000, Math.min(...times) - now()));
+    retryTimer.unref?.();
+  }
+
   async function flushQueue() {
     if (!operationCurrent() || flushing || !api || !workspaces) return { processed: 0 };
     const accountId = auth.getAccountId?.();
@@ -1134,7 +1152,7 @@ function createCloudWorkspaceSyncEngine({
               queue.markCompleted(item.id);
               return;
             }
-            const res = await operations.run(guard, () => syncWorkspace({ filename: item.workspacePath }));
+            const res = await operations.run(guard, () => syncWorkspace({ filename: item.workspacePath, background: true }));
             if (!current()) return;
             if (res.status === 'conflict') {
               queue.markPaused(item.id, { status: 'conflict', errorCode: 'revision_conflict', errorMessage: '원격 변경 사항과 충돌했습니다.' });
@@ -1162,7 +1180,7 @@ function createCloudWorkspaceSyncEngine({
       }
       if (running.size > 0) await Promise.all(running);
       return { processed };
-    } finally { flushing = false; }
+    } finally { flushing = false; scheduleRetry(accHash); }
   }
 
   function retryQueue({ id = null } = {}) {
@@ -1222,6 +1240,7 @@ function createCloudWorkspaceSyncEngine({
 
   function close() {
     closed = true;
+    clearTimeout(retryTimer);
     for (const timer of debounceTimers.values()) clearTimeout(timer);
     debounceTimers.clear();
     for (const entry of activeTransfers.values()) entry.controller.abort();

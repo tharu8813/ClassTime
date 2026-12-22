@@ -903,3 +903,38 @@ test('파일 메뉴 하위 그룹은 호버로 펼치며 클릭·키보드·명�
   assert.ok(entry(list, '백업 및 복구'));
   assert.equal(submenu(), undefined);
 });
+
+// 회귀: 1366x768을 125% 배율로 쓰면 하단 패널이 교사 완성 코드 편집기를 한 줄도 안 남기고 덮었다.
+test('세로가 짧은 창에서는 하단 패널을 접어 시작하고, 실행하면 펼치며, 저장된 설정은 바꾸지 않는다', async t => {
+  installDom(t);
+  let onChange = null, removed = false;
+  const media = { matches: true, addEventListener: (_type, handler) => { onChange = handler; }, removeEventListener: (_type, handler) => { removed = handler === onChange; } };
+  global.window.matchMedia = () => media;
+  const { createIdeShell } = await import('../src/shared/ide-shell.mjs');
+  for (const role of ['teacher', 'student']) {
+    media.matches = true;
+    const ide = createIdeShell({ role, studentProblemLayout: role === 'student' });
+    const body = ide.element.find(node => node.classList.contains('ide-panel-body'));
+    const fold = ide.element.find(node => node.classList.contains('ide-panel-fold'));
+    assert.equal(body.hidden, true);
+    assert.equal(fold.getAttribute('aria-expanded'), 'false');
+    assert.equal(ide.settings.panelCollapsed, false, '사용자 설정은 그대로');
+    ide.showPanelTab('console', { restore: true });
+    assert.equal(body.hidden, true, '복원은 펼치지 않는다');
+    ide.showPanelTab('console');
+    assert.equal(body.hidden, false, '실행·탭 선택은 펼친다');
+    ide.togglePanel();
+    assert.equal(body.hidden, true);
+    assert.equal(ide.settings.panelCollapsed, false);
+    ide.togglePanel();
+    assert.equal(body.hidden, false);
+    ide.togglePanel();
+    media.matches = false; onChange({ matches: false });
+    assert.equal(body.hidden, false, '창이 커지면 원래대로 보인다');
+    ide.togglePanel();
+    assert.equal(ide.settings.panelCollapsed, true, '큰 창에서 접은 것은 저장한다');
+    ide.togglePanel();
+    ide.dispose();
+    assert.equal(removed, true);
+  }
+});

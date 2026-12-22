@@ -190,7 +190,7 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       const abandoned = error?.code === 'CLASSTIME_WORKSPACE_LOCKED' ? editLocks.findAbandoned(target) : null;
       if (!abandoned) throw error;
       const { response } = await dialog.showMessageBox({ type: 'question', message: '지난번에 남은 편집 잠금을 풀고 열까요?',
-        detail: path.basename(abandoned.target) + '\n\n이 PC에서 프로그램이 갑자기 종료되어 편집 잠금이 남았습니다. 잠금을 만든 프로그램이 꺼진 것을 확인했습니다. 마지막으로 저장한 내용부터 이어서 작업합니다.',
+        detail: (/^[0-9a-f-]{36}\.classworkspace$/i.test(path.basename(abandoned.target)) ? '온라인 강의' : path.basename(abandoned.target)) + '\n\n이 PC에서 프로그램이 갑자기 종료되어 편집 잠금이 남았습니다. 잠금을 만든 프로그램이 꺼진 것을 확인했습니다. 마지막으로 저장한 내용부터 이어서 작업합니다.',
         buttons: ['잠금 풀고 열기', '취소'], defaultId: 1, cancelId: 1 });
       if (response !== 0) return null;
       editLocks.releaseAbandoned(abandoned);

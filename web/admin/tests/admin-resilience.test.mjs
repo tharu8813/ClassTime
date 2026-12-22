@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { AdminApiError, summarizePanelLoads, userLabel } from '../assets/admin.mjs';
+import { AdminApiError, state, summarizePanelLoads, switchReplyDraft, userLabel } from '../assets/admin.mjs';
 import { ROOT } from '../scripts/check.mjs';
 
 const ok = (value) => ({ status: 'fulfilled', value });
@@ -54,6 +54,54 @@ test('retrying the same admin reply reuses its Idempotency-Key until it succeeds
   const src = readFileSync(path.join(ROOT, 'assets', 'admin.mjs'), 'utf8').replace(/\r\n/g, '\n');
   const block = src.slice(src.indexOf("getElementById('admin-reply-form')"));
   assert.match(block, /if \(pendingReply\.fingerprint !== fingerprint\) pendingReply = \{ fingerprint, key: crypto\.randomUUID\(\) \};/);
-  assert.match(block, /pendingReply = \{ fingerprint: '', key: '' \};\n\s+form\.reset\(\);/);
+  assert.match(block, /pendingReply = \{ fingerprint: '', key: '' \};\n[\s\S]*?form\.reset\(\);/);
   assert.doesNotMatch(block, /const idempotencyKey = crypto\.randomUUID\(\)/);
+});
+
+// 회귀: 문의 A에 쓰던 답변이 문의 B를 열어도 칸에 남아 다른 사용자에게 보낼 수 있었다.
+test('a reply draft stays with its ticket when another ticket is opened', () => {
+  const fields = { 'admin-reply-body': { value: '' }, 'admin-reply-vis': { value: 'customer' } };
+  const saved = globalThis.document;
+  globalThis.document = { getElementById: (id) => fields[id] ?? null };
+  try {
+    state.activeTicketId = 'a';
+    fields['admin-reply-body'].value = 'A에게 쓰던 메모';
+    fields['admin-reply-vis'].value = 'internal';
+    switchReplyDraft('b');
+    state.activeTicketId = 'b';
+    assert.deepEqual([fields['admin-reply-body'].value, fields['admin-reply-vis'].value], ['', 'customer']);
+    switchReplyDraft('a');
+    assert.deepEqual([fields['admin-reply-body'].value, fields['admin-reply-vis'].value], ['A에게 쓰던 메모', 'internal']);
+  } finally {
+    state.activeTicketId = null;
+    globalThis.document = saved;
+  }
+});
+
+const adminSource = () => readFileSync(path.join(ROOT, 'assets', 'admin.mjs'), 'utf8').replace(/\r\n/g, '\n');
+
+// 회귀: 필터를 빠르게 바꾸면 늦게 온 이전 응답이 최신 목록을 덮었고, 로그아웃 뒤에 온 응답도 화면에 그려졌다.
+test('late responses never replace a newer list or draw after sign-out', () => {
+  const src = adminSource();
+  for (const [fn, key] of [['loadUsers', 'users'], ['loadTickets', 'tickets'], ['loadAdminTicket', 'ticket']]) {
+    const start = src.indexOf(`async function ${fn}(`);
+    const block = src.slice(start, src.indexOf('\n}\n', start));
+    assert.match(block, new RegExp(`if \\(seq !== requestSeq\\.${key}\\) return;`), fn);
+  }
+  assert.match(src, /if \(getToken\(\) !== token\) \{/);
+  assert.match(src, /if \(err instanceof StaleSessionError\) return;/);
+});
+
+test('signing out removes the opened ticket and drafts from the page, not only from view', () => {
+  const src = adminSource();
+  const block = src.slice(src.indexOf('function resetPanels'), src.indexOf('function initTabs'));
+  assert.match(block, /replyDrafts\.clear\(\)/);
+  assert.match(block, /'admin-ticket-messages'\)\?\.replaceChildren\(\)/);
+  assert.match(block, /'admin-reply-form'\)\?\.reset\(\)/);
+});
+
+test('a component that was never checked is not shown as 정상 in the select', () => {
+  const src = adminSource();
+  const block = src.slice(src.indexOf('function renderComponents'), src.indexOf('function renderIncidents'));
+  assert.match(block, /if \(!choices\.includes\(comp\.status\)\)/);
 });

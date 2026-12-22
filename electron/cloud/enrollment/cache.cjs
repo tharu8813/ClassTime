@@ -8,6 +8,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { writeAtomic } = require('../../../core/atomic-file.cjs');
 const { CloudError } = require('../errors.cjs');
+const { serializeFile } = require('../file-queue.cjs');
 const { normalizeLanguages } = require('../../../core/lecture-languages.cjs');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -76,6 +77,8 @@ function createEnrollmentCache({ userData } = {}) {
   function hasLessonFile(accountId, enrollmentId) {
     return fsSync.existsSync(lessonPath(accountId, enrollmentId));
   }
+
+  const queued = operation => async (accountId, ...args) => serializeFile(indexPath(accountId), () => operation(accountId, ...args));
 
   async function readIndex(accountId) {
     const file = indexPath(accountId);
@@ -175,11 +178,12 @@ function createEnrollmentCache({ userData } = {}) {
     lessonPath,
     stagedLessonPath,
     hasLessonFile,
-    readIndex,
-    writeEnrollmentList,
-    upsertEnrollmentItem,
-    getSyncMeta,
-    setSyncMeta,
+    // Joining a lecture refreshes the list twice at once (the join itself and its change event).
+    readIndex: queued(readIndex),
+    writeEnrollmentList: queued(writeEnrollmentList),
+    upsertEnrollmentItem: queued(upsertEnrollmentItem),
+    getSyncMeta: queued(getSyncMeta),
+    setSyncMeta: queued(setSyncMeta),
     writeFreshLesson,
     writeStagedLesson,
     setAsideLesson,

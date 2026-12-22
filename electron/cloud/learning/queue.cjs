@@ -7,18 +7,8 @@ const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { writeAtomic } = require('../../../core/atomic-file.cjs');
 const { CloudError } = require('../errors.cjs');
+const { serializeFile: serialize } = require('../file-queue.cjs');
 
-// Shared across store instances in this main process. Atomic rename alone does not
-// make a read-modify-write transaction atomic; serialize the complete transaction.
-const fileTails = new Map();
-function serialize(file, operation) {
-  const previous = fileTails.get(file) || Promise.resolve();
-  const run = previous.catch(() => {}).then(operation);
-  fileTails.set(file, run);
-  return run.finally(() => {
-    if (fileTails.get(file) === run) fileTails.delete(file);
-  });
-}
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const own = (obj, key) => Object.hasOwn(obj, key) ? obj[key] : undefined;
 const setOwn = (obj, key, value) => Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });

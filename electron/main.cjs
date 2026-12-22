@@ -589,6 +589,8 @@ async function registerHandlers() {
       api: cloudServices.api,
       status: cloudServices.status,
       collaborationReview: collaborationReviewEnabled,
+      // The editor promises that edits of an online lecture are saved online by themselves.
+      autoSyncDefault: !collaborationReviewEnabled,
       userData: app.getPath('userData'),
       log: message => settingsService?.log(message),
       onEvent: payload => {

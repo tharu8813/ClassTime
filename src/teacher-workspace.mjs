@@ -86,7 +86,7 @@ export function hasOpenWorkspace() { return !!state; }
 export function onlineManageContext() {
   if (!state || !cloudMeta?.workspaceId) return null;
   return { cloudWorkspaceId: cloudMeta.workspaceId, workspace: state.workspace, publication: publishMeta,
-    publishClient: getPublishClient(), gradingClient: getGradingClient() };
+    publishClient: getPublishClient(), gradingClient: getGradingClient(), settleSync };
 }
 /** 강의 운영 changed the publish state: the 배포 view shows the same state when the teacher comes back. */
 export function notePublication(publication) {
@@ -113,6 +113,8 @@ export function setOpenedWorkspace(saved) {
   activeProblem = resume?.problemId || null; authoringProblem = activeProblem;
   authoringSection = resume?.section || 'details'; authoringCategory = resume?.category || 'basic'; authoringDockMode = null;
   status(`저장본 ${state.revision} 열림`);
+  // Edits that never reached the server (closed while offline, or right after an edit) continue now.
+  if (cloudMeta && !activeReviewAccess) void settleSync();
 }
 export function onWorkspaceStateChange(listener) { workspaceStateListener = listener; }
 // The status bar names the revision too; an autosave does not redraw the page, so it repaints only this text.
@@ -133,6 +135,7 @@ export async function closeWorkspace({ force = false } = {}) {
   if (!state || closing) return false;
   let closed = false;
   await withWorkspaceSwitch(async () => {
+    if (!force) await settleSync(CLOSE_SYNC_WAIT_MS);
     if (!force && cloudMeta && (syncState === 'syncing' || pendingSyncCount > 0 || conflictInfo)) {
       const ok = await confirmAction('아직 온라인에 저장하지 않은 내용이 있습니다.', '그래도 닫기', {
         detail: '이 PC에는 저장되어 있습니다. 강의를 다시 열면 이어서 온라인에 저장합니다.', warning: true });
@@ -771,6 +774,7 @@ window.addEventListener('beforeunload', event => {
   if (!state || closing) return;
   event.preventDefault(); event.returnValue = false;
   flushWorkspace().then(async () => {
+    await settleSync(CLOSE_SYNC_WAIT_MS);
     if (cloudMeta && (syncState === 'syncing' || pendingSyncCount > 0 || conflictInfo)) {
       const ok = await confirmAction('아직 온라인에 저장하지 않은 내용이 있습니다.', '그래도 종료', {
         detail: '이 PC에는 저장되어 있습니다. 강의를 다시 열면 이어서 온라인에 저장합니다.', warning: true
@@ -849,6 +853,51 @@ async function noticeRemovedWorkspace({ force = false } = {}) {
     await closeWorkspace({ force: true });
   } catch (error) { showError(error); }
 }
+const CLOSE_SYNC_WAIT_MS = 10_000;
+// Codes after which the engine tries again by itself; the edit is waiting, not lost.
+const SYNC_RETRY_CODES = ['network_unavailable', 'network_timeout', 'rate_limited', 'upstream_unavailable', 'upstream_timeout'];
+function applySyncError(error) {
+  const code = error?.code;
+  if (code === 'unauthorized' || code === 'session_expired' || code === 'session_revoked') {
+    authExpired = true; syncState = 'auth_expired';
+  } else if (REMOVED_CODES.includes(code)) {
+    syncState = 'removed'; syncError = error?.message || '';
+    void noticeRemovedWorkspace();
+  } else {
+    syncState = 'failed';
+    syncError = error?.message || (code === 'account_mismatch' ? '다른 계정의 온라인 강의입니다.' : '온라인에 저장하지 못했습니다.');
+  }
+}
+/**
+ * Show what really reached the server. A finished save on this PC says nothing about that: only the sync engine
+ * knows whether this file differs from the last synced copy.
+ */
+async function refreshSyncState() {
+  if (!state || !cloudMeta) return;
+  const session = generation;
+  const res = await getCloudClient().getSyncStatus({ workspaceId: cloudMeta.workspaceId });
+  if (session !== generation || !state || !cloudMeta) return;
+  const info = res?.status, unsent = info?.hasLocalChanges === true;
+  if (info?.hasConflict && !conflictInfo) conflictInfo = info.conflict || { workspaceId: cloudMeta.workspaceId };
+  pendingSyncCount = unsent ? Math.max(1, pendingSyncCount) : 0;
+  if (syncState !== 'removed') {
+    syncState = connectivity === 'offline' ? 'offline' : authExpired ? 'auth_expired' : conflictInfo ? 'conflict'
+      : !unsent ? 'saved' : ['failed', 'syncing'].includes(syncState) ? syncState : 'pending';
+  }
+  updateSyncStatusBar();
+}
+/** Send edits that are still only on this PC now, instead of waiting for the automatic save. */
+async function settleSync(maxWaitMs = 0) {
+  if (!state || !cloudMeta) return;
+  const session = generation;
+  await refreshSyncState();
+  if (session !== generation || !['pending', 'failed'].includes(syncState)) return;
+  const sent = syncWorkspaceNow().catch(() => {});
+  if (!maxWaitMs) { await sent; return; }
+  let limit;
+  await Promise.race([sent, new Promise(resolve => { limit = setTimeout(resolve, maxWaitMs); })]);
+  clearTimeout(limit);
+}
 async function syncWorkspaceNow() {
   if (!state || !cloudMeta) return;
   if (syncState === 'removed') { void noticeRemovedWorkspace({ force: true }); return; }
@@ -870,17 +919,7 @@ async function syncWorkspaceNow() {
     syncState = 'conflict';
     conflictInfo = res.conflict || { workspaceId: cloudMeta.workspaceId };
   } else if (res?.ok === false) {
-    const code = res.error?.code;
-    if (code === 'unauthorized' || code === 'session_expired' || code === 'session_revoked') {
-      authExpired = true; syncState = 'auth_expired';
-    } else if (REMOVED_CODES.includes(code)) {
-      syncState = 'removed'; syncError = res.error?.message || '';
-      void noticeRemovedWorkspace();
-    } else if (code === 'account_mismatch') {
-      syncState = 'failed'; syncError = res.error?.message || '다른 계정의 온라인 강의입니다.';
-    } else {
-      syncState = 'failed'; syncError = res.error?.message || '온라인에 저장하지 못했습니다.';
-    }
+    applySyncError(res.error);
   } else {
     syncState = 'saved'; pendingSyncCount = 0; syncError = ''; conflictInfo = null;
     if (res?.cloud) cloudMeta = res.cloud;
@@ -906,10 +945,7 @@ function persist(reason = 'autosave') {
       paintRevision();
       if (epoch === readinessEpoch) status(saved.warning || `${reason === 'manual' ? '저장됨' : '자동 저장됨'} · 저장본 ${saved.revision}`, saved.warning ? 'warn' : '');
       else status('변경됨 · 자동 저장 대기', 'info');
-      if (cloudMeta) {
-        syncState = syncState === 'removed' ? 'removed' : connectivity === 'offline' ? 'offline' : authExpired ? 'auth_expired' : conflictInfo ? 'conflict' : 'saved';
-        updateSyncStatusBar();
-      }
+      if (cloudMeta) await refreshSyncState();
       refreshHistory();
       if (session === generation) { savedReadinessEpoch = epoch; if (epoch === readinessEpoch) refreshReadiness(); }
       return saved;
@@ -1295,7 +1331,11 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       if (typeof p.pendingCount === 'number') pendingSyncCount = p.pendingCount;
       if (nextSyncState === 'conflict') conflictInfo = p.conflict || { workspaceId: cloudMeta?.workspaceId };
       if (p.lastError !== undefined) syncError = p.lastError || '';
+      if (p.type === 'sync_error' && eventWorkspaceId && p.code !== 'sync_cancelled') {
+        if (SYNC_RETRY_CODES.includes(p.code)) syncState = 'pending'; else applySyncError(p);
+      }
       updateSyncStatusBar();
+      if (p.type === 'synced' || p.type === 'queue_updated') void refreshSyncState();
     }
   });
   const page = el('main', ide ? 'ide-toolbar-wrap' : 'results-page');
@@ -2962,6 +3002,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
           note.textContent = !active ? '' : same
             ? `${active.path} · 시작 코드가 채워져 있습니다. 여기서 정답으로 고치세요. 학생에게는 보이지 않습니다.`
             : `${active.path} · 시작 코드에서 수정됨 · 학생에게는 보이지 않습니다.`;
+          note.title = note.textContent;
           reset.disabled = dirty === 0;
         };
         gradingHost.append(studio);

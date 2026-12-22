@@ -213,6 +213,11 @@
 }
 .reference-head h2 { margin: 0; font-size: var(--font-ui); font-weight: 650; color: var(--text-strong); }
 .reference-head .reference-note { margin: 0; flex: 1 1 220px; min-width: 0; }
+@media (max-height: 700px) {
+  .reference-head { flex-wrap: nowrap; padding-block: 4px; }
+  .reference-head h2, .reference-head .button { flex: none; }
+  .reference-head .reference-note { flex-basis: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 .reference-tests {
   flex: 0 0 var(--tests-pane-width, 420px); width: var(--tests-pane-width, 420px); min-width: 0; min-height: 0;
   overflow: auto; border-left: 1px solid var(--border); padding: 14px 14px 20px;

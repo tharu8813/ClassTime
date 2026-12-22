@@ -88,7 +88,8 @@ function createEnrollmentService({
     try {
       const { items, page } = await client.listMyEnrollments({ cursor, limit });
       const updatedAt = new Date(now()).toISOString();
-      await cache.writeEnrollmentList(accountId, items, updatedAt);
+      // The copy is only for offline use: failing to save it must not hide the list the server just sent.
+      await cache.writeEnrollmentList(accountId, items, updatedAt).catch(() => {});
       const index = await cache.readIndex(accountId);
       const enriched = [];
       for (const item of items) {

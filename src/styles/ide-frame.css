@@ -168,6 +168,8 @@ body.ide-dragging { user-select: none; }
 .ide-editor-area { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; container-type: inline-size; }
 
 .ide-panel { flex: none; display: flex; flex-direction: column; min-height: 0; max-height: 58%; border-top: 1px solid var(--border); }
+/* Short windows: keep room for code (ide-shell.mjs starts the panel folded there). */
+@media (max-height: 700px) { .ide-panel { max-height: 40%; } }
 .ide-panel-tabs {
   flex: none; display: flex; align-items: center; justify-content: space-between;
   height: 35px; padding: 0 8px 0 14px; background: var(--bg);
