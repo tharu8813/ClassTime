@@ -173,3 +173,35 @@ test('cloud:workspace-open reports an edit lock as a lock, not as a server probl
   assert.match(res.error.message, /편집 잠금/);
   assert.doesNotMatch(res.error.message, /서버/);
 });
+
+test('saving never swaps the open file for a newer server copy, and choosing the server copy hands it to the editor', async () => {
+  const { registerCloudWorkspaceHandlers: register } = require('../electron/cloud/sync/ipc.cjs');
+  const workspace = { title: '온라인 내용' }, seen = [];
+  const run = async (channel, payload, openPath) => {
+    const handlers = new Map();
+    register({ handle: (name, handler) => handlers.set(name, handler) }, {
+      engine: {
+        syncWorkspace: async options => { seen.push(options); return { status: 'remote_newer', draftRevision: 1 }; },
+        resolveConflict: async ({ strategy }) => (strategy === 'force_push_local_over_remote'
+          ? { status: 'resolved', cloudWorkspaceId: 'c1', draftRevision: 9 }
+          : { status: 'resolved', cloudWorkspaceId: 'c1', localChanged: true, saved: { workspace, revision: 8 } })
+      },
+      workspaceApi: { hasOpenWorkspace: () => true, getFilename: () => path.resolve('open.classworkspace'), openPath }
+    });
+    return handlers.get(channel)({}, payload);
+  };
+  assert.equal((await run('cloud:workspace-sync', {})).status, 'remote_newer');
+  assert.equal(seen[0].background, true);
+
+  const opened = [];
+  const openPath = async file => { opened.push(file); return { workspace, revision: 8 }; };
+  const used = await run('cloud:workspace-conflict-resolve', { strategy: 'use_cloud' }, openPath);
+  assert.equal(used.ok, true);
+  assert.deepEqual([used.workspace, used.revision, used.cloud], [workspace, 8, { workspaceId: 'c1' }]);
+  assert.deepEqual(opened, [path.resolve('open.classworkspace')]);
+  const withoutOpen = await run('cloud:workspace-conflict-resolve', { strategy: 'use_cloud' });
+  assert.deepEqual([withoutOpen.workspace, withoutOpen.revision], [workspace, 8]);
+  const kept = await run('cloud:workspace-conflict-resolve', { strategy: 'force_push_local_over_remote' }, openPath);
+  assert.equal(kept.workspace, undefined, 'keeping this PC\'s content does not reload the editor');
+  assert.equal(opened.length, 1);
+});

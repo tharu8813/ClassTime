@@ -11,6 +11,7 @@ import {
 } from './dom.mjs';
 import {
   formatLearningError,
+  describeAutosaveProblem,
   describeAutosaveState,
   describeOutcome,
   describeSubmissionProblem,
@@ -26,6 +27,8 @@ function makePill(text, tone = '') {
   return el('span', pillClass(tone), text);
 }
 
+// Kept across problems: the controls are mounted again whenever the student opens another one.
+let shownProblem = '';
 export function mountCloudLearningControls(container, {
   onOpenSubmit,
   onOpenHistory,
@@ -75,6 +78,11 @@ export function mountCloudLearningControls(container, {
 
   function update(state = {}) {
     const desc = describeAutosaveState(state);
+    const problem = describeAutosaveProblem(state);
+    statusPill.title = problem;
+    // Said once per problem: the autosave repeats, the message must not.
+    if (problem && problem !== shownProblem) toast(problem, 'warning');
+    if (problem || state.status === 'saved') shownProblem = problem;
     statusPill.textContent = desc.label;
     statusPill.className = pillClass(desc.tone);
     const conflictCount = Number.isSafeInteger(state.conflictCount) ? state.conflictCount : (state.status === 'conflict' ? 1 : 0);

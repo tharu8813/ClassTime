@@ -422,7 +422,10 @@ static class ClassTimeGui {
         Thread watcher = new Thread(Watch); watcher.IsBackground = true; watcher.Start();
         string formName = Unesc(lines[0].Split('\t')[1]);
         try {
-            Assembly assembly = Assembly.LoadFrom(args[1]);
+            // UnsafeLoadFrom: .NET Framework refuses LoadFrom (0x80131515) when Windows maps the build
+            // folder to the Internet zone, as on the CI runner. The file is the student program ClassTime
+            // built moments ago, and this host already runs in the same Low Integrity sandbox.
+            Assembly assembly = Assembly.UnsafeLoadFrom(args[1]);
             Type type = assembly.GetType(formName);
             if (type == null) foreach (Type t in assembly.GetTypes()) if (t.Name == formName && typeof(Form).IsAssignableFrom(t)) { if (type != null) throw new InvalidOperationException("폼 클래스 이름이 중복됩니다: " + formName); type = t; }
             if (type == null || !typeof(Form).IsAssignableFrom(type)) throw new InvalidOperationException(formName + " 폼 클래스를 찾지 못했습니다.");

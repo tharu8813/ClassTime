@@ -180,6 +180,10 @@ test('동시 수정 충돌(409) 감지 시 로컬 파일을 덮어쓰지 않고 
   assert.equal(conflictRes.status, 'conflict');
   assert.equal(conflictRes.conflict.items.length, 1);
   assert.equal(conflictRes.conflict.items[0].status, 'modified_both');
+  const shown = hB.engine.getConflictDetail({ filename: fileB });
+  assert.equal(shown.diffs[0].change, 'modified');
+  assert.match(shown.diffs[0].detail, /양쪽에서 고침$/, 'the dialog shows words, not status codes');
+  assert.ok(Date.parse(shown.local.updatedAt) > 0);
   assert.deepEqual(fs.readFileSync(fileB), bytesBeforeConflict, 'local file bytes must be untouched on conflict');
 
   // Strategy 1: keep_local_save_remote_copy

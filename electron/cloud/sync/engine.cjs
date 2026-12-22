@@ -133,9 +133,9 @@ function createCloudWorkspaceSyncEngine({
     const store = new WorkspaceStore(filename, { readOnly: true });
     try {
       const { workspace, revision } = store.load();
-      const row = store.db.prepare('SELECT digest FROM revisions WHERE revision = ?').get(revision);
+      const row = store.db.prepare('SELECT digest, created_at AS savedAt FROM revisions WHERE revision = ?').get(revision);
       const link = store.getCloudLink();
-      return { workspace, revision, digest: row.digest, link };
+      return { workspace, revision, digest: row.digest, savedAt: row.savedAt, link };
     } finally { store.close(); }
   }
 
@@ -310,6 +310,7 @@ function createCloudWorkspaceSyncEngine({
       remoteWorkspace,
       localRevision: localState.revision,
       localDigest: localState.digest,
+      localSavedAt: localState.savedAt,
       loginGeneration: auth.getLoginGeneration?.(),
       link: localState.link
     });
@@ -911,21 +912,22 @@ function createCloudWorkspaceSyncEngine({
     if (!entry || !accountId || entry.link?.accountIdHash !== accountIdHash(accountId) || entry.loginGeneration !== auth.getLoginGeneration?.()) return null;
     const countLessons = ws => Array.isArray(ws?.lessons) ? ws.lessons.length : 0;
     const countProblems = ws => Array.isArray(ws?.lessons) ? ws.lessons.reduce((n, l) => n + (l.problems?.length || 0), 0) : 0;
-    const CHANGE_MAP = {
-      added_local: 'added',
-      added_remote: 'added',
-      deleted_local: 'removed',
-      deleted_remote: 'removed',
-      modified_both: 'modified',
-      modified_local: 'modified',
-      modified_remote: 'modified'
+    // The dialog lists what the online copy has compared with this PC, and who changed it.
+    const CHANGES = {
+      added_local: ['removed', '이 PC에서 추가함'],
+      added_remote: ['added', '온라인에서 추가함'],
+      deleted_local: ['added', '이 PC에서 삭제함'],
+      deleted_remote: ['removed', '온라인에서 삭제함'],
+      modified_both: ['modified', '양쪽에서 고침'],
+      modified_local: ['modified', '이 PC에서 고침'],
+      modified_remote: ['modified', '온라인에서 고침']
     };
     return {
       workspaceId: entry.link?.cloudWorkspaceId || cloudWorkspaceId || null,
       conflict: entry.conflict,
       local: {
         revision: entry.localRevision,
-        updatedAt: entry.localWorkspace?.updatedAt || null,
+        updatedAt: entry.localSavedAt || null,
         lessonCount: countLessons(entry.localWorkspace),
         problemCount: countProblems(entry.localWorkspace),
         summary: entry.localWorkspace?.title || ''
@@ -937,13 +939,11 @@ function createCloudWorkspaceSyncEngine({
         problemCount: countProblems(entry.remoteWorkspace),
         summary: entry.remoteWorkspace?.title || ''
       },
-      diffs: (entry.conflict?.items || []).map(item => ({
-        id: item.id,
-        title: item.title,
-        lessonTitle: item.lessonTitle,
-        change: CHANGE_MAP[item.status] || 'modified',
-        detail: item.lessonTitle ? `${item.lessonTitle} · ${item.status}` : item.status
-      }))
+      diffs: (entry.conflict?.items || []).map(item => {
+        const [change, who] = CHANGES[item.status] || ['modified', ''];
+        const detail = item.kind === 'workspace' ? '강의 제목 또는 설정이 다름' : [item.lessonTitle, who].filter(Boolean).join(' · ');
+        return { id: item.id, title: item.title, lessonTitle: item.lessonTitle, change, detail };
+      })
     };
   }
 
