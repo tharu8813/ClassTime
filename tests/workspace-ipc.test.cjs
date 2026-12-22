@@ -238,6 +238,17 @@ test('외부 IDE Java/C#의 완성 코드는 실제 채점 프로젝트를 따�
   assert.ok(files.some(file => file.path === 'Program.cs'));
   assert.ok(files.some(file => file.path === 'Form1.Designer.cs'));
   assert.ok(files.every(file => !file.path.endsWith('.csproj')));
+  // Regression: the Java starter had literal "\n" text instead of line breaks, so it never compiled.
+  w.lessons[0].problems[0].files = []; delete w.lessons[0].problems[0].referenceCode;
+  const latest = invoke('workspace:save', { workspace: w, revision: invoke('workspace:history')[0].revision });
+  const java = invoke('workspace:external-starter-files', { workspaceId: w.id, lessonId: 'l', problemId: 'java' });
+  assert.deepEqual(java.map(file => file.path), ['Main.java']);
+  assert.ok(!java[0].content.includes('\\n'));
+  assert.match(java[0].content, /public class Main \{\n {4}public static void main/);
+  w.lessons[0].problems[0].externalIde.java = { projectType: 'swing' };
+  invoke('workspace:save', { workspace: w, revision: latest.revision });
+  const swing = invoke('workspace:external-starter-files', { workspaceId: w.id, lessonId: 'l', problemId: 'java' });
+  assert.deepEqual(swing.map(file => file.path), ['app/Main.java', 'ui/MainFrame.java']);
 });
 
 test('교사 편집 잠금은 다른 프로그램의 열기를 거부하고 정상 종료 후 해제한다', async t => {

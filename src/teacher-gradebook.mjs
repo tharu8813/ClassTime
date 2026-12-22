@@ -503,7 +503,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     }
     roster.append(wrap);
   }
-  const registration = card('학생 직접 등록', 'plus', { hint: '제출 파일 없이 학생을 미리 등록할 수 있습니다. 보통은 제출 파일을 가져올 때 자동으로 등록됩니다.' });
+  const registration = card('학생 직접 등록', 'plus', { hint: '제출 파일 없이 학생을 미리 등록할 수 있습니다. 학생이 같은 이름·반·번호로 처음 제출하면 이 학생으로 연결됩니다. 보통은 제출 파일을 가져올 때 자동으로 등록됩니다.' });
   registration.classList?.add('gradebook-register');
   const fields = Object.fromEntries([['name', '이름'], ['grade', '학년'], ['className', '반'], ['number', '번호']].map(([key, label]) => [key, labeled(label)]));
   Object.values(fields).forEach(f => registration.append(f.wrap));
