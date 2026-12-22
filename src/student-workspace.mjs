@@ -754,15 +754,16 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
     for (const item of recent) {
       const row = el('div', 'start-recent-row');
-      const open = action(item.title || item.path, async () => openInfo(await fileOp('inspect', { path: item.path })), 'button subtle full', item.exists ? 'book' : 'warning');
-      open.title = item.path; open.disabled = !item.exists;
-      const meta = el('span', 'small-muted start-recent-meta', `${item.path.split(/[\\/]/).pop()} · ${item.exists ? formatWhen(item.openedAt) : '파일을 찾을 수 없음'}`);
+      // An online lecture's file is named after its enrollment ID and sits in the app folder: show what it is instead.
+      const open = action(item.title || (item.online ? '온라인 강의' : item.path), async () => openInfo(await fileOp('inspect', { path: item.path })), 'button subtle full', !item.exists ? 'warning' : item.online ? 'cloud' : 'book');
+      open.title = item.online ? `온라인 강의 · ${item.title || ''}` : item.path; open.disabled = !item.exists;
+      const meta = el('span', 'small-muted start-recent-meta', `${item.online ? '온라인 강의' : item.path.split(/[\\/]/).pop()} · ${item.exists ? formatWhen(item.openedAt) : '파일을 찾을 수 없음'}`);
       const forget = action('', async () => { await fileOp('forget', { path: item.path }); row.remove(); }, 'button subtle icon-only compact', 'close');
       forget.title = '목록에서 지우기 (파일은 그대로)'; forget.setAttribute('aria-label', `${item.title} 목록에서 지우기`);
       row.append(open, meta, forget);
       const languages = languageBar(item.languages);
       if (languages) row.append(languages);
-      bindContextMenu(row, () => [buttonMenuAction(open, '수업 파일 열기'), copyMenuAction('파일 경로 복사', item.path), null, buttonMenuAction(forget, '최근 목록에서 지우기')]);
+      bindContextMenu(row, () => [buttonMenuAction(open, item.online ? '온라인 강의 열기' : '수업 파일 열기'), ...(item.online ? [] : [copyMenuAction('파일 경로 복사', item.path)]), null, buttonMenuAction(forget, '최근 목록에서 지우기')]);
       recentColumn.append(row);
     }
   }

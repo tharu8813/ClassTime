@@ -206,3 +206,17 @@ test('두 학생 세션의 동시 저장은 원본을 덮어쓰지 않고 복구
   await assert.rejects(b.changePassword('654321'), /변경/);
   await current.close(); await b.close();
 });
+
+test('최근 수업 목록: 온라인 강의 저장 폴더의 파일만 online으로 구분하고, 목록 파일에는 남기지 않는다', async t => {
+  const { root, lessonFile } = setupDirs(); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const userData = path.join(root, 'pc1'), files = createStudentFiles({ userData, kdf: FAST });
+  const cached = path.join(userData, 'cloud-lessons', '0123456789abcdef', `${crypto.randomUUID()}.classtime`);
+  const lookalike = path.join(userData, 'cloud-lessons-copy', 'lesson.classtime');
+  for (const target of [cached, lookalike]) { fs.mkdirSync(path.dirname(target), { recursive: true }); fs.copyFileSync(lessonFile, target); }
+  for (const target of [lessonFile, lookalike, cached]) await (await files.setup(target, { identity, password: '123456' })).close();
+  assert.deepEqual(files.recent().map(e => [e.path, e.online]), [[cached, true], [lookalike, false], [lessonFile, false]]);
+  await files.forgetRecent(lookalike);
+  const stored = JSON.parse(fs.readFileSync(path.join(userData, 'recent-lessons.json'), 'utf8'));
+  assert.deepEqual(stored.map(e => e.path), [cached, lessonFile]);
+  assert.ok(stored.every(e => !('online' in e) && !('exists' in e)));
+});

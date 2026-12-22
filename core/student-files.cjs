@@ -220,14 +220,18 @@ function createStudentFiles({ userData, keyring = null, write = writeAtomic, kdf
   function clearLogin(key) { if (!(key in failures)) return Promise.resolve(); delete failures[key]; return saveFailures(); }
 
   // ---- recent files (paths and titles only; never names) ----------------------------------------
-  function recent() { const list = readJson(recentFile, []); return Array.isArray(list) ? list.filter(e => typeof e?.path === 'string').map(e => ({ ...e, exists: fsSync.existsSync(e.path) })) : []; }
+  // Downloaded online lectures live in <userData>/cloud-lessons under their enrollment ID (electron/cloud/enrollment/cache.cjs).
+  // `online` tells the screen not to show that internal file name. Derived on read, so older lists are covered too.
+  const onlineRoot = (path.resolve(userData, 'cloud-lessons') + path.sep).toLowerCase();
+  function storedRecent() { const list = readJson(recentFile, []); return Array.isArray(list) ? list.filter(e => typeof e?.path === 'string') : []; }
+  function recent() { return storedRecent().map(e => ({ ...e, exists: fsSync.existsSync(e.path), online: path.resolve(e.path).toLowerCase().startsWith(onlineRoot) })); }
   async function remember(filename, header, workspace) {
     const entry = { path: path.resolve(filename), title: header.title, workspaceId: header.workspaceId, state: header.state, openedAt: new Date().toISOString(), languages: lectureLanguages(workspace) };
-    const list = [entry, ...recent().filter(e => path.resolve(e.path).toLowerCase() !== entry.path.toLowerCase()).map(({ exists, ...e }) => e)].slice(0, 20);
+    const list = [entry, ...storedRecent().filter(e => path.resolve(e.path).toLowerCase() !== entry.path.toLowerCase())].slice(0, 20);
     await writeAtomic(recentFile, JSON.stringify(list, null, 1));
   }
   async function forgetRecent(filename) {
-    const list = recent().filter(e => path.resolve(e.path).toLowerCase() !== path.resolve(filename).toLowerCase()).map(({ exists, ...e }) => e);
+    const list = storedRecent().filter(e => path.resolve(e.path).toLowerCase() !== path.resolve(filename).toLowerCase());
     await writeAtomic(recentFile, JSON.stringify(list, null, 1));
   }
 

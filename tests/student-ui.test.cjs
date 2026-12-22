@@ -615,3 +615,40 @@ test('시작 화면은 제목 아래 탭으로 온라인 강의와 이 PC의 수
   assert.ok(has('student-start-primary'));
   assert.equal(has('student-online-primary'), false);
 });
+
+test('최근 수업 파일: 온라인 강의는 내부 파일명 대신 "온라인 강의"로 보이고, 일반 파일은 파일명이 보인다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage };
+  t.after(() => Object.assign(global, original));
+  const id = '3f0c2a52-7d1e-4a55-9a0b-0c8f3f3f2b11', openedAt = new Date().toISOString();
+  const recent = [
+    { path: `C:\\앱\\cloud-lessons\\0123\\${id}.classtime`, title: '자바 기초', openedAt, exists: true, online: true },
+    { path: `C:\\앱\\cloud-lessons\\0123\\gone-${id}.classtime`, title: '지난 강의', openedAt, exists: false, online: true },
+    { path: 'C:\\수업\\파이썬 1반.classtime', title: '파이썬 기초', openedAt, exists: true, online: false }
+  ];
+  const host = new Element('main');
+  global.localStorage = { getItem: () => null, setItem() {} };
+  global.document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
+    body: new Element('body'), documentElement: new Element('html'), getElementById: () => host, querySelector: () => null };
+  global.window = { addEventListener() {}, removeEventListener() {}, close() {}, classTime: { invoke: async (channel, payload) => {
+    if (channel === 'app:info') return {};
+    if (channel === 'student:file' && payload.op === 'launch') return null;
+    if (channel === 'student:file' && payload.op === 'recent') return recent;
+    if (channel === 'student:file' && payload.op === 'legacy-list') return [];
+    throw new Error(channel);
+  } } };
+  const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
+  await bootStudentWorkspace(null, host);
+  for (let i = 0; i < 5; i++) await flush();
+  const metas = [], titles = [];
+  (function walk(node) {
+    if (String(node.className || '').includes('start-recent-meta')) metas.push(node.textContent);
+    if (typeof node.title === 'string') titles.push(node.title);
+    for (const child of node.children || []) walk(child);
+  })(host);
+  assert.equal(metas.length, 3);
+  assert.match(metas[0], /^온라인 강의 · /);
+  assert.equal(metas[1], '온라인 강의 · 파일을 찾을 수 없음');
+  assert.match(metas[2], /^파이썬 1반\.classtime · /);
+  assert.ok(![...metas, ...titles].some(value => value.includes(id)), '내부 파일명은 어디에도 보이지 않음');
+  assert.ok(titles.includes('온라인 강의 · 자바 기초') && titles.includes(recent[2].path));
+});
