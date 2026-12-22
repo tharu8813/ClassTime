@@ -5,7 +5,9 @@
 // Sources (all read-only IPC that already exists):
 //  server  cloud:service-notices (operator console 장애·공지, both programs)
 //  lecture cloud:enrollment-list + cloud:learning-list-announcements (Student: approvals and teacher notices)
-//          cloud:workspace-collaboration-inbox (Editor: invitations to co-manage a lecture)
+//          cloud:workspace-collaboration-inbox (Editor: invitations to co-manage a lecture). That channel answers
+//          only inside the co-manage session the lecture list binds, so the list hands its port over with
+//          setTeacherInboxSource(); without one no invitation request is sent.
 //  account cloud:changed (signed out by the server, account checks)
 // Read state lives in localStorage; items that belong to an account are tagged with it and hidden from others.
 import { api, el, action, clear, removeDialog, formatWhen } from './dom.mjs';
@@ -20,6 +22,8 @@ const STARTUP_WAIT_MS = 8_000;
 const OLD_ANNOUNCEMENT_MS = 14 * 24 * 60 * 60_000;
 const TOAST_MS = 15_000;
 const MAX_TOASTS = 3;
+// Coming back to the window refreshes at most this often (each refresh asks the server several times).
+export const FOCUS_REFRESH_MS = 60_000;
 
 export const SOURCE_LABELS = Object.freeze({ server: '서버', lecture: '수업', account: '계정' });
 const SERVER_KINDS = Object.freeze({ maintenance: '점검', general: '공지', release: '업데이트', security: '보안' });
@@ -155,6 +159,23 @@ export function accountEvent(previous, account, { now = Date.now() } = {}) {
 // ------------------------------------------------------------------ runtime
 
 let center = null;
+let teacherInbox = null;
+
+/**
+ * The lecture list (cloud-workspace-ui.mjs) shares the invitation inbox of its bound co-manage session.
+ * Returns a function that withdraws it again (only while it is still the current source).
+ */
+export function setTeacherInboxSource(source) {
+  const next = typeof source === 'function' ? source : null;
+  teacherInbox = next;
+  if (next && center?.started) void center.refresh();
+  return () => { if (teacherInbox === next) teacherInbox = null; };
+}
+
+/** Pure: whether coming back to the window may refresh again. */
+export function focusRefreshDue(lastRefreshAt, now, interval = FOCUS_REFRESH_MS) {
+  return !Number.isFinite(lastRefreshAt) || now - lastRefreshAt >= interval;
+}
 
 function legacyDismissed(storage = globalThis.localStorage) {
   try {
@@ -168,7 +189,7 @@ async function call(channel, payload) {
   try { return await api.invoke(channel, payload); } catch { return null; }
 }
 
-function createCenter(role) {
+export function createNotificationCenter(role, { now = Date.now } = {}) {
   const state = readStore();
   const listeners = new Set();
   let account = null;
@@ -215,9 +236,10 @@ function createCenter(role) {
   }
 
   async function fetchTeacherLectures() {
-    const who = owner();
-    if (!who) return;
-    const res = await call('cloud:workspace-collaboration-inbox', {});
+    const who = owner(), source = teacherInbox;
+    if (!who || !source) return;
+    let res = null;
+    try { res = await source(); } catch { return; }
     if (res?.ok !== true || !Array.isArray(res.items) || owner() !== who) return;
     add('invite', invitationItems(res.items, { owner: who }));
   }
@@ -351,12 +373,18 @@ function createCenter(role) {
       if (role === 'student' && typeof api.onCloudEnrollmentEvent === 'function') api.onCloudEnrollmentEvent(() => { void refresh(); });
     }
     // Wait a short while for every source; anything later arrives as a top-left card instead.
-    await Promise.race([refresh(true), new Promise(resolve => setTimeout(resolve, STARTUP_WAIT_MS))]);
+    await Promise.race([refresh(true), new Promise(resolve => { setTimeout(resolve, STARTUP_WAIT_MS)?.unref?.(); })]);
     const pending = visibleNotifications(state, owner()).filter(item => !item.read);
     if (pending.length) { phase = 'popup'; openStartupPopup(pending); }
     else phase = 'running';
-    setInterval(() => { void refresh(); }, POLL_MS);
-    globalThis.window?.addEventListener?.('focus', () => { void refresh(); });
+    setInterval(() => { void refresh(); }, POLL_MS)?.unref?.();
+    // A focus right after start or after the last focus refresh adds nothing but requests (429 risk).
+    let lastFocusRefresh = now();
+    globalThis.window?.addEventListener?.('focus', () => {
+      if (!focusRefreshDue(lastFocusRefresh, now())) return;
+      lastFocusRefresh = now();
+      void refresh();
+    });
   }
 
   return {
@@ -367,7 +395,7 @@ function createCenter(role) {
 }
 
 function ensureCenter(role = globalThis.document?.body?.dataset?.role || 'student') {
-  if (!center) center = createCenter(role);
+  if (!center) center = createNotificationCenter(role);
   return center;
 }
 

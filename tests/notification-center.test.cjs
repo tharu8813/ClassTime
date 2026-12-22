@@ -85,3 +85,57 @@ test('teacher invitations and the stored list survive a restart', async () => {
   assert.match(restored.items[0].title, /파이썬 반/);
   assert.deepEqual(readStore(memoryStorage()).items, []);
 });
+
+// The inbox channel answers only inside the lecture list's bound co-manage session, so the bell must not
+// call it on its own (it always failed with invalid_request) and must not bind a second session.
+test('teacher bell reads invitations only through the session the lecture list shares, and focus refresh is throttled', async t => {
+  const saved = { window: global.window, document: global.document };
+  t.after(() => { global.window = saved.window; global.document = saved.document; });
+  const calls = [];
+  let focus = null;
+  global.document = undefined;
+  global.window = {
+    addEventListener: (type, fn) => { if (type === 'focus') focus = fn; },
+    classTime: {
+      invoke: async channel => {
+        calls.push(channel);
+        if (channel === 'cloud:auth-state') return { configured: true, signedIn: true, email: 'park@example.test' };
+        if (channel === 'cloud:service-notices') return { notices: [] };
+        return { ok: false, error: { code: 'invalid_request' } };
+      }
+    }
+  };
+  const { createNotificationCenter, setTeacherInboxSource, focusRefreshDue, FOCUS_REFRESH_MS } = await load();
+  let clock = NOW;
+  const center = createNotificationCenter('teacher', { now: () => clock });
+  await center.start();
+  assert.ok(!calls.includes('cloud:workspace-collaboration-inbox'), 'no inbox request without a shared session');
+  assert.equal(center.unread(), 0);
+
+  let inboxCalls = 0;
+  const withdraw = setTeacherInboxSource(async () => { inboxCalls++; return { ok: true, items: [{ id: A, title: '파이썬 반', expiresAt: '2026-12-29T00:00:00Z' }] }; });
+  await center.refresh();
+  assert.equal(inboxCalls, 1);
+  assert.equal(center.unread(), 1, 'the invitation reaches the bell');
+
+  // Coming back to the window right away does not ask again; after the interval it does.
+  const before = calls.length;
+  focus(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, before, 'focus within the interval is ignored');
+  clock += FOCUS_REFRESH_MS;
+  focus(); await new Promise(resolve => setImmediate(resolve));
+  assert.ok(calls.length > before, 'focus after the interval refreshes');
+  assert.equal(focusRefreshDue(NaN, NOW), true);
+
+  withdraw();
+  inboxCalls = 0;
+  await center.refresh(true);
+  assert.equal(inboxCalls, 0, 'a withdrawn source is not used');
+  // A stale withdraw does not remove a newer source.
+  let secondCalls = 0;
+  setTeacherInboxSource(async () => { secondCalls++; return { ok: true, items: [] }; });
+  withdraw();
+  await center.refresh(true);
+  assert.equal(secondCalls, 1);
+  setTeacherInboxSource(null);
+});
