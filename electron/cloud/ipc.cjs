@@ -38,7 +38,7 @@ async function webSignInLink(services, page, base) {
     return null;
   }
 }
-const CHANNELS = Object.freeze(['cloud:auth-state', 'cloud:auth-sign-in', 'cloud:auth-sign-out', 'cloud:auth-open-web', 'cloud:status', 'cloud:entitlements', 'cloud:service-notices']);
+const CHANNELS = Object.freeze(['cloud:auth-state', 'cloud:auth-check', 'cloud:auth-sign-in', 'cloud:auth-sign-out', 'cloud:auth-open-web', 'cloud:status', 'cloud:entitlements', 'cloud:service-notices']);
 const STATUS_CHECK_INTERVAL_MS = 10_000;
 
 function createCloudServices({ role, version, packaged, userData, safeStorage, fetch, isOnline, env = process.env, log = () => {}, notify = () => {}, onServiceNotice = () => {}, now = Date.now }) {
@@ -72,6 +72,10 @@ const failure = error => ({ ok: false, error: toPublicError(error) });
 function registerCloudHandlers(ipc, { services, shell }) {
   const { auth, config } = services;
   ipc.handle('cloud:auth-state', () => auth.publicState());
+  // A window came back to the front: re-check that this session was not ended on another device (throttled in auth).
+  ipc.handle('cloud:auth-check', async () => {
+    try { return await auth.checkSession(); } catch { return auth.publicState(); }
+  });
   ipc.handle('cloud:service-notices', async (_event, payload) => {
     if (!plainObject(payload)) throw new Error('잘못된 요청입니다.');
     return services.notices.list({ force: payload?.force === true });

@@ -555,7 +555,7 @@ async function registerHandlers() {
   cloudServices = require('./cloud/ipc.cjs').createCloudServices({ role: ROLE, version: app.getVersion(), packaged: app.isPackaged,
     userData: app.getPath('userData'), safeStorage, fetch: (url, init) => cloudSession.fetch(url, init), isOnline: () => net.isOnline(),
     log: message => settingsService?.log(message),
-    // A new operator announcement is shown by the page's own card (src/shared/service-notices.mjs). When the
+    // A new operator announcement joins the window's 알림 센터 (src/shared/notification-center.mjs). When the
     // person is in another program, the taskbar button blinks until they come back.
     onServiceNotice: () => {
       const win = openMainWindow();

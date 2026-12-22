@@ -17,8 +17,16 @@ const DOWNLOAD_HOSTS = new Set(['github.com', 'release-assets.githubusercontent.
 const DOWNLOAD_TIMEOUT = 60 * 60_000;
 const CHANNELS = Object.freeze(['stable', 'beta']);
 const DEFAULT_SETTINGS = Object.freeze({
-  channel: 'stable', autoCheck: true, autoDownload: true, installOnQuit: false, relaunchAfterInstall: true
+  channel: 'stable', autoCheck: true, autoDownload: true, installOnQuit: true, relaunchAfterInstall: true
 });
+// settings.json written before version 2 always held installOnQuit: false, the old default, whether or not the
+// person chose it. Version 2 makes installing a downloaded update on quit the default, so that old value is dropped.
+const SETTINGS_VERSION = 2;
+function readSavedSettings(file) {
+  const saved = JSON.parse(require('node:fs').readFileSync(file, 'utf8'));
+  if (saved?.version !== SETTINGS_VERSION) delete saved.installOnQuit;
+  return saved;
+}
 
 function selectUpdate(releases, installed, role, channel = 'stable') {
   if (!semver.valid(installed) || !Array.isArray(releases) || !CHANNELS.includes(channel)) return null;
@@ -146,12 +154,12 @@ function normalizeSettings(value = {}) {
 function createAppUpdater({ directory, version, role, onChange = () => {}, fetchImpl = globalThis.fetch, settings = {} }) {
   const settingsFile = path.join(directory, 'settings.json');
   let preferences = normalizeSettings(settings);
-  try { preferences = normalizeSettings({ ...preferences, ...JSON.parse(require('node:fs').readFileSync(settingsFile, 'utf8')) }); } catch { /* first run */ }
+  try { preferences = normalizeSettings({ ...preferences, ...readSavedSettings(settingsFile) }); } catch { /* first run */ }
   let candidate = null, ready = null, checking = null, downloading = null, downloadController = null;
   let phase = 'idle', error = '', progress = null, checkedAt = null, lastCheckManual = false;
   let saving = Promise.resolve(), clearing = false;
 
-  const persist = () => { saving = saving.catch(() => {}).then(() => writeAtomic(settingsFile, JSON.stringify(preferences))); return saving; };
+  const persist = () => { saving = saving.catch(() => {}).then(() => writeAtomic(settingsFile, JSON.stringify({ version: SETTINGS_VERSION, ...preferences }))); return saving; };
   const state = () => {
     return {
       current: version, latest: candidate?.version || ready?.version || null,

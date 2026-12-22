@@ -10,6 +10,7 @@ const paths = {
   quizShort: 'M4 5h16v14H4zm4 5h8m-8 4h5',
   book: 'M12 5c-3-2-6-2-10-1v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-4-1-7-1-10 1zm0 0v15',
   settings: 'M4 6h3m4 0h9M4 12h9m4 0h3M4 18h5m4 0h7M7 3v6m6 0v6m-4 0v6',
+  bell: 'M6 17v-6a6 6 0 0 1 12 0v6l2 2H4zm4 3a2 2 0 0 0 4 0',
   play: 'M8 5v14l11-7z',
   pause: 'M9 5v14m6-14v14',
   stop: 'M6 6h12v12H6z',

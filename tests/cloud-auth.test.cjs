@@ -335,3 +335,47 @@ test('review collaboration port rejects stale login response and disables 401 re
   await assert.rejects(session.client.inbox(),{code:'sync_cancelled'});
   assert.equal(calls,3);
 });
+
+test('checkSession: a session ended on another device (all-device sign-out, password change) signs this PC out on the next focus check', async t => {
+  const fake = await startFakeCloud({ expiresIn: 3600 }); t.after(fake.close);
+  const clock = { now: Date.now() };
+  const ctx = setup(t, fake, { clock });
+  await ctx.auth.signIn({ email: USER.email, password: USER.password });
+  await waitFor(() => ctx.auth.publicState().profileStatus === 'loaded');
+  const before = fake.state.meCalls;
+  // Still alive: a quiet check keeps the shown profile (no "loading" flash) and stays signed in.
+  const changesBefore = ctx.changes.length;
+  assert.equal((await ctx.auth.checkSession()).signedIn, true);
+  assert.equal(fake.state.meCalls, before + 1);
+  assert.ok(ctx.changes.slice(changesBefore).every(state => state.profileStatus !== 'loading'), 'no loading flash on a background check');
+  // Throttled: a second focus within a minute sends nothing.
+  await ctx.auth.checkSession();
+  assert.equal(fake.state.meCalls, before + 1);
+  // Ended elsewhere: the Worker's live-session check answers 401 session_revoked.
+  fake.state.meResponse = { status: 401, body: { error: { code: 'session_revoked' } } };
+  clock.now += 61_000;
+  const state = await ctx.auth.checkSession();
+  assert.equal(state.signedIn, false);
+  assert.equal(state.reason.code, 'session_revoked');
+  assert.match(state.reason.message, /비밀번호/);
+  assert.equal(fs.existsSync(ctx.file), false);
+  // Signed out: nothing more is sent.
+  clock.now += 61_000;
+  const calls = fake.state.meCalls;
+  await ctx.auth.checkSession();
+  assert.equal(fake.state.meCalls, calls);
+});
+
+test('checkSession sends nothing while offline and keeps the session', async t => {
+  const fake = await startFakeCloud({ expiresIn: 3600 }); t.after(fake.close);
+  let online = true;
+  const ctx = setup(t, fake, { online: () => online });
+  await ctx.auth.signIn({ email: USER.email, password: USER.password });
+  await waitFor(() => ctx.auth.publicState().profileStatus === 'loaded');
+  online = false;
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const calls = fake.state.meCalls;
+  ctx.status.reportOffline('network_unavailable');
+  assert.equal((await ctx.auth.checkSession({ minIntervalMs: 0 })).signedIn, true);
+  assert.equal(fake.state.meCalls, calls);
+});

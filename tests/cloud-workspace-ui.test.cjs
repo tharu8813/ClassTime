@@ -621,6 +621,55 @@ test('start screen, offline UX, session expiry preservation, and status bar sync
   assert.equal(ide.getStatus('sync').text, '온라인 내용과 다름', 'A direct sync conflict must survive the IPC response');
 });
 
+test('teacher: signing in again after a remote sign-out resumes saving; a lecture deleted elsewhere stops it with one notice', async t => {
+  let syncCalls = 0, syncAnswer = { ok: true };
+  const confirms = [];
+  const stored = createWorkspace('클라우드 수업');
+  const dom = installDom(t, async (channel, payload) => {
+    if (channel === 'cloud:workspace-open') return { workspace: structuredClone(stored), revision: 2, cloud: { workspaceId: payload.workspaceId } };
+    if (channel === 'cloud:auth-state') return { configured: true, apiConfigured: true, signedIn: true, email: 't@example.test', loginGeneration: 1 };
+    if (channel === 'cloud:workspace-list') return { ok: true, items: [{ id: 'ws-cloud-9', title: '온라인 수업', updatedAt: '2026-12-08T09:00:00Z', createdAt: '2026-12-08T09:00:00Z' }] };
+    if (channel === 'workspace:save') return { workspace: payload.workspace, revision: payload.revision + 1 };
+    if (channel === 'cloud:workspace-sync') { syncCalls++; return { ...syncAnswer, cloud: { workspaceId: payload.workspaceId } }; }
+    if (channel === 'window:confirm') { confirms.push(payload); return false; }
+    return { ok: true };
+  });
+  const { renderTeacherWorkspace, closeWorkspace } = await import('../src/teacher-workspace.mjs');
+  await closeWorkspace({ force: true }); // the module keeps the lecture an earlier test opened
+  const ide = createFakeIde();
+  renderTeacherWorkspace(ide);
+  await tick(); await tick();
+  ide.editorArea.find(n => n.tag === 'button' && n.dataset?.mode === 'online').dispatchEvent(new Event('click'));
+  const findRow = () => ide.editorArea.find(n => n.tag === 'article' && n.className?.includes?.('cloud-workspace-row') && n.text().includes('온라인 수업'));
+  for (let i = 0; i < 20 && !findRow(); i++) await flush();
+  findRow().find(n => n.tag === 'button' && n.textContent === '열기').dispatchEvent(new Event('click'));
+  await flush();
+
+  // Ended on another device: local saving goes on, the status asks to sign in, one notice is shown.
+  dom.emitCloud({ account: { configured: true, signedIn: false, loginGeneration: 2, reason: { code: 'session_revoked', message: '로그인이 끝났습니다.' } } });
+  await flush();
+  assert.match(ide.getStatus('sync').text, /로그인 만료/);
+  assert.equal(confirms.filter(c => c.action === '다시 로그인').length, 1);
+  // The same account signs in again: saving online resumes without a click.
+  dom.emitCloud({ account: { configured: true, signedIn: true, email: 't@example.test', loginGeneration: 3 } });
+  await flush();
+  assert.equal(syncCalls, 1);
+  assert.equal(ide.getStatus('sync').text, '온라인에 저장됨');
+
+  // Deleted on another PC: the server no longer finds it. One notice; no further uploads.
+  syncAnswer = { ok: false, error: { code: 'not_found', message: '찾을 수 없습니다.' } };
+  const save = () => ide.getMenus().flatMap(menu => menu.items).find(item => item.label === '지금 온라인에 저장').run();
+  await save();
+  await flush();
+  assert.equal(syncCalls, 2);
+  assert.match(ide.getStatus('sync').text, /온라인 강의 없음/);
+  assert.equal(confirms.filter(c => c.message === '이 온라인 강의를 더 이상 찾을 수 없습니다.').length, 1);
+  await save();
+  await flush();
+  assert.equal(syncCalls, 2, 'a removed lecture is not uploaded again');
+  assert.match(ide.getStatus('sync').text, /온라인 강의 없음/);
+});
+
 test('review cloud manager separates owner/shared courses and disables owner-only actions', async t => {
   const calls=[];
   installDom(t, async (channel,payload)=>{

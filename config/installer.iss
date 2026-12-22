@@ -102,8 +102,38 @@ begin
       Result := True;
 end;
 
+// ClassTime starts Setup while it is quitting, after its own window has closed. Windows then refuses foreground
+// activation to the new process, so Setup's progress window opened behind whatever app the person was using and the
+// update looked like a silent background install. Keep the progress window on top for in-app updates only: a
+// topmost z-order is not subject to that foreground lock.
+const
+  HWND_TOPMOST = -1;
+  SWP_NOSIZE = $0001;
+  SWP_NOMOVE = $0002;
+  SWP_SHOWWINDOW = $0040;
+
+function SetWindowPos(hWnd: HWND; hWndInsertAfter: Longint; X, Y, cx, cy: Integer; uFlags: Cardinal): Boolean;
+  external 'SetWindowPos@user32.dll stdcall';
+
+procedure ShowUpdateProgressOnTop;
+begin
+  if IsClassTimeUpdate and WizardSilent then
+  begin
+    BringToFrontAndRestore;
+    SetWindowPos(WizardForm.Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE or SWP_NOSIZE or SWP_SHOWWINDOW);
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpInstalling then
+    ShowUpdateProgressOnTop;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then
+    ShowUpdateProgressOnTop;
   if (CurStep = ssDone) and IsClassTimeUpdate and WizardSilent and not WizardIsTaskSelected('relaunch') then
     MsgBox('{#AppName} 업데이트 설치를 마쳤습니다. 프로그램을 다시 열어 주세요.', mbInformation, MB_OK);
 end;

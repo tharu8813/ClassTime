@@ -68,8 +68,3 @@ test('a failed request keeps the previous list and does not throw', async () => 
   assert.deepEqual((await createServiceNotices({ api: null, role: 'student' }).list({ force: true })).notices, []);
 });
 
-test('the notice card skips notices the user already confirmed', async () => {
-  const { pendingNotices } = await import('../src/shared/service-notices.mjs');
-  assert.deepEqual(pendingNotices([{ id: A }, { id: B }], new Set([A])).map(n => n.id), [B]);
-  assert.deepEqual(pendingNotices(null, new Set()), []);
-});

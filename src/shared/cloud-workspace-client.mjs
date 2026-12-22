@@ -16,8 +16,10 @@ const ACCESS_LABELS = Object.freeze({
 });
 
 export const SYNC_STATES = Object.freeze([
-  'saved', 'saving', 'syncing', 'offline', 'pending', 'failed', 'conflict', 'auth_expired'
+  'saved', 'saving', 'syncing', 'offline', 'pending', 'failed', 'conflict', 'auth_expired', 'removed'
 ]);
+// Sync answers that mean the lecture is gone for this account (deleted elsewhere or access removed): retrying cannot help.
+export const REMOVED_CODES = Object.freeze(['not_found', 'gone', 'forbidden']);
 
 const stripIpcPrefix = message => String(message || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -192,6 +194,16 @@ export function describeSyncState(state, { isCloud = true, pendingCount = 0, las
         tone: 'warn',
         icon: 'lock',
         detail: '작업 내용은 이 PC에 저장되어 있습니다. 다시 로그인하면 온라인에 저장합니다.',
+        actionable: true
+      };
+    case 'removed':
+      return {
+        code: 'removed',
+        label: '온라인 강의 없음 · 이 PC에 저장됨',
+        shortLabel: '온라인 강의 없음',
+        tone: 'err',
+        icon: 'warning',
+        detail: '이 강의가 다른 곳에서 삭제되었거나 접근 권한이 없어졌습니다. 작업 내용은 이 PC에 남아 있습니다. 누르면 할 일을 고를 수 있습니다.',
         actionable: true
       };
     case 'saved':

@@ -342,6 +342,30 @@ test('the update install path in main uses the shared Setup command, refuses dup
   const iss = await fs.readFile(path.join(__dirname, '..', 'config', 'installer.iss'), 'utf8');
   assert.match(iss, /CompareText\(ParamStr\(I\), '\/CLASSTIMEUPDATE'\)/);
   assert.match(iss, /IsClassTimeUpdate and WizardSilent and not WizardIsTaskSelected\('relaunch'\)/);
+  // ClassTime has no window left when Setup starts, so Windows denies Setup the foreground and its progress window
+  // opened behind other apps. The update's progress window is kept topmost from the installing page on.
+  assert.match(iss, /SetWindowPos\(WizardForm\.Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE or SWP_NOSIZE or SWP_SHOWWINDOW\)/);
+  assert.match(iss, /if CurPageID = wpInstalling then\s+ShowUpdateProgressOnTop;/);
+  assert.match(iss, /if CurStep = ssInstall then\s+ShowUpdateProgressOnTop;/);
+  assert.match(iss, /procedure ShowUpdateProgressOnTop;\s+begin\s+if IsClassTimeUpdate and WizardSilent then/);
+});
+
+test('a downloaded update installs on quit by default, and the old saved default does not turn that off', async t => {
+  const { createAppUpdater, DEFAULT_SETTINGS } = require('../electron/app-update.cjs');
+  assert.equal(DEFAULT_SETTINGS.installOnQuit, true);
+  const directory = await tempDir();
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const options = { directory, version: '1.0.0', role: 'student' };
+  assert.equal(createAppUpdater(options).settings().installOnQuit, true);
+  // settings.json from an earlier version: installOnQuit: false was always written, chosen or not.
+  await fs.writeFile(path.join(directory, 'settings.json'), JSON.stringify({ ...DEFAULT_SETTINGS, autoCheck: false, installOnQuit: false }));
+  const migrated = createAppUpdater(options);
+  assert.equal(migrated.settings().installOnQuit, true);
+  assert.equal(migrated.settings().autoCheck, false, 'other saved choices stay');
+  // A choice made after this version is kept.
+  await migrated.setSettings({ installOnQuit: false });
+  assert.equal(JSON.parse(await fs.readFile(path.join(directory, 'settings.json'), 'utf8')).version, 2);
+  assert.equal(createAppUpdater(options).settings().installOnQuit, false);
 });
 
 test('the title bar names each install step with an indeterminate bar and no made-up percentage', async t => {

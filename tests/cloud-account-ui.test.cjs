@@ -217,3 +217,32 @@ test('sign-in screen keeps a drag strip so the frameless window can be moved', (
   assert.match(strip[1], /position:\s*fixed/);
   assert.match(css, /\.login-panel\s*\{[^}]*-webkit-app-region:\s*no-drag/);
 });
+
+test('ClassTime 계정 opens as its own popup (one at a time), not as a tab of 앱 설정', async t => {
+  installDom(t, async channel => (channel === 'cloud:status' ? { connectivity: 'online' } : { configured: true, signedIn: false }));
+  const { openCloudAccountDialog } = await import('../src/shared/cloud-account.mjs');
+  const first = openCloudAccountDialog({ role: 'teacher' });
+  await tick();
+  assert.equal(first.attributes['aria-labelledby'], 'cloud-account-dialog-title');
+  assert.ok(first.text().includes('ClassTime 계정'));
+  assert.ok(first.find(node => node.tag === 'button' && node.textContent === '로그인'), 'the account card is inside the popup');
+  assert.equal(openCloudAccountDialog({ role: 'teacher' }), first, 'opening again reuses the open popup');
+  assert.equal(global.document.body.children.filter(node => node.tag === 'dialog').length, 1);
+  first.find(node => node.tag === 'button' && node.textContent === '닫기').dispatchEvent(new Event('click'));
+  await tick();
+  assert.equal(first.isConnected, false);
+  const second = openCloudAccountDialog({ role: 'student' });
+  assert.notEqual(second, first, 'a closed popup is not reused');
+  second.dispatchEvent(new Event('close'));
+  assert.equal(second.isConnected, false);
+});
+
+test('앱 설정 has no account tab; asking it for the account opens the account popup', async () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'shared', 'app-settings.mjs'), 'utf8');
+  assert.ok(!/section\('account'/.test(source), 'no 계정 section inside 앱 설정');
+  assert.match(source, /if \(focus === 'account'\) return openCloudAccountDialog\(\{ role \}\);/);
+  for (const file of ['src/shared/ide-shell.mjs', 'src/student-workspace.mjs', 'src/teacher-workspace.mjs']) {
+    const text = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', file), 'utf8');
+    assert.ok(!text.includes("focus: 'account'"), `${file} opens the popup directly`);
+  }
+});

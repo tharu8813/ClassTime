@@ -19,7 +19,7 @@
 
 | 위치 | 역할 |
 |---|---|
-| 렌더러 `src/shared/cloud-account.mjs` [구현] | 앱 설정 › ClassTime 계정(로그인 폼·상태·로그아웃·웹 열기), 제목 표시줄 계정 배지. 토큰 없음 |
+| 렌더러 `src/shared/cloud-account.mjs` [구현] | 독립 팝업 「ClassTime 계정」(상태·로그아웃·웹 열기, 앱 설정 › 일반에서도 열기), 제목 표시줄 계정 배지. 세션 감시는 `cloud-session-guard.mjs`. 토큰 없음 |
 | Main `electron/cloud/auth.cjs` [구현] | Supabase Auth REST 호출, 토큰 보관·갱신, 로그아웃 |
 | Main `electron/cloud/session-store.cjs` [구현] | refresh token을 `safeStorage`로 암호화해 앱 데이터 `cloud-session.json`에 저장 |
 | Main `electron/cloud/api-client.cjs` [구현] | Worker 호출 공통 클라이언트(§11) |
@@ -141,7 +141,7 @@
 |---|---|---|
 | `unauthorized` | 401 | 로그인이 필요합니다. |
 | `token_expired` | 401 | (자동 갱신 후 재시도, 사용자에게 안 보임) |
-| `session_revoked` | 401 | 다른 곳에서 로그아웃되었거나 계정이 정지되었습니다. 다시 로그인하세요. |
+| `session_revoked` | 401 | 다른 기기에서 로그아웃했거나 비밀번호·계정 상태가 바뀌어 이 PC의 로그인이 끝났습니다. 다시 로그인하세요. |
 | `invalid_credentials` | 400(Auth) | 이메일 또는 비밀번호가 올바르지 않습니다. |
 | `email_not_confirmed` | 400(Auth) | 메일함에서 가입 확인을 먼저 완료하세요. |
 | `forbidden` | 403 | 이 작업을 할 권한이 없습니다. |
@@ -160,6 +160,7 @@
 - **네트워크 경로**: Main이 메모리 전용 세션 `session.fromPartition('classtime-cloud-api')`의 `fetch`로 요청한다. 렌더러가 쓰는 기본 세션의 차단(`configureOffline`)과 CSP는 그대로다. 리디렉션은 따라가지 않는다(토큰이 다른 호스트로 가지 않게).
 - **API 클라이언트**: 상대 경로 `/v1/…`만, `X-Request-Id`(재시도에도 같은 값), `ClassTime-Client: student|editor/<버전> (<플랫폼>)`, 응답 헤더까지 10초·전체 30초(업로드·게시 스냅샷 120초, 업로드의 응답 헤더 제한은 10초 + 크기 50KB당 1초), 네트워크 오류·429·502·503·504만 1·2·4초(+지터) 최대 3회 재시도(POST·PATCH는 `Idempotency-Key`가 있을 때만, `Retry-After` 존중·65초 초과면 바로 반환). 401 `token_expired`/`unauthorized`는 갱신 1회 후 재시도, `session_revoked`는 즉시 로컬 로그아웃.
 - **Auth 호출 타임아웃** 15초. 만료 시각은 `expires_in`(PC 시계와 무관) → `expires_at` → access token의 `exp` 순으로 정하며 고정 수명을 가정하지 않는다. 셋 다 없으면 응답을 거부한다.
+- **세션 재확인**(`cloud:auth-check`): 창이 다시 활성화되면 렌더러가 요청하고, Main은 로그인 상태·온라인일 때만 최대 60초에 한 번 `GET /v1/me`(살아 있는 세션 검사)를 조용히 호출한다. 다른 기기의 "모든 기기에서 로그아웃"·비밀번호 변경·계정 정지로 세션이 끝났으면 401 `session_revoked`로 즉시 로컬 로그아웃되고, 렌더러의 공통 세션 감시(`src/shared/cloud-session-guard.mjs`)가 작업 내용은 이 PC에 남아 있다는 안내와 다시 로그인을 한 번만 띄운다. 다른 계정으로 바뀌면 열려 있던 온라인 강의를 저장 후 닫는다.
 - **로컬 오류 코드**(서버 계약에 없음): `network_unavailable`, `network_timeout`, `not_configured`, `invalid_response`, `session_expired`, `busy`, `auth_failed`, `account_unavailable`. 렌더러는 `{ code, message }`만 받는다.
 - **세션 파일** `cloud-session.json`: `{ format, version, userId, savedAt, secret }`. `secret`은 `safeStorage`로 암호화한 `{ refreshToken, email }`. 복호화 실패(다른 PC·Windows 계정, 손상) 시 파일을 지우고 로그인 화면으로.
 - **시작 시**: 파일만 읽고(네트워크 없음), 창이 뜬 뒤 백그라운드에서 갱신·`/v1/me`를 확인한다. 오프라인이면 로그인 상태를 유지하고 "서버 확인 대기"를 표시한다.

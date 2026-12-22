@@ -15,6 +15,7 @@ const { decodeJwtPayload } = require('./config.cjs');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ROLES = new Set(['student', 'teacher', 'admin']);
 const DEFAULTS = Object.freeze({ timeoutMs: 15_000, refreshMarginMs: 60_000 });
+const SESSION_CHECK_INTERVAL_MS = 60_000;
 
 function validateCredentials(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new CloudError('invalid_request', { message: '이메일과 비밀번호를 입력하세요.' });
@@ -195,17 +196,19 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
     } catch { return { ok: true, remote: 'failed' }; }
   }
 
-  async function loadProfile() {
+  // quiet: a background re-check keeps the shown profile instead of flashing "불러오는 중…".
+  async function loadProfile({ quiet = false } = {}) {
     if (!session) return null;
     if (!apiClient || !config?.apiConfigured) { profileStatus = 'unavailable'; changed(); return null; }
     const owner = session;
-    profileStatus = 'loading'; changed();
+    if (!quiet || profileStatus !== 'loaded') { profileStatus = 'loading'; changed(); }
     try {
       const result = await apiClient.request('GET', '/v1/me');
       if (!session || session.userId !== owner.userId) return null;
       profile = parseProfile(result.data); profileStatus = 'loaded';
     } catch (error) {
       if (!session || session.userId !== owner.userId) return null;
+      if (quiet && profile) { logger(`프로필 재확인 보류: ${error?.code || error?.name}`); return profile; }
       profileStatus = ['network_unavailable', 'network_timeout'].includes(error?.code) ? 'offline' : 'error';
       logger(`프로필을 불러오지 못했습니다: ${error?.code || error?.name}`);
     }
@@ -222,6 +225,20 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
     loginGeneration++;
     remembered = true; reason = null;
     changed();
+    return publicState();
+  }
+  // Asked when a window comes back to the front: has this session been ended elsewhere (sign-out on all devices,
+  // password change, suspended account)? GET /v1/me checks the live session, so a dead one answers 401
+  // session_revoked and the API client signs this PC out (handleUnauthorized). At most once per minInterval;
+  // nothing is sent while offline or signed out. A refresh rejected by Auth also signs out (session_expired).
+  let lastSessionCheck = -Infinity;
+  async function checkSession({ minIntervalMs = SESSION_CHECK_INTERVAL_MS } = {}) {
+    if (!session || !config?.authConfigured || signingIn) return publicState();
+    if (status?.systemOffline?.()) return publicState();
+    if (now() - lastSessionCheck < minIntervalMs) return publicState();
+    lastSessionCheck = now();
+    try { await getAccessToken(); if (session) await loadProfile({ quiet: true }); }
+    catch (error) { logger(`세션 재확인 보류: ${error?.code || error?.name}`); }
     return publicState();
   }
   async function verifyInBackground() {
@@ -269,7 +286,7 @@ function createCloudAuth({ config, fetch: fetchImpl, store, status = null, api =
     });
   }
 
-  return { signIn, signOut, refresh, getAccessToken, handleUnauthorized, restore, verifyInBackground, loadProfile, publicState,
+  return { signIn, signOut, refresh, getAccessToken, handleUnauthorized, restore, verifyInBackground, checkSession, loadProfile, publicState,
     getAccountId: () => session?.userId || null,
     captureReviewSession,
     getLoginGeneration: () => loginGeneration,

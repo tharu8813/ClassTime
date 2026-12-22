@@ -18,7 +18,9 @@ import { enableFileDrop } from './shared/file-drop.mjs';
 import { isQuiz, QUIZ_LABEL, problemFormat, answerFileId, parseAnswer, answerContent, renderQuizSolver, renderQuizStatement, describeQuiz } from './shared/quiz.mjs';
 import { problemListStatus, PROBLEM_STATUS_LABEL } from './shared/problem-list-status.mjs';
 import { mountAppUpdateButton } from './shared/app-update.mjs';
-import { mountCloudAccountButton } from './shared/cloud-account.mjs';
+import { mountCloudAccountButton, openCloudAccountDialog } from './shared/cloud-account.mjs';
+import { mountNotificationButton } from './shared/notification-center.mjs';
+import { watchCloudSession } from './shared/cloud-session-guard.mjs';
 import { openLoginScreen } from './shared/login-screen.mjs';
 import { createCloudEnrollmentClient, formatEnrollmentError } from './shared/cloud-enrollment-client.mjs';
 import { renderOnlineEnrollmentSection, mountOnlineLessonSyncControl } from './shared/cloud-enrollment-ui.mjs';
@@ -116,7 +118,41 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     liveConnection = { connection: null, lastSyncedAt: null, otherSessionActive: false };
     ide?.setStatus?.('live', null);
   }
+  // Lectures this run can no longer save to (deleted by the teacher or enrollment removed): asked once, then quiet.
+  const blockedEnrollments = new Set();
+  async function noticeLectureRemoved(enrollmentId, error) {
+    if (blockedEnrollments.has(enrollmentId)) return;
+    blockedEnrollments.add(enrollmentId);
+    clearTimeout(cloudAutosaveTimer); cloudAutosaveTimer = null;
+    ide?.setStatus?.('live', '온라인 저장 중단 · 이 PC에 저장됨', { side: 'right', tone: 'warn', title: '이 강의에는 더 이상 온라인으로 저장할 수 없습니다. 작성한 코드는 이 PC에 남아 있습니다.' });
+    const back = await confirmAction(error?.code === 'forbidden' ? '이 강의에 더 이상 참여할 수 없습니다.' : '이 강의를 더 이상 찾을 수 없습니다.', '강의 목록으로', {
+      detail: '선생님이 강의를 삭제했거나 게시를 중단했거나 참여가 해제되었을 수 있습니다. 작성한 코드는 이 PC에 남아 있지만 온라인에는 더 저장되지 않습니다.',
+      warning: true
+    }).catch(() => false);
+    if (back && activeCloudEnrollment?.enrollmentId === enrollmentId) await home().catch(showError);
+  }
   if (!preview) {
+    watchCloudSession({
+      role: 'student',
+      isWorking: () => Boolean(activeCloudEnrollment && session),
+      onRevoked: () => {
+        if (!activeCloudEnrollment || !session) return;
+        // Keep the lesson open: the code is saved on this PC and sent again after signing in.
+        clearTimeout(cloudAutosaveTimer); cloudAutosaveTimer = null;
+        ide?.setStatus?.('live', '로그인 필요 · 이 PC에 저장 중', { side: 'right', tone: 'warn',
+          title: '이 PC의 로그인이 끝났습니다. 작성한 코드는 이 PC에 저장되며, 다시 로그인하면 온라인에 저장합니다.',
+          run: () => openLoginScreen({ role: 'student' }) });
+      },
+      onResumed: () => {
+        if (!activeCloudEnrollment || !session) return;
+        updateLiveStatus();
+        void syncCloudProgressOnOpen(activeCloudEnrollment.enrollmentId).catch(() => {});
+      },
+      onSwitched: () => {
+        if (!activeCloudEnrollment || !session) return;
+        void home().then(() => toast('다른 계정으로 로그인해 열려 있던 온라인 강의를 닫았습니다. 작성한 코드는 이 PC에 저장되어 있습니다.', 'warning')).catch(showError);
+      }
+    });
     api.onCloudChange?.(payload => {
       if (payload?.account) lastCloudAccount = payload.account;
       const connectivity = payload?.status?.connectivity;
@@ -211,9 +247,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const layout = shell('student', '학생용', '');
     applyIdeChrome(readIdeSettings());
     layout.children[0].append(action('앱 설정', () => openAppSettings({ role: 'student' }), 'button subtle', 'settings'));
+    if (!preview) mountNotificationButton(layout.children[0], { role: 'student', className: 'button subtle icon-only', before: layout.children[0].lastChild });
     if (!preview) {
       const stopUpdates = mountAppUpdateButton(layout.children[0].children[1]);
-      const stopAccount = mountCloudAccountButton(layout.children[0].children[1], { onOpen: () => openAppSettings({ role: 'student', focus: 'account' }) });
+      const stopAccount = mountCloudAccountButton(layout.children[0].children[1], { onOpen: () => openCloudAccountDialog({ role: 'student' }) });
       stopHomeUpdates = () => { stopUpdates(); stopAccount(); };
     }
     root.append(layout); return layout;
@@ -337,7 +374,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const view = cloudViewGeneration;
     const current = () => view === cloudViewGeneration && activeCloudEnrollment?.enrollmentId === enrollmentId && !!session;
     await flush();
-    if (!current()) return null;
+    if (!current() || blockedEnrollments.has(enrollmentId)) return null;
     if (pendingConflicts.has(problemId)) return { ok: true, saved: false, conflict: pendingConflicts.get(problemId) };
     const res = await learningClient.saveDraft(enrollmentId, problemId, { reason });
     if (!current()) return res;
@@ -353,9 +390,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         serverUpdatedAt: res.conflict.serverUpdatedAt
       });
     } else if (res && !res.ok && res.error) {
-      if (['gone', 'forbidden', 'not_found', 'state_conflict'].includes(res.error.code)) {
-        toast(formatLearningError(res.error), 'warning');
-      }
+      if (['gone', 'forbidden', 'not_found'].includes(res.error.code)) void noticeLectureRemoved(enrollmentId, res.error);
+      else if (res.error.code === 'state_conflict') toast(formatLearningError(res.error), 'warning');
     }
     return res;
   }
@@ -363,6 +399,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (preview || !activeCloudEnrollment || !learningClient || !problemId) return;
     clearTimeout(cloudAutosaveTimer);
     const enrollmentId = activeCloudEnrollment.enrollmentId;
+    if (blockedEnrollments.has(enrollmentId)) return;
     const view = cloudViewGeneration;
     const key = `${enrollmentId}:${problemId}`;
     const lastAt = lastCloudSaveAt.get(key) || 0;
@@ -526,6 +563,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     const opened = await openInfo(res.opened.lesson, { existingOnly: true });
     if (!opened) return;
     activeCloudEnrollment = cloud;
+    // Opened again from the server: it exists for this account now, so saving may resume.
+    if (cloud?.enrollmentId) blockedEnrollments.delete(cloud.enrollmentId);
     if (res.opened.pendingUpdate && res.opened.stagedPath) {
       await flush();
       finishLessonUpdate(await api.invoke('student:import', { path: res.opened.stagedPath, targetPath: res.opened.path }));

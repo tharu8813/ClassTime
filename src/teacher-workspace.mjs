@@ -28,7 +28,9 @@ import { childPath, parentPath, collectProjectItems, planProjectTransfer } from 
 import { planProjectRefactor, projectRefactorConfirmation } from './shared/project-refactor.mjs';
 import { fileIcon } from './shared/file-types.mjs';
 import { createListReorder, moveRelative } from './shared/list-reorder.mjs';
-import { createCloudWorkspaceClient, describeSyncState } from './shared/cloud-workspace-client.mjs';
+import { createCloudWorkspaceClient, describeSyncState, REMOVED_CODES } from './shared/cloud-workspace-client.mjs';
+import { watchCloudSession } from './shared/cloud-session-guard.mjs';
+import { openCloudAccountDialog } from './shared/cloud-account.mjs';
 import { renderCloudWorkspaceManager, openCloudImportDialog, openSyncConflictDialog } from './shared/cloud-workspace-ui.mjs';
 import { renderStartModeTabs } from './shared/start-mode-tabs.mjs';
 import { createCloudPublishClient, describePublishStatus } from './shared/cloud-publish-client.mjs';
@@ -63,7 +65,7 @@ export function setPreferOnline(value, { rerender = false } = {}) {
   startScreenView = defaultStartView();
   if (rerender) rerenderWorkspace();
 }
-let cloudEventUnsub = null, publishEventUnsub = null;
+let cloudEventUnsub = null, publishEventUnsub = null, sessionWatchUnsub = null, removedNoticeFor = null;
 let activeReviewAccess = null;
 const invalidatedReviewAccess = new Set();
 let refreshPublishBadge = () => {};
@@ -115,11 +117,11 @@ export async function withWorkspaceSwitch(change) {
  * Back to the start screen. Saves first like switching workspaces does; the file keeps this program's edit
  * lock until the program closes, as after a switch. Unsynced cloud changes stay queued and sync later.
  */
-export async function closeWorkspace() {
+export async function closeWorkspace({ force = false } = {}) {
   if (!state || closing) return false;
   let closed = false;
   await withWorkspaceSwitch(async () => {
-    if (cloudMeta && (syncState === 'syncing' || pendingSyncCount > 0 || conflictInfo)) {
+    if (!force && cloudMeta && (syncState === 'syncing' || pendingSyncCount > 0 || conflictInfo)) {
       const ok = await confirmAction('아직 온라인에 저장하지 않은 내용이 있습니다.', '그래도 닫기', {
         detail: '이 PC에는 저장되어 있습니다. 강의를 다시 열면 이어서 온라인에 저장합니다.', warning: true });
       if (!ok) return;
@@ -775,17 +777,19 @@ window.addEventListener('beforeunload', event => {
 function updateSyncStatusBar() {
   if (!ideRef) return;
   if (!state) { ideRef.setStatus('sync', ''); return; }
-  const effective = conflictInfo || syncState === 'conflict' ? 'conflict'
+  const effective = syncState === 'removed' ? 'removed'
+    : conflictInfo || syncState === 'conflict' ? 'conflict'
     : authExpired ? 'auth_expired'
     : connectivity === 'offline' ? 'offline'
     : syncState;
-  const shouldShow = Boolean(cloudMeta) || ['offline', 'auth_expired', 'conflict', 'failed', 'pending', 'syncing'].includes(effective);
+  const shouldShow = Boolean(cloudMeta) || ['offline', 'auth_expired', 'conflict', 'failed', 'pending', 'syncing', 'removed'].includes(effective);
   if (!shouldShow) { ideRef.setStatus('sync', ''); return; }
   const info = describeSyncState(effective, { isCloud: !!cloudMeta, pendingCount: pendingSyncCount, lastError: syncError });
   let run;
-  if (effective === 'conflict') run = () => openConflictResolution();
+  if (effective === 'removed') run = () => noticeRemovedWorkspace({ force: true });
+  else if (effective === 'conflict') run = () => openConflictResolution();
   else if (effective === 'failed' || effective === 'pending') run = () => syncWorkspaceNow();
-  else if (effective === 'auth_expired') run = () => openAppSettings({ role: 'teacher', focus: 'account' });
+  else if (effective === 'auth_expired') run = () => openLoginScreen({ role: 'teacher' });
   else if (effective === 'offline') run = () => toast(info.detail, 'info');
   ideRef.setStatus('sync', info.label, { side: 'right', tone: info.tone, title: info.detail, icon: info.icon, run });
 }
@@ -811,8 +815,29 @@ async function openConflictResolution() {
     }
   });
 }
+// The lecture was deleted on another PC (or access to it was removed): saving online cannot succeed again.
+// Asked once per open lecture; the status bar item asks again on click. The local copy is never touched.
+async function noticeRemovedWorkspace({ force = false } = {}) {
+  if (!state || !cloudMeta) return;
+  const opened = generation;
+  if (!force && removedNoticeFor === opened) return;
+  removedNoticeFor = opened;
+  const save = await confirmAction('이 온라인 강의를 더 이상 찾을 수 없습니다.', '백업 저장 후 닫기', {
+    detail: '다른 PC나 다른 창에서 강의를 삭제했거나 공동 관리 권한이 해제되었을 수 있습니다. 지금까지의 내용은 이 PC에 남아 있으며, 온라인에는 더 저장하지 않습니다. 휴지통에서 강의를 되돌린 뒤 다시 열면 이어서 저장할 수 있습니다.',
+    warning: true
+  }).catch(() => false);
+  if (!save || opened !== generation || !state) return;
+  try {
+    await flushWorkspace();
+    const destination = await api.invoke('workspace:backup');
+    if (!destination || opened !== generation) return;
+    toast(`백업 완료: ${destination}`, 'success');
+    await closeWorkspace({ force: true });
+  } catch (error) { showError(error); }
+}
 async function syncWorkspaceNow() {
   if (!state || !cloudMeta) return;
+  if (syncState === 'removed') { void noticeRemovedWorkspace({ force: true }); return; }
   if (connectivity === 'offline') {
     syncState = 'pending';
     pendingSyncCount = Math.max(1, pendingSyncCount);
@@ -832,8 +857,13 @@ async function syncWorkspaceNow() {
     conflictInfo = res.conflict || { workspaceId: cloudMeta.workspaceId };
   } else if (res?.ok === false) {
     const code = res.error?.code;
-    if (code === 'unauthorized' || code === 'session_expired') {
+    if (code === 'unauthorized' || code === 'session_expired' || code === 'session_revoked') {
       authExpired = true; syncState = 'auth_expired';
+    } else if (REMOVED_CODES.includes(code)) {
+      syncState = 'removed'; syncError = res.error?.message || '';
+      void noticeRemovedWorkspace();
+    } else if (code === 'account_mismatch') {
+      syncState = 'failed'; syncError = res.error?.message || '다른 계정의 온라인 강의입니다.';
     } else {
       syncState = 'failed'; syncError = res.error?.message || '온라인에 저장하지 못했습니다.';
     }
@@ -863,7 +893,7 @@ function persist(reason = 'autosave') {
       if (epoch === readinessEpoch) status(saved.warning || `${reason === 'manual' ? '저장됨' : '자동 저장됨'} · 저장본 ${saved.revision}`, saved.warning ? 'warn' : '');
       else status('변경됨 · 자동 저장 대기', 'info');
       if (cloudMeta) {
-        syncState = connectivity === 'offline' ? 'offline' : authExpired ? 'auth_expired' : conflictInfo ? 'conflict' : 'saved';
+        syncState = syncState === 'removed' ? 'removed' : connectivity === 'offline' ? 'offline' : authExpired ? 'auth_expired' : conflictInfo ? 'conflict' : 'saved';
         updateSyncStatusBar();
       }
       refreshHistory();
@@ -1017,7 +1047,7 @@ export function createWorkspaceDialog(currentSettings, { defaultStorage = 'local
 
     const cloudStatusBox = el('div', 'workspace-create-cloud-status');
     const cloudAuthWarning = el('p', 'warning-note'); cloudAuthWarning.hidden = true;
-    const cloudLoginBtn = action('ClassTime 계정 로그인', () => openAppSettings({ role: 'teacher', focus: 'account' }), 'button subtle compact', 'user');
+    const cloudLoginBtn = action('ClassTime 계정 로그인', () => openCloudAccountDialog({ role: 'teacher' }), 'button subtle compact', 'user');
     cloudLoginBtn.hidden = true;
     cloudStatusBox.append(cloudAuthWarning, cloudLoginBtn);
 
@@ -1167,19 +1197,41 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
     if (event?.cloudWorkspaceId && event.cloudWorkspaceId !== cloudMeta.workspaceId) return;
     void refreshPublishStatus();
   });
+  sessionWatchUnsub?.();
+  sessionWatchUnsub = watchCloudSession({
+    role: 'teacher',
+    isWorking: () => Boolean(state && cloudMeta),
+    onSwitched: () => {
+      // The open online lecture belongs to the account that just left. Save it on this PC and close it.
+      if (!state || !cloudMeta) return;
+      void closeWorkspace({ force: true }).then(closed => {
+        if (closed) toast('다른 계정으로 로그인해 열려 있던 온라인 강의를 닫았습니다. 작업 내용은 이 PC에 저장되어 있습니다.', 'warn');
+      }).catch(showError);
+    }
+  });
   cloudEventUnsub = getCloudClient().subscribe(event => {
     if (event?.type === 'cloud') {
       const nextConn = event.payload?.status?.connectivity;
       const prevConn = connectivity;
       if (nextConn) connectivity = nextConn;
       if (nextConn === 'offline' && state && cloudMeta && syncState !== 'conflict') syncState = 'offline';
-      if (event.payload?.account?.reason?.code === 'session_expired') {
+      const account = event.payload?.account;
+      let resumeAfterSignIn = false;
+      if (account && !account.signedIn && account.reason?.code) {
+        // Ended on another device, password changed or expired: keep editing and saving on this PC.
         authExpired = true;
         if (state) void flushWorkspace('autosave').catch(() => {});
-      } else if (event.payload?.account?.signedIn) {
+      } else if (account?.signedIn) {
+        // A conflict or a removed lecture still needs the teacher's choice: no automatic upload then.
+        resumeAfterSignIn = authExpired && Boolean(state && cloudMeta) && !conflictInfo && !['conflict', 'removed'].includes(syncState);
         authExpired = false;
+        if (syncState === 'auth_expired') syncState = 'pending';
       }
-      if (prevConn === 'offline' && connectivity === 'online' && state && cloudMeta && (pendingSyncCount > 0 || syncState === 'offline')) {
+      if (resumeAfterSignIn) {
+        // Signed in again (same account; another account closes the lecture in watchCloudSession below).
+        queueMicrotask(() => { if (state && cloudMeta && !authExpired) void syncWorkspaceNow(); });
+        updateSyncStatusBar();
+      } else if (prevConn === 'offline' && connectivity === 'online' && state && cloudMeta && (pendingSyncCount > 0 || syncState === 'offline')) {
         void syncWorkspaceNow();
       } else {
         updateSyncStatusBar();
@@ -1205,7 +1257,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const eventWorkspaceId = p.cloudWorkspaceId ?? p.workspaceId;
       if (!state || (eventWorkspaceId && eventWorkspaceId !== cloudMeta?.workspaceId)) return;
       const nextSyncState = p.type === 'conflict_detected' ? 'conflict' : p.syncState;
-      if (nextSyncState) syncState = nextSyncState;
+      if (nextSyncState && syncState !== 'removed') syncState = nextSyncState;
       if (typeof p.pendingCount === 'number') pendingSyncCount = p.pendingCount;
       if (nextSyncState === 'conflict') conflictInfo = p.conflict || { workspaceId: cloudMeta?.workspaceId };
       if (p.lastError !== undefined) syncError = p.lastError || '';

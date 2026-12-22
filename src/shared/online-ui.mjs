@@ -125,8 +125,12 @@ export function table(headers, { label = '' } = {}) {
  * The frame of every online dialog.
  * setTabs([[id, label]], activeId, onSelect) · setFooter({ start, status, buttons }) · showError(title, message) · clearError()
  */
-export function createOnlineDialog({ id, title, subtitle = '', className = '', compact = false, form = false } = {}) {
-  const dialog = createDialog(`app-settings-dialog online-dialog${compact ? ' is-compact' : ''}${className ? ` ${className}` : ''}`, { labelledBy: id });
+export function createOnlineDialog({ id, title, subtitle = '', className = '', compact = false, form = false, host = null } = {}) {
+  // host: the same frame drawn as a page inside the window (강의 운영) instead of a modal dialog.
+  const dialog = host
+    ? el('section', `online-page${className ? ` ${className}` : ''}`)
+    : createDialog(`app-settings-dialog online-dialog${compact ? ' is-compact' : ''}${className ? ` ${className}` : ''}`, { labelledBy: id });
+  if (host) dialog.setAttribute('aria-labelledby', id);
   const shell = el(form ? 'form' : 'div', 'online-dialog-shell');
   const header = el('header', 'online-dialog-head');
   const heading = el('h2', '', title); heading.id = id;
@@ -179,10 +183,12 @@ export function createOnlineDialog({ id, title, subtitle = '', className = '', c
     if (shown.length === 1) shown[0].classList?.remove?.('subtle');
     right.append(...shown);
     footer.append(left, right);
+    // A page has no close button: an empty footer would only be a blank bar.
+    footer.hidden = Boolean(host) && !left.childNodes.length && !shown.length;
   }
 
   return {
-    dialog, shell, header, heading, lead, tabs, alert: error, body, footer, setTabs, setFooter,
+    dialog, shell, header, heading, lead, tabs, alert: error, body, footer, setTabs, setFooter, embedded: Boolean(host),
     /** For a view opened from a tab (one student, one submission): it has its own way back in the footer. */
     hideTabs() { clear(tabs); tabs.hidden = true; },
     showError(errorTitle, message) {
@@ -194,6 +200,7 @@ export function createOnlineDialog({ id, title, subtitle = '', className = '', c
     },
     clearError() { clear(error); error.hidden = true; },
     open() {
+      if (host) { host.append(dialog); return; }
       document.body.append(dialog);
       if (typeof dialog.showModal === 'function') dialog.showModal();
       else dialog.open = true;

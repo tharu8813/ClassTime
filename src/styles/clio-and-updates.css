@@ -1014,12 +1014,25 @@ body.aia-applied::after {
   .clio-preview-scene::after { display: none; }
 }
 
-/* Operator announcements (src/shared/service-notices.mjs): a card under the title bar until 확인. */
-.service-notice { position: fixed; top: calc(env(titlebar-area-height, 35px) + 10px); right: 16px; z-index: 150; width: min(420px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: var(--radius); background: var(--bg-raised); color: var(--text); box-shadow: var(--shadow); }
-.service-notice[data-kind="maintenance"], .service-notice[data-kind="security"] { border-left-color: var(--warn, var(--accent)); }
-.service-notice-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.service-notice-kind { flex: none; padding: 1px 7px; border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text-dim); font-size: var(--font-micro); font-weight: 700; }
-.service-notice-title { flex: 1 1 200px; min-width: 0; color: var(--text-strong); overflow-wrap: anywhere; }
-.service-notice-more { color: var(--text-dim); font-size: var(--font-label); }
-.service-notice-body { margin: 0; max-height: 30vh; overflow: auto; color: var(--text); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
-.service-notice-actions { display: flex; justify-content: flex-end; }
+/* 알림 센터 (src/shared/notification-center.mjs): bell beside 앱 설정, top-left cards during use, popup on start. */
+.notification-bell { position: relative; }
+.notification-badge { position: absolute; top: 1px; right: 1px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-text); font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+.notification-badge[hidden] { display: none; }
+.notification-toasts { position: fixed; top: calc(env(titlebar-area-height, 35px) + 10px); left: 16px; z-index: 150; display: flex; flex-direction: column; gap: 8px; width: min(380px, calc(100vw - 32px)); pointer-events: none; }
+.notification-toast { pointer-events: auto; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 10px 14px; border: 1px solid var(--border); border-left: 4px solid var(--link, var(--accent)); border-radius: var(--radius); background: var(--bg-raised); color: var(--text); box-shadow: var(--shadow); animation: notification-in var(--motion-slow, .2s) var(--ease-out, ease-out); }
+.notification-toast[data-tone="warn"] { border-left-color: var(--warn); }
+.notification-toast[data-tone="ok"] { border-left-color: var(--ok); }
+.notification-toast-head { display: flex; align-items: center; gap: 6px; color: var(--text-dim); font-size: var(--font-caption); }
+.notification-toast-source { flex: 1; min-width: 0; font-weight: 600; }
+.notification-toast-close { margin: -4px -6px -4px 0; }
+.notification-toast-context { color: var(--text-dim); font-size: var(--font-caption); overflow-wrap: anywhere; }
+.notification-toast-title { color: var(--text-strong); overflow-wrap: anywhere; }
+.notification-toast-body { margin: 0; max-height: 22vh; overflow: auto; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notification-toast-actions { display: flex; justify-content: flex-end; gap: 6px; }
+@keyframes notification-in { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .notification-toast { animation: none; } }
+.notification-dialog .online-dialog-body { min-height: 160px; }
+.notification-row { align-items: flex-start; }
+.notification-row.is-unread { background: color-mix(in srgb, var(--link, var(--accent)) 7%, transparent); }
+.notification-row.is-unread .online-row-title > span:last-child::after { content: ''; display: inline-block; width: 7px; height: 7px; margin-inline-start: 6px; border-radius: 50%; background: var(--link, var(--accent)); vertical-align: middle; }
+.notification-row-body { margin: 4px 0 0; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }

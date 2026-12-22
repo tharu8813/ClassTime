@@ -5,7 +5,8 @@ import { readIdeSettings, writeIdeSettings, applyIdeChrome, matchesShortcut, PAN
 import { openAppSettings } from './app-settings.mjs';
 import { createCommandPalette, isCommandDisabled } from './command-palette.mjs';
 import { mountAppUpdateButton } from './app-update.mjs';
-import { mountCloudAccountButton } from './cloud-account.mjs';
+import { mountCloudAccountButton, openCloudAccountDialog } from './cloud-account.mjs';
+import { mountNotificationButton } from './notification-center.mjs';
 import { openUsageGuide } from './usage-guide.mjs';
 import { openStartupWizard } from './startup-wizard.mjs';
 
@@ -127,8 +128,9 @@ export function createIdeShell({ role, roleLabel, title = 'ClassTime', subtitle 
   titleActions.append(frameButton('info', '사용 방법', openHelp),
     frameButton('search', '명령 팔레트', () => { refreshCommands(); palette.open(); }),
     frameButton('settings', '앱 설정', () => openAppSettings({ role })));
+  if (!studentPreview) mountNotificationButton(titleActions, { role, className: 'ide-icon-button', before: titleActions.lastChild });
   const stopAppUpdates = appUpdates ? mountAppUpdateButton(titleActions) : null;
-  const stopCloudAccount = studentPreview ? null : mountCloudAccountButton(titleActions, { onOpen: () => openAppSettings({ role, focus: 'account' }) });
+  const stopCloudAccount = studentPreview ? null : mountCloudAccountButton(titleActions, { onOpen: () => openCloudAccountDialog({ role }) });
   titlebar.append(brand, menubar, titleCenter, titleActions);
   const navigation = el('div', 'ide-navigation');
 

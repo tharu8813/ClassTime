@@ -63,15 +63,23 @@ export async function openCloudPublishDialog({
   workspace = null,
   initialTab = 'publish',
   onUpdated = () => {},
-  clipboardWrite = text => api.invoke?.('clipboard:write-text', text)
+  clipboardWrite = text => api.invoke?.('clipboard:write-text', text),
+  // Page mode (강의 운영): drawn into host, limited to some tabs; a link to another tab asks onNavigate.
+  host = null,
+  tabs: allowedTabs = null,
+  title: pageTitle = '',
+  onNavigate = null,
+  onController = null
 } = {}) {
   return new Promise(resolve => {
     const previous = document.activeElement;
-    const ui = createOnlineDialog({ id: 'cloud-publish-title', title: '게시·학생 관리', subtitle: SUBTITLES.publish, className: 'cloud-publish-dialog' });
+    const ui = createOnlineDialog({ id: `cloud-publish-title-${allowedTabs ? allowedTabs.join('-') : 'all'}`, title: pageTitle || '게시·학생 관리', subtitle: SUBTITLES.publish, className: 'cloud-publish-dialog', host });
     const { dialog, body } = ui;
+    const tabAllowed = id => !allowedTabs || allowedTabs.includes(id);
+    const firstTab = SUBTITLES[initialTab] && tabAllowed(initialTab) ? initialTab : (allowedTabs?.[0] || 'publish');
 
     const state = {
-      tab: SUBTITLES[initialTab] ? initialTab : 'publish',
+      tab: firstTab,
       busy: false,
       busyText: '',
       publication: null,
@@ -109,11 +117,12 @@ export async function openCloudPublishDialog({
       ui.showError(info.title, info.message);
     }
 
-    function finish() {
-      if (closed || state.busy) return;
+    function finish({ force = false } = {}) {
+      if (closed || (state.busy && !force)) return;
       closed = true;
       state.oneTimeJoinCode = null;
-      closeDialog(dialog, previous);
+      if (ui.embedded) dialog.remove();
+      else closeDialog(dialog, previous);
       resolve(state.publication);
     }
 
@@ -148,6 +157,7 @@ export async function openCloudPublishDialog({
 
     function selectTab(id) {
       if (state.busy) return;
+      if (!tabAllowed(id)) { onNavigate?.(id); return; }
       state.tab = id;
       state.oneTimeJoinCode = null;
       state.visibilityFor = null;
@@ -821,8 +831,8 @@ export async function openCloudPublishDialog({
     function setFooter(options = {}) { footerOptions = options; renderFooterOnly(); }
     function renderFooterOnly() {
       if (closed) return;
-      const close = action('닫기', finish, footerOptions.buttons?.length ? 'button subtle' : 'button');
-      close.disabled = state.busy;
+      const close = ui.embedded ? null : action('닫기', finish, footerOptions.buttons?.length ? 'button subtle' : 'button');
+      if (close) close.disabled = state.busy;
       ui.setFooter({ start: footerOptions.start, status: state.busyText || footerOptions.status, buttons: [close, ...(footerOptions.buttons || [])] });
     }
 
@@ -830,8 +840,9 @@ export async function openCloudPublishDialog({
       if (closed) return;
       const waiting = state.publication?.pendingStudents || 0;
       ui.lead.textContent = [workspace?.title ? `「${workspace.title}」` : '', SUBTITLES[state.tab]].filter(Boolean).join(' · ');
-      ui.setTabs([['publish', '게시'], ['join-code', '입장 코드'], ['enrollments', waiting ? `학생 (${waiting}명 대기)` : '학생'], ['deadlines', '마감']],
-        state.tab, selectTab, { disabled: state.busy });
+      const tabItems = [['publish', '게시'], ['join-code', '입장 코드'], ['enrollments', waiting ? `참여 학생 (${waiting}명 대기)` : '참여 학생'], ['deadlines', '마감']].filter(([id]) => tabAllowed(id));
+      if (tabItems.length > 1) ui.setTabs(tabItems, state.tab, selectTab, { disabled: state.busy });
+      else ui.hideTabs();
       // The panel is rebuilt after every change: keep the scroll position and the focused control.
       const scroll = body.scrollTop, focusKey = document.activeElement?.getAttribute?.('data-focus-key');
       clear(body);
@@ -858,9 +869,17 @@ export async function openCloudPublishDialog({
       if (state.tab === 'enrollments') void loadEnrollments();
     }
 
-    dialog.addEventListener('cancel', event => { event.preventDefault(); finish(); });
-    dialog.addEventListener('close', () => finish());
+    if (!ui.embedded) {
+      dialog.addEventListener('cancel', event => { event.preventDefault(); finish(); });
+      dialog.addEventListener('close', () => finish());
+    }
     ui.open();
+    onController?.({
+      dispose: () => finish({ force: true }),
+      hasUnsent: () => false,
+      // Shown again after another page: the status may have changed meanwhile (another teacher, a student request).
+      setVisible(visible) { if (visible && !closed && !state.busy) void loadAll(); }
+    });
     void loadAll();
   });
 }

@@ -2,11 +2,11 @@
 // The renderer never sees a token: the main process (electron/cloud) signs in and returns only
 // { signedIn, email, displayName, roles, ... }. The account is optional and separate from the
 // .classtime file sign-in (name + PIN/password), which this module does not touch.
-import { api, el, action, confirmAction } from './dom.mjs';
+import { api, el, action, confirmAction, removeDialog } from './dom.mjs';
 import { computeQuotaSummary } from './cloud-workspace-client.mjs';
 import { renderStorageQuotaCard } from './cloud-workspace-ui.mjs';
 import { openLoginScreen } from './login-screen.mjs';
-import { moreMenu, pill } from './online-ui.mjs';
+import { moreMenu, pill, createOnlineDialog } from './online-ui.mjs';
 
 const ROLE_LABELS = { student: '학생', teacher: '교사', admin: '관리자' };
 const CONNECTIVITY = {
@@ -44,7 +44,7 @@ function subscribe(callback) {
   return typeof api.onCloudChange === 'function' ? api.onCloudChange(callback) : () => {};
 }
 
-// 앱 설정 › ClassTime 계정. Returns a dispose function.
+// The ClassTime 계정 card (inside the account popup below). Returns a dispose function.
 export function renderCloudAccount(host, { role = 'student' } = {}) {
   let account = null, status = null, disposed = false, busy = false, message = null;
   const connection = el('div', 'settings-card cloud-connection-card');
@@ -227,6 +227,33 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
     show(strip(error?.message) ? '계정 정보를 불러오지 못했습니다.' : '');
   });
   return () => { disposed = true; unsubscribe(); };
+}
+
+// ClassTime 계정 as its own window-level popup, separate from 앱 설정 (both apps). One at a time:
+// opening it again brings the open one forward. Returns the dialog.
+let accountDialog = null;
+export function openCloudAccountDialog({ role = document.body?.dataset?.role || 'student' } = {}) {
+  if (accountDialog?.dialog?.isConnected) { accountDialog.dialog.focus?.(); return accountDialog.dialog; }
+  const previous = document.activeElement;
+  const ui = createOnlineDialog({ id: 'cloud-account-dialog-title', title: 'ClassTime 계정',
+    subtitle: '온라인 강의에 쓰는 계정과 서버 연결 상태입니다. 수업 파일 비밀번호와는 별개입니다.', className: 'cloud-account-dialog', compact: true });
+  const content = el('div', 'settings-section cloud-account-section');
+  ui.body.append(content);
+  let disposed = false, dispose = () => {};
+  const finish = () => {
+    if (disposed) return;
+    disposed = true; dispose();
+    if (accountDialog === ui) accountDialog = null;
+    removeDialog(ui.dialog, previous);
+  };
+  const closeButton = action('닫기', () => { if (ui.dialog.open) ui.dialog.close?.(); finish(); }, 'button compact', 'close');
+  ui.setFooter({ buttons: [closeButton] });
+  // The sign-in button inside closes this dialog (renderCloudAccount → openSignIn) before the full-window sign-in opens.
+  ui.dialog.addEventListener('close', finish);
+  accountDialog = ui;
+  dispose = renderCloudAccount(content, { role });
+  ui.open();
+  return ui.dialog;
 }
 
 // Title-bar badge shared by Student and Editor. Hidden while the account feature is not configured.
