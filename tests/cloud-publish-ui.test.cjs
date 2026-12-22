@@ -375,3 +375,76 @@ test('강의 운영 페이지 모드: 창 안에 그리고, 맡은 탭만 보이
   await done;
   assert.equal(host.children.length, 0, 'disposing removes the page');
 });
+
+test('강의 운영 페이지를 다시 열면 배지를 갱신하고, 쓰던 예약 시각은 남기며, 한 번 보인 입장 코드는 숨긴다', async t => {
+  const W = '11111111-1111-4111-8111-111111111111';
+  let publication = { workspaceId: W, status: 'published', isLive: true, joinEnabled: true, activeStudents: 0, pendingStudents: 0,
+    studentLimit: 30, hasUnpublishedChanges: false, activeJoinCode: null };
+  installDom(t, async channel => {
+    if (channel === 'cloud:publish-status') return { ok: true, publication };
+    if (channel === 'cloud:publish-validate') return { ok: true, valid: true, issues: [], summary: {} };
+    if (channel === 'cloud:publish-lesson-selection') return { ok: false, error: { code: 'not_found' } };
+    if (channel === 'cloud:publish-join-code-issue') {
+      publication = { ...publication, activeJoinCode: { hasActiveCode: true, joinCodeId: 'jc-1', createdAt: '2026-12-22T01:00:00Z', expiresAt: null } };
+      return { ok: true, joinCode: { id: 'jc-1', code: '482913' } };
+    }
+    return { ok: true };
+  });
+  const { createCloudPublishClient } = await import('../src/shared/cloud-publish-client.mjs');
+  const { openCloudPublishDialog } = await import('../src/shared/cloud-publish-ui.mjs');
+  const client = createCloudPublishClient();
+
+  // 게시 page: a status read on revisit reaches the left-menu badges.
+  const updates = [];
+  let ctl = null;
+  const host = new Element('div');
+  const done = openCloudPublishDialog({ client, cloudWorkspaceId: W, host, tabs: ['publish', 'deadlines'], title: '게시',
+    onUpdated: pub => updates.push(pub.pendingStudents), onController: c => { ctl = c; } });
+  await flush(20);
+  assert.equal(updates.length, 1, 'the first read is reported');
+  publication = { ...publication, pendingStudents: 4 };
+  ctl.setVisible(false); ctl.setVisible(true);
+  await flush(20);
+  assert.deepEqual(updates, [0, 4], 'shown again: the new count reaches the badges');
+
+  // 예약 게시: typed but not saved survives the redraw of the next status read.
+  const start = () => host.find(n => n.tag === 'input' && n.getAttribute('data-focus-key') === 'schedule-start');
+  start().value = '2027-01-05T09:00';
+  start().dispatchEvent(new Event('input'));
+  ctl.setVisible(false); ctl.setVisible(true);
+  await flush(20);
+  assert.equal(start().value, '2027-01-05T09:00');
+  ctl.dispose();
+  await done;
+
+  // 학생 page: the one-time code is gone after the teacher leaves the page.
+  const studentsHost = new Element('div');
+  let studentsCtl = null;
+  const students = openCloudPublishDialog({ client, cloudWorkspaceId: W, host: studentsHost, tabs: ['join-code', 'enrollments'], title: '학생',
+    onController: c => { studentsCtl = c; } });
+  await flush(20);
+  studentsHost.find(n => n.tag === 'button' && n.textContent === '입장 코드 만들기').dispatchEvent(new Event('click'));
+  await flush(20);
+  assert.ok(studentsHost.text().includes('482913'));
+  studentsCtl.setVisible(false);
+  studentsCtl.setVisible(true);
+  await flush(20);
+  assert.ok(!studentsHost.text().includes('482913'), 'not shown again after leaving the page');
+  assert.ok(studentsHost.text().includes('••••••'));
+  studentsCtl.dispose();
+  await students;
+});
+
+test('로그인 만료·권한 없음·요청 과다는 게시와 채점 모두 다음 행동을 알려 준다', async () => {
+  const { describePublishError } = await import('../src/shared/cloud-publish-client.mjs');
+  const { describeGradingError } = await import('../src/shared/cloud-grading-client.mjs');
+  for (const code of ['session_expired', 'session_revoked', 'token_expired']) {
+    assert.equal(describePublishError({ code, message: '로그인이 만료되었습니다.' }).title, '다시 로그인하세요', code);
+    assert.equal(describeGradingError({ code }).title, '다시 로그인하세요', code);
+  }
+  assert.match(describePublishError({ code: 'forbidden', message: '이 작업을 할 권한이 없습니다.' }).message, /공동 관리 권한/);
+  assert.equal(describePublishError({ code: 'rate_limited' }).title, '요청이 너무 많습니다');
+  assert.equal(describeGradingError({ code: 'rate_limited' }).title, '요청이 너무 많습니다');
+  // Issue-specific guidance still wins over the code.
+  assert.equal(describePublishError({ code: 'forbidden', issue: 'read_only_account' }).title, '보기만 할 수 있는 계정입니다');
+});
