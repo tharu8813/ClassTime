@@ -88,6 +88,7 @@ async function main() {
       $('[data-resend-status]').hidden = false;
       startCooldown(resendButton, RESEND_COOLDOWN_SECONDS, '메일 다시 보내기');
     } else {
+      $('[data-resend-status]').hidden = true;
       showFormAlert(resendForm, result.error?.message || result.fieldError);
     }
   });

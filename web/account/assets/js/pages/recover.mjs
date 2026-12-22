@@ -40,6 +40,9 @@ async function main() {
     const result = await send(lastEmail, again);
     const status = $('[data-sent-status]');
     status.hidden = false;
+    // 실패 문구를 성공(초록) 상자에 보여 주지 않는다.
+    status.classList.toggle('ok', result.view === 'sent');
+    status.classList.toggle('err', result.view !== 'sent');
     status.textContent = result.view === 'sent'
       ? '재설정 메일을 다시 보냈습니다. 가장 최근 메일의 링크만 사용할 수 있습니다.'
       : result.error?.message || '다시 보내지 못했습니다.';

@@ -13,6 +13,12 @@
   border-radius: 999px;
   font-size: 0.875rem;
   font-weight: 600;
+  /* 확인 전·미확인은 중립색. 정상(초록)은 서버가 operational이라고 답했을 때만 쓴다. */
+  background: #eef0f4;
+  color: #3d4252;
+}
+
+.status-pill[data-state="operational"] {
   background: #e8f5e9;
   color: #1b5e20;
 }
@@ -52,4 +58,12 @@
 .form-feedback {
   min-height: 1.25em;
   font-size: 0.9rem;
+}
+
+.form-feedback[data-tone="err"] {
+  color: var(--err, #b42318);
+}
+
+.form-feedback[data-tone="ok"] {
+  color: var(--ok, #1b5e20);
 }

@@ -1,5 +1,6 @@
 import { resolveConfig } from '../assets/js/config.mjs';
 import { createAuth } from '../assets/js/auth-client.mjs';
+import { describeError, normalizeError } from '../assets/js/errors.mjs';
 import { maskEmail } from '../assets/js/validate.mjs';
 
 const STATUS_LABELS = {
@@ -18,6 +19,65 @@ const TICKET_STATUS_LABELS = {
   closed: '종료됨',
 };
 
+// 운영자 콘솔(web/admin)과 같은 이름을 쓴다. 서버 코드 원문(bug, investigating 등)은 화면에 내보내지 않는다.
+export const TICKET_CATEGORY_LABELS = Object.freeze({
+  bug: '오류 제보', question: '사용 문의', account: '계정 문의', feature: '기능 제안',
+  security: '보안 제보', billing: '결제', other: '기타',
+});
+export const INCIDENT_STATUS_LABELS = Object.freeze({
+  investigating: '원인 조사 중', identified: '원인 확인', monitoring: '복구 후 지켜보는 중', resolved: '해결됨',
+});
+export const SEVERITY_LABELS = Object.freeze({ minor: '경미', major: '주요', critical: '심각' });
+
+const labelOf = (labels, value) => labels[value] || '기타';
+
+/** 장애 한 건의 제목·상태 문구. */
+export function incidentText(inc) {
+  return {
+    title: `[장애 · ${labelOf(SEVERITY_LABELS, inc?.severity)}] ${inc?.title ?? ''}`,
+    meta: `상태: ${labelOf(INCIDENT_STATUS_LABELS, inc?.status)}`,
+  };
+}
+
+// 문의 화면에서만 뜻이 다른 코드. 나머지는 계정 페이지 공통 문구(errors.mjs)를 쓴다.
+const SUPPORT_MESSAGES = Object.freeze({
+  not_found: '문의를 찾을 수 없습니다. 목록을 새로 고친 뒤 다시 시도하세요.',
+  conflict: '문의 상태가 바뀌었습니다. 목록을 새로 고친 뒤 다시 시도하세요.',
+  feature_disabled: '이 화면에서는 아직 문의를 보내거나 불러올 수 없습니다(서버 연결 전 미리보기).',
+  validation_failed: '제목과 내용을 확인하세요.',
+});
+
+/** 오류 코드 → 사용자 안내. 서버가 준 message 원문은 쓰지 않는다(계정 페이지 공통 규칙). */
+export function supportErrorMessage(error) {
+  const { code } = normalizeError(error);
+  return SUPPORT_MESSAGES[code] || describeError(error).message;
+}
+
+/**
+ * 한 양식의 보내기 상태. 처리 중에는 다시 보내지 않고, 실패한 요청을 같은 내용으로 다시 보내면
+ * 같은 Idempotency-Key를 써서 서버가 이미 받은 요청이 두 번 등록되지 않게 한다.
+ */
+export function createPendingRequest(newKey = () => crypto.randomUUID()) {
+  let busy = false;
+  let key = null;
+  let fingerprint = null;
+  return Object.freeze({
+    /** @returns {string|null} 쓸 키. 이미 처리 중이면 null. */
+    begin(content) {
+      if (busy) return null;
+      busy = true;
+      if (key === null || content !== fingerprint) {
+        key = newKey();
+        fingerprint = content;
+      }
+      return key;
+    },
+    succeed() { busy = false; key = null; fingerprint = null; },
+    fail() { busy = false; },
+    get busy() { return busy; },
+  });
+}
+
 let activeTicketId = null;
 // The website sign-in (auth-client.mjs). Requests go through auth.authorizedFetch, so the token never
 // reaches this page's code. Signed out: the forms ask to sign in instead.
@@ -33,29 +93,41 @@ export function unavailableServiceStatus() {
   return { overallStatus: 'unknown', components: [], incidents: [], announcements: [] };
 }
 
-function isSignedIn() {
-  return signedIn;
+function setFeedback(text, tone = '', id = 'ticket-feedback') {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text;
+  if (tone) el.dataset.tone = tone;
+  else delete el.dataset.tone;
 }
 
-function setFeedback(text) {
-  const el = document.getElementById('ticket-feedback');
-  if (el) el.textContent = text;
+const reportError = (err, id) => setFeedback(supportErrorMessage(err), 'err', id);
+
+class SupportApiError extends Error {
+  constructor(code, status) {
+    super(code);
+    this.code = code;
+    this.status = status;
+  }
 }
 
 async function fetchJson(path, options = {}) {
   const base = apiBaseUrl();
-  if (!base) {
-    throw new Error('API 엔드포인트가 설정되지 않았습니다(로컬 미리보기 모드).');
-  }
+  if (!base) throw new SupportApiError('feature_disabled', 0);
   const headers = { ...(options.headers || {}) };
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   const { authed, ...rest } = options;
   const init = { ...rest, headers };
-  const res = authed && auth ? await auth.authorizedFetch(`${base}${path}`, init) : await fetch(`${base}${path}`, init);
+  let res;
+  try {
+    res = authed && auth ? await auth.authorizedFetch(`${base}${path}`, init) : await fetch(`${base}${path}`, init);
+  } catch {
+    throw new SupportApiError('network_error', 0);
+  }
   const json = await res.json().catch(() => null);
   if (!res.ok) {
-    const msg = json?.error?.message || `요청 실패 (${res.status})`;
-    throw new Error(msg);
+    const raw = json?.error?.code;
+    throw new SupportApiError(typeof raw === 'string' ? raw : res.status === 401 ? 'unauthorized' : res.status === 429 ? 'rate_limited' : 'unknown', res.status);
   }
   return json;
 }
@@ -63,8 +135,9 @@ async function fetchJson(path, options = {}) {
 function renderServiceStatus(data) {
   const pill = document.getElementById('overall-pill');
   if (pill) {
-    pill.dataset.state = data.overallStatus;
-    pill.textContent = STATUS_LABELS[data.overallStatus] || data.overallStatus;
+    const known = Object.hasOwn(STATUS_LABELS, data.overallStatus) ? data.overallStatus : 'unknown';
+    pill.dataset.state = known;
+    pill.textContent = STATUS_LABELS[known];
   }
 
   const compRoot = document.getElementById('components-list');
@@ -77,7 +150,7 @@ function renderServiceStatus(data) {
       name.textContent = comp.name;
       const state = document.createElement('div');
       state.className = 'muted';
-      state.textContent = STATUS_LABELS[comp.status] || comp.status;
+      state.textContent = STATUS_LABELS[comp.status] || STATUS_LABELS.unknown;
       card.append(name, state);
       compRoot.append(card);
     }
@@ -87,13 +160,14 @@ function renderServiceStatus(data) {
   if (incRoot) {
     incRoot.replaceChildren();
     for (const inc of data.incidents || []) {
+      const text = incidentText(inc);
       const card = document.createElement('div');
       card.className = 'notice-card';
       const title = document.createElement('strong');
-      title.textContent = `[장애 · ${inc.severity}] ${inc.title}`;
+      title.textContent = text.title;
       const meta = document.createElement('p');
       meta.className = 'muted';
-      meta.textContent = `상태: ${inc.status}`;
+      meta.textContent = text.meta;
       card.append(title, meta);
       incRoot.append(card);
     }
@@ -126,9 +200,8 @@ async function loadServiceStatus() {
 }
 
 async function loadTicketDetail(ticketId) {
-  const ready = isSignedIn();
-  if (!ready) return;
-  const res = await fetchJson(`/v1/support/tickets/${ticketId}`, {
+  if (!signedIn) return;
+  const res = await fetchJson(`/v1/support/tickets/${encodeURIComponent(ticketId)}`, {
     authed: true,
   });
   const detail = res.data;
@@ -139,7 +212,7 @@ async function loadTicketDetail(ticketId) {
   if (subject) subject.textContent = detail.ticket.subject;
   const meta = document.getElementById('detail-meta');
   if (meta) {
-    meta.textContent = `상태: ${TICKET_STATUS_LABELS[detail.ticket.status] || detail.ticket.status} · 분류: ${detail.ticket.category}`;
+    meta.textContent = `상태: ${TICKET_STATUS_LABELS[detail.ticket.status] || '확인 중'} · 분류: ${labelOf(TICKET_CATEGORY_LABELS, detail.ticket.category)}`;
   }
   const msgRoot = document.getElementById('detail-messages');
   if (msgRoot) {
@@ -155,13 +228,24 @@ async function loadTicketDetail(ticketId) {
       msgRoot.append(card);
     }
   }
+  box?.scrollIntoView({ block: 'nearest' });
+  subject?.setAttribute('tabindex', '-1');
+  subject?.focus({ preventScroll: true });
+}
+
+function setTicketsMessage(text) {
+  const root = document.getElementById('tickets-list');
+  if (!root) return;
+  const p = document.createElement('p');
+  p.className = 'muted';
+  p.textContent = text;
+  root.replaceChildren(p);
 }
 
 async function loadMyTickets() {
-  const ready = isSignedIn();
   const root = document.getElementById('tickets-list');
-  if (!ready) {
-    setFeedback('액세스 토큰을 입력하세요.');
+  if (!signedIn) {
+    setTicketsMessage('로그인하면 내 문의 내역이 여기에 보입니다.');
     return;
   }
   const res = await fetchJson('/v1/support/tickets', {
@@ -171,10 +255,7 @@ async function loadMyTickets() {
   root.replaceChildren();
   const list = res.data || [];
   if (list.length === 0) {
-    const empty = document.createElement('p');
-    empty.className = 'muted';
-    empty.textContent = '접수된 문의가 없습니다.';
-    root.append(empty);
+    setTicketsMessage('접수된 문의가 없습니다.');
     return;
   }
   for (const t of list) {
@@ -185,18 +266,27 @@ async function loadMyTickets() {
     title.textContent = t.subject;
     const sub = document.createElement('div');
     sub.className = 'muted';
-    sub.textContent = `${TICKET_STATUS_LABELS[t.status] || t.status} · ${t.category}`;
+    sub.textContent = `${TICKET_STATUS_LABELS[t.status] || '확인 중'} · ${labelOf(TICKET_CATEGORY_LABELS, t.category)}`;
     left.append(title, sub);
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'btn secondary';
+    btn.className = 'btn btn-secondary btn-sm';
     btn.textContent = '상세 보기';
+    btn.setAttribute('aria-label', `${t.subject} 상세 보기`);
     btn.addEventListener('click', () => {
-      loadTicketDetail(t.id).catch((err) => setFeedback(err.message));
+      loadTicketDetail(t.id).catch(reportError);
     });
     card.append(left, btn);
     root.append(card);
   }
+}
+
+/** 로그인하지 않았으면 문의 양식을 잠그고 이유를 보여 준다(보내기를 눌러야 알게 하지 않는다). */
+function setFormEnabled(enabled) {
+  const form = document.getElementById('ticket-form');
+  if (form) for (const control of form.elements) control.disabled = !enabled;
+  const hint = document.getElementById('ticket-signin-hint');
+  if (hint) hint.hidden = enabled;
 }
 
 async function connectAccount() {
@@ -215,71 +305,107 @@ async function connectAccount() {
     : '문의를 등록하고 답변을 보려면 ClassTime 계정으로 로그인하세요.';
   if (login) login.hidden = signedIn;
   if (reload) reload.hidden = !signedIn;
-  if (signedIn) await loadMyTickets().catch((err) => setFeedback(err.message));
+  setFormEnabled(signedIn);
+  if (signedIn) await loadMyTickets().catch(reportError);
+  else setTicketsMessage('로그인하면 내 문의 내역이 여기에 보입니다.');
+}
+
+function setBusyButton(button, busy, busyLabel) {
+  if (!button) return;
+  if (busy) {
+    button.dataset.label ??= button.textContent;
+    button.textContent = busyLabel;
+    button.setAttribute('aria-busy', 'true');
+  } else {
+    if (button.dataset.label) button.textContent = button.dataset.label;
+    button.removeAttribute('aria-busy');
+  }
+  button.disabled = busy;
 }
 
 function init() {
   loadServiceStatus();
-  connectAccount().catch(() => setFeedback('로그인 상태를 확인하지 못했습니다.'));
+  setFormEnabled(false);
+  connectAccount().catch(() => setFeedback('로그인 상태를 확인하지 못했습니다. 페이지를 새로 고치세요.', 'err'));
 
   const btnLoad = document.getElementById('btn-load-tickets');
   if (btnLoad) {
     btnLoad.addEventListener('click', () => {
-      loadMyTickets().catch((err) => setFeedback(err.message));
+      loadMyTickets().catch(reportError);
     });
   }
 
+  const ticketRequest = createPendingRequest();
   const form = document.getElementById('ticket-form');
   if (form) {
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const ready = isSignedIn();
-      if (!ready) {
-        setFeedback('문의를 등록하려면 먼저 로그인하세요.');
+      if (!signedIn) {
+        setFeedback('문의를 등록하려면 먼저 로그인하세요.', 'err');
         return;
       }
       const category = document.getElementById('ticket-category')?.value || 'question';
       const subject = document.getElementById('ticket-subject')?.value.trim() || '';
       const body = document.getElementById('ticket-body')?.value.trim() || '';
+      if (!subject || !body) {
+        setFeedback('제목과 내용을 입력하세요.', 'err');
+        document.getElementById(subject ? 'ticket-body' : 'ticket-subject')?.focus();
+        return;
+      }
+      const key = ticketRequest.begin(JSON.stringify([category, subject, body]));
+      if (!key) return;
+      const submit = form.querySelector('button[type="submit"]');
+      setBusyButton(submit, true, '등록하는 중…');
+      setFeedback('');
       try {
         await fetchJson('/v1/support/tickets', {
           method: 'POST',
           authed: true,
-          headers: {
-            'Idempotency-Key': crypto.randomUUID(),
-          },
+          headers: { 'Idempotency-Key': key },
           body: JSON.stringify({ category, subject, body }),
         });
+        ticketRequest.succeed();
         form.reset();
-        setFeedback('문의가 접수되었습니다.');
-        await loadMyTickets();
+        setFeedback('문의가 접수되었습니다. 답변은 아래 내 문의 내역에서 확인하세요.', 'ok');
+        await loadMyTickets().catch(reportError);
       } catch (err) {
-        setFeedback(err.message);
+        ticketRequest.fail();
+        reportError(err);
+      } finally {
+        setBusyButton(submit, false);
       }
     });
   }
 
+  const replyRequest = createPendingRequest();
   const replyForm = document.getElementById('reply-form');
   if (replyForm) {
     replyForm.addEventListener('submit', async (event) => {
       event.preventDefault();
-      if (!activeTicketId) return;
-      const ready = isSignedIn();
+      if (!activeTicketId || !signedIn) return;
+      const ticketId = activeTicketId;
       const body = document.getElementById('reply-body')?.value.trim() || '';
-      if (!ready || !body) return;
+      if (!body) return;
+      const key = replyRequest.begin(JSON.stringify([ticketId, body]));
+      if (!key) return;
+      const submit = replyForm.querySelector('button[type="submit"]');
+      setBusyButton(submit, true, '보내는 중…');
+      setFeedback('', '', 'reply-feedback');
       try {
-        await fetchJson(`/v1/support/tickets/${activeTicketId}/messages`, {
+        await fetchJson(`/v1/support/tickets/${encodeURIComponent(ticketId)}/messages`, {
           method: 'POST',
           authed: true,
-          headers: {
-            'Idempotency-Key': crypto.randomUUID(),
-          },
+          headers: { 'Idempotency-Key': key },
           body: JSON.stringify({ body }),
         });
+        replyRequest.succeed();
         replyForm.reset();
-        await loadTicketDetail(activeTicketId);
+        await loadTicketDetail(ticketId);
       } catch (err) {
-        setFeedback(err.message);
+        replyRequest.fail();
+        reportError(err, 'reply-feedback');
+      } finally {
+        setBusyButton(submit, false);
       }
     });
   }

@@ -102,6 +102,11 @@ function renderSignedIn(slot, doc, { name, email, role, onSignOut }) {
   slot.replaceChildren(wrap);
 }
 
+/** 상단 메뉴를 다시 그려야 하는지 가르는 값: 로그인 여부와 이메일. */
+export function sessionKey(info) {
+  return info?.signedIn ? `in:${String(info.email || '').toLowerCase()}` : 'out';
+}
+
 /**
  * 머리글의 [data-site-account] 자리에 계정 메뉴를 그린다.
  * @param {Element} slot
@@ -136,7 +141,16 @@ export async function mountSiteAccount(slot, { doc = globalThis.document, raw = 
       },
     });
   };
-  await paint(await auth.getSessionInfo());
-  auth.onSessionChange?.(info => { void paint(info); });
+  // 같은 계정의 토큰 갱신(TOKEN_REFRESHED)·첫 세션 알림(INITIAL_SESSION)마다 다시 그리면 열린 메뉴가 닫히고
+  // /v1/me를 또 부른다. 로그인 여부나 이메일이 바뀔 때만 다시 그린다.
+  const first = await auth.getSessionInfo();
+  let shown = sessionKey(first);
+  await paint(first);
+  auth.onSessionChange?.(info => {
+    const key = sessionKey(info);
+    if (key === shown) return;
+    shown = key;
+    void paint(info);
+  });
   return auth;
 }
