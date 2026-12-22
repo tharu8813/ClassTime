@@ -941,8 +941,20 @@ window.__classtimeFlush = async (close = true) => { await flushWorkspace(); if (
 function edit(host, title, value, change) {
   const field = labeled(title, value);
   field.input.maxLength = 150;
-  field.input.addEventListener('input', () => { change(field.input.value); changed(); });
+  bindTitle(field.input, () => value, next => { value = next; change(next); changed(); });
   host.append(field.wrap);
+}
+/**
+ * A name field. The workspace refuses an empty name, and with it every autosave, so a cleared field is not
+ * applied while the teacher types; leaving it empty puts the last name back.
+ */
+function bindTitle(input, current, apply) {
+  input.addEventListener('input', () => { if (input.value.trim()) apply(input.value); });
+  input.addEventListener('change', () => {
+    if (input.value.trim()) return;
+    input.value = current();
+    toast('이름은 비워 둘 수 없습니다. 이전 이름으로 되돌렸습니다.', 'warning');
+  });
 }
 // Lesson popup: the same progression values as the workspace select, shown as explained choices.
 // The native select stays in the form so existing tests and keyboard submit keep one source of truth.
@@ -2391,8 +2403,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const basics = cardIn(groups.basic, '기본 정보', null, 'authoring-basics');
       if (ide) {
         const name = labeled('문제 이름', problem.title); name.input.maxLength = 150; name.wrap.classList?.add('authoring-name');
-        name.input.addEventListener('input', () => {
-          problem.title = name.input.value;
+        bindTitle(name.input, () => problem.title, value => {
+          problem.title = value;
           updateRowTitle();
           updateWorkspaceContext();
           workbench?.refreshDescription();

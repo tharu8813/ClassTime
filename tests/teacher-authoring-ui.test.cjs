@@ -117,6 +117,16 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.equal(pointsInput.value, String(scoreBefore));
   pointsInput.value = '25'; pointsInput.dispatchEvent(new Event('change'));
   assert.equal(workspace.lessons[0].problems[0].points, 25);
+  // Same for an emptied problem name: not applied while typing, the old name comes back when left empty.
+  const nameInput = category('basic').find(node => node.tag === 'label' && node.children[0]?.textContent === '문제 이름').children[1];
+  const nameBefore = workspace.lessons[0].problems[0].title;
+  nameInput.value = '  '; nameInput.dispatchEvent(new Event('input'));
+  assert.equal(workspace.lessons[0].problems[0].title, nameBefore);
+  nameInput.dispatchEvent(new Event('change'));
+  assert.equal(nameInput.value, nameBefore);
+  nameInput.value = '새 이름'; nameInput.dispatchEvent(new Event('input'));
+  assert.equal(workspace.lessons[0].problems[0].title, '새 이름');
+  nameInput.value = nameBefore; nameInput.dispatchEvent(new Event('input'));
   assert.ok(category('grading').find(node => node.textContent === '정답 확인 횟수'));
   const propertyScroll = () => editorArea.find(node => node.className === 'workspace-authoring');
   await click(tab('채점 설정'));
