@@ -125,3 +125,15 @@ test('account status shows suspension first, then unconfirmed email, and a dash 
   assert.deepEqual(userStatus({}), { text: '-', tone: '' });
   assert.equal(label('role', 'none'), '역할 없음');
 });
+
+test('table cells stay table cells: flex layout goes on a box inside the cell', () => {
+  // A <td> with display:flex drops out of the table row, so its height and borders stop lining up.
+  const css = readFileSync(path.join(ROOT, 'assets', 'admin.css'), 'utf8');
+  const tdClasses = [...readFileSync(path.join(ROOT, 'assets', 'admin.mjs'), 'utf8').matchAll(/el\('td', '([^']+)'/g)]
+    .flatMap((m) => m[1].split(/\s+/));
+  for (const cls of new Set(tdClasses)) {
+    for (const rule of css.matchAll(new RegExp(`\\.${cls}\\s*\\{([^}]*)\\}`, 'g'))) {
+      assert.doesNotMatch(rule[1], /display\s*:\s*(inline-)?flex|display\s*:\s*grid/, `.${cls} is used on <td>`);
+    }
+  }
+});

@@ -67,6 +67,26 @@ test('세션에 따라 달라지는 페이지는 로딩 화면으로 시작하�
   }
 });
 
+// 회귀: 탈퇴 기능이 꺼진 설정(accountDeletion: 'disabled')에서 개인정보·탈퇴가 로딩 화면에 멈췄다.
+// 로딩 화면으로 시작하는 페이지는 설정과 관계없이 세션 확인까지 가야 한다: 그 전에 main()에서 빠져나가지 않는다.
+test('로딩 화면으로 시작하는 페이지는 세션을 확인하기 전에 main()을 끝내지 않는다', () => {
+  for (const page of ['profile', 'privacy', 'login']) {
+    const src = read(`assets/js/pages/${page}.mjs`).replace(/\r\n/g, '\n');
+    const body = src.slice(src.indexOf('async function main'));
+    // 바깥 들여쓰기(2칸) 줄의 return: if (!page) return; 하나만 허용한다.
+    const early = body.split('\n').filter(line => /^ {2}(if .*\)\s*)?return\b/.test(line));
+    assert.deepEqual(early.map(l => l.trim()), ['if (!page) return;'], `${page}: main()의 이른 return`);
+    // 바깥 if 블록 안의 return도 같다(예: if (!enabled) { …; return; }).
+    let depth = 0; const blocks = [];
+    for (const line of body.split('\n')) {
+      if (/^ {2}if \(.*\) \{$/.test(line)) { depth = 1; blocks.push([]); continue; }
+      if (depth && /^ {2}\}$/.test(line)) { depth = 0; continue; }
+      if (depth) blocks.at(-1).push(line);
+    }
+    for (const block of blocks) assert.ok(!block.some(l => /^ {4}return\b/.test(l)), `${page}: 바깥 if 블록에서 return`);
+  }
+});
+
 test('상단 계정 메뉴는 로그인 상태를 읽는 동안 로그인·회원가입 버튼을 그리지 않는다', async () => {
   const { renderPending } = await import('../assets/js/site-account.mjs');
   const made = [];

@@ -759,7 +759,10 @@ function userRow(user) {
   const status = userStatus(user);
   const state = el('td');
   state.append(pill(status.text, status.tone));
-  const actions = el('td', 'ops-cell-actions');
+  // The buttons sit in a flex box inside the cell: a flex <td> is no longer a table cell and drops out of the row.
+  const actionsCell = el('td', 'ops-cell-actions');
+  const actions = el('div', 'ops-cell-actions-box');
+  actionsCell.append(actions);
   const isAdmin = list.includes('admin');
   const restrict = (suspend) => (node) =>
     runAction(
@@ -787,7 +790,7 @@ function userRow(user) {
     actions.append(suspendBtn);
   }
   if (user.suspended !== false) actions.append(button('제한 해제', restrict(false)));
-  row.append(name, roles, state, el('td', 'ops-nowrap', formatDateTime(user.createdAt)), el('td', 'ops-nowrap', user.lastSignInAt === undefined ? '-' : user.lastSignInAt ? formatDateTime(user.lastSignInAt) : '로그인 기록 없음'), actions);
+  row.append(name, roles, state, el('td', 'ops-nowrap', formatDateTime(user.createdAt)), el('td', 'ops-nowrap', user.lastSignInAt === undefined ? '-' : user.lastSignInAt ? formatDateTime(user.lastSignInAt) : '로그인 기록 없음'), actionsCell);
   return row;
 }
 

@@ -100,9 +100,10 @@ async function main() {
   resetFieldErrorOnInput(signinForm);
   resetFieldErrorOnInput(deleteForm);
 
+  // Deletion off only closes the withdrawal request. Sign-in, the data summary, the JSON export and the
+  // request status still work, and the page must leave the loading view either way.
   if (!enabled) {
-    $('button[type="submit"]', signinForm).disabled = true;
-    return;
+    for (const control of deleteForm.elements) control.disabled = true;
   }
 
   let currentEmail = '';
