@@ -92,7 +92,7 @@
         <div class="ops-panel-head">
           <div>
             <h2>계정</h2>
-            <p class="ops-muted">가입한 학생·교사·운영자 계정을 모두 봅니다. 이메일·제출 코드·성적은 이 화면에 나오지 않습니다.</p>
+            <p class="ops-muted">가입한 학생·교사·운영자 계정을 봅니다. 이용 제한된 계정은 [이용 제한]이나 [모든 상태]를 눌러야 보입니다. 이메일·제출 코드·성적은 이 화면에 나오지 않습니다.</p>
           </div>
           <button type="button" class="ops-btn" id="btn-users-reload">목록 새로 고침</button>
         </div>
@@ -103,6 +103,11 @@
             <button type="button" class="ops-seg-btn" data-role="teacher" aria-pressed="false">교사</button>
             <button type="button" class="ops-seg-btn" data-role="admin" aria-pressed="false">운영자</button>
             <button type="button" class="ops-seg-btn" data-role="none" aria-pressed="false">역할 없음</button>
+          </div>
+          <div class="ops-seg" role="group" aria-label="이용 상태로 거르기" id="user-status-filter">
+            <button type="button" class="ops-seg-btn" data-status="active" aria-pressed="true">이용 중</button>
+            <button type="button" class="ops-seg-btn" data-status="suspended" aria-pressed="false">이용 제한</button>
+            <button type="button" class="ops-seg-btn" data-status="all" aria-pressed="false">모든 상태</button>
           </div>
           <form id="user-search-form" class="ops-search" role="search">
             <label class="ops-sr" for="user-search-q">표시 이름 또는 사용자 ID</label>

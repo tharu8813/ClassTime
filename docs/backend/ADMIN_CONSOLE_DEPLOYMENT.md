@@ -21,7 +21,7 @@ Worker `workers/api/src/routes/admin.ts`의 모든 경로는 `requireAuth({ live
 | 장애·공지 | `GET/PATCH components`, `GET/POST/PATCH incidents`, `GET/POST/PATCH announcements` | 구성 요소 상태 변경, 장애 등록→원인 확인→지켜보는 중→해결, 점검·업데이트 공지 게시/철회. 공지 대상은 전체·교사·학생만(기관 대상은 보류) |
 | 운영 플래그 | `GET/PATCH feature-flags/:code` | `maintenance_mode`·`ai_support` 켜고 끄기. `email_dispatch`·`automatic_storage_cleanup`은 끄기만(켜기는 별도 승인). `payment_checkout`·`free_launch_mode`는 잠금 |
 | 고객 문의 | `GET/PATCH support-tickets`, `POST support-tickets/:id/messages` | 상태 필터, 내게 배정, 처리 중·답변 대기·해결·종료, 공개 답변·내부 메모(Idempotency-Key) |
-| 사용자·탈퇴 | `GET users`, `POST users/:id:suspend|:unsuspend`, `GET/PATCH privacy-requests` | 표시 이름·역할·ID로 검색, 이용 제한/해제(운영자 계정은 제한 버튼 비활성), 개인정보 요청을 접수→본인 확인→처리 중까지 진행. 완료·거절은 실제 삭제·처리 절차를 마친 뒤 별도로 기록 |
+| 사용자·탈퇴 | `GET users`, `POST users/:id:suspend|:unsuspend`, `GET/PATCH privacy-requests` | 표시 이름·역할·ID로 검색, 이용 상태 필터(기본 '이용 중', 화면에서 거름), 이용 제한/해제(운영자 계정은 제한 버튼 비활성), 개인정보 요청을 접수→본인 확인→처리 중까지 진행. 완료·거절은 실제 삭제·처리 절차를 마친 뒤 별도로 기록 |
 | 오류·감사 로그 | `GET errors`, `GET audit-logs`(cursor) | 마스킹된 최근 오류, 감사 로그 "더 보기" |
 
 학생 소스 코드·제출 본문·성적, 결제·환불, 다중 교사 승인(`teacher-review/`, `teacher-local/`, #201 보류)은 콘솔과 배포물에 들어가지 않습니다.

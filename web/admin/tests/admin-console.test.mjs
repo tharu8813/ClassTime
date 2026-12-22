@@ -117,6 +117,53 @@ test('account list query carries role, search and the next-page cursor', async (
   assert.equal(usersQuery({ role: 'teacher', q: '김 교사', cursor: 'eyJvZmZzZXQiOjUwfQ' }), '?limit=50&role=teacher&q=%EA%B9%80+%EA%B5%90%EC%82%AC&cursor=eyJvZmZzZXQiOjUwfQ');
 });
 
+test('restricted accounts are hidden by default, counted in the summary, and unknown states stay visible', async () => {
+  const { filterUsers, usersSummary, state } = await import('../assets/admin.mjs');
+  assert.equal(state.users.status, 'active');
+  const items = [{ id: 'a', suspended: false }, { id: 'b', suspended: true }, { id: 'c', suspended: true }, { id: 'd' }];
+  const ids = (status) => filterUsers(items, status).map((user) => user.id);
+  assert.deepEqual(ids('active'), ['a', 'd']);
+  assert.deepEqual(ids('suspended'), ['b', 'c', 'd']);
+  assert.deepEqual(ids('all'), ['a', 'b', 'c', 'd']);
+  const summary = (patch, more = false) => usersSummary({ role: '', status: 'active', q: '', ...patch }, items, more);
+  assert.equal(summary({}), '이용 중: 2명 · 이용 제한 2명 숨김');
+  assert.equal(summary({ role: 'teacher', q: '김' }, true), '교사 · 이용 중 · "김" 검색: 2명 표시 (더 있음) · 이용 제한 2명 숨김');
+  assert.equal(summary({ status: 'all' }), '전체: 4명');
+  const html = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.match(html, /data-status="active" aria-pressed="true"/);
+});
+
+test('the account list keeps reading pages until the filter fills one screen, up to a limit', async () => {
+  const { collectUsers, filterUsers } = await import('../assets/admin.mjs');
+  const server = (total, isSuspended) => {
+    const calls = [];
+    return { calls, fetchPage: async (cursor) => {
+      calls.push(cursor);
+      const start = Number(cursor || 0), end = Math.min(start + 50, total);
+      return { data: Array.from({ length: end - start }, (_, i) => ({ id: start + i, suspended: isSuspended(start + i) })), page: { nextCursor: end < total ? String(end) : null } };
+    } };
+  };
+  // Newest 60 accounts are restricted: the first page alone would look empty.
+  const hidden = server(67, (i) => i < 60);
+  const first = await collectUsers(hidden.fetchPage, { status: 'active' });
+  assert.equal(filterUsers(first.items, 'active').length, 7);
+  assert.deepEqual([hidden.calls.length, first.cursor], [2, null]);
+  // Without a filter one request is enough, and [더 보기] adds one more page after it.
+  const all = server(200, () => false);
+  const page1 = await collectUsers(all.fetchPage, { status: 'all' });
+  assert.deepEqual([page1.items.length, page1.cursor, all.calls.length], [50, '50', 1]);
+  const page2 = await collectUsers(all.fetchPage, { ...page1, status: 'all' });
+  assert.deepEqual([page2.items.length, page2.cursor, all.calls.length], [100, '100', 2]);
+  // A long run of restricted accounts stops at the limit and leaves a cursor for [더 보기].
+  const long = server(1000, () => true);
+  const capped = await collectUsers(long.fetchPage, { status: 'active' });
+  assert.deepEqual([long.calls.length, capped.cursor], [5, '250']);
+  // A newer request stops the older one after the page in flight.
+  const stale = server(1000, () => true);
+  await collectUsers(stale.fetchPage, { status: 'active', isCurrent: () => false });
+  assert.equal(stale.calls.length, 1);
+});
+
 test('account status shows suspension first, then unconfirmed email, and a dash when Auth was not read', async () => {
   const { userStatus, label } = await import('../assets/admin.mjs');
   assert.deepEqual(userStatus({ suspended: true, emailConfirmed: false }), { text: '이용 제한', tone: 'err' });

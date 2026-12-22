@@ -54,7 +54,7 @@ const PRIVACY_NEXT = {
 };
 
 const state = {
-  users: { role: '', q: '', cursor: null, items: [] },
+  users: { role: '', status: 'active', q: '', cursor: null, items: [] },
   activeTicketId: null,
   auditCursor: null,
   connected: false,
@@ -813,6 +813,37 @@ function usersQuery({ role, q, cursor }) {
   return `?${params}`;
 }
 
+// 이용 상태 필터. 서버 목록에는 이 조건이 없어 받은 계정에서 거른다. 상태를 모르는 계정은 숨기지 않는다.
+const USER_STATUS_FILTERS = { active: '이용 중', suspended: '이용 제한', all: '' };
+// 거른 뒤 한 화면이 차지 않을 때 이어서 읽는 최대 페이지 수. 나머지는 [더 보기]로 읽는다.
+const USERS_MAX_PAGES = 5;
+
+function filterUsers(items, status) {
+  if (status === 'active') return items.filter((user) => user.suspended !== true);
+  if (status === 'suspended') return items.filter((user) => user.suspended !== false);
+  return items;
+}
+
+// 필터에 맞는 계정이 한 페이지만큼 늘어날 때까지 이어서 읽는다. 새 조회가 시작되면(isCurrent) 멈춘다.
+async function collectUsers(fetchPage, { items = [], cursor = null, status, isCurrent = () => true }) {
+  const target = filterUsers(items, status).length + USERS_PAGE;
+  for (let page = 0; page < USERS_MAX_PAGES; page += 1) {
+    const res = await fetchPage(cursor);
+    items = [...items, ...(res.data || [])];
+    cursor = res.page?.nextCursor || null;
+    if (!cursor || !isCurrent() || filterUsers(items, status).length >= target) break;
+  }
+  return { items, cursor };
+}
+
+// 목록 위 요약: 조건, 보이는 수, 필터로 숨긴 이용 제한 계정 수.
+function usersSummary({ role, status, q }, items, more) {
+  const shown = filterUsers(items, status).length;
+  const scope = [role ? label('role', role) : '', USER_STATUS_FILTERS[status] || '', q ? `"${q}" 검색` : ''].filter(Boolean).join(' · ') || '전체';
+  const hidden = status === 'active' ? items.length - shown : 0;
+  return `${scope}: ${shown}명${more ? ' 표시 (더 있음)' : ''}${hidden ? ` · 이용 제한 ${hidden}명 숨김` : ''}`;
+}
+
 // 상태 표시: Auth를 읽지 못해 값이 없으면 '-'로 둔다.
 function userStatus(user) {
   if (user.suspended === true) return { text: '이용 제한', tone: 'err' };
@@ -884,41 +915,42 @@ function userRow(user) {
 function renderUsers(items, { more }) {
   const body = document.getElementById('users-admin-list');
   if (!body) return;
-  if (items.length === 0) {
-    const cell = el('td', 'ops-empty', state.users.q || state.users.role ? '조건에 맞는 계정이 없습니다.' : '계정이 없습니다.');
+  const visible = filterUsers(items, state.users.status);
+  if (visible.length === 0) {
+    const cell = el('td', 'ops-empty', state.users.q || state.users.role || items.length > 0 || state.users.status === 'suspended' ? '조건에 맞는 계정이 없습니다.' : '계정이 없습니다.');
     cell.colSpan = 6;
     const row = el('tr');
     row.append(cell);
     body.replaceChildren(row);
   } else {
-    body.replaceChildren(...items.map(userRow));
+    body.replaceChildren(...visible.map(userRow));
   }
   const btn = document.getElementById('btn-users-more');
   if (btn) btn.hidden = !more;
   const summary = document.getElementById('users-summary');
-  if (summary) {
-    const scope = [state.users.role ? label('role', state.users.role) : '전체', state.users.q ? `"${state.users.q}" 검색` : ''].filter(Boolean).join(' · ');
-    summary.textContent = `${scope}: ${items.length}명${more ? ' 표시 (더 있음)' : ''}`;
-  }
+  if (summary) summary.textContent = usersSummary(state.users, items, more);
 }
 
 async function loadUsers({ append = false, skeleton = false } = {}) {
   const seq = ++requestSeq.users;
   if (skeleton) showUsersSkeleton();
-  const query = usersQuery({ role: state.users.role, q: state.users.q, cursor: append ? state.users.cursor : null });
-  const res = await adminFetch(`/v1/admin/users${query}`).catch((err) => {
+  const { role, status, q } = state.users;
+  const from = append ? { items: state.users.items, cursor: state.users.cursor } : { items: [], cursor: null };
+  const loaded = await collectUsers((cursor) => adminFetch(`/v1/admin/users${usersQuery({ role, q, cursor })}`), {
+    ...from, status, isCurrent: () => seq === requestSeq.users,
+  }).catch((err) => {
     if (seq === requestSeq.users && !(err instanceof StaleSessionError)) settleSkeletons(['users-admin-list']);
     throw err;
   });
   if (seq !== requestSeq.users) return;
-  const items = append ? [...state.users.items, ...(res.data || [])] : res.data || [];
+  const { items, cursor } = loaded;
   state.users.items = items;
-  state.users.cursor = res.page?.nextCursor || null;
+  state.users.cursor = cursor;
   renderUsers(items, { more: Boolean(state.users.cursor) });
 }
 
 function clearUsers(text) {
-  state.users = { role: state.users?.role || '', q: '', cursor: null, items: [] };
+  state.users = { role: state.users?.role || '', status: state.users?.status || 'active', q: '', cursor: null, items: [] };
   clearUserRows(text);
 }
 
@@ -1184,6 +1216,15 @@ function init() {
       if (state.connected) runAction(btn, () => loadUsers({ skeleton: true }));
     });
   }
+  for (const btn of document.querySelectorAll('#user-status-filter [data-status]')) {
+    btn.addEventListener('click', () => {
+      state.users.status = btn.dataset.status;
+      for (const other of document.querySelectorAll('#user-status-filter [data-status]')) {
+        other.setAttribute('aria-pressed', String(other === btn));
+      }
+      if (state.connected) runAction(btn, () => loadUsers({ skeleton: true }));
+    });
+  }
   document.getElementById('btn-users-more')?.addEventListener('click', (e) => {
     if (state.users.cursor) runAction(e.currentTarget, () => loadUsers({ append: true }));
   });
@@ -1264,4 +1305,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('DOMContentLoaded', init);
 }
 
-export { state, switchReplyDraft, summarizePanelLoads, userLabel, AdminApiError, formatBytes, featureFlagAction, formatDateTime, environmentLabel, label, tone, PRIVACY_NEXT, passwordResetUrl, usersQuery, userStatus };
+export { state, switchReplyDraft, summarizePanelLoads, userLabel, AdminApiError, formatBytes, featureFlagAction, formatDateTime, environmentLabel, label, tone, PRIVACY_NEXT, passwordResetUrl, usersQuery, userStatus, filterUsers, usersSummary, collectUsers };
