@@ -2409,7 +2409,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       difficulty.addEventListener('change', () => { problem.difficulty = difficulty.value; workbench?.refreshDescription(); changed(); });
       difficultyField.append(difficulty);
       const points = labeled('문제 배점', problem.points); points.input.type = 'number'; points.input.min = 1; points.input.max = 10000;
-      points.input.addEventListener('change', () => { problem.points = Number(points.input.value); changed(); });
+      // An empty or out-of-range value would make every autosave fail; keep the previous score instead (as for test weights).
+      points.input.addEventListener('change', () => {
+        const value = Number(points.input.value);
+        if (points.input.value.trim() === '' || !Number.isFinite(value) || value <= 0 || value > 10000) { points.input.value = String(problem.points); toast('배점은 0보다 크고 10,000 이하이어야 합니다.', 'error'); return; }
+        problem.points = value; changed();
+      });
       basics.append(difficultyField);
       const gradeCard = cardIn(groups.grading, '배점'); gradeCard.append(points.wrap);
       if (ide && !theory) gradeCard.append(action(quiz ? '정답 설정 열기' : '채점 테스트·완성 코드 열기', () => showSection('tests'), 'button primary compact', 'checkCircle'));
