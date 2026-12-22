@@ -38,8 +38,10 @@ export function describeCheck(result, tests = [], { teacher = false, title = '',
     if (d.passed) { blocks.push(`통과 · ${label}`); return; }
     const lines = [`미통과 · ${label}`];
     // The same build error repeats for every test: show it once.
-    const problem = d.stage === 'compile' ? (compileShown.has(d.stderr) ? '(위와 같은 빌드 오류)' : trim(d.stderr || d.error)) : trim(d.error || d.stderr);
-    if (d.stage === 'compile') compileShown.add(d.stderr);
+    // A build that failed without compiler output carries its reason in error: compare what is actually shown.
+    const buildText = d.stderr || d.error;
+    const problem = d.stage === 'compile' ? (buildText && compileShown.has(buildText) ? '(위와 같은 빌드 오류)' : trim(buildText)) : trim(d.error || d.stderr);
+    if (d.stage === 'compile' && buildText) compileShown.add(buildText);
     if (problem) lines.push(problem);
     if (d.timedOut) lines.push('시간 제한 안에 끝나지 않았습니다.');
     if (crashNote(d.exitCode)) lines.push(`비정상 종료: ${crashNote(d.exitCode)}`);

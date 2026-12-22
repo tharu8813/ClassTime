@@ -25,6 +25,14 @@ const { readRegularFile, projectPath } = require('../core/file-security.cjs');
 const safeName = text => String(text).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'ClassTime';
 const sameFile = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 const sourceExtension = /\.(?:java|cs)$/i;
+// The suggested .classresult name. An online lecture's file has only the account name ('-' for grade, class and
+// number, electron/cloud/enrollment/service.cjs): those placeholders must not end up in the file name.
+const placeholder = value => !value || value === '-';
+function submissionTitle(profile, workspaceTitle) {
+  const place = [placeholder(profile.grade) ? '' : `${profile.grade}학년`, placeholder(profile.className) ? '' : `${profile.className}반`,
+    placeholder(profile.number) ? '' : `${profile.number}번`].filter(Boolean);
+  return safeName(`${[...place, profile.name].join(' ')}_${workspaceTitle}`);
+}
 
 function projectTimelineSources(session, { lesson, problem }) {
   const project = session.projects?.[problem.id];
@@ -725,7 +733,7 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     submitting = true;
     try {
       const { profile } = target;
-      const title = safeName(`${profile.grade ? `${profile.grade}학년 ` : ''}${profile.className}반 ${profile.number}번 ${profile.name}_${opening.workspace.title}`);
+      const title = submissionTitle(profile, opening.workspace.title);
       const choice = await dialog.showSaveDialog({ defaultPath: path.join(path.dirname(target.filename), `${title}_제출.classresult`), filters: [{ name: 'ClassTime 제출 파일', extensions: ['classresult'] }] });
       if (choice.canceled || !choice.filePath) return null;
       sameView(target);
@@ -867,4 +875,4 @@ function registerLearningHandlers(ipcMain, dialog, userData, getToolchains = () 
     activeDocument: filename => (doc && sameFile(doc.filename, filename) ? doc : null)
   };
 }
-module.exports = { registerLearningHandlers, readLesson };
+module.exports = { registerLearningHandlers, readLesson, submissionTitle };

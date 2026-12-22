@@ -146,8 +146,10 @@ export function openMultiConflictResolveDialog({
   let diffEditor = null, diffModels = [], retiredModels = [];
   const canCompare = Boolean(client?.compareConflict && enrollmentId);
 
+  // The rows are buttons: a list/listitem role on them would hide from screen readers that they can be pressed.
   const listHost = el('div', 'cloud-conflict-list');
-  listHost.setAttribute('role', 'list');
+  listHost.setAttribute('role', 'group');
+  listHost.setAttribute('aria-label', '답안이 다른 문제');
   const compareHost = el('section', 'cloud-conflict-compare');
   const layout = el('div', items.length > 1 ? 'cloud-conflict-layout' : 'cloud-conflict-layout single');
   layout.append(...(items.length > 1 ? [listHost] : []), compareHost);
@@ -210,19 +212,23 @@ export function openMultiConflictResolveDialog({
   }
 
   function renderList() {
+    // Rebuilding the rows drops the focused one: keyboard users stay on the problem they chose.
+    const hadFocus = Boolean(listHost.contains?.(document.activeElement));
     clear(listHost);
+    let current = null;
     items.forEach((item, index) => {
       const row = el('button', `cloud-conflict-item${index === selected ? ' selected' : ''}`);
       row.type = 'button';
-      row.setAttribute('role', 'listitem');
       if (index === selected) row.setAttribute('aria-current', 'true');
       const [label, tone] = statusPill(item);
       const top = el('span', 'cloud-conflict-item-title');
       top.append(el('strong', '', item.problemTitle || item.problemId), makePill(label, tone));
       row.append(top, el('span', 'small-muted', item.serverUpdatedAt ? `온라인 저장 ${formatWhen(item.serverUpdatedAt)}` : '온라인에 새 코드'));
       row.addEventListener('click', () => select(index));
+      if (index === selected) current = row;
       listHost.append(row);
     });
+    if (hadFocus) current?.focus?.();
   }
 
   function updateSummary() {

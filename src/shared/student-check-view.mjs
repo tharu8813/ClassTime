@@ -72,6 +72,9 @@ export function renderStudentCheck(host, { result, tests = [], language = 'java'
   }
   const list = el('div', 'student-check-list');
   const shownBuilds = new Set();
+  // Only the first failing case opens: with a build error or many failing tests, every card open at once
+  // buries the first thing to fix under repeated output. The rest stay one click away.
+  let failureOpened = false;
   const testsById = new Map(tests.map(test => [test.id, test]));
   details.forEach((d, index) => {
     const test = testsById.get(d.id);
@@ -125,7 +128,8 @@ export function renderStudentCheck(host, { result, tests = [], language = 'java'
     const explained = body.children.length > 0;
     if (!explained) body.append(el('p', 'student-check-note', d.passed ? '테스트를 통과했습니다.' : '추가로 표시할 상세 결과가 없습니다.'));
     card.append(body);
-    card.open = !d.passed && explained;
+    card.open = !d.passed && explained && !failureOpened;
+    if (card.open) failureOpened = true;
     list.append(card);
   });
   host.append(list);

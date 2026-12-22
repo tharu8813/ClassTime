@@ -287,14 +287,19 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     onManageTutorHints: (action, id, origin, batch) => workbench?.manageTutorHints(action, id, origin, batch) ?? false,
     onFocusCode: (focus, replay, origin, batch) => workbench?.focusTutorCode(focus, replay, origin, batch) ?? false,
     onApplyComment: async (comment, focus, origin, batch) => busy || session?.progress[selected]?.currentPassed ? null : workbench?.applyTutorComment(comment, focus, origin, batch) ?? null });
+  // Online autosave waits up to a minute between uploads. Before the window goes away the open problem is sent
+  // once more (at most 3 seconds), so another PC opening the lecture next gets the last code, not an older draft.
+  async function flushCloudBeforeExit() {
+    if (preview || !activeCloudEnrollment || !learningClient || !selected) return;
+    let timer;
+    await Promise.race([
+      flushCloudDraft({ reason: 'flush', problemId: selected }),
+      new Promise(resolve => { timer = setTimeout(resolve, 3000); })
+    ]).catch(() => {}).finally(() => clearTimeout(timer));
+  }
   window.__classtimeFlush = async (close = true) => {
     await flush({ checkpoint: true });
-    if (!preview && activeCloudEnrollment && learningClient && selected) {
-      await Promise.race([
-        flushCloudDraft({ reason: 'flush', problemId: selected }),
-        new Promise(resolve => setTimeout(resolve, 3000))
-      ]).catch(() => {});
-    }
+    await flushCloudBeforeExit();
     if (close) closing = true;
   };
   async function saveNow() {
@@ -483,6 +488,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         toast(`초기화를 취소했습니다. ${result.warning}`, 'error');
         return;
       }
+      await flushCloudBeforeExit();
       closing = true; window.close();
     }).catch(async error => {
       await api.invoke('settings:reset-cancel');
@@ -543,12 +549,10 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
   }
   async function chooseLesson() {
     if (busy) return;
+    // home() leaves an online lecture when another file opens. Choosing the file that is already open keeps
+    // the lecture online: clearing it here first stopped online saving while the same lesson stayed on screen.
     const info = await fileOp('choose');
-    if (info) {
-      stopLivePresence();
-      activeCloudEnrollment = null;
-      await openInfo(info);
-    }
+    if (info) await openInfo(info);
   }
   async function openCloudEnrollment(res, item) {
     if (res?.needsPassword) {
@@ -584,13 +588,20 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       if (file?.remembered) {
         const targetPath = file.path;
         await fileOp('close');
-        res = await enrollmentClient.sync(enrollmentId);
-        const reopened = await fileOp('remembered', { path: targetPath });
-        if (reopened) {
-          session = reopened.session;
-          file = reopened.file;
-          pending = {};
+        // The lesson file is closed while the update is written: it must open again whatever the update did,
+        // or the screen would keep a lesson whose edits can no longer be saved anywhere.
+        try { res = await enrollmentClient.sync(enrollmentId); }
+        catch (error) { res = { ok: false, error }; }
+        const reopened = await fileOp('remembered', { path: targetPath }).catch(() => null);
+        if (!reopened) {
+          session = file = null; pending = {};
+          await home();
+          toast('강의를 다시 열지 못했습니다. 작성한 코드는 이 PC에 저장되어 있습니다. 강의 목록에서 다시 열어 주세요.', 'error');
+          return;
         }
+        session = reopened.session;
+        file = reopened.file;
+        pending = {};
       } else {
         res = await enrollmentClient.sync(enrollmentId);
         if (res?.ok && res.needsUnlock && res.stagedPath) {
@@ -637,11 +648,9 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     }
   }
   api.onOpenFile?.(async ({ path }) => {
-    if (ideEditing) return;
+    if (ideEditing) { toast('IDE 작업을 저장하고 IDE를 닫은 뒤 파일을 다시 열어 주세요.', 'warning'); return; }
     try {
       if (busy || runConsole?.running) { toast('실행 또는 정답 확인이 끝난 뒤 파일을 다시 열어 주세요.', 'error'); return; }
-      stopLivePresence();
-      activeCloudEnrollment = null;
       await openInfo(await fileOp('launch', { path }));
     } catch (error) { showError(error); }
   });
@@ -898,7 +907,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       for (const item of lesson.problems) {
         const state = session.progress[item.id];
         const attemptLimit = item.settings?.attemptLimit ?? lesson.settings?.attemptLimit ?? session.workspace.settings?.attemptLimit ?? PROGRAM_DEFAULTS.attemptLimit;
-        const tone = problemListStatus(state, attemptLimit, item.id === selected);
+        const tone = problemListStatus(state, attemptLimit, item.id === selected,
+          { theory: item.type === 'theory', noCheck: !!item.deferredGrading || item.assessmentMode === 'assessment' });
         const button = action('', () => moveTo(item, { focusProblem: true }), `nav-task ide-tree-indent${item.id === selected ? ' selected' : ''}${tone ? ` status-${tone}` : ''}`);
         const format = problemFormat(item);
         const marker = el('span', `nav-index nav-task-format-${format.kind}${tone === 'done' ? ' passed' : tone ? ` ${tone}` : ''}`);
@@ -1235,6 +1245,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
           if (selected !== checkedProblem && !response.result.infrastructure) {
             setFeedback(null); pulse('fail');
             await new Promise(resolve => setTimeout(resolve, 450));
+            // The move happens on its own: say why, and where the last result is kept.
+            toast(`「${problem.title}」의 정답 확인 기회를 모두 사용해 다음 문제로 이동했습니다. 마지막 결과는 그 문제의 [테스트 결과]에서 볼 수 있습니다.`, 'info');
           }
           workspace({ highlightFiles: selected !== checkedProblem, theoryAtEnd: theory && selected === checkedProblem,
             feedbackPulse: selected === checkedProblem && !response.result.infrastructure ? (response.result.passed ? 'pass' : 'fail') : null,
