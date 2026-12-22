@@ -84,6 +84,9 @@ class Gradebook {
     }
     const student = this.db.prepare('SELECT * FROM students WHERE id = ?').get(session.profile.id);
     const stored = student ? JSON.parse(student.document) : null;
+    // A student the teacher registered by hand has an ID the student app never knew. The first submission
+    // with exactly that name·반·번호 (and 학년, when both have one) takes over the entry instead of adding a twin.
+    const placeholder = student ? null : this.placeholderFor(session.profile);
     // The student's .classtime signing key (docs/FILE_FORMAT.md): the first key seen for a student ID is kept;
     // a submission signed with another key is still recorded, and marked so the teacher can see it.
     const signer = imported.signer || null;
@@ -91,7 +94,8 @@ class Gradebook {
     // New students are registered as soon as their first submission arrives; there is no approval step.
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      if (!student) this.db.prepare('INSERT INTO students VALUES(?, ?, ?)').run(session.profile.id, JSON.stringify({ ...session.profile, ...(signer ? { publicKey: signer.publicKey, keyHistory: keyEvent(null, 'registered', signer.publicKey) } : {}) }), 'approved');
+      if (placeholder) this.db.prepare('DELETE FROM students WHERE id = ?').run(placeholder.id);
+      if (!student) this.db.prepare('INSERT INTO students VALUES(?, ?, ?)').run(session.profile.id, JSON.stringify({ ...(placeholder?.grade && !session.profile.grade ? { grade: placeholder.grade } : {}), ...session.profile, ...(signer ? { publicKey: signer.publicKey, keyHistory: keyEvent(null, 'registered', signer.publicKey) } : {}) }), 'approved');
       else {
         const document = signer && signature === 'signed' && !stored.publicKey ? JSON.stringify({ ...stored, publicKey: signer.publicKey, keyHistory: keyEvent(stored, 'registered', signer.publicKey) }) : student.document;
         this.db.prepare("UPDATE students SET document = ?, status = 'approved' WHERE id = ?").run(document, student.id);
@@ -100,7 +104,16 @@ class Gradebook {
         session.profile.id, workspaceId, JSON.stringify(session), JSON.stringify({ ...manifest, signature, signingPublicKey: signer?.publicKey || null, requiresIdentityConfirmation: requiresIdentityConfirmation === true, promptGuard: scanSubmission(session) }), new Date().toISOString(), 'pending-verification');
       this.db.exec('COMMIT');
     } catch (error) { rollback(this.db); throw error; }
-    return { id: manifest.id, duplicate: false, signature };
+    return { id: manifest.id, duplicate: false, signature, ...(placeholder ? { linkedStudent: placeholder.id } : {}) };
+  }
+  /** The one hand-registered entry (no submission, no key yet) with this student's identity, or null. */
+  placeholderFor(profile) {
+    const same = (a, b) => String(a ?? '').trim() === String(b ?? '').trim();
+    const candidates = this.students().filter(student => !student.publicKey && !keyHistory(student).length
+      && same(student.name, profile.name) && same(student.className, profile.className) && same(student.number, profile.number)
+      && (!student.grade || !profile.grade || same(student.grade, profile.grade))
+      && !this.db.prepare('SELECT 1 FROM submissions WHERE profile_id = ? OR student_id = ? LIMIT 1').get(student.id, student.id));
+    return candidates.length === 1 ? candidates[0] : null;
   }
   submission(id) {
     const row = this.db.prepare('SELECT rowid AS sequence, * FROM submissions WHERE id = ?').get(id);

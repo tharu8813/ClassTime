@@ -6,7 +6,7 @@ import { createCodeWorkbench } from './shared/code-workbench.mjs';
 import { readIdeSettings, writeIdeSettings } from './shared/ide-settings.mjs';
 import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
 import { openAppSettings } from './shared/app-settings.mjs';
-import { authoringPolicy, PROGRAM_DEFAULTS } from './shared/authoring-policy.mjs';
+import { authoringPolicy, PROGRAM_DEFAULTS, flag as markField } from './shared/authoring-policy.mjs';
 import { renderExternalIdeOptions, describeResult } from './shared/external-ide.mjs';
 import { renderGuiScenarioEditor, renderRequiredControls, guiForms } from './shared/gui-scenario.mjs';
 import { createProblemRunApi, createRunConsole, renderDiagnosticsList } from './shared/run-console.mjs';
@@ -938,11 +938,31 @@ export async function flushWorkspace(reason = 'autosave') {
   return persist(reason);
 }
 window.__classtimeFlush = async (close = true) => { await flushWorkspace(); if (close) closing = true; };
+// Same limits as the test checks in core/workspace.cjs normalizeWorkspace.
+const QUALIFIED_NAME = /^(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*$/;
+export function testFieldIssue(key, value) {
+  if (key === 'input' || key === 'expectedOutput') return value.length > 10000 ? `10,000자 이하로 입력하세요(현재 ${value.length.toLocaleString('ko-KR')}자).` : null;
+  if (key === 'className') return value.length <= 200 && QUALIFIED_NAME.test(value) ? null : '패키지를 포함한 이름을 입력하세요(예: Main, app.Solution).';
+  if (key === 'methodName') return value.length <= 100 && /^[A-Za-z_$][\w$]*$/.test(value) ? null : '메서드·함수 이름을 영문·숫자·_로 입력하세요.';
+  return null;
+}
 function edit(host, title, value, change) {
   const field = labeled(title, value);
   field.input.maxLength = 150;
-  field.input.addEventListener('input', () => { change(field.input.value); changed(); });
+  bindTitle(field.input, () => value, next => { value = next; change(next); changed(); });
   host.append(field.wrap);
+}
+/**
+ * A name field. The workspace refuses an empty name, and with it every autosave, so a cleared field is not
+ * applied while the teacher types; leaving it empty puts the last name back.
+ */
+function bindTitle(input, current, apply) {
+  input.addEventListener('input', () => { if (input.value.trim()) apply(input.value); });
+  input.addEventListener('change', () => {
+    if (input.value.trim()) return;
+    input.value = current();
+    toast('이름은 비워 둘 수 없습니다. 이전 이름으로 되돌렸습니다.', 'warning');
+  });
 }
 // Lesson popup: the same progression values as the workspace select, shown as explained choices.
 // The native select stays in the form so existing tests and keyboard submit keep one source of truth.
@@ -1963,7 +1983,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         clone.problems.forEach(renewProblemIds);
         w.lessons.push(clone); changed(); render(); };
       const deleteLesson = async () => {
-        if (!await confirmAction('수업을 삭제할까요?', '수업 삭제', { detail: '현재 상태를 저장한 뒤 이력에서 복원할 수 있습니다.', warning: true })) return false;
+        // Name what goes with it: a lesson can hold dozens of problems with tests and answers.
+        const count = lesson.problems.length;
+        if (!await confirmAction('수업을 삭제할까요?', '수업 삭제', { detail: `「${lesson.title}」 수업${count ? `과 문제 ${count}개(시작 코드·완성 코드·테스트 포함)가 함께 삭제됩니다.` : '에는 문제가 없습니다.'}\n현재 상태를 저장한 뒤 삭제하므로 저장 이력에서 복원할 수 있습니다. 이미 배포한 수업 파일과 받은 제출은 그대로입니다.`, warning: true })) return false;
         if (state?.workspace !== w || !w.lessons.includes(lesson)) return false;
         await flushWorkspace();
         if (state?.workspace !== w || !w.lessons.includes(lesson)) return false;
@@ -2090,7 +2112,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         problemActions.append(moveProblemUp, moveProblemDown,
           action('복제', () => { const clone = structuredClone(problem); renewProblemIds(clone); clone.title += ' (복사)'; lesson.problems.push(clone); activeProblem = clone.id; authoringSection = 'details'; changed(); render(); }, 'button compact'),
           action('문제 삭제', async () => {
-            if (!await confirmAction('문제를 삭제할까요?', '문제 삭제', { detail: '삭제하기 전에 현재 코드를 저장합니다.', warning: true })) return;
+            if (!await confirmAction('문제를 삭제할까요?', '문제 삭제', { detail: `「${problem.title}」의 시작 코드·완성 코드·테스트 ${problem.tests?.length || 0}개가 삭제됩니다.\n삭제하기 전에 현재 상태를 저장하므로 저장 이력에서 복원할 수 있습니다. 이미 배포한 수업 파일과 받은 제출은 그대로입니다.`, warning: true })) return;
             const current = () => state?.workspace === w && w.lessons.includes(lesson) && lesson.problems.includes(problem);
             if (!current()) return;
             await flushWorkspace(); if (!current()) return;
@@ -2389,8 +2411,8 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const basics = cardIn(groups.basic, '기본 정보', null, 'authoring-basics');
       if (ide) {
         const name = labeled('문제 이름', problem.title); name.input.maxLength = 150; name.wrap.classList?.add('authoring-name');
-        name.input.addEventListener('input', () => {
-          problem.title = name.input.value;
+        bindTitle(name.input, () => problem.title, value => {
+          problem.title = value;
           updateRowTitle();
           updateWorkspaceContext();
           workbench?.refreshDescription();
@@ -2407,7 +2429,12 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       difficulty.addEventListener('change', () => { problem.difficulty = difficulty.value; workbench?.refreshDescription(); changed(); });
       difficultyField.append(difficulty);
       const points = labeled('문제 배점', problem.points); points.input.type = 'number'; points.input.min = 1; points.input.max = 10000;
-      points.input.addEventListener('change', () => { problem.points = Number(points.input.value); changed(); });
+      // An empty or out-of-range value would make every autosave fail; keep the previous score instead (as for test weights).
+      points.input.addEventListener('change', () => {
+        const value = Number(points.input.value);
+        if (points.input.value.trim() === '' || !Number.isFinite(value) || value <= 0 || value > 10000) { points.input.value = String(problem.points); toast('배점은 0보다 크고 10,000 이하이어야 합니다.', 'error'); return; }
+        problem.points = value; changed();
+      });
       basics.append(difficultyField);
       const gradeCard = cardIn(groups.grading, '배점'); gradeCard.append(points.wrap);
       if (ide && !theory) gradeCard.append(action(quiz ? '정답 설정 열기' : '채점 테스트·완성 코드 열기', () => showSection('tests'), 'button primary compact', 'checkCircle'));
@@ -3158,7 +3185,15 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
             continue;
           }
           const multi = test.type === 'console';
-          const f = labeled(title, test[key], multi); f.input.addEventListener('input', () => { test[key] = f.input.value; problem.gradingVersion++; changed(); });
+          const f = labeled(title, test[key], multi);
+          f.input.addEventListener('input', () => {
+            // A value the workspace refuses (half-typed "app.", a pasted 20,000-line output) would fail every
+            // later autosave. Keep the last valid one until the field is fixed.
+            const problemText = testFieldIssue(key, f.input.value);
+            markField(f, problemText ? `${problemText} 고칠 때까지 이전 값을 씁니다.` : '');
+            if (problemText) return;
+            test[key] = f.input.value; problem.gradingVersion++; changed();
+          });
           if (multi) { f.input.spellcheck = false; f.input.classList?.add('code-input'); f.input.rows = 4; io.append(f.wrap); if (key === 'expectedOutput') expectedField = f.input; } else body.append(f.wrap);
         }
         // C5: DB state check after the student's program ran (external-IDE DB problems).

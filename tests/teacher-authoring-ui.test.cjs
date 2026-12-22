@@ -109,6 +109,24 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   assert.equal(category('basic').find(node => node.textContent === '예제 입출력'), undefined);
   assert.ok(category('basic').find(node => node.textContent === '학생 힌트'));
   assert.ok(category('grading').find(node => node.textContent === '문제 배점'));
+  // Regression: an emptied score field stored 0, which the workspace refuses, so every later autosave failed.
+  const pointsInput = category('grading').find(node => node.tag === 'label' && node.children[0]?.textContent === '문제 배점').children[1];
+  const scoreBefore = workspace.lessons[0].problems[0].points;
+  pointsInput.value = ''; pointsInput.dispatchEvent(new Event('change'));
+  assert.equal(workspace.lessons[0].problems[0].points, scoreBefore);
+  assert.equal(pointsInput.value, String(scoreBefore));
+  pointsInput.value = '25'; pointsInput.dispatchEvent(new Event('change'));
+  assert.equal(workspace.lessons[0].problems[0].points, 25);
+  // Same for an emptied problem name: not applied while typing, the old name comes back when left empty.
+  const nameInput = category('basic').find(node => node.tag === 'label' && node.children[0]?.textContent === '문제 이름').children[1];
+  const nameBefore = workspace.lessons[0].problems[0].title;
+  nameInput.value = '  '; nameInput.dispatchEvent(new Event('input'));
+  assert.equal(workspace.lessons[0].problems[0].title, nameBefore);
+  nameInput.dispatchEvent(new Event('change'));
+  assert.equal(nameInput.value, nameBefore);
+  nameInput.value = '새 이름'; nameInput.dispatchEvent(new Event('input'));
+  assert.equal(workspace.lessons[0].problems[0].title, '새 이름');
+  nameInput.value = nameBefore; nameInput.dispatchEvent(new Event('input'));
   assert.ok(category('grading').find(node => node.textContent === '정답 확인 횟수'));
   const propertyScroll = () => editorArea.find(node => node.className === 'workspace-authoring');
   await click(tab('채점 설정'));
@@ -477,4 +495,26 @@ test('배포 취소·실패·재시도와 검토 중 편집 변경을 구분하�
   previewResolve(); await new Promise(resolve => setImmediate(resolve));
   await click(button('학생 화면 미리보기')); assert.deepEqual(previews, ['p', 'p']);
   previewResolve(); await flushWorkspace();
+});
+
+test('테스트 입력 칸은 워크스페이스가 거부하는 값을 저장 대상에 넣지 않는다', async t => {
+  const original = { window: global.window, document: global.document, localStorage: global.localStorage };
+  t.after(() => Object.assign(global, original));
+  global.document = { createElement: tag => new Element(tag) };
+  global.window = { addEventListener() {}, classTime: { invoke: async () => [] } };
+  const { testFieldIssue } = await import('../src/teacher-workspace.mjs?test-field');
+  assert.equal(testFieldIssue('input', 'x'.repeat(10000)), null);
+  assert.match(testFieldIssue('expectedOutput', 'x'.repeat(10001)), /10,000자/);
+  assert.match(testFieldIssue('className', 'app.'), /패키지/);
+  assert.equal(testFieldIssue('className', 'app.Solution'), null);
+  assert.equal(testFieldIssue('className', 'package.solution'), null);
+  assert.match(testFieldIssue('methodName', 'solve()'), /메서드/);
+  assert.equal(testFieldIssue('methodName', 'solve'), null);
+  // Whatever the field lets through, the workspace accepts.
+  const { normalizeWorkspace } = require('../core/workspace.cjs');
+  const w = createWorkspace();
+  w.lessons = [{ id: 'l', title: '수업', settings: {}, problems: [{ id: 'p', title: '문제', description: '', type: 'method', points: 10, settings: { language: 'java' },
+    files: [{ id: 'f', path: 'Main.java', content: 'class Main {}', readOnly: false }],
+    tests: [{ id: 't', type: 'method', weight: 1, required: true, className: 'app.Solution', methodName: 'solve', arguments: [], expected: null, isStatic: true, expectedException: '' }] }] }];
+  assert.doesNotThrow(() => normalizeWorkspace(w));
 });

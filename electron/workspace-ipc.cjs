@@ -681,7 +681,12 @@ function registerWorkspaceHandlers(ipcMain, dialog, getToolchains = () => ({}), 
       const defaults = csharpDefaults(projectName(problem, 'csharp'), problem.externalIde.csharp.framework, problem.externalIde.csharp.projectType || 'windows-forms');
       return Object.entries(defaults).map(([path, content]) => ({ path, content }));
     }
-    if (settings.language === 'java') return [{ path: 'Main.java', content: 'public class Main {\\n    public static void main(String[] args) {\\n    }\\n}\\n' }];
+    if (settings.language === 'java') {
+      // The same starter as a new Eclipse project of the problem's type (real line breaks, Swing layout included).
+      const { javaDefaults } = require('../core/external-ide/project.cjs');
+      const type = problem.externalIde.java?.projectType === 'swing' ? 'swing' : 'console';
+      return Object.entries(javaDefaults(type)).map(([path, content]) => ({ path, content }));
+    }
     throw new Error('외부 IDE 언어를 지원하지 않습니다.');
   });
   // C5: the teacher solves the problem in the preview project ([열어 보기]) and grades that folder

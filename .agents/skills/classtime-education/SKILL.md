@@ -24,6 +24,7 @@ metadata:
   - 명단 화면·편집: `src/teacher-gradebook.mjs`, `electron/gradebook-ipc.cjs` (`teacher:student-save`, `teacher:student-delete`, `teacher:student-key-reset`)
   - 저장: `core/gradebook.cjs` (`editStudent`, `resetStudentKey`, `confirmStudentIdentity`, `deleteStudent`)
   - 로컬 "반"은 학생이 입력한 문자열이다.
+  - 교사가 [학생 직접 등록]으로 만든 항목은 학생 앱의 프로필 ID를 모른다. 제출·서명 키가 없는 그런 항목 중 이름·반·번호(둘 다 있으면 학년도)가 같은 것이 **하나뿐**이면 첫 제출이 그 항목을 이어받는다(`Gradebook.placeholderFor`, 가져오기 결과 `linkedStudent`). 같은 정보의 항목이 둘 이상이거나 이미 제출·키가 있으면 합치지 않는다.
 - **[DB만] Supabase 기관 구조:** `public.organizations`(기관 결제 계정과 1:1, 유형 school·university·academy·other), `public.organization_members`(역할 owner·admin·teacher·student, 한 사람 여러 역할), `public.organization_invitations`(토큰은 SHA-256만, 수락 후 이메일 삭제), `public.organization_academic_years` → `public.organization_grades` → `public.organization_classes` → `public.organization_class_members`(teacher·student), `public.organization_audit_logs`, 교사 좌석 `public.licenses`, 요약 뷰 `public.organization_license_summary`. 온라인 수업 참여는 `public.enrollments`(`classtime-workspace`).
 - 규칙(DB 주석·트리거): owner·admin만으로는 좌석을 쓰지 않고, 가르치려면 활성 teacher 구성원 + 라이선스가 필요하다. 활성 구성원·라이선스는 삭제 대신 회수(`revoked_at`). 교사 회수 시 기관 워크스페이스 공유도 회수된다.
 - **[미구현]:** 기관 생성·초대 발송·수락 API, 좌석 배정 화면, 기관 관리자 화면, 로컬 명단과 온라인 구성원 연결. 소유자 이전·최소 1명 소유자 유지도 백엔드 몫(표 주석).

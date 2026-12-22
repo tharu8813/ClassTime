@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
-const { registerGradebookHandlers } = require('../electron/gradebook-ipc.cjs');
+const { registerGradebookHandlers, fileStem } = require('../electron/gradebook-ipc.cjs');
 const { Gradebook } = require('../core/gradebook.cjs');
 const { WorkspaceStore } = require('../core/workspace-store.cjs');
 const { createWorkspace } = require('../core/workspace.cjs');
@@ -19,7 +19,7 @@ async function setup(t) {
   const state = { response: 0, saveCanceled: false, target: path.join(root, 'export'), notices: [] }, handlers = new Map();
   const api = registerGradebookHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
     showMessageBox: async options => { state.notices.push(options); return { response: state.response }; },
-    showSaveDialog: async () => ({ canceled: state.saveCanceled, filePath: state.target })
+    showSaveDialog: async options => { state.saveOptions = options; return { canceled: state.saveCanceled, filePath: state.target }; }
   }, { getFilename: () => filename }, () => ({}), null, null, userData);
   return { root, filename, userData, state, api, invoke: (channel, payload) => handlers.get(channel)({}, payload),
     read(callback) { const current = new Gradebook(filename, { shared: true }); try { return callback(current); } finally { current.close(); } } };
@@ -160,4 +160,16 @@ test('Phase 7: 실제 SQLite 성적 조회 핸들러 및 직렬화 크기 측정
     sizes.push({ jsonUtf8Bytes: Buffer.byteLength(JSON.stringify(data), 'utf8'), v8Bytes: serialized.byteLength });
   }
   t.diagnostic(JSON.stringify({ method: 'real SQLite + direct IPC handler, v8 serialization proxy; no Electron transport', students: students + 1, records: count + 1, samples, sizes }));
+});
+
+test('성적표·복원용 제출 파일의 기본 이름은 워크스페이스 제목을 쓰고 경로 문자를 넣지 않는다', async t => {
+  const app = await setup(t); app.state.saveCanceled = true;
+  assert.equal(await app.invoke('teacher:export-csv', { scope: 'all' }), null);
+  assert.match(app.state.saveOptions.defaultPath, /_제출이력\.csv$/);
+  assert.doesNotMatch(app.state.saveOptions.defaultPath, /^ClassTime_/);
+  assert.equal(await app.invoke('teacher:submission-export', { id: 'submission' }), null);
+  assert.equal(app.state.saveOptions.defaultPath, '1반_1번_=테스트_제출1.classresult');
+  assert.equal(fileStem('1반_2번_..\\..\\a/b:c*?_제출1'), '1반_2번_.._.._a_b_c___제출1');
+  assert.equal(fileStem('  수업. '), '수업');
+  assert.equal(fileStem(''), '');
 });

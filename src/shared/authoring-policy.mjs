@@ -3,6 +3,15 @@ import { el, labeled } from './dom.mjs';
 // DEFAULT_SETTINGS in core/workspace.cjs; the form shows these so "비워 두기" never means an unknown value.
 export const PROGRAM_DEFAULTS = Object.freeze({ attemptLimit: 10, exhaustionAction: 'practice', unlockOnExhaustion: false, partialCredit: true,
   feedback: 'basic', comparison: 'trim-lines', passPercent: 100, timeLimitMs: 10000, runCpuSeconds: 10, memoryMb: 128, mainClass: 'Main' });
+// Same rule as normalizeSettings mainClass in core/workspace.cjs.
+const JAVA_CLASS = /^(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*$/;
+/** Marks a field invalid (native validity blocks a dialog's submit) and shows the reason under it. */
+export function flag(field, message) {
+  field.input.setCustomValidity?.(message);
+  field.input.setAttribute?.('aria-invalid', message ? 'true' : 'false');
+  if (!field.warning) { if (!message) return; field.warning = el('span', 'field-warning', ''); field.warning.setAttribute?.('role', 'alert'); field.wrap.append(field.warning); }
+  field.warning.textContent = message; field.warning.hidden = !message;
+}
 // language 'quiz': 객관식·빈칸·단답형 problems have no runtime, so only the check and score policy is shown.
 export function authoringPolicy(host, target, inherited, changed, language, { live = false, advancedHost = null } = {}) {
   const fallback = { ...PROGRAM_DEFAULTS, ...inherited };
@@ -31,11 +40,26 @@ export function authoringPolicy(host, target, inherited, changed, language, { li
     field.input.type = 'number'; field.input.min = min; field.input.max = max; field.input.step = '1';
     field.input.placeholder = fallback[key] === undefined ? '설치된 Java 기준' : `${fallback[key]} (상속)`;
     if (key === 'runCpuSeconds') field.input.title = '학생이 [실행] 버튼으로 시작한 프로그램의 CPU 사용 시간을 제한합니다. 입력 대기 시간은 제외됩니다.';
-    field.input.addEventListener(live ? 'input' : 'change', () => { if (field.input.value === '') delete target.settings[key]; else target.settings[key] = Number(field.input.value); changed(); }); destination(key).append(field.wrap);
+    const valid = value => key === 'passPercent' ? Number.isFinite(value) && value > 0 && value <= 100 : Number.isInteger(value) && value >= min && value <= max;
+    field.input.addEventListener(live ? 'input' : 'change', () => {
+      const raw = field.input.value.trim();
+      if (raw === '') { flag(field, ''); delete target.settings[key]; changed(); return; }
+      const value = Number(raw);
+      // The workspace refuses an out-of-range value, and with it every later autosave (code included).
+      // Keep the last valid value until the field is fixed, and say why.
+      if (!valid(value)) { flag(field, `${min}~${max} 사이의 ${key === 'passPercent' ? '숫자' : '정수'}를 입력하세요. 고칠 때까지 이전 값을 씁니다.`); return; }
+      flag(field, ''); target.settings[key] = value; changed();
+    }); destination(key).append(field.wrap);
   }
   if (!language || language === 'java') {
     const main = labeled('Java 실행 클래스', target.settings.mainClass ?? ''); main.input.placeholder = `${fallback.mainClass || 'Main'} (상속)`;
-    main.input.addEventListener(live ? 'input' : 'change', () => { if (main.input.value) target.settings.mainClass = main.input.value; else delete target.settings.mainClass; changed(); }); advancedGrid.append(main.wrap);
+    main.input.addEventListener(live ? 'input' : 'change', () => {
+      const value = main.input.value.trim();
+      if (value && (value.length > 200 || !JAVA_CLASS.test(value) || value.startsWith('classtime.internal.'))) { flag(main, '패키지를 포함한 클래스 이름을 입력하세요(예: app.Main). 고칠 때까지 이전 값을 씁니다.'); return; }
+      flag(main, '');
+      if (value) target.settings.mainClass = value; else delete target.settings.mainClass;
+      changed();
+    }); advancedGrid.append(main.wrap);
   }
   for (const [key, title, options] of [
     ['exhaustionAction', '확인 소진 후', [['auto', '자동 이동'], ['manual', '수동 이동'], ['practice', '계속 연습']]],

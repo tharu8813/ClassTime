@@ -443,3 +443,29 @@ test('공식 채점은 문제마다 진행 순서를 알린다', async () => {
   const total = authority.lessons.reduce((sum, lesson) => sum + lesson.problems.length, 0);
   assert.ok(total > 0); assert.deepEqual(steps, Array.from({ length: total }, (_, index) => ({ index: index + 1, total })));
 });
+
+test('교사가 직접 등록한 학생은 같은 이름·반·번호의 첫 제출과 연결되어 미제출로 남거나 중복되지 않는다', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-placeholder-')), book = new Gradebook(path.join(dir, 'grades.db'));
+  t.after(() => { book.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const { authority, imported } = fixture();
+  book.editStudent({ id: 'teacher-made', name: ' 학생 ', grade: '2', className: '1', number: '1' });
+  book.editStudent({ id: 'other', name: '다른 학생', className: '1', number: '2' });
+  const added = book.add({ ...imported, signer: { id: 's', publicKey: 'a'.repeat(64) } }, authority.id);
+  assert.equal(added.linkedStudent, 'teacher-made');
+  const students = book.students();
+  assert.deepEqual(students.map(s => s.id).sort(), ['other', 's']);
+  const linked = students.find(s => s.id === 's');
+  assert.equal(linked.grade, '2', '교사가 입력한 학년은 학년 없는 제출에서도 유지된다');
+  assert.equal(linked.publicKey, 'a'.repeat(64));
+  assert.equal(book.records()[0].official, true);
+  // An entry that already has a submission or a key is never taken over by another student's file.
+  const twin = structuredClone(imported); twin.manifest.id = 'twin'; twin.session.profile.id = 'twin-id';
+  assert.equal(book.add(twin, authority.id).linkedStudent, undefined);
+  assert.equal(book.students().length, 3);
+  // Two hand-made entries with the same identity are ambiguous: nothing is merged.
+  book.editStudent({ id: 'dup-1', name: '동명', className: '3', number: '3' });
+  book.editStudent({ id: 'dup-2', name: '동명', className: '3', number: '3' });
+  const ambiguous = structuredClone(imported); ambiguous.manifest.id = 'ambiguous'; ambiguous.session.profile = { id: 'amb', name: '동명', className: '3', number: '3' };
+  assert.equal(book.add(ambiguous, authority.id).linkedStudent, undefined);
+  assert.ok(book.students().some(s => s.id === 'dup-1') && book.students().some(s => s.id === 'dup-2'));
+});

@@ -72,3 +72,33 @@ test('학생·교사 화면의 기본 확인 횟수는 채점 엔진 기본값�
   const { DEFAULT_SETTINGS } = require('../core/workspace.cjs');
   assert.equal(PROGRAM_DEFAULTS.attemptLimit, DEFAULT_SETTINGS.attemptLimit);
 });
+
+test('범위를 벗어난 정책 값은 저장 대상에 넣지 않아 자동 저장 전체가 막히지 않는다', async () => {
+  const { authoringPolicy } = await import('../src/shared/authoring-policy.mjs');
+  const prior = global.document;
+  global.document = { createElement: tag => new Element(tag) };
+  try {
+    const host = new Element('div'), target = { settings: { timeLimitMs: 2000 } };
+    let changes = 0;
+    authoringPolicy(host, target, {}, () => changes++, 'java', { live: true });
+    const grid = host.children.find(child => child.tag === 'details').children.find(child => child.className === 'policy-advanced-grid');
+    const time = control(grid, '채점 시간 제한 (ms)'), wrap = grid.children.find(child => child.children?.[1] === time);
+    time.value = '70000'; time.events.input();
+    assert.equal(target.settings.timeLimitMs, 2000, '마지막 올바른 값을 유지한다');
+    assert.equal(changes, 0);
+    const warning = wrap.children.find(child => child.className === 'field-warning');
+    assert.match(warning.textContent, /100~60000/); assert.equal(warning.hidden, false);
+    time.value = '2.5'; time.events.input(); assert.equal(target.settings.timeLimitMs, 2000);
+    time.value = '3000'; time.events.input();
+    assert.equal(target.settings.timeLimitMs, 3000); assert.equal(warning.hidden, true); assert.equal(changes, 1);
+    const percent = control(host, '통과 기준 (%)');
+    percent.value = '0'; percent.events.input(); assert.equal(Object.hasOwn(target.settings, 'passPercent'), false);
+    percent.value = '80'; percent.events.input(); assert.equal(target.settings.passPercent, 80);
+    const main = control(grid, 'Java 실행 클래스');
+    main.value = 'app.'; main.events.input(); assert.equal(Object.hasOwn(target.settings, 'mainClass'), false);
+    main.value = 'app.Main'; main.events.input(); assert.equal(target.settings.mainClass, 'app.Main');
+    // Every value the form accepts is one the workspace accepts.
+    const { normalizeSettings } = require('../core/workspace.cjs');
+    assert.doesNotThrow(() => normalizeSettings(target.settings));
+  } finally { global.document = prior; }
+});

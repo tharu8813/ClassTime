@@ -21,17 +21,22 @@ export function awaitsDeferred({ status, scoreBreakdown } = {}) {
 }
 export function gradebookImportReport(entries) {
   const result = { kind: 'import', added: 0, duplicate: 0, verified: 0, deferred: 0, pending: 0, failed: 0, details: [] };
+  // Thirty files from one folder: the file name tells them apart, the folder path only makes the line long.
+  const name = entry => String(entry.filename || '').split(/[\\/]/).pop() || '파일';
   for (const entry of entries) {
     if (entry.error) {
       result.failed++;
-      result.details.push(`${entry.filename || '파일'}: ${entry.error}`);
+      result.details.push(`${name(entry)}: ${entry.error}`);
     } else if (entry.duplicate) result.duplicate++;
     else if (entry.id) {
       result.added++;
       if (entry.verificationStatus === 'verified') result.verified++;
       else if (awaitsDeferred({ status: entry.verificationStatus, scoreBreakdown: entry.scoreBreakdown })) result.deferred++;
       else result.pending++;
-      if (entry.verificationError) result.details.push(`등록 완료 · 재채점 필요: ${entry.verificationError}`);
+      if (entry.verificationError) result.details.push(`${name(entry)}: 등록 완료 · 재채점 필요: ${entry.verificationError}`);
+      // Registered but not counted: easy to miss at the deadline unless it is said here.
+      if (entry.signature === 'key-changed') result.details.push(`${name(entry)}: 등록된 서명 키와 다른 학습 파일에서 만든 제출이라 공식 성적에 반영되지 않습니다. 학생을 확인한 뒤 학생 관리의 [서명 키 재등록]을 사용하세요.`);
+      if (entry.linkedStudent) result.details.push(`${name(entry)}: 직접 등록해 둔 같은 이름·반·번호의 학생에 연결했습니다.`);
     }
     if (entry.warning) result.details.push(entry.warning);
   }
