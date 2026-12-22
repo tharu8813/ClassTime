@@ -35,17 +35,22 @@
           <p class="eyebrow">Service Status</p>
           <h1 class="title" id="status-title">서비스 상태 및 공지</h1>
         </div>
-        <span class="status-pill" id="overall-pill" data-state="unknown">확인 중…</span>
+        <span class="status-pill skel-text" id="overall-pill" data-state="unknown">확인 중…</span>
       </div>
       <p class="muted" id="status-note">오프라인 수업 파일(.classtime, .classworkspace)은 온라인 장애와 무관하게 정상 동작합니다.</p>
-      <div class="components-grid" id="components-list" aria-live="polite"></div>
+      <div class="components-grid" id="components-list" aria-live="polite">
+        <div class="component-card" data-skeleton aria-hidden="true"><span class="skel is-long"></span></div>
+        <div class="component-card" data-skeleton aria-hidden="true"><span class="skel is-long"></span></div>
+        <div class="component-card" data-skeleton aria-hidden="true"><span class="skel is-long"></span></div>
+        <div class="component-card" data-skeleton aria-hidden="true"><span class="skel is-long"></span></div>
+      </div>
       <div class="stack" id="incidents-list"></div>
       <div class="stack" id="announcements-list"></div>
     </section>
 
     <section class="card stack" aria-labelledby="auth-token-title">
       <h2 id="auth-token-title">내 계정으로 문의하기</h2>
-      <p class="muted" id="support-account" aria-live="polite">로그인 상태를 확인하는 중입니다…</p>
+      <p class="muted skel-text" id="support-account" aria-live="polite">로그인 상태를 확인하는 중입니다…</p>
       <div class="actions">
         <a class="btn" id="support-login" href="../login/?next=support" hidden>로그인</a>
         <button type="button" class="btn btn-secondary" id="btn-load-tickets" hidden>내 문의 새로 고침</button>
@@ -85,7 +90,9 @@
     <section class="card stack" aria-labelledby="my-tickets-title">
       <h2 id="my-tickets-title">내 문의 내역</h2>
       <div id="tickets-list" class="stack" aria-live="polite">
-        <p class="muted">로그인 상태를 확인하는 중입니다…</p>
+        <p class="sr-only">로그인 상태를 확인하는 중입니다…</p>
+        <div class="ticket-card" aria-hidden="true"><span class="skel is-title"></span></div>
+        <div class="ticket-card" aria-hidden="true"><span class="skel is-title"></span></div>
       </div>
       <div id="ticket-detail" class="stack detail-box" hidden>
         <h3 id="detail-subject"></h3>

@@ -38,6 +38,7 @@ async function main() {
   const session = createTeacherApplicationSession(transport, ({ signedIn, busy, view, error }) => {
     $('[data-teacher-title]').textContent = busy ? '상태 확인 중' : view.title;
     $('[data-teacher-description]').textContent = busy ? '신청 상태를 확인하고 있습니다.' : view.description;
+    for (const node of [$('[data-teacher-title]'), $('[data-teacher-description]')]) node.classList.toggle('skel-text', busy);
     apply.disabled = !signedIn || busy || !view.canApply;
     refresh.disabled = !signedIn || busy;
     picker.disabled = mode !== 'mock' || !signedIn || busy || view.state === 'unavailable';

@@ -92,6 +92,7 @@ const replyDrafts = new Map();
 const requestSeq = { users: 0, tickets: 0, ticket: 0 };
 // 목록 API가 한 번에 주는 최대 개수(다음 쪽이 없는 목록).
 const LIST_LIMIT = 200;
+const TICKET_EMPTY = '왼쪽에서 문의를 여세요.';
 
 class AdminApiError extends Error {
   constructor(message, status) {
@@ -593,6 +594,67 @@ function renderAudit(page, append = false) {
   if (more) more.hidden = !state.auditCursor;
 }
 
+/* ---------- 불러오는 중 표시 ---------- */
+// 로그인 직후 목록이 올 때까지 채워 두는 자리: 요소 id → 줄 수.
+const PANEL_SKELETONS = {
+  'overview-metrics': 6, 'overview-alerts': 1, 'overview-budgets': 4, 'flags-list': 4, 'components-admin-list': 5,
+  'incidents-admin-list': 2, 'announcements-admin-list': 2, 'support-admin-list': 4, 'privacy-requests-list': 3,
+  'errors-admin-list': 4, 'audit-admin-list': 6,
+};
+const LOAD_FAILED = '불러오지 못했습니다. [새로 고침]으로 다시 시도하세요.';
+
+function skeletonBars(withLabel) {
+  const main = el('span', 'ops-item-main');
+  if (withLabel) main.append(el('span', 'ops-sr', '불러오는 중…'));
+  for (let i = 0; i < 2; i += 1) {
+    const bar = el('span', 'ops-skel');
+    bar.setAttribute('aria-hidden', 'true');
+    main.append(bar);
+  }
+  return main;
+}
+
+function skeletonItems(count) {
+  return Array.from({ length: count }, (_, i) => {
+    const item = el('div', 'ops-item ops-skel-row');
+    item.dataset.skeleton = '';
+    item.append(skeletonBars(i === 0));
+    return item;
+  });
+}
+
+function showUsersSkeleton() {
+  document.getElementById('users-admin-list')?.replaceChildren(...Array.from({ length: 6 }, (_, i) => {
+    const row = el('tr');
+    row.dataset.skeleton = '';
+    const cell = el('td');
+    cell.colSpan = 6;
+    cell.append(skeletonBars(i === 0));
+    row.append(cell);
+    return row;
+  }));
+  const summary = document.getElementById('users-summary');
+  if (summary) summary.textContent = '';
+  const more = document.getElementById('btn-users-more');
+  if (more) more.hidden = true;
+}
+
+function showPanelSkeletons() {
+  for (const [id, count] of Object.entries(PANEL_SKELETONS)) document.getElementById(id)?.replaceChildren(...skeletonItems(count));
+  showUsersSkeleton();
+  const synced = document.getElementById('overview-synced');
+  if (synced) synced.textContent = '';
+}
+
+// 실패한 화면에 자리 표시가 남아 계속 불러오는 것처럼 보이지 않게 한다.
+function settleSkeletons(ids = [...Object.keys(PANEL_SKELETONS), 'users-admin-list']) {
+  for (const id of ids) {
+    if (!document.getElementById(id)?.querySelector('[data-skeleton]')) continue;
+    if (id === 'users-admin-list') clearUserRows(LOAD_FAILED);
+    else fill(id, [], LOAD_FAILED);
+  }
+}
+
 function supportQuery() {
   const params = new URLSearchParams({ limit: String(LIST_LIMIT) });
   const status = document.getElementById('support-filter')?.value || '';
@@ -640,6 +702,7 @@ async function loadAllPanels() {
   results.forEach((r, i) => {
     if (r.status === 'fulfilled') PANEL_LOADS[i][2](r.value);
   });
+  settleSkeletons();
   setConnected(true);
   if (outcome.failed.length) {
     setConnection('error', '일부 오류');
@@ -658,9 +721,14 @@ function partialLoadText(failed) {
 const loadedStatus = (text) => (outcome) =>
   outcome?.failed?.length ? { text: partialLoadText(outcome.failed), kind: 'error' } : { text, kind: 'ok' };
 
-async function loadTickets() {
+// skeleton: 조건을 바꿔 다른 목록을 부를 때만. 같은 목록을 새로 고칠 때는 지금 내용을 그대로 둔다.
+async function loadTickets({ skeleton = false } = {}) {
   const seq = ++requestSeq.tickets;
-  const res = await adminFetch(`/v1/admin/support-tickets${supportQuery()}`);
+  if (skeleton) document.getElementById('support-admin-list')?.replaceChildren(...skeletonItems(4));
+  const res = await adminFetch(`/v1/admin/support-tickets${supportQuery()}`).catch((err) => {
+    if (seq === requestSeq.tickets && !(err instanceof StaleSessionError)) settleSkeletons(['support-admin-list']);
+    throw err;
+  });
   if (seq !== requestSeq.tickets) return;
   renderTickets(res.data || []);
 }
@@ -679,9 +747,25 @@ function switchReplyDraft(nextId) {
   visibility.value = draft?.visibility ?? 'customer';
 }
 
+// 다른 문의를 여는 동안 이전 문의와 답변 칸을 가린다(이전 문의에 답하지 않게). 실패하면 보던 문의로 돌아간다.
+function showTicketLoading(loading) {
+  const box = document.getElementById('support-admin-detail');
+  const empty = document.getElementById('support-admin-empty');
+  if (!box || !empty) return;
+  box.hidden = loading || !state.activeTicketId;
+  empty.hidden = !box.hidden;
+  if (loading) empty.replaceChildren(skeletonBars(true));
+  else empty.textContent = TICKET_EMPTY;
+}
+
 async function loadAdminTicket(ticketId) {
   const seq = ++requestSeq.ticket;
-  const res = await adminFetch(`/v1/admin/support-tickets/${ticketId}`);
+  const switching = state.activeTicketId !== ticketId;
+  if (switching) showTicketLoading(true);
+  const res = await adminFetch(`/v1/admin/support-tickets/${ticketId}`).catch((err) => {
+    if (seq === requestSeq.ticket && switching && !(err instanceof StaleSessionError)) showTicketLoading(false);
+    throw err;
+  });
   if (seq !== requestSeq.ticket) return;
   const detail = res.data;
   switchReplyDraft(detail.ticket.id);
@@ -689,7 +773,10 @@ async function loadAdminTicket(ticketId) {
   const box = document.getElementById('support-admin-detail');
   if (box) box.hidden = false;
   const empty = document.getElementById('support-admin-empty');
-  if (empty) empty.hidden = true;
+  if (empty) {
+    empty.hidden = true;
+    empty.textContent = TICKET_EMPTY;
+  }
   const subj = document.getElementById('admin-ticket-subject');
   if (subj) {
     subj.replaceChildren(
@@ -812,10 +899,14 @@ function renderUsers(items, { more }) {
   }
 }
 
-async function loadUsers({ append = false } = {}) {
+async function loadUsers({ append = false, skeleton = false } = {}) {
   const seq = ++requestSeq.users;
+  if (skeleton) showUsersSkeleton();
   const query = usersQuery({ role: state.users.role, q: state.users.q, cursor: append ? state.users.cursor : null });
-  const res = await adminFetch(`/v1/admin/users${query}`);
+  const res = await adminFetch(`/v1/admin/users${query}`).catch((err) => {
+    if (seq === requestSeq.users && !(err instanceof StaleSessionError)) settleSkeletons(['users-admin-list']);
+    throw err;
+  });
   if (seq !== requestSeq.users) return;
   const items = append ? [...state.users.items, ...(res.data || [])] : res.data || [];
   state.users.items = items;
@@ -825,6 +916,10 @@ async function loadUsers({ append = false } = {}) {
 
 function clearUsers(text) {
   state.users = { role: state.users?.role || '', q: '', cursor: null, items: [] };
+  clearUserRows(text);
+}
+
+function clearUserRows(text) {
   const body = document.getElementById('users-admin-list');
   if (body) {
     const cell = el('td', 'ops-empty', text);
@@ -901,6 +996,9 @@ async function signInAndLoad() {
     setConnection('error', '로그인 실패');
     throw new Error(AUTH_MESSAGES[result.code] || AUTH_MESSAGES.unavailable);
   }
+  // 콘솔을 먼저 열고 자리를 표시한다. 운영자가 아니면 아래에서 바로 닫힌다(데이터는 서버가 막는다).
+  showSignedIn(auth.session());
+  showPanelSkeletons();
   let outcome;
   try {
     outcome = await loadAllPanels();
@@ -911,7 +1009,6 @@ async function signInAndLoad() {
     setConnection('error', denied ? '권한 없음' : '연결 오류');
     throw err;
   }
-  showSignedIn(auth.session());
   return outcome;
 }
 
@@ -947,7 +1044,10 @@ function resetPanels() {
   const detail = document.getElementById('support-admin-detail');
   if (detail) detail.hidden = true;
   const empty = document.getElementById('support-admin-empty');
-  if (empty) empty.hidden = false;
+  if (empty) {
+    empty.hidden = false;
+    empty.textContent = TICKET_EMPTY;
+  }
   const more = document.getElementById('btn-audit-more');
   if (more) more.hidden = true;
   const synced = document.getElementById('overview-synced');
@@ -1064,13 +1164,13 @@ function init() {
   });
 
   document.getElementById('support-filter')?.addEventListener('change', () => {
-    if (state.connected) runAction(null, loadTickets);
+    if (state.connected) runAction(null, () => loadTickets({ skeleton: true }));
   });
 
   document.getElementById('user-search-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     state.users.q = document.getElementById('user-search-q')?.value.trim() || '';
-    runAction(e.currentTarget.querySelector('button[type="submit"]'), () => loadUsers());
+    runAction(e.currentTarget.querySelector('button[type="submit"]'), () => loadUsers({ skeleton: true }));
   });
   for (const btn of document.querySelectorAll('#user-role-filter [data-role]')) {
     btn.addEventListener('click', () => {
@@ -1078,7 +1178,7 @@ function init() {
       for (const other of document.querySelectorAll('#user-role-filter [data-role]')) {
         other.setAttribute('aria-pressed', String(other === btn));
       }
-      if (state.connected) runAction(btn, () => loadUsers());
+      if (state.connected) runAction(btn, () => loadUsers({ skeleton: true }));
     });
   }
   document.getElementById('btn-users-more')?.addEventListener('click', (e) => {

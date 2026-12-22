@@ -1,3 +1,4 @@
+import { clearSkeleton, showSkeleton } from '../skeleton.mjs';
 import { startPage } from './common.mjs';
 import { createAccountApi } from '../account-api.mjs';
 import {
@@ -147,7 +148,13 @@ async function main() {
     set('bio', me.bio);
   }
 
-  async function loadAccountState() {
+  /** 첫 응답 전에는 입력칸 자리를 표시하고 잠근다. 늦게 온 응답이 그사이 쓴 내용을 덮어쓰지 않는다. */
+  function setProfileLoading(loading) {
+    profileForm.toggleAttribute('data-loading', loading);
+    profileForm.inert = loading;
+  }
+
+  async function loadAccountState({ first = false } = {}) {
     const apiDisabled = accountApi.kind === 'disabled';
     $('[data-api-disabled]').hidden = !apiDisabled;
     if (apiDisabled) {
@@ -157,7 +164,13 @@ async function main() {
       return;
     }
 
+    const sessionList = $('[data-session-list]');
+    showSkeleton(sessionList, 2, { className: 'session-item', label: '로그인된 기기를 불러오는 중…' });
+    if (first) setProfileLoading(true);
+    // 기기 목록이 프로필 응답을 기다리지 않도록 함께 요청한다.
+    const sessionsRequest = accountApi.listSessions();
     const meRes = await accountApi.getMe();
+    setProfileLoading(false);
     // 프로필을 읽지 못하면 저장을 막는다. 버전(revision) 없이 저장하면 If-Match "null"로 빈 값을 보내게 된다.
     const loaded = Boolean(meRes.ok && meRes.data);
     $('button[type="submit"]', profileForm).disabled = !loaded;
@@ -183,10 +196,11 @@ async function main() {
 
     const sessionsErr = $('[data-sessions-err]');
     sessionsErr.hidden = true;
-    const sessRes = await accountApi.listSessions();
+    const sessRes = await sessionsRequest;
     if (sessRes.ok) {
-      renderSessions($('[data-session-list]'), sessRes.data);
+      renderSessions(sessionList, sessRes.data);
     } else {
+      clearSkeleton(sessionList);
       sessionsErr.textContent = '기기 세션 목록을 불러오지 못했습니다.';
       sessionsErr.hidden = false;
     }
@@ -230,7 +244,7 @@ async function main() {
     renderIdentity('', currentEmail);
     $('[data-account-roles]').replaceChildren();
     showView('manage', { focus });
-    await loadAccountState();
+    await loadAccountState({ first: true });
   }
 
   $('#signout-btn').addEventListener('click', async () => {

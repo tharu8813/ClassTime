@@ -105,3 +105,12 @@ test('a component that was never checked is not shown as 정상 in the select', 
   const block = src.slice(src.indexOf('function renderComponents'), src.indexOf('function renderIncidents'));
   assert.match(block, /if \(!choices\.includes\(comp\.status\)\)/);
 });
+
+test('loading placeholders are settled on failure and the console opens before the panels load', () => {
+  const src = readFileSync(path.join(ROOT, 'assets', 'admin.mjs'), 'utf8').replace(/\r\n/g, '\n');
+  const load = src.slice(src.indexOf('async function loadAllPanels'), src.indexOf('function partialLoadText'));
+  assert.match(load, /settleSkeletons\(\);/);
+  const signIn = src.slice(src.indexOf('async function signInAndLoad'), src.indexOf('function resetPanels'));
+  assert.ok(signIn.indexOf('showPanelSkeletons()') < signIn.indexOf('await loadAllPanels()'));
+  assert.match(signIn, /endSession\(\{ signOut: true \}\)/, '운영자가 아니면 열린 콘솔을 다시 닫는다');
+});

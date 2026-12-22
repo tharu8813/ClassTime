@@ -261,6 +261,11 @@ kbd { display: inline-block; min-width: 1.6em; padding: .05em .42em; border: 1px
 .media-frame video, .media-frame > img { width: 100%; height: 100%; object-fit: cover; }
 .media-fallback { position: absolute; inset: 0; display: grid; place-items: center; gap: .5rem; padding: 2rem; text-align: center; color: var(--night-muted); font-size: .9rem; }
 .media-fallback[hidden] { display: none; }
+/* Until the video arrives: a quiet placeholder. The message stays for screen readers. */
+.media-fallback[data-loading] { background: #ffffff14; animation: media-skeleton 1.4s ease-in-out infinite; }
+.media-fallback[data-loading] > * { opacity: 0; }
+@keyframes media-skeleton { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .media-fallback[data-loading] { animation: none; } }
 .media-cap { margin-top: .75rem; color: var(--muted); font-size: .86rem; }
 .sec-dark .media-cap, .on-dark .media-cap { color: var(--night-muted); }
 .play-toggle { position: absolute; z-index: 2; right: .8rem; bottom: .8rem; display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border: 0; border-radius: 50%; background: #0a0f2ccc; color: #fff; cursor: pointer; font-size: .85rem; }
@@ -364,7 +369,7 @@ kbd { display: inline-block; min-width: 1.6em; padding: .05em .42em; border: 1px
 .site-header:not(.is-dark) .site-account .sa-btn { border-color: #12162a40; }
 .site-header:not(.is-dark) .sa-chip { border-color: #12162a26; background: #12162a0a; color: var(--ink); }
 /* Empty spot while the sign-in state is read (no 로그인·회원가입 flash for signed-in visitors). */
-.site-account .sa-pending { display: inline-block; width: 7.5rem; height: 2.4rem; }
+.site-account .sa-pending { display: inline-block; width: 7.5rem; height: 2.4rem; border-radius: 999px; background: currentColor; opacity: .12; }
 @media (max-width: 880px) {
   .header-inner > .site-account { order: 2; margin-left: auto; }
   .header-inner > .nav-toggle { order: 3; }

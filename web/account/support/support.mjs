@@ -1,6 +1,7 @@
 import { resolveConfig } from '../assets/js/config.mjs';
 import { createAuth } from '../assets/js/auth-client.mjs';
 import { describeError, normalizeError } from '../assets/js/errors.mjs';
+import { skeletonRows } from '../assets/js/skeleton.mjs';
 import { maskEmail } from '../assets/js/validate.mjs';
 
 const STATUS_LABELS = {
@@ -79,6 +80,8 @@ export function createPendingRequest(newKey = () => crypto.randomUUID()) {
 }
 
 let activeTicketId = null;
+// 늦게 온 이전 문의의 응답이 나중에 연 문의를 덮어쓰지 않게 하는 요청 번호.
+let detailSeq = 0;
 // The website sign-in (auth-client.mjs). Requests go through auth.authorizedFetch, so the token never
 // reaches this page's code. Signed out: the forms ask to sign in instead.
 let auth = null;
@@ -136,6 +139,7 @@ function renderServiceStatus(data) {
   const pill = document.getElementById('overall-pill');
   if (pill) {
     const known = Object.hasOwn(STATUS_LABELS, data.overallStatus) ? data.overallStatus : 'unknown';
+    pill.classList.remove('skel-text');
     pill.dataset.state = known;
     pill.textContent = STATUS_LABELS[known];
   }
@@ -201,14 +205,39 @@ async function loadServiceStatus() {
 
 async function loadTicketDetail(ticketId) {
   if (!signedIn) return;
-  const res = await fetchJson(`/v1/support/tickets/${encodeURIComponent(ticketId)}`, {
-    authed: true,
-  });
+  const seq = ++detailSeq;
+  const box = document.getElementById('ticket-detail');
+  const subject = document.getElementById('detail-subject');
+  const replyForm = document.getElementById('reply-form');
+  // 다른 문의를 열면 이전 내용을 바로 치운다. 응답 전에는 답변을 보낼 수 없다(이전 문의로 가지 않게).
+  const switching = activeTicketId !== ticketId;
+  if (switching) {
+    activeTicketId = null;
+    if (box) box.hidden = false;
+    if (subject) {
+      subject.textContent = '문의를 불러오는 중…';
+      subject.classList.add('skel-text');
+    }
+    const metaText = document.getElementById('detail-meta');
+    if (metaText) metaText.textContent = '';
+    document.getElementById('detail-messages')?.replaceChildren(...skeletonRows(2, { tag: 'div', className: 'msg-card', label: '문의 내용을 불러오는 중…' }));
+    if (replyForm) replyForm.hidden = true;
+  }
+  let res;
+  try {
+    res = await fetchJson(`/v1/support/tickets/${encodeURIComponent(ticketId)}`, {
+      authed: true,
+    });
+  } catch (err) {
+    if (seq === detailSeq && switching && box) box.hidden = true;
+    throw err;
+  }
+  if (seq !== detailSeq) return;
   const detail = res.data;
   activeTicketId = detail.ticket.id;
-  const box = document.getElementById('ticket-detail');
   if (box) box.hidden = false;
-  const subject = document.getElementById('detail-subject');
+  if (replyForm) replyForm.hidden = false;
+  subject?.classList.remove('skel-text');
   if (subject) subject.textContent = detail.ticket.subject;
   const meta = document.getElementById('detail-meta');
   if (meta) {
@@ -248,9 +277,18 @@ async function loadMyTickets() {
     setTicketsMessage('로그인하면 내 문의 내역이 여기에 보입니다.');
     return;
   }
-  const res = await fetchJson('/v1/support/tickets', {
-    authed: true,
-  });
+  // 받은 목록이 있으면 새로 고치는 동안 그대로 두고, 없을 때만 자리를 표시한다.
+  const first = root && !root.querySelector('.support-row');
+  if (first) root.replaceChildren(...skeletonRows(2, { tag: 'div', className: 'ticket-card', label: '내 문의를 불러오는 중…' }));
+  let res;
+  try {
+    res = await fetchJson('/v1/support/tickets', {
+      authed: true,
+    });
+  } catch (err) {
+    if (first) setTicketsMessage('문의 내역을 불러오지 못했습니다. [내 문의 새로 고침]을 눌러 다시 시도하세요.');
+    throw err;
+  }
   if (!root) return;
   root.replaceChildren();
   const list = res.data || [];
@@ -300,6 +338,7 @@ async function connectAccount() {
   if (slot && auth) import('../assets/js/site-account.mjs').then((m) => m.mountSiteAccount(slot, { auth, config })).catch(() => {});
   const info = auth ? await auth.getSessionInfo() : { signedIn: false, email: '' };
   signedIn = info.signedIn;
+  note?.classList.remove('skel-text');
   if (note) note.textContent = signedIn
     ? `${maskEmail(info.email)} 계정으로 문의를 등록하고 답변을 확인합니다.`
     : '문의를 등록하고 답변을 보려면 ClassTime 계정으로 로그인하세요.';
@@ -326,7 +365,16 @@ function setBusyButton(button, busy, busyLabel) {
 function init() {
   loadServiceStatus();
   setFormEnabled(false);
-  connectAccount().catch(() => setFeedback('로그인 상태를 확인하지 못했습니다. 페이지를 새로 고치세요.', 'err'));
+  connectAccount().catch(() => {
+    const text = '로그인 상태를 확인하지 못했습니다. 페이지를 새로 고치세요.';
+    setFeedback(text, 'err');
+    const note = document.getElementById('support-account');
+    if (note) {
+      note.classList.remove('skel-text');
+      note.textContent = text;
+    }
+    setTicketsMessage(text);
+  });
 
   const btnLoad = document.getElementById('btn-load-tickets');
   if (btnLoad) {

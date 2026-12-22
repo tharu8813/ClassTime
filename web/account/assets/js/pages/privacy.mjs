@@ -1,3 +1,4 @@
+import { clearSkeleton, showSkeleton } from '../skeleton.mjs';
 import { startPage } from './common.mjs';
 import { createAccountApi } from '../account-api.mjs';
 import { signInAccount, submitPrivacyDeletionFlow } from '../flows.mjs';
@@ -110,6 +111,10 @@ async function main() {
   let pendingIdempotencyKey = '';
 
   async function refreshPrivacyState() {
+    const summaryList = $('[data-export-summary]');
+    const requestList = $('[data-request-list]');
+    showSkeleton(summaryList, 5, { label: '내 데이터 요약을 불러오는 중…' });
+    showSkeleton(requestList, 1, { label: '요청 처리 상태를 불러오는 중…' });
     const [exportRes, reqRes] = await Promise.all([
       accountApi.exportMyData(),
       accountApi.listPrivacyRequests(),
@@ -118,8 +123,9 @@ async function main() {
     exportErr.hidden = true;
     if (exportRes.ok) {
       cachedExport = exportRes.data;
-      renderSummary($('[data-export-summary]'), exportRes.data);
+      renderSummary(summaryList, exportRes.data);
     } else {
+      clearSkeleton(summaryList);
       exportErr.textContent = '개인정보 요약을 불러오지 못했습니다.';
       exportErr.hidden = false;
     }
@@ -127,8 +133,9 @@ async function main() {
     const reqErr = $('[data-requests-err]');
     reqErr.hidden = true;
     if (reqRes.ok) {
-      renderRequests($('[data-request-list]'), reqRes.data?.items);
+      renderRequests(requestList, reqRes.data?.items);
     } else {
+      clearSkeleton(requestList);
       reqErr.textContent = '개인정보 요청 목록을 불러오지 못했습니다.';
       reqErr.hidden = false;
     }

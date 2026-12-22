@@ -9,7 +9,14 @@
 .status-overall[data-state="operational"] .status-dot { background: #2f9e6a; box-shadow: 0 0 0 .3rem #2f9e6a26; }
 .status-overall[data-state="degraded"] .status-dot, .status-overall[data-state="maintenance"] .status-dot { background: #d08a00; box-shadow: 0 0 0 .3rem #d08a0026; }
 .status-overall[data-state="outage"] .status-dot, .status-overall[data-state="error"] .status-dot { background: var(--coral); box-shadow: 0 0 0 .3rem #ff7a5926; }
-.status-overall[data-state="loading"] .status-dot { animation: status-pulse 1.2s ease-in-out infinite; }
+/* Before the first answer: placeholders in the shape of the result. The title text stays for screen readers. */
+.status-overall[data-state="loading"] .status-overall-title { border-radius: .4rem; background: #4f566a2e; color: transparent; user-select: none; }
+.status-list:empty { display: none; }
+.status-skel span { height: 1.1rem; border-radius: .4rem; background: #4f566a24; }
+.status-skel span:first-child { width: 8rem; }
+.status-skel span:last-child { width: 3.4rem; }
+.status-overall[data-state="loading"] :is(.status-dot, .status-overall-title), .status-skel span { animation: status-pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .status-overall .status-dot, .status-overall-title, .status-skel span { animation: none !important; } }
 @keyframes status-pulse { 50% { opacity: .35; } }
 .status-heading { margin: 2.2rem 0 .8rem; font-size: 1rem; }
 .status-list, .status-notes { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }

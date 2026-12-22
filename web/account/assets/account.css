@@ -2,7 +2,7 @@
    두 가지 틀:
    - console-page: 머리글 + 서비스 탭(홈·내 계정·개인정보·탈퇴, 계정 만들기는 별도 페이지로 이동)
    - auth-page: 탭 없이 가운데 카드 하나(계정 만들기·로그인·비밀번호 재설정·삭제 요청·메일 링크)
-   장식·애니메이션은 최소로 하고(로딩 표시만), 움직임 줄이기 설정을 따른다. */
+   장식·애니메이션은 최소로 하고(스켈레톤만), 움직임 줄이기 설정을 따른다. */
 :root {
   color-scheme: light;
   --paper: #f5f6f1;
@@ -98,12 +98,21 @@ code { font-family: var(--mono); font-size: .9em; }
 .status-icon.err { background: var(--err-soft); color: var(--err); }
 .status-icon.info { background: var(--blue-soft); color: var(--blue); }
 
-/* Loading: the first view on pages that depend on the website session. */
-.loading-card { display: flex; align-items: center; justify-content: center; gap: .8rem; min-height: 9rem; }
-.loading-title { font-size: 1rem; font-weight: 700; color: var(--muted); letter-spacing: 0; }
-.spinner { flex: none; width: 1.4rem; height: 1.4rem; border: 3px solid var(--blue-soft); border-top-color: var(--blue); border-radius: 50%; animation: spin .8s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spinner { animation: none; border-top-color: var(--blue-soft); background: var(--blue-soft); } }
+/* Loading: grey placeholders in the shape of the content. The message stays in the page for screen readers. */
+.loading-card { display: grid; gap: 1rem; }
+.skel { display: block; height: .95rem; border-radius: .4rem; background: var(--line-soft); animation: skel 1.4s ease-in-out infinite; }
+.skel.is-short { width: 35%; }
+.skel.is-title { width: 55%; height: 1.7rem; }
+.skel.is-long { width: 85%; }
+.skel.is-field { height: 2.9rem; border-radius: var(--radius-sm); }
+.data-list li .skel, .session-item .skel { width: 30%; }
+/* Known text spot whose value is on its way: the text takes the space but is not drawn. */
+.skel-text, .skel-text::before { color: transparent !important; }
+.skel-text { border-color: transparent !important; border-radius: .4rem; background: var(--line-soft) !important; user-select: none; animation: skel 1.4s ease-in-out infinite; }
+form[data-loading] :is(input, select, textarea) { color: transparent; border-color: var(--line-soft); background: var(--line-soft); animation: skel 1.4s ease-in-out infinite; }
+@keyframes skel { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .skel, .skel-text, form[data-loading] :is(input, select, textarea) { animation: none; } }
+@media (forced-colors: active) { .skel { border: 1px solid GrayText; } .skel-text { color: GrayText !important; } }
 
 /* ---------- Forms ---------- */
 form { display: grid; gap: 1.1rem; }

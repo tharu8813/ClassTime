@@ -193,7 +193,7 @@
     const fallback = frame.querySelector('.media-fallback');
     const btn = frame.querySelector('.play-toggle');
     if (!video) return;
-    const fail = msg => { video.hidden = true; if (fallback) { fallback.hidden = false; fallback.querySelector('b').textContent = msg; } };
+    const fail = msg => { video.hidden = true; if (fallback) { fallback.hidden = false; fallback.removeAttribute('data-loading'); fallback.querySelector('b').textContent = msg; } };
     const load = () => {
       if (video.src) return;
       if (!video.canPlayType('video/mp4')) return fail('이 브라우저에서는 MP4 영상을 재생할 수 없어요');

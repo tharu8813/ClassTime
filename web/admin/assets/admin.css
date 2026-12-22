@@ -224,6 +224,12 @@ a { color: var(--link); }
 .ops-item-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--text-strong); font-weight: 600; }
 .ops-item-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--space-2); flex: none; }
 .ops-item-actions .ops-field select { min-width: 110px; }
+.ops-skel { display: block; width: 60%; height: 14px; border-radius: var(--radius-small); background: var(--border); animation: ops-skel 1.4s ease-in-out infinite; }
+.ops-skel + .ops-skel { width: 35%; height: 11px; margin-top: var(--space-2); }
+.ops-skel-row { min-height: 54px; }
+.ops-skel-row .ops-item-main { flex: 1; }
+@keyframes ops-skel { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .ops-skel { animation: none; } }
 .ops-item.is-selected { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); background: var(--bg-active); }
 
 .ops-pill { display: inline-flex; align-items: center; padding: 0 var(--space-2); border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--bg); color: var(--text-dim); font-size: var(--font-caption); font-weight: 700; line-height: 20px; white-space: nowrap; }

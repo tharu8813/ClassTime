@@ -96,7 +96,10 @@
     overall.dataset.state = 'error';
     $('status-title').textContent = OVERALL.error;
     $('status-checked').textContent = failureText(status, retryAfter);
-    for (const item of $('status-components').children) {
+    const list = $('status-components');
+    // Nothing was ever read: remove the placeholders instead of leaving them loading forever.
+    if ([...list.children].some(item => item.classList?.contains('status-skel'))) list.replaceChildren();
+    for (const item of list.children) {
       item.dataset.state = 'unknown';
       const badge = item.querySelector('.status-badge');
       if (badge) badge.textContent = LABEL.unknown;
