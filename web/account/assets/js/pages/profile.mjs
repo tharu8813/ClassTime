@@ -8,6 +8,7 @@ import {
   submitProfileUpdate,
 } from '../flows.mjs';
 import { maskEmail } from '../validate.mjs';
+import { describeError } from '../errors.mjs';
 import {
   $,
   bindPasswordToggles,
@@ -87,6 +88,19 @@ function renderIdentity(name, email) {
   $('[data-account-avatar]').textContent = shown.slice(0, 1).toUpperCase();
 }
 
+/** 로그인 화면으로 돌아갈 때 이유(비밀번호 변경·전체 로그아웃 등)를 함께 보여 준다. */
+export const SIGNED_OUT_NOTICES = Object.freeze({
+  signout: '로그아웃했습니다.',
+  password: '비밀번호를 변경했습니다. 새 비밀번호로 다시 로그인하세요.',
+  revoked: '모든 기기에서 로그아웃했습니다. 다시 로그인하세요.',
+});
+
+/** 프로필을 읽지 못했을 때의 안내. 저장 버튼은 잠근다. */
+export function profileLoadFailedMessage(error) {
+  const reason = error ? ` ${describeError(error).message}` : '';
+  return `프로필을 불러오지 못해 저장할 수 없습니다.${reason} [새로 고침]을 눌러 다시 시도하세요.`;
+}
+
 function setLocale(select, value) {
   const locale = value || 'ko-KR';
   if (![...select.options].some(o => o.value === locale)) select.append(new Option(locale, locale));
@@ -144,7 +158,21 @@ async function main() {
     }
 
     const meRes = await accountApi.getMe();
-    if (meRes.ok && meRes.data) {
+    // 프로필을 읽지 못하면 저장을 막는다. 버전(revision) 없이 저장하면 If-Match "null"로 빈 값을 보내게 된다.
+    const loaded = Boolean(meRes.ok && meRes.data);
+    $('button[type="submit"]', profileForm).disabled = !loaded;
+    const alert = $('[data-form-alert]', profileForm);
+    if (!loaded) {
+      currentRevision = null;
+      showFormAlert(profileForm, profileLoadFailedMessage(meRes.error), { focus: false });
+      alert.dataset.loadError = 'true';
+    } else if (alert.dataset.loadError) {
+      // 다시 불러오기에 성공하면 불러오기 실패 안내만 지운다(저장 충돌 안내 같은 다른 문구는 남긴다).
+      delete alert.dataset.loadError;
+      alert.hidden = true;
+      alert.textContent = '';
+    }
+    if (loaded) {
       currentRevision = meRes.data.revision;
       profileForm.elements.namedItem('displayName').value = meRes.data.displayName || '';
       setLocale(profileForm.elements.namedItem('locale'), meRes.data.locale);
@@ -186,7 +214,17 @@ async function main() {
     await enterManage(result.email);
   });
 
+  const signinNotice = $('[data-signin-notice]');
+  function backToSignin(reason) {
+    currentEmail = '';
+    currentRevision = null;
+    signinNotice.textContent = SIGNED_OUT_NOTICES[reason] || '';
+    signinNotice.hidden = !signinNotice.textContent;
+    showView('signin');
+  }
+
   async function enterManage(email, { focus = true } = {}) {
+    signinNotice.hidden = true;
     currentEmail = email;
     $('[data-signed-in-email]').textContent = maskEmail(currentEmail);
     renderIdentity('', currentEmail);
@@ -196,10 +234,11 @@ async function main() {
   }
 
   $('#signout-btn').addEventListener('click', async () => {
+    const btn = $('#signout-btn');
+    setBusy(btn, true, '로그아웃 중…');
     await auth.signOut();
-    currentEmail = '';
-    currentRevision = null;
-    showView('signin');
+    setBusy(btn, false);
+    backToSignin('signout');
   });
 
   profileForm.addEventListener('submit', async event => {
@@ -265,7 +304,6 @@ async function main() {
   passwordForm.addEventListener('submit', async event => {
     event.preventDefault();
     clearFormErrors(passwordForm);
-    $('[data-password-ok]').hidden = true;
     const btn = $('button[type="submit"]', passwordForm);
     setBusy(btn, true, '변경 중…');
     const result = await submitPasswordChange({
@@ -285,15 +323,18 @@ async function main() {
       return;
     }
     passwordForm.reset();
-    $('[data-password-ok]').hidden = false;
-    currentEmail = '';
-    currentRevision = null;
-    showView('signin');
+    backToSignin('password');
   });
 
-  $('#refresh-sessions-btn').addEventListener('click', loadAccountState);
+  $('#refresh-sessions-btn').addEventListener('click', async () => {
+    const btn = $('#refresh-sessions-btn');
+    setBusy(btn, true, '불러오는 중…');
+    await loadAccountState();
+    setBusy(btn, false);
+  });
   $('#revoke-all-btn').addEventListener('click', async () => {
     const btn = $('#revoke-all-btn');
+    if (!globalThis.confirm('이 브라우저와 ClassTime 프로그램을 포함해 로그인된 모든 기기에서 로그아웃합니다. 계속할까요?')) return;
     setBusy(btn, true, '로그아웃 중…');
     const result = await revokeAllSessionsFlow({ accountApi, auth });
     setBusy(btn, false);
@@ -303,9 +344,7 @@ async function main() {
       err.hidden = false;
       return;
     }
-    currentEmail = '';
-    currentRevision = null;
-    showView('signin');
+    backToSignin('revoked');
   });
 
   // The page opens on a neutral loading view. Only after the stored website session is read does it

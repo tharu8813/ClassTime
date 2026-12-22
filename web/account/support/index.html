@@ -48,12 +48,13 @@
       <p class="muted" id="support-account" aria-live="polite">로그인 상태를 확인하는 중입니다…</p>
       <div class="actions">
         <a class="btn" id="support-login" href="../login/?next=support" hidden>로그인</a>
-        <button type="button" class="btn secondary" id="btn-load-tickets" hidden>내 문의 새로 고침</button>
+        <button type="button" class="btn btn-secondary" id="btn-load-tickets" hidden>내 문의 새로 고침</button>
       </div>
     </section>
 
     <section class="card stack" aria-labelledby="ticket-form-title">
       <h2 id="ticket-form-title">문의 및 오류 제보 등록</h2>
+      <p class="notice info" id="ticket-signin-hint">문의를 등록하려면 먼저 <a href="../login/?next=support">로그인</a>하세요. 계정이 없거나 로그인할 수 없으면 <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>를 이용하세요.</p>
       <form id="ticket-form" class="stack">
         <div class="field">
           <label for="ticket-category">분류</label>
@@ -75,7 +76,7 @@
           <textarea id="ticket-body" name="body" rows="5" maxlength="20000" required placeholder="발생한 상황과 오류 메시지를 입력해 주세요. 학생 개인정보나 비밀번호는 입력하지 마세요."></textarea>
         </div>
         <div class="actions">
-          <button type="submit" class="btn primary">문의 등록</button>
+          <button type="submit" class="btn btn-primary">문의 등록</button>
         </div>
         <p class="form-feedback" id="ticket-feedback" role="status" aria-live="polite"></p>
       </form>
@@ -84,7 +85,7 @@
     <section class="card stack" aria-labelledby="my-tickets-title">
       <h2 id="my-tickets-title">내 문의 내역</h2>
       <div id="tickets-list" class="stack" aria-live="polite">
-        <p class="muted">토큰을 입력하고 "내 문의 불러오기"를 누르세요.</p>
+        <p class="muted">로그인 상태를 확인하는 중입니다…</p>
       </div>
       <div id="ticket-detail" class="stack detail-box" hidden>
         <h3 id="detail-subject"></h3>
@@ -95,7 +96,8 @@
             <label for="reply-body">추가 답변 작성</label>
             <textarea id="reply-body" rows="3" maxlength="20000" required></textarea>
           </div>
-          <button type="submit" class="btn primary">답변 보내기</button>
+          <button type="submit" class="btn btn-primary">답변 보내기</button>
+          <p class="form-feedback" id="reply-feedback" role="status" aria-live="polite"></p>
         </form>
       </div>
     </section>
