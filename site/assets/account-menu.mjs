@@ -30,8 +30,13 @@ function loadScript(src) {
 async function mount() {
   const sameSite = location.protocol.startsWith('http') && !location.hostname.endsWith('github.io');
   const root = sameSite ? new URL('/account/', location.href).href : `${WEBSITE}account/`;
-  links(root);
-  if (!sameSite) return;
+  if (!sameSite) { links(root); return; }
+  // Same site: hold an empty spot until the session is read, so signed-in visitors never see
+  // the sign-in buttons flash first. The account module paints the final state.
+  const pending = document.createElement('span');
+  pending.className = 'sa-pending';
+  pending.setAttribute('aria-hidden', 'true');
+  slot.replaceChildren(pending);
   try {
     const css = document.createElement('link');
     css.rel = 'stylesheet';

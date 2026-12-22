@@ -362,6 +362,8 @@ kbd { display: inline-block; min-width: 1.6em; padding: .05em .42em; border: 1px
 .site-header:not(.is-dark) .site-account .sa-link, .site-header:not(.is-dark) .site-account .sa-btn { color: var(--ink); }
 .site-header:not(.is-dark) .site-account .sa-btn { border-color: #12162a40; }
 .site-header:not(.is-dark) .sa-chip { border-color: #12162a26; background: #12162a0a; color: var(--ink); }
+/* Empty spot while the sign-in state is read (no 로그인·회원가입 flash for signed-in visitors). */
+.site-account .sa-pending { display: inline-block; width: 7.5rem; height: 2.4rem; }
 @media (max-width: 880px) {
   .header-inner > .site-account { order: 2; margin-left: auto; }
   .header-inner > .nav-toggle { order: 3; }

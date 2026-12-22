@@ -649,7 +649,13 @@ function userRow(user) {
   const row = el('tr');
   row.dataset.userId = user.id;
   const name = el('td', 'ops-user-name');
-  name.append(el('strong', '', user.displayName || '(이름 없음)'), el('span', 'ops-mono ops-muted', shortId(user.id)));
+  const idLine = el('span', 'ops-id-line');
+  idLine.append(
+    el('span', 'ops-mono ops-muted', shortId(user.id)),
+    button('ID 복사', (node) =>
+      runAction(node, () => navigator.clipboard.writeText(user.id), { success: `${user.displayName}의 ID를 복사했습니다.` }), 'quiet ops-btn-xs'),
+  );
+  name.append(el('strong', '', user.displayName || '(이름 없음)'), idLine);
   name.title = user.id;
   const roles = el('td');
   const list = user.roles || [];
@@ -686,10 +692,6 @@ function userRow(user) {
     actions.append(suspendBtn);
   }
   if (user.suspended !== false) actions.append(button('제한 해제', restrict(false)));
-  actions.append(
-    button('ID 복사', (node) =>
-      runAction(node, () => navigator.clipboard.writeText(user.id), { success: `${user.displayName}의 ID를 복사했습니다.` }), 'quiet'),
-  );
   row.append(name, roles, state, el('td', 'ops-nowrap', formatDateTime(user.createdAt)), el('td', 'ops-nowrap', user.lastSignInAt === undefined ? '-' : user.lastSignInAt ? formatDateTime(user.lastSignInAt) : '로그인 기록 없음'), actions);
   return row;
 }

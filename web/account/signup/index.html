@@ -15,43 +15,41 @@
   <script src="../assets/config.js"></script>
   <script type="module" src="../assets/js/pages/signup.mjs"></script>
 </head>
-<body>
+<body class="auth-page">
   <a class="skip-link" href="#main">본문 바로가기</a>
   <header class="acct-header">
     <div class="inner">
       <a class="brand" href="../"><img src="../assets/classtime.svg" width="28" height="28" alt="">ClassTime <small>계정</small></a>
-      <nav aria-label="계정 메뉴">
+      <nav class="acct-header-links" aria-label="사이트">
+        <a href="../">계정 홈</a>
         <a data-link="home" href="https://tharu8813.github.io/ClassTime/">ClassTime 홈페이지</a>
       </nav>
       <div class="site-account" data-site-account aria-label="계정"></div>
     </div>
   </header>
-  <nav class="acct-tabs" aria-label="계정 서비스">
-    <div class="inner">
-      <a class="acct-tab" href="../">홈</a>
-      <a class="acct-tab" href="../signup/" aria-current="page">계정 만들기</a>
-      <a class="acct-tab" href="../recover/">비밀번호 재설정</a>
-      <a class="acct-tab" href="../profile/">내 계정</a>
-      <a class="acct-tab" href="../privacy/">개인정보·탈퇴</a>
-      <a class="acct-tab" href="../delete/">계정 삭제 요청</a>
-    </div>
-  </nav>
   <div class="mode-banner" role="note" data-mode-banner hidden></div>
-  <main id="main" class="acct-main">
+  <main id="main" class="acct-main auth-main auth-wide">
     <section class="card stack" data-page-error hidden aria-labelledby="page-error-title">
       <div class="status-icon err" aria-hidden="true">!</div>
       <h1 class="title" id="page-error-title">페이지를 열 수 없습니다</h1>
       <p data-page-error-text></p>
       <p class="muted">잠시 후 새로 고침해 보세요. 문제가 계속되면 <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>로 알려 주세요.</p>
     </section>
-    <section class="card stack" data-view="form" data-title="계정 만들기" aria-labelledby="signup-title">
-      <p class="eyebrow">Step 1 / 2</p>
-      <h1 class="title" id="signup-title">ClassTime 계정 만들기</h1>
+    <div class="auth-split" data-view="form" data-title="계정 만들기">
+      <aside class="auth-aside" aria-label="가입 안내">
+        <p class="auth-aside-kicker">ClassTime 계정</p>
+        <p class="auth-aside-title">온라인 강의에 참여하고<br>작성한 코드를 이어서 쓰세요.</p>
+        <ol class="auth-steps">
+          <li><b>정보 입력</b><span>계정 종류, 이메일, 비밀번호</span></li>
+          <li><b>메일 확인</b><span>받은 메일의 링크를 누르면 가입 완료</span></li>
+          <li><b>프로그램에서 로그인</b><span>ClassTime 프로그램에서 같은 계정으로 로그인</span></li>
+        </ol>
+        <p class="auth-aside-note" data-free-launch-banner>비공개 교육 운영 중입니다. 계정을 만들어도 교사 권한이나 강의 접근 권한이 바로 생기지는 않습니다. 오프라인 수업 파일은 계정 없이 쓸 수 있습니다.</p>
+      </aside>
+    <section class="card stack" aria-labelledby="signup-title">
+      <p class="eyebrow">1단계 / 2단계</p>
+      <h1 class="title" id="signup-title">계정 만들기</h1>
       <p class="lead">가입하면 확인 메일이 갑니다. 메일의 링크를 눌러야 가입이 끝납니다.</p>
-      <div class="notice info" role="note" data-free-launch-banner>
-        <strong>비공개 교육 운영 안내</strong>
-        ClassTime 2.0은 비공개 교육 운영을 목표로 안정화 중입니다. 계정 생성만으로 교사 권한이나 강의 접근 권한이 부여되는 것은 아닙니다. 오프라인 수업 파일은 계정 없이 이용할 수 있습니다.
-      </div>
       <div class="notice warn" data-policy-blocked hidden><strong>지금은 가입을 받지 않습니다</strong>이용약관·개인정보 처리방침과 연령 확인 절차가 확정되면 가입할 수 있습니다.</div>
       <form id="signup-form" novalidate>
         <p class="notice err form-alert" role="alert" data-form-alert hidden></p>
@@ -99,12 +97,13 @@
           <div class="notice info" role="note"><strong>연령 확인 <span class="tag pending">정책 결정 대기</span></strong>만 14세 미만 가입과 법정대리인 동의 절차는 정책이 정해진 뒤 이 자리에 표시됩니다.</div>
         </fieldset>
         <button class="btn btn-primary" type="submit">계정 만들기</button>
-        <p class="muted">이미 계정이 있나요? ClassTime 프로그램에서 로그인하세요. 비밀번호를 잊었다면 <a href="../recover/">비밀번호 재설정</a>.</p>
       </form>
+      <p class="muted center">이미 계정이 있나요? <a href="../login/">로그인</a> · <a href="../recover/">비밀번호 재설정</a></p>
     </section>
+    </div>
     <section class="card stack" data-view="check-email" data-title="메일함을 확인하세요" hidden aria-labelledby="check-title">
       <div class="status-icon info" aria-hidden="true">✉</div>
-      <p class="eyebrow">Step 2 / 2</p>
+      <p class="eyebrow">2단계 / 2단계</p>
       <h1 class="title" id="check-title">메일함을 확인하세요</h1>
       <p><strong data-email-masked></strong> 주소로 확인 메일을 보냈습니다.</p>
       <ol class="steps">

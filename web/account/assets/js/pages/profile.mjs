@@ -19,27 +19,78 @@ import {
   showView,
 } from '../ui.mjs';
 
-function formatRoles(roles) {
-  if (!Array.isArray(roles) || roles.length === 0) return 'student';
-  const labels = { student: '학생', teacher: '교사', admin: '관리자' };
-  return roles.map(r => labels[r] || r).join(', ');
+const ROLE_LABELS = Object.freeze({ admin: '운영자', teacher: '교사', student: '학생' });
+
+/** 역할 배지 목록. 역할이 없으면 '역할 없음' 하나. */
+export function roleBadges(roles) {
+  const list = Array.isArray(roles) ? roles.filter(r => typeof r === 'string') : [];
+  if (list.length === 0) return ['역할 없음'];
+  return ['admin', 'teacher', 'student'].filter(r => list.includes(r)).map(r => ROLE_LABELS[r])
+    .concat(list.filter(r => !ROLE_LABELS[r]));
+}
+
+/** 브라우저 정보 문자열을 짧은 이름으로 줄인다(예: "Chrome · Windows"). */
+export function describeAgent(userAgent) {
+  const ua = String(userAgent || '');
+  if (!ua) return '알 수 없는 기기';
+  const browser = /Electron|ClassTime/i.test(ua) ? 'ClassTime 앱' : /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Chrome\//.test(ua) ? 'Chrome'
+    : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '';
+  const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS'
+    : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
+  const short = [browser, os].filter(Boolean).join(' · ');
+  return short || (ua.length > 60 ? `${ua.slice(0, 57)}…` : ua);
 }
 
 function renderSessions(listEl, sessions) {
-  listEl.innerHTML = '';
+  listEl.replaceChildren();
   if (!Array.isArray(sessions) || sessions.length === 0) {
     const li = document.createElement('li');
+    li.className = 'session-empty';
     li.textContent = '표시할 활성 세션이 없습니다.';
     listEl.append(li);
     return;
   }
   for (const item of sessions) {
     const li = document.createElement('li');
-    const when = item.createdAt ? new Date(item.createdAt).toLocaleString('ko-KR') : '-';
-    const agent = item.userAgent || '알 수 없는 기기';
-    li.textContent = `${when} · ${agent}${item.current ? ' (현재 세션)' : ''}`;
+    li.className = 'session-item';
+    const name = document.createElement('strong');
+    name.textContent = describeAgent(item.userAgent);
+    name.title = item.userAgent || '';
+    const when = document.createElement('span');
+    when.className = 'muted';
+    when.textContent = item.createdAt ? `${new Date(item.createdAt).toLocaleString('ko-KR')} 로그인` : '로그인 시각 알 수 없음';
+    const text = document.createElement('div');
+    text.append(name, when);
+    li.append(text);
+    if (item.current) {
+      const badge = document.createElement('span');
+      badge.className = 'badge badge-ok';
+      badge.textContent = '지금 이 기기';
+      li.append(badge);
+    }
     listEl.append(li);
   }
+}
+
+function renderRoles(box, roles) {
+  box.replaceChildren(...roleBadges(roles).map(text => {
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    badge.textContent = text;
+    return badge;
+  }));
+}
+
+function renderIdentity(name, email) {
+  const shown = name || String(email || '').split('@')[0] || '내 계정';
+  $('[data-account-name]').textContent = shown;
+  $('[data-account-avatar]').textContent = shown.slice(0, 1).toUpperCase();
+}
+
+function setLocale(select, value) {
+  const locale = value || 'ko-KR';
+  if (![...select.options].some(o => o.value === locale)) select.append(new Option(locale, locale));
+  select.value = locale;
 }
 
 async function main() {
@@ -96,8 +147,9 @@ async function main() {
     if (meRes.ok && meRes.data) {
       currentRevision = meRes.data.revision;
       profileForm.elements.namedItem('displayName').value = meRes.data.displayName || '';
-      profileForm.elements.namedItem('locale').value = meRes.data.locale || 'ko-KR';
-      $('[data-account-roles]').textContent = formatRoles(meRes.data.roles);
+      setLocale(profileForm.elements.namedItem('locale'), meRes.data.locale);
+      renderRoles($('[data-account-roles]'), meRes.data.roles);
+      renderIdentity(meRes.data.displayName, currentEmail);
       showRoleFields(meRes.data);
     }
 
@@ -130,12 +182,18 @@ async function main() {
       else if (result.error) showFormAlert(signinForm, result.error.message);
       return;
     }
-    currentEmail = result.email;
     signinForm.reset();
-    $('[data-signed-in-email]').textContent = maskEmail(currentEmail);
-    showView('manage');
-    await loadAccountState();
+    await enterManage(result.email);
   });
+
+  async function enterManage(email, { focus = true } = {}) {
+    currentEmail = email;
+    $('[data-signed-in-email]').textContent = maskEmail(currentEmail);
+    renderIdentity('', currentEmail);
+    $('[data-account-roles]').replaceChildren();
+    showView('manage', { focus });
+    await loadAccountState();
+  }
 
   $('#signout-btn').addEventListener('click', async () => {
     await auth.signOut();
@@ -175,6 +233,7 @@ async function main() {
       return;
     }
     currentRevision = result.data.revision;
+    renderIdentity(profileForm.elements.namedItem('displayName').value.trim(), currentEmail);
     $('[data-profile-ok]').hidden = false;
   });
 
@@ -249,14 +308,11 @@ async function main() {
     showView('signin');
   });
 
-  // Already signed in on the website (top-bar menu, another page or the app's link): skip the sign-in form.
+  // The page opens on a neutral loading view. Only after the stored website session is read does it
+  // show either the account screen or the sign-in form, so a signed-in user never sees the form flash.
   const resumed = await auth.getSessionInfo?.();
-  if (resumed?.signedIn) {
-    currentEmail = resumed.email;
-    $('[data-signed-in-email]').textContent = maskEmail(currentEmail);
-    showView('manage');
-    await loadAccountState();
-  }
+  if (resumed?.signedIn) await enterManage(resumed.email, { focus: false });
+  else showView('signin', { focus: false });
 }
 
-main();
+if (typeof document !== 'undefined') main();

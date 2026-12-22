@@ -38,8 +38,18 @@ function link(doc, href, cls, text) {
   return a;
 }
 
+/** 로그인 상태를 읽는 동안: 자리만 잡아 둔다(로그인·회원가입 버튼이 잠깐 보였다 사라지는 깜빡임 방지). */
+export function renderPending(slot, doc) {
+  slot.dataset.state = 'pending';
+  slot.setAttribute('aria-busy', 'true');
+  const placeholder = node(doc, 'span', 'sa-pending');
+  placeholder.setAttribute('aria-hidden', 'true');
+  slot.replaceChildren(placeholder);
+}
+
 function renderSignedOut(slot, doc) {
   slot.dataset.state = 'signed-out';
+  slot.removeAttribute('aria-busy');
   slot.replaceChildren(
     link(doc, `${ACCOUNT_ROOT}login/`, 'sa-link', '로그인'),
     link(doc, `${ACCOUNT_ROOT}signup/`, 'sa-btn', '회원가입'),
@@ -48,6 +58,7 @@ function renderSignedOut(slot, doc) {
 
 function renderSignedIn(slot, doc, { name, email, role, onSignOut }) {
   slot.dataset.state = 'signed-in';
+  slot.removeAttribute('aria-busy');
   const wrap = node(doc, 'div', 'sa-account');
   const chip = node(doc, 'button', 'sa-chip');
   chip.type = 'button';
@@ -97,14 +108,14 @@ function renderSignedIn(slot, doc, { name, email, role, onSignOut }) {
  */
 export async function mountSiteAccount(slot, { doc = globalThis.document, raw = globalThis.CLASSTIME_ACCOUNT_CONFIG, auth: given = null, config: givenConfig = null } = {}) {
   if (!slot) return null;
-  renderSignedOut(slot, doc);
+  renderPending(slot, doc);
   // 계정 페이지는 이미 만든 인증 어댑터를 넘긴다(한 페이지에 클라이언트를 둘 만들지 않음).
   const config = givenConfig || resolveConfig(raw, { siteRoot: ACCOUNT_ROOT });
-  if (config.mode === 'invalid') return null;
+  if (config.mode === 'invalid') { renderSignedOut(slot, doc); return null; }
   let auth = given;
   if (!auth) {
     const created = await createAuth(config);
-    if (!created.ok) return null;
+    if (!created.ok) { renderSignedOut(slot, doc); return null; }
     auth = created.auth;
   }
   const api = createAccountApi({ auth, config });

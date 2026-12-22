@@ -21,6 +21,8 @@ ClassTime 계정의 가입, 메일 링크(가입 확인·비밀번호 재설정�
 | `/privacy/` | 개인정보·회원 탈퇴 | 개인정보 요약 조회·JSON 내보내기(`GET /v1/me/privacy-export`), 요청 상태(`GET /v1/me/privacy-requests`), 최종 탈퇴 신청(`POST /v1/me/deletion-request`) |
 | `/delete/` | 계정 삭제 빠른 요청 | `POST /v1/me/deletion-request` 연결(`apiUrl` 미설정 시 비활성, 미리보기에서는 Mock) |
 
+화면 틀은 두 가지다(2026-12-22). **계정 관리 화면**(`/`, `/profile/`, `/privacy/`)은 상단 탭(홈·내 계정·개인정보·탈퇴)을 같이 쓰고, 탭 끝의 **계정 만들기 ↗**는 별도 페이지로 넘어간다. **단독 화면**(`/signup/`, `/login/`, `/recover/`, `/delete/`, `/auth/confirm/`)은 탭 없이 가운데 카드만 보이고 머리글에 계정 홈 링크가 있다. 로그인 상태에 따라 달라지는 페이지(`/profile/`, `/privacy/`, `/login/`)와 상단 계정 메뉴는 세션을 읽는 동안 로딩 표시만 보여 주고, 로그인 양식이나 [로그인][회원가입] 버튼이 잠깐 보였다 바뀌지 않게 한다(`tests/service-tabs.test.mjs`).
+
 앱(Phase 2A `cloud:auth-open-web`)이 열 수 있는 경로는 `/signup/`, `/recover/`, `/delete/` 세 개다.
 **웹 세션은 앱으로 넘기지 않는다.** 모든 완료 화면은 "ClassTime 프로그램으로 돌아가 로그인" 안내로 끝난다.
 

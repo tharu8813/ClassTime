@@ -15,12 +15,12 @@
   <script src="./assets/config.js"></script>
   <script type="module" src="./assets/js/pages/home.mjs"></script>
 </head>
-<body>
+<body class="console-page">
   <a class="skip-link" href="#main">본문 바로가기</a>
   <header class="acct-header">
     <div class="inner">
       <a class="brand" href="./"><img src="./assets/classtime.svg" width="28" height="28" alt="">ClassTime <small>계정</small></a>
-      <nav aria-label="계정 메뉴">
+      <nav class="acct-header-links" aria-label="사이트">
         <a data-link="home" href="https://tharu8813.github.io/ClassTime/">ClassTime 홈페이지</a>
       </nav>
       <div class="site-account" data-site-account aria-label="계정"></div>
@@ -29,11 +29,9 @@
   <nav class="acct-tabs" aria-label="계정 서비스">
     <div class="inner">
       <a class="acct-tab" href="./" aria-current="page">홈</a>
-      <a class="acct-tab" href="./signup/">계정 만들기</a>
-      <a class="acct-tab" href="./recover/">비밀번호 재설정</a>
       <a class="acct-tab" href="./profile/">내 계정</a>
       <a class="acct-tab" href="./privacy/">개인정보·탈퇴</a>
-      <a class="acct-tab" href="./delete/">계정 삭제 요청</a>
+      <a class="acct-tab acct-tab-out" href="./signup/" data-separate-page>계정 만들기 <span aria-hidden="true">↗</span></a>
     </div>
   </nav>
   <div class="mode-banner" role="note" data-mode-banner hidden></div>
@@ -44,22 +42,33 @@
       <p data-page-error-text></p>
       <p class="muted">잠시 후 새로 고침해 보세요. 문제가 계속되면 <a href="https://github.com/tharu8813/ClassTime/issues">문제 신고</a>로 알려 주세요.</p>
     </section>
-    <section class="stack" data-view="home" data-title="ClassTime 계정" aria-labelledby="home-title">
-      <p class="eyebrow">ClassTime Account</p>
-      <h1 class="title" id="home-title">ClassTime 계정</h1>
-      <p class="lead">온라인 수업 참여·동기화에 쓰는 계정을 만들고 관리합니다. 수업 파일(.classtime)을 여는 비밀번호와는 다른 계정입니다. 계정이 없어도 ClassTime의 오프라인 기능은 그대로 쓸 수 있습니다.</p>
+    <section class="stack-lg" data-view="home" data-title="ClassTime 계정" aria-labelledby="home-title">
+      <header class="home-hero">
+        <p class="eyebrow">ClassTime 계정</p>
+        <h1 class="title" id="home-title">계정 관리</h1>
+        <p class="lead">온라인 강의 참여와 코드 동기화에 쓰는 계정입니다. 수업 파일(.classtime) 비밀번호와는 다르며, 계정 없이도 오프라인 기능은 그대로 쓸 수 있습니다.</p>
+      </header>
+      <section class="home-group" aria-labelledby="group-signed-in">
+        <h2 class="group-title" id="group-signed-in">로그인한 뒤</h2>
+        <nav class="tiles" aria-labelledby="group-signed-in">
+          <a class="tile" href="profile/"><b>내 계정</b><span>표시 이름, 이메일·비밀번호, 로그인된 기기를 관리합니다.</span></a>
+          <a class="tile" href="privacy/"><b>개인정보·탈퇴</b><span>내 데이터를 내려받고 요청 상태를 확인하거나 탈퇴를 신청합니다.</span></a>
+          <a class="tile" href="support/"><b>고객지원</b><span>문의를 남기고 답변을 확인합니다.</span></a>
+        </nav>
+      </section>
+      <section class="home-group" aria-labelledby="group-signed-out">
+        <h2 class="group-title" id="group-signed-out">계정이 없거나 로그인할 수 없을 때</h2>
+        <nav class="tiles" aria-labelledby="group-signed-out">
+          <a class="tile tile-accent" href="signup/"><b>계정 만들기 <span aria-hidden="true">↗</span></b><span>이메일로 가입하고 메일함에서 확인합니다.</span></a>
+          <a class="tile" href="recover/"><b>비밀번호 재설정</b><span>비밀번호를 잊었을 때 재설정 메일을 받습니다.</span></a>
+          <a class="tile" href="delete/"><b>계정 삭제 빠른 요청</b><span>로그인 화면 없이 본인 확인 후 삭제 요청을 접수합니다.</span></a>
+          <a class="tile" href="teacher/" data-teacher-preview hidden><b>교사 승인 신청 (미리보기)</b><span>교사 신청 및 승인 상태를 확인합니다.</span></a>
+        </nav>
+      </section>
       <div class="notice info" role="note" data-free-launch-banner>
         <strong>비공개 교육 운영 안내</strong>
-        ClassTime 2.0은 승인된 학생 대상 비공개 교육 운영을 목표로 안정화 중입니다. 일반 공개 서비스와 구독·결제는 보류합니다. 오프라인 수업 파일(.classtime/.classworkspace)은 로그인 없이 이용할 수 있습니다.
+        ClassTime 2.0은 승인된 학생 대상 비공개 교육 운영을 목표로 안정화 중입니다. 일반 공개 서비스와 구독·결제는 보류합니다.
       </div>
-      <nav class="tiles" aria-label="계정 작업">
-        <a class="tile" href="signup/"><b>계정 만들기</b><span>이메일로 가입하고 메일함에서 확인합니다.</span></a>
-        <a class="tile" href="teacher/" data-teacher-preview hidden><b>교사 승인 신청 (미리보기)</b><span>교사 신청 및 승인 상태를 확인합니다.</span></a>
-        <a class="tile" href="recover/"><b>비밀번호 재설정</b><span>비밀번호를 잊었을 때 재설정 메일을 받습니다.</span></a>
-        <a class="tile" href="profile/"><b>프로필·기기 세션 관리</b><span>표시 이름, 이메일·비밀번호 변경과 로그인된 기기를 관리합니다.</span></a>
-        <a class="tile" href="privacy/"><b>개인정보·회원 탈퇴</b><span>내 정보 요약 확인·내보내기 및 회원 탈퇴를 요청합니다.</span></a>
-        <a class="tile" href="delete/"><b>계정 삭제 빠른 요청</b><span>본인 확인 후 계정 삭제 요청을 접수합니다.</span></a>
-      </nav>
       <section class="card stack" id="policies" aria-labelledby="policies-title">
         <h2 id="policies-title">이용약관·개인정보 처리방침</h2>
         <p class="notice warn"><strong>준비 중</strong>문구는 운영 정책이 확정된 뒤 이 자리에 게시됩니다. 확정 전에는 실제 가입을 받지 않습니다.</p>

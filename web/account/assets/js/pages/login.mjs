@@ -33,8 +33,10 @@ async function main() {
     showView('done');
   };
 
+  // Loading view first, then the form only when no website session exists (no flash of the form).
   const resumed = await auth.getSessionInfo?.();
   if (resumed?.signedIn) { done(resumed.email); return; }
+  showView('signin', { focus: false });
 
   form.addEventListener('submit', async event => {
     event.preventDefault();

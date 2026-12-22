@@ -28,3 +28,7 @@
 @media (forced-colors: active) {
   .sa-menu, .sa-chip, .site-account .sa-btn { border: 1px solid CanvasText; }
 }
+/* While the session is being read: an empty spot of the signed-in chip's size, so the header does not
+   flash [로그인][회원가입] before switching to the account chip. */
+.site-account .sa-pending { display: inline-block; width: 7.5rem; height: 2.4rem; border-radius: 999px; background: #ffffff12; }
+@media (max-width: 720px) { .site-account .sa-pending { width: 2.4rem; } }

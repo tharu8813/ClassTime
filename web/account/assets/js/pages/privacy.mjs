@@ -22,38 +22,53 @@ const STATUS_KO = {
   withdrawn: '철회됨',
 };
 
-function renderSummary(listEl, data) {
-  listEl.innerHTML = '';
-  const summary = data?.dataSummary || {};
-  const rows = [
-    `표시 이름: ${data?.account?.displayName || '-'}`,
-    `소유 워크스페이스: ${summary.ownedWorkspaceCount ?? 0}개`,
-    `수강 이력: ${summary.enrollmentCount ?? 0}건`,
-    `온라인 제출: ${summary.submissionCount ?? 0}건`,
-    `클라우드 저장 객체: ${summary.storageObjectCount ?? 0}개 (${summary.storageTotalBytes ?? 0} bytes)`,
-  ];
-  for (const text of rows) {
-    const li = document.createElement('li');
-    li.textContent = text;
-    listEl.append(li);
-  }
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)} GB`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)} KB`;
+  return `${n} B`;
 }
 
+function dataRow(label, value, extra) {
+  const li = document.createElement('li');
+  const name = document.createElement('span');
+  name.textContent = label;
+  const strong = document.createElement('strong');
+  strong.textContent = value;
+  li.append(name, strong);
+  if (extra) li.append(extra);
+  return li;
+}
+
+function renderSummary(listEl, data) {
+  const summary = data?.dataSummary || {};
+  listEl.replaceChildren(
+    dataRow('표시 이름', data?.account?.displayName || '-'),
+    dataRow('소유 워크스페이스', `${summary.ownedWorkspaceCount ?? 0}개`),
+    dataRow('수강 이력', `${summary.enrollmentCount ?? 0}건`),
+    dataRow('온라인 제출', `${summary.submissionCount ?? 0}건`),
+    dataRow('클라우드 저장', `${summary.storageObjectCount ?? 0}개 · ${formatBytes(summary.storageTotalBytes)}`),
+  );
+}
+
+const KIND_KO = { access: '열람', correction: '정정', deletion: '탈퇴(삭제)', restriction: '처리 제한', withdrawal: '동의 철회' };
+
 function renderRequests(listEl, items) {
-  listEl.innerHTML = '';
   if (!Array.isArray(items) || items.length === 0) {
     const li = document.createElement('li');
-    li.textContent = '접수된 개인정보 요청이 없습니다.';
-    listEl.append(li);
+    li.className = 'data-empty';
+    li.textContent = '접수된 요청이 없습니다.';
+    listEl.replaceChildren(li);
     return;
   }
-  for (const req of items) {
-    const li = document.createElement('li');
+  listEl.replaceChildren(...items.map(req => {
     const when = req.createdAt ? new Date(req.createdAt).toLocaleString('ko-KR') : '-';
-    const status = STATUS_KO[req.status] || req.status;
-    li.textContent = `${when} · ${req.kind} · 상태: ${status}`;
-    listEl.append(li);
-  }
+    const badge = document.createElement('span');
+    badge.className = `badge${req.status === 'completed' ? ' badge-ok' : ''}`;
+    badge.textContent = STATUS_KO[req.status] || req.status;
+    return dataRow(`${KIND_KO[req.kind] || req.kind} 요청 · ${when}`, '', badge);
+  }));
 }
 
 function downloadJson(payload) {
@@ -137,12 +152,16 @@ async function main() {
       else if (result.error) showFormAlert(signinForm, result.error.message);
       return;
     }
-    currentEmail = result.email;
     signinForm.reset();
-    $('[data-signed-in-email]').textContent = maskEmail(currentEmail);
-    showView('manage');
-    await refreshPrivacyState();
+    await enterManage(result.email);
   });
+
+  async function enterManage(email, { focus = true } = {}) {
+    currentEmail = email;
+    $('[data-signed-in-email]').textContent = maskEmail(currentEmail);
+    showView('manage', { focus });
+    await refreshPrivacyState();
+  }
 
   $('#privacy-signout-btn').addEventListener('click', async () => {
     await auth.signOut();
@@ -197,14 +216,10 @@ async function main() {
     showView('received');
   });
 
-  // Already signed in on the website: skip the sign-in form.
+  // Loading view first; the sign-in form appears only when there is no website session (no flash).
   const resumed = await auth.getSessionInfo?.();
-  if (resumed?.signedIn) {
-    currentEmail = resumed.email;
-    $('[data-signed-in-email]').textContent = maskEmail(currentEmail);
-    showView('manage');
-    await refreshPrivacyState();
-  }
+  if (resumed?.signedIn) await enterManage(resumed.email, { focus: false });
+  else showView('signin', { focus: false });
 }
 
 main();

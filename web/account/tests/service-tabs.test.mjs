@@ -6,19 +6,33 @@ import path from 'node:path';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = rel => readFileSync(path.join(root, rel), 'utf8');
-const PAGES = ['', 'signup/', 'recover/', 'profile/', 'privacy/', 'delete/'];
+// 계정 관리 화면(홈·내 계정·개인정보·탈퇴)은 같은 탭 줄을 쓰고, 계정 만들기는 탭에서 별도 페이지로 넘어간다.
+const CONSOLE_PAGES = ['', 'profile/', 'privacy/'];
+// 계정 만들기·로그인·재설정·삭제 요청·메일 링크는 탭 없는 단독 페이지다.
+const AUTH_PAGES = ['signup/', 'login/', 'recover/', 'delete/', 'auth/confirm/'];
 
-test('계정 서비스 페이지마다 같은 탭 줄이 있고 현재 페이지만 표시된다', () => {
-  for (const page of PAGES) {
+test('계정 관리 화면마다 같은 탭 줄이 있고 현재 페이지만 표시된다', () => {
+  for (const page of CONSOLE_PAGES) {
     const html = read(path.join(page, 'index.html'));
     const nav = html.match(/<nav class="acct-tabs" aria-label="계정 서비스">([\s\S]*?)<\/nav>/);
     assert.ok(nav, `${page || '/'}: 탭 줄`);
+    const up = page ? '../' : './';
     const links = [...nav[1].matchAll(/<a class="acct-tab" href="([^"]+)"( aria-current="page")?>/g)];
-    assert.equal(links.length, PAGES.length, `${page || '/'}: 탭 개수`);
+    assert.deepEqual(links.map(l => l[1]), CONSOLE_PAGES.map(p => up + p), `${page || '/'}: 탭 순서`);
     const current = links.filter(link => link[2]);
     assert.equal(current.length, 1, `${page || '/'}: 현재 탭 하나`);
-    const up = page ? '../' : './';
     assert.equal(current[0][1], up + page, `${page || '/'}: 현재 탭이 이 페이지`);
+    assert.match(nav[1], new RegExp(`<a class="acct-tab acct-tab-out" href="${up.replace(/\./g, '\\.')}signup/" data-separate-page>계정 만들기`), `${page || '/'}: 계정 만들기 탭`);
+  }
+});
+
+test('계정 만들기 등 단독 페이지에는 탭 줄이 없고 계정 홈으로 돌아가는 링크가 있다', () => {
+  for (const page of AUTH_PAGES) {
+    const html = read(path.join(page, 'index.html'));
+    assert.doesNotMatch(html, /class="acct-tabs"/, page);
+    assert.match(html, /<body class="auth-page">/, page);
+    const up = page.split('/').filter(Boolean).map(() => '../').join('');
+    assert.ok(html.includes(`<a href="${up}">계정 홈</a>`), `${page}: 계정 홈 링크`);
   }
 });
 
@@ -39,4 +53,29 @@ test('예전 앱이 여는 /account/… 경로는 실제 페이지로 넘어간�
   assert.equal(map['/account/signup'], '/signup/ 301');
   assert.equal(map['/account/recover'], '/recover/ 301');
   assert.equal(map['/account'], '/ 301');
+});
+
+// 회귀: 로그인한 사용자가 계정 페이지를 열면 로그인 양식이 잠깐 보였다가 계정 화면으로 바뀌던 문제.
+// 세션을 읽기 전에는 로딩 화면만 보이고, 로그인 양식은 처음부터 숨겨져 있어야 한다.
+test('세션에 따라 달라지는 페이지는 로딩 화면으로 시작하고 로그인 양식을 숨겨 둔다', () => {
+  for (const page of ['profile/', 'privacy/', 'login/']) {
+    const html = read(path.join(page, 'index.html'));
+    const views = [...html.matchAll(/<(?:section|div)\b[^>]*\sdata-view="([^"]+)"[^>]*>/g)];
+    assert.equal(views[0][1], 'loading', `${page}: 첫 화면은 로딩`);
+    assert.doesNotMatch(views[0][0], /\shidden\b/, `${page}: 로딩 화면은 보인다`);
+    for (const [tag, name] of views.slice(1)) assert.match(tag, /\shidden\b/, `${page}: ${name} 화면은 처음에 숨김`);
+  }
+});
+
+test('상단 계정 메뉴는 로그인 상태를 읽는 동안 로그인·회원가입 버튼을 그리지 않는다', async () => {
+  const { renderPending } = await import('../assets/js/site-account.mjs');
+  const made = [];
+  const doc = { createElement: tag => { const el = { tag, className: '', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }; made.push(el); return el; } };
+  const slot = { dataset: {}, attrs: {}, children: [], setAttribute(k, v) { this.attrs[k] = v; }, replaceChildren(...c) { this.children = c; } };
+  renderPending(slot, doc);
+  assert.equal(slot.dataset.state, 'pending');
+  assert.equal(slot.attrs['aria-busy'], 'true');
+  assert.deepEqual(slot.children.map(c => c.className), ['sa-pending']);
+  const menu = read('../../site/assets/account-menu.mjs');
+  assert.match(menu, /if \(!sameSite\) \{ links\(root\); return; \}/, '같은 사이트에서는 링크를 먼저 그리지 않는다');
 });

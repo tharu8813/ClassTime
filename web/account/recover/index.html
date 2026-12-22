@@ -15,29 +15,20 @@
   <script src="../assets/config.js"></script>
   <script type="module" src="../assets/js/pages/recover.mjs"></script>
 </head>
-<body>
+<body class="auth-page">
   <a class="skip-link" href="#main">본문 바로가기</a>
   <header class="acct-header">
     <div class="inner">
       <a class="brand" href="../"><img src="../assets/classtime.svg" width="28" height="28" alt="">ClassTime <small>계정</small></a>
-      <nav aria-label="계정 메뉴">
+      <nav class="acct-header-links" aria-label="사이트">
+        <a href="../">계정 홈</a>
         <a data-link="home" href="https://tharu8813.github.io/ClassTime/">ClassTime 홈페이지</a>
       </nav>
       <div class="site-account" data-site-account aria-label="계정"></div>
     </div>
   </header>
-  <nav class="acct-tabs" aria-label="계정 서비스">
-    <div class="inner">
-      <a class="acct-tab" href="../">홈</a>
-      <a class="acct-tab" href="../signup/">계정 만들기</a>
-      <a class="acct-tab" href="../recover/" aria-current="page">비밀번호 재설정</a>
-      <a class="acct-tab" href="../profile/">내 계정</a>
-      <a class="acct-tab" href="../privacy/">개인정보·탈퇴</a>
-      <a class="acct-tab" href="../delete/">계정 삭제 요청</a>
-    </div>
-  </nav>
   <div class="mode-banner" role="note" data-mode-banner hidden></div>
-  <main id="main" class="acct-main">
+  <main id="main" class="acct-main auth-main">
     <section class="card stack" data-page-error hidden aria-labelledby="page-error-title">
       <div class="status-icon err" aria-hidden="true">!</div>
       <h1 class="title" id="page-error-title">페이지를 열 수 없습니다</h1>

@@ -203,13 +203,14 @@
         </div>
 
         <h3>구성 요소 상태</h3>
-        <div id="components-admin-list" class="ops-grid"></div>
+        <div id="components-admin-list" class="ops-grid ops-grid-wide"></div>
 
         <div class="ops-split">
           <div>
             <h3>장애</h3>
             <div id="incidents-admin-list" class="ops-stack"></div>
-            <h3>새 장애 등록</h3>
+            <details class="ops-disclosure">
+            <summary>새 장애 등록</summary>
             <form id="incident-form" class="ops-stack ops-card-sub">
               <div class="ops-row">
                 <div class="ops-field">
@@ -243,11 +244,13 @@
                 <button type="submit" class="ops-btn primary">장애 등록</button>
               </div>
             </form>
+            </details>
           </div>
           <div>
             <h3>서비스 공지</h3>
             <div id="announcements-admin-list" class="ops-stack"></div>
-            <h3>새 공지</h3>
+            <details class="ops-disclosure">
+            <summary>새 공지 작성</summary>
             <form id="announcement-form" class="ops-stack ops-card-sub">
               <div class="ops-row">
                 <div class="ops-field">
@@ -280,6 +283,7 @@
                 <button type="submit" class="ops-btn primary">공지 게시</button>
               </div>
             </form>
+            </details>
           </div>
         </div>
       </section>
