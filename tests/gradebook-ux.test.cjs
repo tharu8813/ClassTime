@@ -60,3 +60,17 @@ test('review loader coalesces only overlapping gradebook reads and handles remov
   assert.match(gradebookLoadMessage(new Error('워크스페이스를 먼저 열어 주세요.')), /먼저 열어/);
   assert.match(gradebookLoadMessage(new Error('DB read failed')), /불러오지 못했습니다/);
 });
+
+test('가져오기 보고는 파일 이름으로 구분하고 성적에 반영되지 않는 서명 키 변경 제출을 알린다', async () => {
+  const { gradebookImportReport } = await import('../src/shared/gradebook-ux.mjs');
+  const report = gradebookImportReport([
+    { filename: 'C:\\제출\\3반\\broken.classresult', error: '잘못된 파일' },
+    { id: 'a', filename: '1번.classresult', verificationStatus: 'verified', signature: 'key-changed' },
+    { id: 'b', filename: '2번.classresult', verificationStatus: 'verified', linkedStudent: 'teacher-made' },
+    { id: 'c', filename: '3번.classresult', verificationStatus: 'unavailable', verificationError: 'JDK 없음' }
+  ]);
+  assert.equal(report.details[0], 'broken.classresult: 잘못된 파일');
+  assert.match(report.details[1], /^1번\.classresult: .*공식 성적에 반영되지 않습니다/);
+  assert.match(report.details[2], /^2번\.classresult: 직접 등록/);
+  assert.equal(report.details[3], '3번.classresult: 등록 완료 · 재채점 필요: JDK 없음');
+});

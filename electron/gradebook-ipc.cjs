@@ -220,7 +220,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
               added.verificationStatus = 'pending-verification'; added.verificationError = error.message;
             }
           }
-          results.push(added);
+          results.push({ ...added, filename: require('node:path').basename(selected) });
         } catch (error) { results.push({ filename: selected, error: error.message }); }
         notifyVerification(event, { completed: results.length, total: Math.min(paths.length, 300) });
       }
