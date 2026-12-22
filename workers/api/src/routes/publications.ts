@@ -44,7 +44,7 @@ import { isoTimestamp } from '../db/upstream.ts';
 import { getWorkspaceDraft } from '../db/workspaces.ts';
 import { ApiError } from '../errors.ts';
 import { readJsonBody } from '../http/body.ts';
-import {
+import { CursorTimestamp,
   decodeCursor,
   encodeCursor,
   parseIfMatch,
@@ -75,7 +75,7 @@ import type { AppEnv } from '../context.ts';
 
 const SnapshotCursor = z.strictObject({ versionNumber: z.int().min(1) });
 const SnapshotCreateBody = z.strictObject({ lessonIds: z.array(Uuid).min(1).max(500).optional() });
-const EnrollmentListCursor = z.strictObject({ requestedAt: z.string(), id: Uuid });
+const EnrollmentListCursor = z.strictObject({ requestedAt: CursorTimestamp, id: Uuid });
 const EnrollmentStatusFilter = z.enum(ENROLLMENT_STATUSES);
 
 const MAX_JOIN_CODE_RETRIES = 5;

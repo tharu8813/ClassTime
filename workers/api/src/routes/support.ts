@@ -16,7 +16,7 @@ import {
 } from '../db/support.ts';
 import { ApiError } from '../errors.ts';
 import { readJsonBody } from '../http/body.ts';
-import { decodeCursor, encodeCursor, parsePageLimit, parseUuidParam } from '../http/headers.ts';
+import { CursorTimestamp, decodeCursor, encodeCursor, parsePageLimit, parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
@@ -25,7 +25,7 @@ import { waitUntilFor } from '../services/wait-until.ts';
 
 export const supportRoutes = new Hono<AppEnv>();
 
-const TicketCursor = z.strictObject({ updatedAt: z.string(), id: Uuid });
+const TicketCursor = z.strictObject({ updatedAt: CursorTimestamp, id: Uuid });
 
 /** POST /v1/support/tickets — create support ticket / bug report (authenticated user). */
 supportRoutes.post('/v1/support/tickets', requireAuth({ liveSession: true }), userRateLimit, async (c) => {

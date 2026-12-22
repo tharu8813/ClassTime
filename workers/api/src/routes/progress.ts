@@ -18,7 +18,7 @@ import {
 import { isoTimestamp } from '../db/upstream.ts';
 import { ApiError } from '../errors.ts';
 import { readJsonBody } from '../http/body.ts';
-import { decodeCursor, encodeCursor, parsePageLimit, parseUuidParam } from '../http/headers.ts';
+import { CursorTimestamp, decodeCursor, encodeCursor, parsePageLimit, parseUuidParam } from '../http/headers.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import { userRateLimit } from '../middleware/rate-limit.ts';
 import { parseIdempotencyKey, withIdempotency } from '../services/idempotency.ts';
@@ -40,7 +40,7 @@ import type { AppEnv } from '../context.ts';
  */
 export const progressRoutes = new Hono<AppEnv>();
 
-const VersionCursor = z.strictObject({ createdAt: z.string(), id: Uuid });
+const VersionCursor = z.strictObject({ createdAt: CursorTimestamp, id: Uuid });
 
 /** GET /v1/enrollments/:enrollmentId/progress — list all visible problems' progress for multi-device sync. */
 progressRoutes.get(
