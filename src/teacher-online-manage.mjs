@@ -113,8 +113,12 @@ export function renderOnlineManage(host, { ide, controller, context, monaco = nu
     pages.clear();
     clear(host);
   };
-  // The publish state for the menu badges, even before 게시 is opened.
-  Promise.resolve(context.publishClient?.getStatus?.(context.cloudWorkspaceId))
-    .then(res => { if (res?.ok) updated(res.publication); }).catch(() => {});
-  show(ONLINE_MANAGE_PAGES.includes(ide.settings?.activeView) ? ide.settings.activeView : ONLINE_MANAGE_PAGES[0]);
+  const first = ONLINE_MANAGE_PAGES.includes(ide.settings?.activeView) ? ide.settings.activeView : ONLINE_MANAGE_PAGES[0];
+  // The publish state for the menu badges, even before 게시 is opened. A 게시 or 학생 page reads it itself
+  // and reports it through onUpdated, so opening on one of those asks the server only once.
+  if (PAGES[first].kind !== 'publish') {
+    Promise.resolve(context.publishClient?.getStatus?.(context.cloudWorkspaceId))
+      .then(res => { if (res?.ok) updated(res.publication); }).catch(() => {});
+  }
+  show(first);
 }

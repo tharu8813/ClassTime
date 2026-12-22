@@ -448,3 +448,35 @@ test('로그인 만료·권한 없음·요청 과다는 게시와 채점 모두 
   // Issue-specific guidance still wins over the code.
   assert.equal(describePublishError({ code: 'forbidden', issue: 'read_only_account' }).title, '보기만 할 수 있는 계정입니다');
 });
+
+test('강의 운영을 게시 페이지로 열면 게시 상태를 한 번만 묻고, 다른 페이지로 열면 배지용으로 한 번 묻는다', async t => {
+  const W = '11111111-1111-4111-8111-111111111111';
+  const calls = [];
+  const publication = { workspaceId: W, status: 'published', isLive: true, joinEnabled: true, pendingStudents: 2, activeJoinCode: null };
+  installDom(t, async channel => {
+    calls.push(channel);
+    if (channel === 'cloud:publish-status') return { ok: true, publication };
+    if (channel === 'cloud:publish-validate') return { ok: true, valid: true, issues: [], summary: {} };
+    if (channel === 'cloud:grading-list-announcements') return { ok: true, items: [] };
+    return { ok: false, error: { code: 'not_found' } };
+  });
+  global.window.classTime.onCloudGradingEvent = () => () => {};
+  const { createCloudPublishClient } = await import('../src/shared/cloud-publish-client.mjs');
+  const { createCloudGradingClient } = await import('../src/shared/cloud-grading-client.mjs');
+  const { renderOnlineManage } = await import('../src/teacher-online-manage.mjs');
+  const open = async activeView => {
+    calls.length = 0;
+    const reported = [];
+    const controller = {};
+    renderOnlineManage(new Element('div'), { ide: { settings: { activeView }, showView() {} }, controller,
+      context: { cloudWorkspaceId: W, workspace: null, publication: null, publishClient: createCloudPublishClient(), gradingClient: createCloudGradingClient() },
+      onPublication: pub => reported.push(pub.pendingStudents) });
+    await flush(20);
+    controller.dispose();
+    return reported;
+  };
+  assert.deepEqual(await open('online-publish'), [2]);
+  assert.equal(calls.filter(c => c === 'cloud:publish-status').length, 1);
+  assert.deepEqual(await open('online-notices'), [2]);
+  assert.equal(calls.filter(c => c === 'cloud:publish-status').length, 1);
+});
