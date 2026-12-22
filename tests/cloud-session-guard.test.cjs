@@ -35,13 +35,14 @@ function harness({ working = true, initial = signedIn('a@example.test', 1), conf
   const clock = { now: 1_000_000 };
   const options = {
     role: 'teacher',
+    initialAccount: initial,
     isWorking: () => working,
     onRevoked: reason => events.push(['revoked', reason?.code]),
     onSwitched: account => events.push(['switched', account.email]),
     onResumed: account => events.push(['resumed', account.email]),
     onSignedOut: () => events.push(['signedOut']),
     subscribe: fn => { listeners.push(fn); return () => listeners.splice(listeners.indexOf(fn), 1); },
-    invoke: async channel => { calls.push(channel); return channel === 'cloud:auth-check' ? checkResult : initial; },
+    invoke: async channel => { calls.push(channel); return channel === 'cloud:auth-check' ? checkResult : null; },
     confirm: async (message, label, opts) => { calls.push(['confirm', message, label, opts?.detail]); return confirmResult; },
     openLogin: async ({ role }) => { calls.push(['login', role]); },
     target, now: () => clock.now
@@ -92,11 +93,12 @@ test('no notice when nothing online is open, and the user signing out here is no
   assert.equal(local.calls.filter(call => call[0] === 'confirm').length, 0);
 });
 
-test('focusing the window re-checks the session at most once a minute and applies the answer', async () => {
+test('no start-up request; focusing the window re-checks the session at most once a minute and applies the answer', async () => {
   const { watchCloudSession, FOCUS_CHECK_INTERVAL_MS } = await import('../src/shared/cloud-session-guard.mjs');
   const h = harness({ confirmResult: false });
   watchCloudSession(h.options);
   await tick();
+  assert.ok(!h.calls.includes('cloud:auth-state'), 'no extra request at start-up');
   h.setCheck(signedIn('a@example.test', 1));
   h.focus.forEach(fn => fn());
   h.focus.forEach(fn => fn());

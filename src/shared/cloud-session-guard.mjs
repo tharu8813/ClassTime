@@ -20,7 +20,8 @@ export function classifyAccountChange(previous, next, { lastSignedInKey = null }
   if (!next || typeof next !== 'object' || next.configured === false) return null;
   const was = Boolean(previous?.signedIn), is = Boolean(next.signedIn);
   if (was && !is) return next.reason?.code ? 'revoked' : 'signedOut';
-  if (!is) return null;
+  // Not seeded yet: a reason is only set when a session of this run ended (auth.cjs dropSession), so it still counts.
+  if (!is) return !previous && next.reason?.code ? 'revoked' : null;
   const nextKey = keyOf(next);
   if (was) {
     // Same login refreshed (token rotation, profile) keeps its generation. A new sign-in with a new address is a switch.
@@ -39,7 +40,7 @@ export const REVOKED_NOTICE = '작업 내용은 이 PC에 그대로 저장되어
  * isWorking(): true while an online lecture is open (the notice is shown only then).
  * Returns a dispose function.
  */
-export function watchCloudSession({ role = null, isWorking = () => false, onRevoked, onSwitched, onResumed, onSignedOut,
+export function watchCloudSession({ role = null, initialAccount = null, isWorking = () => false, onRevoked, onSwitched, onResumed, onSignedOut,
   subscribe = callback => (typeof api.onCloudChange === 'function' ? api.onCloudChange(callback) : () => {}),
   invoke = (channel, payload) => api.invoke(channel, payload), confirm = confirmAction, openLogin = openLoginScreen,
   target = globalThis.window, now = Date.now } = {}) {
@@ -67,14 +68,14 @@ export function watchCloudSession({ role = null, isWorking = () => false, onRevo
     else if (change === 'resumed') call(onResumed, next);
   }
 
+  // No start-up request of its own: the state is seeded by initialAccount or the first broadcast (the main
+  // process broadcasts on restore and profile load), and the first known state is never treated as a change.
+  if (initialAccount?.signedIn !== undefined) { account = initialAccount; if (account.signedIn) lastSignedInKey = keyOf(account); }
   const stop = subscribe(payload => { if (payload?.account) apply(payload.account); });
-  Promise.resolve().then(() => invoke('cloud:auth-state')).then(state => {
-    // Seed only: the first known state is not a change.
-    if (!disposed && state && !account) { account = state; if (state.signedIn) lastSignedInKey = keyOf(state); }
-  }).catch(() => {});
 
   const onFocus = () => {
-    if (disposed || !account?.signedIn || now() - lastFocusCheck < FOCUS_CHECK_INTERVAL_MS) return;
+    // Unknown yet (no broadcast so far) is checked too: the answer seeds the state.
+    if (disposed || (account && !account.signedIn) || now() - lastFocusCheck < FOCUS_CHECK_INTERVAL_MS) return;
     lastFocusCheck = now();
     Promise.resolve().then(() => invoke('cloud:auth-check')).then(state => { if (state?.configured !== undefined) apply(state); }).catch(() => {});
   };
