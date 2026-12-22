@@ -254,7 +254,7 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
       select([['name', '이름 순'], ['progress', '진행률 높은 순'], ['pending', '채점 대기 많은 순'], ['recent', '최근 접속 순']], state.filters.sort, v => filter('sort', v), '정렬'),
       pauseButton());
     wrap.append(bar);
-    if (!state.overview) { wrap.append(loadingState('학습 현황을 불러오는 중…')); return wrap; }
+    if (!state.overview) { wrap.append(loadingState('학습 현황을 불러오는 중…', { shape: 'table' })); return wrap; }
     const all = state.overview.items, online = all.filter(row => row.online).length;
     const pending = all.reduce((sum, row) => sum + (row.pendingReviewProblems || 0), 0);
     wrap.append(el('p', 'small-muted', `학생 ${all.length}명 중 ${online}명 접속 중${pending ? ` · 채점 대기 ${pending}문제` : ''} · ${state.paused ? `자동 갱신 멈춤 (${clock(state.overview.serverTime)} 기준)` : `${clock(state.overview.serverTime)} 기준, ${LIVE_POLL_MS / 1000}초마다 갱신`}`));
@@ -300,7 +300,7 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
       node.append(el('p', 'small-muted', `${formatDateTime(item.draftUpdatedAt)}에 저장된 코드${state.paused ? ' · 자동 갱신 멈춤' : ''}`));
     }
     const code = past ? past.code : state.code;
-    if (!code) { node.append(loadingState('코드를 불러오는 중…')); return node; }
+    if (!code) { node.append(loadingState('코드를 불러오는 중…', { shape: 'code' })); return node; }
     if (code.error) {
       const info = describeGradingError(code.error);
       node.append(emptyState(info.title, info.message, past ? null : action('다시 시도', async () => { state.codeKey = null; state.code = null; rerender(); await loadProblem(); rerender(); }, 'button', 'refresh')));

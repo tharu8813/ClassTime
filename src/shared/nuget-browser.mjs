@@ -1,4 +1,5 @@
 import { api, el, action, labeled, clear, createDialog, closeDialog } from './dom.mjs';
+import { skeleton } from './skeleton.mjs';
 
 export function chooseNugetPackage(existing = []) {
   return new Promise(resolve => {
@@ -43,12 +44,12 @@ export function chooseNugetPackage(existing = []) {
       if (!activeQuery) { status.textContent = '검색어를 입력하세요.'; return; }
       const ticket = ++request;
       submit.disabled = more.disabled = true; more.hidden = true;
-      status.textContent = 'NuGet.org에서 검색 중…';
-      clear(results);
+      status.textContent = '';
+      results.replaceChildren(skeleton('NuGet.org에서 검색 중…'));
       try {
         const data = await api.invoke('workspace:nuget-search', { query: activeQuery, prerelease: activePrerelease, skip: offset });
         if (done || ticket !== request) return;
-        skip = offset;
+        skip = offset; clear(results);
         status.textContent = data.packages.length ? '패키지와 버전을 선택하세요.' : '검색 결과가 없습니다.';
         for (const pkg of data.packages) {
           const card = el('section', 'nuget-search-result');
@@ -62,7 +63,9 @@ export function chooseNugetPackage(existing = []) {
         }
         more.hidden = !data.hasMore;
       } catch (err) {
-        if (!done && ticket === request) status.textContent = '온라인 검색에 실패했습니다. 다시 검색하거나 아래에서 직접 입력하세요. (' + (err?.message || '연결 오류') + ')';
+        if (done || ticket !== request) return;
+        clear(results);
+        status.textContent = '온라인 검색에 실패했습니다. 다시 검색하거나 아래에서 직접 입력하세요. (' + (err?.message || '연결 오류') + ')';
       } finally {
         if (!done && ticket === request) submit.disabled = more.disabled = false;
       }

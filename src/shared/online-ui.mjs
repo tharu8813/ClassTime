@@ -3,6 +3,7 @@
 // one list/empty/loading look. Behaviour and data stay in the screens that use them.
 import { el, action, clear, createDialog } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
+import { skeleton } from './skeleton.mjs';
 
 // The status helpers return short tone names; the stylesheet knows these four colours.
 const TONE_CLASS = Object.freeze({ ok: 'success', success: 'success', err: 'danger', error: 'danger', danger: 'danger', warn: 'warn', warning: 'warn', info: 'blue', blue: 'blue' });
@@ -85,12 +86,8 @@ export function emptyState(title, detail = '', ...actions) {
   return box;
 }
 
-export function loadingState(text = '불러오는 중…') {
-  const box = el('div', 'online-empty online-loading');
-  box.setAttribute('role', 'status');
-  const spinner = el('span', 'online-spinner'); spinner.setAttribute('aria-hidden', 'true');
-  box.append(spinner, el('p', 'small-muted', text));
-  return box;
+export function loadingState(text = '불러오는 중…', options) {
+  return skeleton(text, options);
 }
 
 /** A titled block inside a dialog body. `tools` sit at the right end of the title line. */

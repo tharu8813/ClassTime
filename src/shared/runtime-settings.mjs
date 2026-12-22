@@ -1,5 +1,6 @@
 import { api, el, action, clear, badge, toast } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
+import { skeletonText } from './skeleton.mjs';
 
 // "실행 환경" and "실행 환경 팩" of the app settings dialog (docs/RUNTIME_DESIGN.md §4.1, R6), and the
 // teacher's quick pack view in the activity bar. Install / import / activate / verify / remove ClassTime's
@@ -98,7 +99,8 @@ function jobRunner(progress, onError, after, onStart = () => {}) {
 export function renderRuntimeSettings(section, { onError = error => toast(error.message, 'error') } = {}) {
   const overview = el('div', 'settings-card runtime-overview');
   const chips = el('div', 'runtime-chips');
-  const storeLine = el('div', 'runtime-store'), storePath = el('span', 'settings-path', '확인하고 있습니다…');
+  const storeLine = el('div', 'runtime-store'), storePath = el('span', 'settings-path');
+  storePath.append(skeletonText('확인하고 있습니다…', 'long'));
   storeLine.append(el('span', 'small-muted', '전용 저장소'), storePath, action('이 PC 다시 검색', () => load(true), 'button subtle compact', 'refresh'));
   const scanStatus = el('p', 'small-muted runtime-scan-status', '실행 환경 검사 중…'); scanStatus.setAttribute('role', 'status');
   overview.append(el('p', 'small-muted', '수업에 필요한 언어만 설치하세요. ClassTime 전용 실행 환경은 PC의 PATH·레지스트리를 바꾸지 않습니다. 공식 배포본 내려받기에는 인터넷이 필요합니다.'), chips, scanStatus, storeLine,

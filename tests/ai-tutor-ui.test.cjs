@@ -27,6 +27,9 @@ class Element extends EventTarget {
       contains: name => classes().has(name)
     };
   }
+  // Like the browser: setting the text drops the child nodes.
+  get textContent() { return this.ownText; }
+  set textContent(value) { this.ownText = value; this.children = []; }
   append(...children) {
     for (const child of children) {
       if (child?.parentElement) child.parentElement.children = child.parentElement.children.filter(item => item !== child);

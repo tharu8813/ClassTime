@@ -2,6 +2,7 @@ import { renderDbRecovery } from './db-recovery.mjs';
 import { api, el, action, iconButton, clear, toast, confirmAction } from './dom.mjs';
 import { svgIcon } from './icons.mjs';
 import { parseClipboardTable, mapPastedRows, validateDatabase } from './db-data.mjs';
+import { skeleton } from './skeleton.mjs';
 
 // Teacher's DB editor for a competition problem (docs/COMPETITION_DESIGN.md §4, C3):
 // table-definition SQL → structure from the real server → table data (Excel paste / .xlsx).
@@ -61,7 +62,7 @@ export function openDbDesigner({ database, changed, onClose = () => {} }) {
   editor.addEventListener('input', () => { database.schema = editor.value; save(); });
   const schemaMessages = el('div', 'db-messages'), structureView = el('div', 'db-structure');
   const inspect = action('구조 확인 (이 PC의 DB 서버에서 실행해 보기)', async () => {
-    inspect.disabled = true; clear(schemaMessages); schemaMessages.append(el('p', 'small-muted', '확인 중…'));
+    inspect.disabled = true; clear(schemaMessages); schemaMessages.append(skeleton('구조를 확인하는 중…', { rows: 2 }));
     try {
       const result = await api.invoke('db:inspect', { engine, schema: editor.value });
       clear(schemaMessages);

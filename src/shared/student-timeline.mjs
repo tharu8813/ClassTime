@@ -2,6 +2,7 @@ import { bindContextMenu, menuAction, buttonMenuAction, buttonMenuActions, copyM
 import { el, action, clear, formatWhen, iconButton } from './dom.mjs';
 import { monacoLanguageId } from './editor-style.mjs';
 import { svgIcon } from './icons.mjs';
+import { skeletonText } from './skeleton.mjs';
 
 const labels = { code: '코드 저장', run: '실행', check: '정답 확인', practice: '연습 확인', ai: 'AI 질문' };
 const icons = { code: 'save', run: 'play', check: 'check', practice: 'checkCircle', ai: 'sparkle' };
@@ -63,7 +64,8 @@ export function renderStudentTimeline(host, load, { monaco, language } = {}) {
   }, 'button subtle compact timeline-play');
   const position = el('span', 'timeline-position');
   const state = el('div', 'timeline-state');
-  const summary = el('p', 'timeline-state-message', '학습 기록을 불러오는 중입니다.');
+  const summary = el('p', 'timeline-state-message');
+  summary.append(skeletonText('학습 기록을 불러오는 중입니다.', 'long'));
   summary.setAttribute('role', 'status');
   const retry = action('다시 불러오기', () => refresh(), 'button subtle compact', 'refresh');
   retry.hidden = true;

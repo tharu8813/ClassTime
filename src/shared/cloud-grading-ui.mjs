@@ -378,7 +378,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       clear(listHost);
       selectAll = null;
       if (!state.rows.length) {
-        if (state.loading) listHost.append(loadingState('제출을 불러오는 중…'));
+        if (state.loading) listHost.append(loadingState('제출을 불러오는 중…', { shape: 'table', columns: 6 }));
         else if (state.listError) listHost.append(emptyState('제출 목록을 불러오지 못했습니다.', '', action('다시 시도', () => { ui.clearError(); return loadSubmissions(); }, 'button', 'refresh')));
         else if (filtered()) listHost.append(emptyState('조건에 맞는 제출이 없습니다.', '', action('검색 조건 지우기', () => { Object.assign(state.filters, { search: '', status: '', problemId: '' }); renderBody(); return loadSubmissions(); }, 'button')));
         else listHost.append(emptyState('아직 제출이 없습니다.', '학생이 답안을 제출하면 여기에 나타납니다.'));
@@ -536,7 +536,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
     function renderCode() {
       if (closed || !codeHost) return;
       clear(codeHost);
-      if (!state.code) { codeHost.append(loadingState('제출한 코드를 불러오는 중…')); return; }
+      if (!state.code) { codeHost.append(loadingState('제출한 코드를 불러오는 중…', { shape: 'code' })); return; }
       if (state.code.error) {
         const info = describeGradingError(state.code.error);
         codeHost.append(emptyState(info.title, info.message, action('다시 시도', () => { ui.clearError(); return loadCode(state.detailId); }, 'button', 'refresh')));
@@ -753,7 +753,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       if (!detail) {
         sideHost.append(state.detailError
           ? emptyState('점수와 피드백을 불러오지 못했습니다.', '', action('다시 시도', () => { ui.clearError(); state.detailError = false; renderSide(); return refreshDetail(); }, 'button', 'refresh'))
-          : loadingState('점수와 피드백을 불러오는 중…'));
+          : loadingState('점수와 피드백을 불러오는 중…', { shape: 'text', rows: 6 }));
         return;
       }
       const draft = draftFor(state.detailId);
@@ -778,7 +778,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       if (!book) {
         body.append(state.gradebookError
           ? emptyState('성적표를 불러오지 못했습니다.', '', action('다시 시도', () => { ui.clearError(); state.gradebookError = false; renderBody(); return loadGradebook(); }, 'button', 'refresh'))
-          : loadingState('성적표를 불러오는 중…'));
+          : loadingState('성적표를 불러오는 중…', { shape: 'dashboard' }));
         return;
       }
       const s = book.stats || {};

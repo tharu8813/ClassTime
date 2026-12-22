@@ -1,5 +1,6 @@
 import { api, action, clear, el, labeled, showError, createDialog, removeDialog } from './dom.mjs';
 import { applyIdeChrome, readIdeSettings, writeIdeSettings } from './ide-settings.mjs';
+import { skeletonText } from './skeleton.mjs';
 
 const roles = {
   student: {
@@ -170,7 +171,7 @@ export function openStartupWizard(role, { firstRun = false } = {}) {
         inspecting = true;
         retry.hidden = true; retry.disabled = true;
         list.hidden = true; clear(list);
-        status.textContent = '이 PC의 실행 환경을 확인하고 있습니다…';
+        status.replaceChildren(skeletonText('이 PC의 실행 환경을 확인하고 있습니다…', 'long'));
         try {
           const result = await api.invoke('toolchain:overview', { refresh });
           if (!current()) return;

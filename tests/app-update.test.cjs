@@ -150,6 +150,7 @@ class FakeElement extends EventTarget {
   }
   append(...nodes) { this.children.push(...nodes); }
   prepend(...nodes) { this.children.unshift(...nodes); }
+  replaceChildren(...nodes) { this.children = nodes; }
   setAttribute() {}
   removeAttribute() {}
 }

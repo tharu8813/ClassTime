@@ -24,7 +24,7 @@ export function renderOnlineEnrollmentSection(host, {
   let cached = false;
   let updatedAt = null;
   // Until the first answer arrives the list is unknown, not empty.
-  let loaded = false, listError = '', openingId = null;
+  let loaded = false, listError = '', openingId = null, joining = false;
 
   const section = el('section', 'student-online-section');
   const header = el('div', 'student-online-head');
@@ -62,7 +62,7 @@ export function renderOnlineEnrollmentSection(host, {
   feedback.hidden = true;
   joinCard.append(joinText, joinForm);
 
-  const checking = loadingState('계정 상태를 확인하는 중…');
+  const checking = loadingState('계정 상태를 확인하는 중…', { rows: 2 });
   const listWrap = el('div', 'student-online-lists');
   section.append(header, checking, authBox, feedback, listWrap, joinCard);
   host.append(section);
@@ -98,7 +98,7 @@ export function renderOnlineEnrollmentSection(host, {
 
     const buttons = el('div', 'online-row-actions');
     if (desc.canOpen) {
-      const openBtn = action(openingId === item.id ? '여는 중…' : item.lastOpenedAt ? '이어서 학습' : '강의 열기', () => { void handleOpen(item); }, 'button primary', 'book');
+      const openBtn = action(item.lastOpenedAt ? '이어서 학습' : '강의 열기', () => { void handleOpen(item); }, 'button primary', 'book');
       openBtn.disabled = busy;
       buttons.append(openBtn);
     }
@@ -130,10 +130,18 @@ export function renderOnlineEnrollmentSection(host, {
     refreshBtn.hidden = !signedIn;
     refreshBtn.disabled = busy;
     joinBtn.disabled = busy;
+    joinBtn.textContent = joining ? '참여하는 중…' : '강의 참여';
     codeInput.disabled = busy;
 
     listWrap.replaceChildren();
     if (!signedIn) return;
+    // Opening may download the lecture: show the shape of the lesson screen instead of a frozen list.
+    const opening = openingId && items.find(item => item.id === openingId);
+    joinCard.hidden = Boolean(opening);
+    if (opening) {
+      listWrap.append(loadingState(`「${opening.lessonTitle || '온라인 강의'}」 강의를 여는 중…`, { shape: 'workspace', caption: true }));
+      return;
+    }
 
     if (cached) listWrap.append(el('p', 'online-note is-warn', `인터넷에 연결되지 않아 마지막으로 받은 목록을 보여 줍니다${updatedAt ? ` (${formatWhen(updatedAt)})` : ''}. 이 PC에 받아 둔 강의는 계속 열 수 있습니다.`));
 
@@ -215,9 +223,10 @@ export function renderOnlineEnrollmentSection(host, {
       codeInput.focus?.();
       return;
     }
+    joining = true;
     await runBusy(async () => {
       setFeedback('');
-      const res = await client.join(code);
+      const res = await client.join(code).finally(() => { joining = false; });
       if (!res?.ok) {
         setFeedback(formatEnrollmentError(res?.error), 'error', 'join');
         return;

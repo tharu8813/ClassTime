@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 class Element extends EventTarget {
   constructor(tag) { super(); this.tag = tag; this.children = []; this.value = ''; this.dataset = {}; this.attributes = {}; this.style = { setProperty() {} }; this.isConnected = true; this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } }; }
   get parentElement() { return this.parent; }
+  get childNodes() { return this.children; }
   append(...children) {
     for (const child of children) {
       if (typeof child !== 'object') continue;
@@ -104,7 +105,7 @@ test('답안 비교 창: 문제 행은 버튼으로 남고, 키보드로 고른 
 });
 
 // ---- the student workspace with an online lecture --------------------------------------------------
-function onlineHarness(t, { syncResult = { ok: true, updated: false, currentVersion: 1 }, reopenAfterSync = true } = {}) {
+function onlineHarness(t, { syncResult = { ok: true, updated: false, currentVersion: 1 }, reopenAfterSync = true, server = {} } = {}) {
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, classtimeSettingsScope: global.classtimeSettingsScope };
   t.after(() => Object.assign(global, original));
   const blank = (id, title) => ({ id, title, description: '값을 입력하세요.', points: 10, type: 'blank', files: [], tests: [],
@@ -128,6 +129,7 @@ function onlineHarness(t, { syncResult = { ok: true, updated: false, currentVers
       onOpenFile: callback => { handlers.openFile = callback; },
       invoke: async (channel, payload) => {
         calls.push([channel, payload]);
+        if (server[channel]) return server[channel](payload);
         if (channel === 'app:info') return { packaged: true };
         if (channel === 'cloud:auth-state') return { configured: true, signedIn: true, user: { email: 'student@example.test' } };
         if (channel === 'cloud:enrollment-list') return { ok: true, items: [{ id: 'e1', status: 'active', isLive: true, title: '온라인 강의', lessonTitle: '수업' }] };
@@ -266,4 +268,76 @@ test('제출 파일 기본 이름: 온라인 강의 학생은 "-학년 -반 -번
   assert.equal(submissionTitle({ name: '홍길동', className: '2', number: '3' }, '자료구조'), '2반 3번 홍길동_자료구조');
   assert.equal(submissionTitle({ name: '김온라인', grade: '-', className: '-', number: '-' }, '자료구조'), '김온라인_자료구조');
   assert.equal(submissionTitle({ name: '이름', className: '1/2', number: '3' }, 'A:B'), '1_2반 3번 이름_A_B', '파일 이름에 쓸 수 없는 문자는 바꾼다');
+});
+
+// ---- a slow server must not hold the screen (2026-12-22) -------------------------------------------
+const isSkeleton = shape => node => String(node.className || '').split(' ').includes(`skeleton-${shape}`);
+const problemTab = harness => text(harness.host.find(node => node.className === 'student-problem-tab'));
+const goNext = harness => {
+  const next = harness.host.find(node => node.tag === 'button' && (node.title || '').includes('다음 문제') && !node.disabled)
+    || harness.host.find(node => node.tag === 'button' && /다음/.test(text(node)) && !node.disabled)
+    || harness.host.findAll(node => node.tag === 'button').find(node => node.find(child => text(child) === '다음 문제'));
+  assert.ok(next, '다음 문제로 가는 버튼이 있다');
+  next.dispatchEvent(new Event('click'));
+};
+
+test('느린 서버: 코드 업로드가 끝나지 않아도 다음 문제가 바로 열리고, 떠난 문제의 충돌은 나중에 알린다', async t => {
+  const upload = Promise.withResolvers();
+  const harness = await openOnlineLecture(t, { server: { 'cloud:learning-save-draft': payload => payload.problemId === 'a' ? upload.promise : { ok: true, saved: true } } });
+  goNext(harness);
+  await settle(12);
+  assert.equal(problemTab(harness), '다음 문제', '서버 응답을 기다리지 않는다');
+  assert.ok(drafts(harness.calls, 'flush').some(([, payload]) => payload.problemId === 'a'), '떠난 문제의 코드를 보낸다');
+  upload.resolve({ ok: true, saved: false, conflict: { serverRevision: 3, serverUpdatedAt: null } });
+  await settle(12);
+  const nodes = [...harness.host.findAll(() => true), ...global.document.body.findAll(() => true)];
+  assert.ok(nodes.some(node => /충돌|다른 PC|코드가 다릅/.test(text(node))), '늦게 온 충돌을 버리지 않는다');
+});
+
+test('느린 서버: 정답 확인은 업로드를 기다리지 않고, 시도 기록은 코드가 올라간 뒤에 보낸다', async t => {
+  const upload = Promise.withResolvers();
+  let checked = 0;
+  const harness = await openOnlineLecture(t, { server: {
+    'cloud:learning-save-draft': () => upload.promise,
+    'student:check': () => { checked++; return { result: { passed: false, score: 0, details: [] }, availability: { remaining: 2 } }; }
+  } });
+  harness.host.find(node => node.className?.includes('quiz-check')).dispatchEvent(new Event('click'));
+  await settle(12);
+  assert.equal(checked, 1, '이 PC에서 하는 확인은 바로 시작한다');
+  const attempts = () => harness.calls.filter(([channel]) => channel === 'cloud:learning-record-attempt').length;
+  assert.equal(attempts(), 0);
+  upload.resolve({ ok: true, saved: true });
+  await settle(12);
+  assert.equal(attempts(), 1);
+});
+
+test('느린 서버: [제출] 창은 바로 열려 스켈레톤을 보이고, 코드를 보낸 뒤 문제 목록을 확인한다', async t => {
+  const upload = Promise.withResolvers();
+  const harness = await openOnlineLecture(t, { server: { 'cloud:learning-save-draft': () => upload.promise,
+    'cloud:learning-prepare-submit': () => ({ ok: true, problems: [{ problemId: 'a', title: '첫 문제', canSubmit: true }] }) } });
+  harness.host.find(node => node.tag === 'button' && text(node) === '제출').dispatchEvent(new Event('click'));
+  await settle();
+  const body = global.document.body, prepared = () => harness.calls.some(([channel]) => channel === 'cloud:learning-prepare-submit');
+  assert.ok(body.find(isSkeleton('list')), '창이 바로 열리고 불러오는 모양을 보여 준다');
+  assert.equal(prepared(), false);
+  upload.resolve({ ok: true, saved: true });
+  await settle(12);
+  assert.equal(prepared(), true);
+  assert.equal(body.find(isSkeleton('list')), undefined);
+});
+
+test('느린 서버: 강의를 여는 동안 학습 화면 모양을 보이고, 실패하면 목록으로 돌아온다', async t => {
+  const opening = Promise.withResolvers();
+  const harness = onlineHarness(t, { server: { 'cloud:enrollment-open': () => opening.promise } });
+  const { bootStudentWorkspace } = await import('../src/student-workspace.mjs');
+  await bootStudentWorkspace(null, harness.host);
+  await settle();
+  const button = () => harness.host.find(node => node.tag === 'button' && text(node) === '강의 열기');
+  button().dispatchEvent(new Event('click'));
+  await settle(2);
+  assert.ok(harness.host.find(isSkeleton('workspace')));
+  opening.resolve({ ok: false, error: { code: 'timeout' } });
+  await settle();
+  assert.equal(harness.host.find(isSkeleton('workspace')), undefined);
+  assert.ok(button(), '다시 열 수 있다');
 });

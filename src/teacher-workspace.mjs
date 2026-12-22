@@ -2209,7 +2209,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       updateSyncStatusBar();
       const run = ide.view('run');
       if (run) { clear(run); run.append(historyHost); }
-      historyHost.append(el('p', 'small-muted', '저장 이력을 불러오는 중…'));
+      historyHost.append(loadingState('저장 이력을 불러오는 중…'));
       paintHistory();
     } else historyHost.append(el('p', 'small-muted', '저장 이력을 열면 언제, 무엇이 바뀌었는지 보고 그 시점으로 되돌릴 수 있습니다.'));
     if (!activeProblem) {

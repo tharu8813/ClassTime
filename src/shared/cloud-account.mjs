@@ -7,6 +7,7 @@ import { computeQuotaSummary } from './cloud-workspace-client.mjs';
 import { renderStorageQuotaCard } from './cloud-workspace-ui.mjs';
 import { openLoginScreen } from './login-screen.mjs';
 import { moreMenu, pill, createOnlineDialog } from './online-ui.mjs';
+import { skeleton, skeletonText } from './skeleton.mjs';
 
 const ROLE_LABELS = { student: '학생', teacher: '교사', admin: '관리자' };
 const CONNECTIVITY = {
@@ -123,13 +124,14 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
   function paintSignedIn() {
     const roles = roleLabels(account.roles);
     const profile = account.profileStatus === 'loaded' ? account.displayName || '—'
-      : account.profileStatus === 'loading' ? '불러오는 중…'
       : account.profileStatus === 'offline' ? '오프라인 — 연결되면 다시 불러옵니다'
       : account.profileStatus === 'unavailable' ? '아직 서버에서 불러올 수 없습니다'
       : account.profileStatus === 'error' ? '불러오지 못했습니다' : '—';
     const who = el('div', 'cloud-account-who'), whoText = el('div', 'cloud-account-who-text');
     const nameRow = el('div', 'online-row-title');
-    nameRow.append(el('strong', '', profile), ...roles.map(role => pill(role, 'info')));
+    const name = el('strong', '', profile);
+    if (account.profileStatus === 'loading') name.replaceChildren(skeletonText('이름을 불러오는 중…', 'short'));
+    nameRow.append(name, ...roles.map(role => pill(role, 'info')));
     whoText.append(nameRow, el('span', 'small-muted', account.email || '—'),
       el('span', 'small-muted', account.remembered ? '로그인 상태를 이 PC에 안전하게 기억합니다.' : '앱을 닫으면 로그아웃됩니다.'));
     who.append(whoText);
@@ -201,7 +203,7 @@ export function renderCloudAccount(host, { role = 'student' } = {}) {
   function paint() {
     if (disposed) return;
     paintConnection();
-    if (!account) { accountCard.replaceChildren(el('p', 'small-muted', '계정 정보를 확인하고 있습니다…')); return; }
+    if (!account) { accountCard.replaceChildren(skeleton('계정 정보를 확인하고 있습니다…', { shape: 'text', rows: 2 })); return; }
     if (!account.configured) {
       accountCard.replaceChildren(el('h4', 'settings-card-title', 'ClassTime 계정'),
         el('p', 'small-muted', '이 버전에서는 아직 온라인 계정을 사용할 수 없습니다.'), el('p', 'small-muted', OFFLINE_NOTICE));

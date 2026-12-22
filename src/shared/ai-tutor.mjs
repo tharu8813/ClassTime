@@ -10,6 +10,7 @@ import { renderMarkdown } from './markdown.mjs';
 const renderClioMarkdown = (host, text) => renderAiMarkdown(host, text, renderMarkdown);
 import { openAppSettings } from './app-settings.mjs';
 import { BUDGET, COMPRESS_AT, estimateTokens } from '../../core/ai/context.cjs';
+import { skeleton, skeletonText } from './skeleton.mjs';
 
 const NAME = '클리오 AI';
 const POSITION_KEY = 'classtime.aiTutor.position';
@@ -293,7 +294,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
   connect.hidden = true;
   const problemContext = el('div', 'aia-tutor-context');
   const problemSummary = el('div', 'aia-tutor-context-summary');
-  const problemTitle = el('strong', 'aia-tutor-context-title', '문제를 불러오는 중…');
+  const problemTitle = el('strong', 'aia-tutor-context-title');
+  problemTitle.append(skeletonText('문제를 불러오는 중…'));
   problemSummary.append(el('span', 'aia-tutor-context-label', 'AI가 보고 있는 문제'), problemTitle);
   problemContext.append(problemSummary);
   const teacherGuidance = el('details', 'aia-tutor-guidance');
@@ -881,8 +883,8 @@ export function createAiTutor({ preview = false, beforeOpen = async () => {}, be
     closeSessions();
     updateSend();
     error.textContent = '';
-    log.replaceChildren(el('div', 'aia-note', 'Clio를 불러오는 중…'));
-    problemTitle.textContent = '문제를 불러오는 중…';
+    log.replaceChildren(skeleton('Clio를 불러오는 중…', { shape: 'text', rows: 4 }));
+    problemTitle.replaceChildren(skeletonText('문제를 불러오는 중…'));
     clearGuidance();
     try {
       await codeAction;

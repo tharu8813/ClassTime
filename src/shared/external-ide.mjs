@@ -1,6 +1,7 @@
 import { api, el, action, labeled, clear, toast, showError, confirmAction } from './dom.mjs';
 import { openDbDesigner, databaseSummary } from './db-designer.mjs';
 import { describeGuiResult } from './gui-scenario.mjs';
+import { skeletonText } from './skeleton.mjs';
 
 // "외부 IDE로 풀이 허용" (docs/COMPETITION_DESIGN.md §2–3).
 export const IDE_LABEL = { java: 'Eclipse', csharp: 'Visual Studio' };
@@ -126,8 +127,9 @@ export function describeResult(result, { title = '', teacher = false } = {}) {
 /** Student: the project folder → ClassTime auto-save status and a manual rescan. */
 function renderProjectSync(host, { sync, subscribe, problemId }) {
   const box = el('div', 'external-ide-sync');
-  const line = el('p', 'small-muted', '프로젝트 저장 상태를 확인하는 중…'), notes = el('div', 'external-ide-sync-notes');
+  const line = el('p', 'small-muted'), notes = el('div', 'external-ide-sync-notes');
   const now = action('프로젝트 다시 읽기', async () => { now.disabled = true; try { show(await sync()); } catch (error) { show({ error: error.message }); } finally { now.disabled = false; } }, 'button subtle compact');
+  line.append(skeletonText('프로젝트 저장 상태를 확인하는 중…', 'long'));
   const head = el('div', 'space-between'); head.append(line, now);
   box.append(head, notes);
   function show(state) {

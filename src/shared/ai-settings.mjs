@@ -1,6 +1,7 @@
 import { api, el, action, toast, confirmAction } from './dom.mjs';
 import { providerIcon } from './ai-provider-icon.mjs';
 import { renderCostSettings } from './ai-cost-settings.mjs';
+import { skeleton } from './skeleton.mjs';
 
 // 앱 설정 > 클리오 AI (docs/AI_ASSIST.md, docs/AI_UPDATE_ROADMAP.md): official CLI tools, account links and API keys,
 // plus the local AI runtime ClassTime manages itself. Applied right away, like the runtime and storage sections.
@@ -65,7 +66,7 @@ export function renderAiSettings(host, { onError = error => toast(strip(error.me
   prefs.hidden = true;
   accounts.id = 'ai-connection-panel';
   accounts.setAttribute('role', 'tabpanel');
-  accounts.append(el('p', 'small-muted', 'AI 연결을 확인하고 있습니다…'));
+  accounts.append(skeleton('AI 연결을 확인하고 있습니다…'));
   const localHost = el('div', 'ai-local-host');
   host.append(prefs, tabs, accounts);
   const loaded = new Map();

@@ -1,0 +1,41 @@
+/* Loading placeholders (src/shared/skeleton.mjs). Flat fill and a slow opacity pulse; no gradient. */
+.skeleton { position: relative; min-width: 0; animation: skeleton-in var(--motion-fast) ease 120ms both; }
+.skeleton-art, .skeleton-rows, .skeleton-lines, .skeleton-metrics { display: grid; min-width: 0; }
+.skeleton-art { gap: var(--space-4); }
+.skeleton-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skeleton-bar { display: block; height: 10px; max-width: 100%; border-radius: var(--radius-small); background: var(--border-strong); opacity: .5; animation: skeleton-pulse 1.4s ease-in-out infinite; }
+.skeleton-bar.is-title { height: 13px; }
+.skeleton-bar.is-value { height: 20px; }
+.skeleton-bar.is-control { flex: none; width: 64px; height: 24px; border-radius: var(--radius); }
+.skeleton-bar.is-w20 { width: 20%; }
+.skeleton-bar.is-w30 { width: 30%; }
+.skeleton-bar.is-w40 { width: 40%; }
+.skeleton-bar.is-w50 { width: 50%; }
+.skeleton-bar.is-w60 { width: 60%; }
+.skeleton-bar.is-w70 { width: 70%; }
+.skeleton-bar.is-w80 { width: 80%; }
+.skeleton-bar.is-w90 { width: 90%; }
+.skeleton-bar.is-short { width: 8em; }
+.skeleton-bar.is-medium { width: 12em; }
+.skeleton-bar.is-long { width: 18em; }
+.skeleton-rows { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); overflow: hidden; }
+.skeleton-row { display: flex; align-items: center; gap: var(--space-3); min-height: 48px; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); }
+.skeleton-row:last-child { border-bottom: 0; }
+.skeleton-row.is-head { min-height: 34px; background: var(--bg-raised); }
+.skeleton-row-main { flex: 1 1 auto; display: grid; gap: var(--space-2); min-width: 0; }
+.skeleton-cell { flex: 1 1 0; min-width: 0; }
+.skeleton-lines { gap: var(--space-3); padding: var(--space-3) 0; }
+.skeleton-code .skeleton-lines { padding: var(--space-4); border: 1px solid var(--border); border-radius: 10px; background: var(--bg-deep); }
+.skeleton-caption { display: block; margin-bottom: var(--space-3); color: var(--text-dim); font-size: var(--font-ui); }
+.skeleton-workspace-frame { display: grid; grid-template-columns: minmax(120px, 1fr) 3fr; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); overflow: hidden; }
+.skeleton-workspace-frame > .skeleton-lines { align-content: start; padding: var(--space-4); border-right: 1px solid var(--border); background: var(--bg-raised); }
+.skeleton-workspace-main { display: grid; gap: var(--space-3); padding: var(--space-4); }
+.skeleton-metrics { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--space-3); }
+.skeleton-metric { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.skeleton-text { position: relative; display: inline-block; max-width: 100%; vertical-align: middle; }
+@keyframes skeleton-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes skeleton-pulse { 50% { opacity: .22; } }
+@media (prefers-reduced-motion: reduce) { .skeleton, .skeleton-bar { animation: none; } }
+:root[data-reduced-motion='true'] :is(.skeleton, .skeleton-bar) { animation: none; }
+@media (forced-colors: active) { .skeleton-bar { background: GrayText; forced-color-adjust: none; } }
+.skeleton[hidden] { display: none; }

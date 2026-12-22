@@ -6,6 +6,7 @@ import { searchKey, searchWords, recordMatchesScope, clampPage, gradebookImportR
 import { readIdeSettings } from './shared/ide-settings.mjs';
 import { applySyntaxTheme, editorOptionsFor } from './shared/editor-style.mjs';
 import { formDialog, newPassword, passwordsMatch, PASSWORD_HINT } from './shared/student-auth.mjs';
+import { skeleton } from './shared/skeleton.mjs';
 
 // The gradebook is four full pages picked from the activity bar on the left:
 // 대시보드 · 학생 관리 · 제출 기록 · 통계. Students are registered as soon as their first
@@ -214,7 +215,7 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   disposeGradebook();
   const root = el('main', 'results-page gradebook-page');
   outer.append(root);
-  const loading = el('p', 'gradebook-progress', '성적 데이터를 불러오는 중…'); loading.setAttribute('role', 'status'); root.append(loading);
+  const loading = skeleton('성적 데이터를 불러오는 중…', { shape: 'dashboard' }); root.append(loading);
   let data;
   try { data = prefetchedData || await api.invoke('teacher:gradebook'); } catch (error) {
     if (!root.isConnected) return controller;
@@ -269,7 +270,8 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
   const refreshMessage = el('p', 'warning-note'); refreshMessage.setAttribute('role', 'alert');
   const retryRefresh = action('성적 데이터 다시 불러오기', () => refresh(), 'button primary', 'refresh');
   refreshError.append(refreshMessage, retryRefresh);
-  reportHost.hidden = true; root.append(progress, refreshError, reportHost);
+  reportHost.hidden = true; const refreshSkeleton = skeleton('최신 성적 데이터를 불러오는 중…', { shape: 'dashboard' }); refreshSkeleton.hidden = true;
+  root.append(progress, refreshSkeleton, refreshError, reportHost);
   function paintReport() {
     clear(reportHost); reportHost.hidden = refreshFailed || refreshing || !report;
     if (!report) return;
@@ -306,13 +308,13 @@ export async function renderGradebook(outer, monaco, { ide = null, query = '', p
     for (const node of pages.values()) { node.hidden = true; node.inert = true; }
     reportHost.hidden = true; reportHost.inert = true;
     refreshError.hidden = true;
-    progress.hidden = false; progress.textContent = '최신 성적 데이터를 불러오는 중…';
+    progress.hidden = true; refreshSkeleton.hidden = false;
     let next;
     try { next = await api.invoke('teacher:gradebook'); }
     catch (error) {
       if (!root.isConnected) return;
       refreshing = false; refreshFailed = true; retryRefresh.disabled = false;
-      progress.hidden = true; refreshError.hidden = false;
+      refreshSkeleton.hidden = true; refreshError.hidden = false;
       refreshMessage.textContent = gradebookLoadMessage(error) + ' 이전 화면의 검색·선택 상태는 보존되며, 최신 데이터 확인 전에는 성적 작업을 할 수 없습니다.';
       updateSelection(); return;
     }

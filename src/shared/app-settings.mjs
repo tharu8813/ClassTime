@@ -6,6 +6,7 @@ import { openStartupWizard } from './startup-wizard.mjs';
 import { renderAiSettings } from './ai-settings.mjs';
 import { renderUpdateSettings } from './update-settings.mjs';
 import { openCloudAccountDialog } from './cloud-account.mjs';
+import { skeletonText } from './skeleton.mjs';
 
 let active = null;
 function formatBytes(bytes) {
@@ -474,7 +475,7 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   // 저장 위치
   const storage = section('storage', '저장 위치', 'folder'), places = card(storage, '폴더');
   const info = el('dl', 'settings-info');
-  const infoRow = label => { const value = el('dd', 'settings-path', '확인하고 있습니다…'); info.append(el('dt', '', label), value); return value; };
+  const infoRow = label => { const value = el('dd', 'settings-path'); value.append(skeletonText('확인하고 있습니다…', 'long')); info.append(el('dt', '', label), value); return value; };
   const exportPath = infoRow('기본 내보내기 폴더'), dataPath = infoRow('앱 데이터 (설정·기록)');
   const storageWarning = el('p', 'warning-note'); storageWarning.hidden = true;
   const showStorage = result => {
@@ -489,7 +490,8 @@ export function openAppSettings({ role = document.body.dataset.role || 'teacher'
   places.append(info, storageWarning, folderButtons,
     el('p', 'small-muted', '새 파일을 저장할 때 처음 열리는 폴더이며 이 PC의 모든 프로필에 공통입니다. 이미 만든 수업·워크스페이스 파일은 옮기지 않습니다.'));
   const cache = card(storage, '빌드 캐시'), cacheLine = el('div', 'space-between settings-cache');
-  const cacheText = el('span', 'settings-cache-size', '빌드 캐시 크기를 확인하고 있습니다…');
+  const cacheText = el('span', 'settings-cache-size');
+  cacheText.append(skeletonText('빌드 캐시 크기를 확인하고 있습니다…'));
   const cacheLabel = result => `빌드 캐시 ${formatBytes(result.bytes)}`;
   let cacheCleared = false;
   api.invoke('run:cache-size')

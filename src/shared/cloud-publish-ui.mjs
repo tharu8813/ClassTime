@@ -214,7 +214,7 @@ export async function openCloudPublishDialog({
       const pub = state.publication;
       if (!pub) return state.statusError
         ? emptyState('게시 상태를 확인하지 못했습니다', state.statusError, action('다시 시도', () => loadAll(), 'button compact', 'refresh'))
-        : loadingState('게시 상태를 확인하는 중…');
+        : loadingState('게시 상태를 확인하는 중…', { rows: 1 });
       const meta = describePublishStatus(pub);
       const strip = el('div', `online-note cloud-publish-status${meta.tone === 'warn' ? ' is-warn' : ''}`);
       const text = el('div', 'online-row-main');
@@ -392,7 +392,7 @@ export async function openCloudPublishDialog({
         if (open) void loadSnapshots();
       });
       if (state.snapshotsError) node.append(el('p', 'field-warning', state.snapshotsError));
-      else if (!state.snapshots) node.append(el('p', 'small-muted', '불러오는 중…'));
+      else if (!state.snapshots) node.append(loadingState('게시 기록을 불러오는 중…', { rows: 2 }));
       else if (!state.snapshots.length) node.append(el('p', 'small-muted', '아직 게시한 적이 없습니다.'));
       else {
         const list = el('div', 'online-list');

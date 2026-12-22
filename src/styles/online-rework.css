@@ -49,11 +49,6 @@
 .online-empty strong { color: var(--text-strong); font-size: var(--font-section); }
 .online-empty p { margin: 0; max-width: 52ch; word-break: keep-all; }
 .online-empty .row-buttons { justify-content: center; margin-top: var(--space-1); }
-.online-loading { border: 0; }
-.online-spinner { width: 20px; height: 20px; border: 2px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: online-spin .9s linear infinite; }
-@keyframes online-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .online-spinner { animation: none; } }
-:root[data-reduced-motion='true'] .online-spinner { animation: none; }
 
 .online-segmented { display: inline-flex; flex-wrap: wrap; padding: 2px; border: 1px solid var(--control-border); border-radius: 8px; background: var(--bg-deep); }
 .online-segment { min-height: 26px; padding: 0 var(--space-3); border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); font: inherit; font-size: var(--font-label); cursor: pointer; white-space: nowrap; }
@@ -210,7 +205,7 @@ button.online-row:focus-visible { outline: var(--focus-width) solid var(--focus)
 .live-learning-detail { display: flex; flex-direction: column; gap: var(--space-3); }
 .live-learning-detail h3 { margin: 0; font-size: var(--font-section); }
 .live-split { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(200px, 240px) minmax(0, 1fr) minmax(280px, 320px); gap: var(--space-4); }
-.live-split > .online-empty { grid-column: 2 / -1; align-self: start; }
+.live-split > :is(.online-empty, .skeleton) { grid-column: 2 / -1; align-self: start; }
 .online-field-row { display: flex; align-items: flex-end; gap: var(--space-2); }
 .online-field-row > :first-child { flex: 1 1 auto; min-width: 0; }
 /* The narrow problem list puts a long state under the title instead of squeezing it. */
@@ -230,7 +225,7 @@ button.online-row:focus-visible { outline: var(--focus-width) solid var(--focus)
   .online-metric:nth-child(-n + 3) { border-bottom: 1px solid var(--border); }
   .online-dialog-body.is-detail, .online-dialog-body:has(.live-split) { overflow: auto; }
   .cloud-grading-split, .live-split { grid-template-columns: minmax(0, 1fr); }
-  .live-split > .online-empty { grid-column: 1; }
+  .live-split > :is(.online-empty, .skeleton) { grid-column: 1; }
   .cloud-grading-code, .cloud-grading-side { overflow: visible; }
   .cloud-grading-code > .code-viewer { min-height: 360px; }
 }

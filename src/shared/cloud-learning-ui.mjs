@@ -17,6 +17,7 @@ import {
   filterPublicTests
 } from './cloud-learning-client.mjs';
 import { createOnlineDialog, emptyState, loadingState, pill, section, table } from './online-ui.mjs';
+import { skeleton } from './skeleton.mjs';
 
 // Status text that changes in place: one text node, the tone as a pill colour class.
 const PILL_TONE = { ok: 'success', success: 'success', err: 'danger', warn: 'warn', info: 'blue' };
@@ -298,7 +299,7 @@ export function openMultiConflictResolveDialog({
     } else if (item.compareError) {
       message.append(el('p', 'field-warning', item.compareError), action('다시 불러오기', () => { item.compareError = ''; void loadComparison(item); }, 'button subtle compact'));
     } else if (!comp) {
-      message.append(el('p', 'small-muted', '두 코드를 불러오는 중…'));
+      message.append(skeleton('두 코드를 불러오는 중…', { shape: 'code' }));
       void loadComparison(item);
     } else {
       const files = Array.isArray(comp.files) ? comp.files : [];
@@ -428,6 +429,7 @@ export async function openOnlineSubmitDialog({
   client,
   enrollmentId,
   currentProblemId = null,
+  prepare = null,
   onSubmitted
 } = {}) {
   const previous = document.activeElement;
@@ -446,7 +448,8 @@ export async function openOnlineSubmitDialog({
   let loadError = '';
   let failures = new Map();
   const selected = new Set();
-  const close = () => { if (!submitting) removeDialog(dialog, previous); };
+  let closed = false;
+  const close = () => { if (!submitting) { closed = true; removeDialog(dialog, previous); } };
   const submittable = () => (problems || []).filter(item => item.canSubmit);
 
   function renderFooter() {
@@ -553,7 +556,12 @@ export async function openOnlineSubmitDialog({
 
   dialog.addEventListener('cancel', event => { event.preventDefault?.(); close(); });
   ui.open();
-  void load();
+  render();
+  // prepare() sends the code on screen first. It returns false when another window (a conflict) must come first.
+  void (async () => {
+    if (prepare && !await prepare(() => !closed)) { close(); return; }
+    if (!closed) await load();
+  })();
   return dialog;
 }
 
@@ -596,7 +604,7 @@ export async function openSubmissionHistoryDialog({
 
   function renderDetail() {
     const host = el('div', 'online-split-detail');
-    if (!detail) { host.append(loadingState('제출 내용을 불러오는 중…')); return host; }
+    if (!detail) { host.append(loadingState('제출 내용을 불러오는 중…', { shape: 'text', rows: 6 })); return host; }
     if (detail.error) { host.append(emptyState('제출 내용을 불러오지 못했습니다', detail.error, action('다시 시도', () => showDetail(selectedId), 'button compact', 'refresh'))); return host; }
     const sub = detail.submission, grade = sub.officialGrade;
     const result = el('section', `student-result${grade ? (grade.passed ? ' is-pass' : ' is-fail') : ''}`);

@@ -40,6 +40,7 @@ import { renderWorkflowSteps, openUsageGuide } from './shared/usage-guide.mjs';
 import { createProjectTree, classSource, projectFilePermissions } from './shared/project-tree.mjs';
 import { inferredForm, isCsharpGui } from '../core/gui-requirements.mjs';
 import { studentSubmissionSummary, formatStudentSubmissionReview, studentSubmissionSavedNotice } from './shared/student-submission-summary.mjs';
+import { skeletonText } from './shared/skeleton.mjs';
 
 const studentRoots = new WeakMap();
 const RUNTIME_LABEL = { java: 'Java', python: 'Python', csharp: '.NET SDK(C#)', c: 'GCC(C/C++)' };
@@ -287,13 +288,25 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     onManageTutorHints: (action, id, origin, batch) => workbench?.manageTutorHints(action, id, origin, batch) ?? false,
     onFocusCode: (focus, replay, origin, batch) => workbench?.focusTutorCode(focus, replay, origin, batch) ?? false,
     onApplyComment: async (comment, focus, origin, batch) => busy || session?.progress[selected]?.currentPassed ? null : workbench?.applyTutorComment(comment, focus, origin, batch) ?? null });
+  const cloudUploads = new Set();
+  /** Send a problem's code without making the student wait. The code is already saved on this PC; a failed
+   *  upload shows in the online save status and is sent again on reconnect or the next opening. */
+  function flushCloudInBackground(problemId) {
+    return trackCloudUpload(flushCloudDraft({ reason: 'flush', problemId }));
+  }
+  function trackCloudUpload(work) {
+    const tracked = work.catch(() => {}).finally(() => cloudUploads.delete(tracked));
+    cloudUploads.add(tracked);
+    return tracked;
+  }
   // Online autosave waits up to a minute between uploads. Before the window goes away the open problem is sent
   // once more (at most 3 seconds), so another PC opening the lecture next gets the last code, not an older draft.
   async function flushCloudBeforeExit() {
     if (preview || !activeCloudEnrollment || !learningClient || !selected) return;
     let timer;
     await Promise.race([
-      flushCloudDraft({ reason: 'flush', problemId: selected }),
+      // Includes problems the student just left whose upload is still running.
+      Promise.all([...cloudUploads, flushCloudDraft({ reason: 'flush', problemId: selected })]),
       new Promise(resolve => { timer = setTimeout(resolve, 3000); })
     ]).catch(() => {}).finally(() => clearTimeout(timer));
   }
@@ -844,7 +857,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       if (!canChangeProblem() || !target || !session.progress[target.id]?.unlocked) return;
       await learningTransaction(async () => {
         await flush();
-        await flushCloudDraft({ reason: 'flush', problemId: selected }).catch(() => {});
+        // Never wait for the server here: on a slow connection the next problem would open seconds later.
+        flushCloudInBackground(selected);
         selected = target.id;
         workspace({ highlightFiles: true, focusProblem });
         if (activeCloudEnrollment && learningClient) void learningClient.updatePresence(activeCloudEnrollment.enrollmentId, selected).catch(() => {});
@@ -1069,7 +1083,7 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
     if (usesDatabase(problem)) {
       const database = problem.externalIde.database, problemId = selected;
       const card = el('section', 'test-card db-tools-card');
-      const summary = el('p', 'small-muted', '확인 중…');
+      const summary = el('p', 'small-muted'); summary.append(skeletonText('DB 상태를 확인하는 중…'));
       card.append(el('h4', '', `DB · ${database.name}`), summary, action('DB 탐색기 · 쿼리 콘솔 열기', () => ide.showPanelTab('database'), 'button subtle full'));
       properties.append(card);
       renderDbTools(ide.clearPanel('database'), { database, invoke: (op, extra = {}) => api.invoke('student:db', { problemId, op, ...extra }),
@@ -1198,9 +1212,8 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       if (!checking) ide.setRunActive(true);
       try {
         await flush();
-        if (checking) {
-          await flushCloudDraft({ reason: 'flush', problemId: selected }).catch(() => {});
-        }
+        // The check runs on this PC, so it starts at once while the code is sent.
+        const codeSent = checking ? flushCloudInBackground(selected) : null;
         const checkStartedAt = Date.now();
         const response = await api.invoke(checking ? 'student:check' : 'student:run', { problemId: selected, input: input.input.value });
         let text = checking && quiz ? describeQuiz(response.result) : checking && external ? describeResult(response.result) : checking
@@ -1229,13 +1242,17 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
         if (checking) {
           if (!preview && activeCloudEnrollment && learningClient && !response.result?.infrastructure) {
             const outcome = response.result?.passed ? 'passed' : 'failed';
-            void learningClient.recordAttempt(activeCloudEnrollment.enrollmentId, {
+            const enrollmentId = activeCloudEnrollment.enrollmentId;
+            const attempt = {
               problemId,
               outcome,
               practice: response.practice === true,
               reportedScore: typeof response.result?.score === 'number' ? response.result.score : null,
               durationMs: Math.max(0, Date.now() - checkStartedAt)
-            }).catch(() => {});
+            };
+            // After the code: an attempt can raise the server's draft revision, and an upload still on its way
+            // with the older revision would come back as a conflict that never happened.
+            void trackCloudUpload(codeSent.then(() => learningClient.recordAttempt(enrollmentId, attempt)));
           }
           const checkedProblem = selected;
           if (!response.result.infrastructure && !response.result.requiredControls && !session.progress[selected].currentPassed && response.availability?.remaining === 0 && settings.exhaustionAction === 'auto') {
@@ -1695,12 +1712,19 @@ export async function bootStudentWorkspace(monaco, root, beforeStart, javaLsp = 
       stopCloudLearningControls?.dispose?.();
       stopCloudLearningControls = mountCloudLearningControls(learningActions, {
         onOpenSubmit: async () => {
-          await flushCloudDraft({ reason: 'flush', problemId: selected }).catch(() => {});
           if (pendingConflicts.has(selected)) return openPendingConflictsDialog();
+          const problemId = selected;
           await openOnlineSubmitDialog({
             client: learningClient,
             enrollmentId: activeCloudEnrollment.enrollmentId,
-            currentProblemId: selected
+            currentProblemId: problemId,
+            // The window opens first and shows its loading state while the last code is sent.
+            prepare: async isOpen => {
+              await flushCloudDraft({ reason: 'flush', problemId }).catch(() => {});
+              if (!isOpen() || !pendingConflicts.has(problemId)) return true;
+              openPendingConflictsDialog();
+              return false;
+            }
           });
         },
         onOpenHistory: () => openSubmissionHistoryDialog({

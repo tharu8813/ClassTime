@@ -539,6 +539,7 @@ export function renderCloudWorkspaceManager(host, {
   let loading = true;
   let loadError = '';
   let busyId = null;
+  let opening = null; // the lecture being downloaded and opened
   // Checked rows of the current tab, and the progress of a batch over them.
   const selected = new Set();
   let batch = null, shown = [], rowChecks = new Map();
@@ -547,7 +548,7 @@ export function renderCloudWorkspaceManager(host, {
   const accountKey = a => a?.signedIn ? JSON.stringify([a.loginGeneration??null,a.email??null]) : 'signed-out';
   const currentAccount = g => !disposed && g === accountGeneration;
   function invalidateAccount(next){
-    accountGeneration++;loadGeneration++;items=[];entitlements=null;usage=null;busyId=null;batch=null;selected.clear();
+    accountGeneration++;loadGeneration++;items=[];entitlements=null;usage=null;busyId=null;opening=null;batch=null;selected.clear();
     authState=next;loadError='';loading=false;
     if(review) clearReviewBinding();
     paintQuota();paintList();
@@ -785,7 +786,8 @@ export function renderCloudWorkspaceManager(host, {
     paintBanner();
     clear(listHost);
 
-    // A reload keeps the list in place (its buttons wait); only the first load shows the spinner.
+    // A reload keeps the list in place (its buttons wait); only the first load shows the skeleton.
+    if (opening) { listHost.append(loadingState(`「${opening.title || '온라인 강의'}」 강의를 여는 중…`, { shape: 'workspace', caption: true })); return; }
     if (loading && !items.length) { listHost.append(loadingState('온라인 강의를 불러오는 중…')); return; }
 
     if (authState && !authState.configured) {
@@ -875,7 +877,8 @@ export function renderCloudWorkspaceManager(host, {
       if (activeTab === 'active') {
         const openBtn = action('열기', () => runRowAction(item, async (current) => {
           if (cap && !cap.open) return;
-          const res = await client.openWorkspace({ workspaceId: item.id });
+          opening = item; paintList();
+          const res = await client.openWorkspace({ workspaceId: item.id }).finally(() => { opening = null; });
           if (!current()) return;
           if (res?.ok === false) { toast(res.error?.message || '강의를 열지 못했습니다.', 'error'); return; }
           await onOpenWorkspace?.(res);
@@ -983,7 +986,7 @@ export function renderCloudWorkspaceManager(host, {
       ]);
       if (!current()) return;
       if(authState && accountKey(authState)!==accountKey(nextAuth)){
-        accountGeneration++;items=[];entitlements=null;usage=null;busyId=null;batch=null;selected.clear();
+        accountGeneration++;items=[];entitlements=null;usage=null;busyId=null;opening=null;batch=null;selected.clear();
         if(review) clearReviewBinding();
       }
       authState = nextAuth;

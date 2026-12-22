@@ -1,5 +1,6 @@
 import { el, action } from './dom.mjs';
 import { copyMenuAction, textMenuActions } from './context-menu.mjs';
+import { skeleton } from './skeleton.mjs';
 
 export function createAiActivity(text) {
   const activity = el('div', 'aia-thinking');
@@ -316,7 +317,7 @@ export function createAiHistoryPopup({ element, trigger, load, isCurrent, onPick
     if (!isCurrent()) return;
     const request = ++version;
     pending = true; sessions = []; rows = []; search.value = '';
-    search.disabled = true; count.textContent = '대화 목록을 불러오는 중…'; list.replaceChildren();
+    search.disabled = true; count.textContent = ''; list.replaceChildren(skeleton('대화 목록을 불러오는 중…'));
     element.replaceChildren(search, count, list, note);
     element.hidden = false; trigger.setAttribute('aria-expanded', 'true');
     try {

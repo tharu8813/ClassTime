@@ -1,5 +1,6 @@
 import { api, el, action, confirmAction, toast } from './dom.mjs';
 import { downloadDetails, updatePercent } from './app-update.mjs';
+import { skeletonText } from './skeleton.mjs';
 
 const strip = message => String(message || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -16,7 +17,8 @@ export function renderUpdateSettings(host, { onError = error => toast(strip(erro
     return value;
   };
   const current = version('현재 버전'), latest = version('최신 버전');
-  const status = el('p', 'update-status', '업데이트 정보를 불러오는 중…');
+  const status = el('p', 'update-status');
+  status.append(skeletonText('업데이트 정보를 불러오는 중…', 'long'));
   status.setAttribute('role', 'status');
   const transfer = el('div', 'update-transfer');
   const progress = el('progress', 'update-meter'), detail = el('span', 'small-muted');
@@ -159,7 +161,7 @@ export function renderUpdateSettings(host, { onError = error => toast(strip(erro
     const request = ++statusRequest;
     received = false;
     retryStatus.hidden = true;
-    status.textContent = '업데이트 정보를 불러오는 중…';
+    status.replaceChildren(skeletonText('업데이트 정보를 불러오는 중…', 'long'));
     try {
       const next = await api.invoke('app-update:status');
       if (disposed || request !== statusRequest || received) return;
