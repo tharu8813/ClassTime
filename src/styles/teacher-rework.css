@@ -367,3 +367,41 @@ body[data-role="teacher"] .gradebook-table-wrap:has(.gradebook-row-more[open]) {
 .cloud-publish-filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .cloud-publish-filter-bar > input { flex: 1 1 220px; width: auto; min-width: 0; }
 .cloud-publish-filter-bar > select { flex: 0 1 170px; width: auto; min-width: 0; }
+
+/* ---------- Left menu badges (강의 운영: 게시 state, students waiting) ---------- */
+body[data-role="teacher"] .ide-activity-badge {
+  flex: none; margin-left: auto; padding: 0 6px; border-radius: 999px; line-height: 17px;
+  font-size: var(--font-caption); font-weight: 600; font-variant-numeric: tabular-nums;
+  color: var(--text-dim); background: var(--bg-input);
+}
+body[data-role="teacher"] .ide-activity-badge[data-tone="ok"] { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--bg)); }
+body[data-role="teacher"] .ide-activity-badge[data-tone="warn"] { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, var(--bg)); }
+body[data-role="teacher"] .ide-activity-badge[data-tone="info"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
+@media (max-width: 1180px) {
+  body[data-role="teacher"] .ide-activity-badge { position: absolute; top: 3px; right: 3px; min-width: 8px; height: 8px; padding: 0; font-size: 0; line-height: 0; background: currentColor; }
+}
+
+/* ---------- 배포 side view: readiness, online lecture shortcuts, student file ---------- */
+.teacher-distribute-view { display: flex; flex-direction: column; gap: 10px; }
+.teacher-distribute-card { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.teacher-distribute-card > * { margin: 0; }
+.teacher-distribute-card h3 { margin: 0; font-size: var(--font-ui); color: var(--text-strong); }
+.teacher-distribute-card .teacher-readiness-chip { max-width: none; }
+.teacher-distribute-card .teacher-readiness-chip > .phase3-readiness { white-space: normal; }
+.teacher-distribute-card > .publication-issues { padding: 0; border: 0; background: transparent; box-shadow: none; display: grid; gap: 6px; }
+.teacher-distribute-card > .publication-issues[hidden] { display: none; }
+.teacher-distribute-card > .publication-issues h3 { font-size: var(--font-label); }
+.teacher-distribute-card.is-online { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 12%, var(--bg)) 0%, var(--bg) 70%); }
+.teacher-distribute-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.teacher-distribute-links { display: grid; gap: 4px; }
+.teacher-distribute-link {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-raised, var(--bg)); color: var(--text);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.teacher-distribute-link:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+.teacher-distribute-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.teacher-distribute-link > .ui-icon { flex: none; width: 16px; height: 16px; color: var(--accent); order: -1; }
+.teacher-distribute-link-text { display: grid; gap: 1px; min-width: 0; }
+.teacher-distribute-link-text > strong { color: var(--text-strong); font-size: var(--font-label); }
+.teacher-distribute-link-text > .small-muted { font-size: var(--font-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

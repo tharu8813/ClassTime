@@ -59,8 +59,53 @@ const emptyForm = () => ({ passed: null, score: '', reason: '', feedback: '' });
 
 export const LIVE_UNAVAILABLE_TEXT = '이 서버에는 실시간 학습 현황이 아직 적용되지 않았습니다. 적용된 뒤 이 탭을 다시 여세요.';
 
-export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isActive, showError, monaco = null }) {
+export const LIVE_PROBLEM_FILTERS = Object.freeze([['all', '전체'], ['pending', '채점 대기'], ['wrong', '오답'], ['working', '푸는 중'], ['not_started', '시작 전']]);
+
+/** One status per problem, for the counts and the filter: correct · wrong · pending · working · not_started. */
+export function liveProblemStatus(item) {
+  const grade = item?.liveGrade;
+  if (item?.deferredGrading && item.draftRevision && (!grade || grade.reviewedRevision < item.draftRevision)) return 'pending';
+  if (grade) return grade.passed ? 'correct' : 'wrong';
+  if (item?.officialPassed === true) return 'correct';
+  if (item?.officialPassed === false) return 'wrong';
+  if (item?.state === 'completed' || item?.state === 'locally_passed') return 'correct';
+  if (item?.state === 'in_progress' || item?.draftRevision) return 'working';
+  return 'not_started';
+}
+
+export function countLiveProblems(items = []) {
+  const counts = { all: items.length, correct: 0, wrong: 0, pending: 0, working: 0, not_started: 0 };
+  for (const item of items) counts[liveProblemStatus(item)]++;
+  return counts;
+}
+
+/**
+ * Groups a student's problems by the lesson they belong to, in the lecture's own lesson and problem order.
+ * Problems the open workspace does not know (deleted or not synced yet) go last, by title.
+ * → [{ id, title, items: [{ item, status, number }] }]
+ */
+export function groupLiveProblems(items = [], workspace = null) {
+  const where = new Map();
+  const lessons = Array.isArray(workspace?.lessons) ? workspace.lessons : [];
+  lessons.forEach((lesson, lessonIndex) => (lesson?.problems || []).forEach((problem, problemIndex) => {
+    if (problem?.id) where.set(problem.id, { lessonIndex, problemIndex });
+  }));
+  const groups = lessons.map((lesson, index) => ({ id: lesson.id, title: lesson.title || `${index + 1}교시`, items: [] }));
+  const rest = { id: '', title: lessons.length ? '기타 문제' : '문제', items: [] };
+  for (const item of items) {
+    const at = where.get(item.localProblemId) || where.get(item.problemId);
+    const entry = { item, status: liveProblemStatus(item), number: at ? `${at.lessonIndex + 1}-${at.problemIndex + 1}` : '', order: at?.problemIndex ?? 0 };
+    (at ? groups[at.lessonIndex] : rest).items.push(entry);
+  }
+  for (const group of groups) group.items.sort((a, b) => a.order - b.order);
+  rest.items.sort((a, b) => String(a.item.problemTitle || '').localeCompare(String(b.item.problemTitle || ''), 'ko', { numeric: true }));
+  return [...groups, rest].filter(group => group.items.length)
+    .map(({ id, title, items: entries }) => ({ id, title, items: entries.map(({ item, status, number }) => ({ item, status, number })) }));
+}
+
+export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isActive, showError, monaco = null, workspace = null }) {
   const state = {
+    problemFilter: 'all', openGroups: new Map(), // lessonId -> folded/unfolded by the teacher
     overview: null, filters: { search: '', online: 'all', sort: 'name' },
     enrollmentId: null, detail: null, problemId: null, code: null, codeKey: null,
     // viewing: 채점 이력에서 연 과거 리비전 { gradeId, revision, objectId, sha256, code }. null이면 현재 초안.
@@ -184,7 +229,7 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
   }
 
   async function openStudent(enrollmentId) {
-    state.enrollmentId = enrollmentId; state.detail = null; state.detailError = false; state.problemId = null;
+    state.enrollmentId = enrollmentId; state.detail = null; state.detailError = false; state.problemId = null; state.problemFilter = 'all'; state.openGroups.clear();
     resetProblemView();
     rerender(); await loadDetail(); rerender();
   }
@@ -213,7 +258,7 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
     const all = state.overview.items, online = all.filter(row => row.online).length;
     const pending = all.reduce((sum, row) => sum + (row.pendingReviewProblems || 0), 0);
     wrap.append(el('p', 'small-muted', `학생 ${all.length}명 중 ${online}명 접속 중${pending ? ` · 채점 대기 ${pending}문제` : ''} · ${state.paused ? `자동 갱신 멈춤 (${clock(state.overview.serverTime)} 기준)` : `${clock(state.overview.serverTime)} 기준, ${LIVE_POLL_MS / 1000}초마다 갱신`}`));
-    if (!all.length) { wrap.append(emptyState('아직 참여한 학생이 없습니다.', '게시·학생 관리에서 입장 코드를 만들어 학생에게 알려 주세요.')); return wrap; }
+    if (!all.length) { wrap.append(emptyState('아직 참여한 학생이 없습니다.', '[강의 운영] → [학생]에서 입장 코드를 만들어 학생에게 알려 주세요.')); return wrap; }
     const rows = filterLiveStudents(all, state.filters);
     if (!rows.length) { wrap.append(emptyState('조건에 맞는 학생이 없습니다.', '', action('검색 조건 지우기', () => { Object.assign(state.filters, { search: '', online: 'all' }); rerender(); }, 'button'))); return wrap; }
     const { wrap: tw, body } = table(['학생', '지금 푸는 문제', '진행', '정답 / 오답', '채점 대기', '마지막 접속', ''], { label: '학생별 학습 현황' });
@@ -319,6 +364,73 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
     return node;
   }
 
+  // A lesson opens by itself when it needs the teacher (pending, wrong, in progress) or holds the open problem;
+  // finished and untouched lessons stay folded so a long lecture is one screen. The teacher's own choice wins.
+  function isGroupOpen(group, groups) {
+    if (state.openGroups.has(group.id)) return state.openGroups.get(group.id);
+    if (group.items.some(entry => entry.item.problemId === state.problemId)) return true;
+    if (group.items.some(entry => ['pending', 'wrong', 'working'].includes(entry.status))) return true;
+    // Nothing needs attention anywhere: open the first lesson not finished yet.
+    const busy = groups.some(other => other.items.some(entry => ['pending', 'wrong', 'working'].includes(entry.status)));
+    return !busy && group === (groups.find(other => other.items.some(entry => entry.status !== 'correct')) || groups[0]);
+  }
+
+  // One student's problems in the lecture's own order: grouped by lesson (교시), numbered, with a count per
+  // lesson and a filter, instead of one long list in the order the server happened to return them.
+  function renderProblemList() {
+    const column = el('div', 'live-problem-column');
+    const groups = groupLiveProblems(state.detail.items, workspace);
+    const counts = countLiveProblems(state.detail.items);
+    const filter = LIVE_PROBLEM_FILTERS.some(([id]) => id === state.problemFilter) ? state.problemFilter : 'all';
+    const summary = el('div', 'live-problem-summary');
+    for (const [id, label, tone] of [['correct', '정답', 'ok'], ['wrong', '오답', 'err'], ['pending', '채점 대기', 'warn'], ['working', '푸는 중', ''], ['not_started', '시작 전', '']]) {
+      const chip = el('span', `live-problem-count${tone ? ` is-${tone}` : ''}`);
+      chip.append(el('strong', '', String(counts[id])), el('span', '', label));
+      summary.append(chip);
+    }
+    const filters = select(LIVE_PROBLEM_FILTERS.map(([id, label]) => [id, id === 'all' ? `전체 ${counts.all}문제` : `${label} ${counts[id] ?? 0}`]), filter,
+      value => { state.problemFilter = value; rerender(); }, '문제 상태로 거르기');
+    filters.classList?.add('live-problem-filter');
+    const list = el('div', 'live-problem-groups'); list.setAttribute('data-scroll', 'problems');
+    let shown = 0;
+    for (const group of groups) {
+      const items = group.items.filter(entry => filter === 'all' || entry.status === filter);
+      if (!items.length) continue;
+      shown += items.length;
+      const block = el('section', 'live-problem-group');
+      const done = group.items.filter(entry => entry.status === 'correct').length;
+      const open = filter !== 'all' || isGroupOpen(group, groups);
+      const head = keyed(action('', () => { state.openGroups.set(group.id, !open); rerender(); }, 'live-problem-group-head'), `group:${group.id}`);
+      head.setAttribute('aria-expanded', String(open));
+      head.setAttribute('aria-label', `${group.title} ${open ? '접기' : '펼치기'}, ${group.items.length}문제 중 ${done}문제 정답`);
+      const meter = el('progress', 'live-progress'); meter.max = Math.max(1, group.items.length); meter.value = done;
+      meter.setAttribute('aria-hidden', 'true');
+      const waiting = group.items.filter(entry => entry.status === 'pending').length;
+      head.append(svgIcon('right'), el('strong', '', group.title),
+        waiting ? pill(`채점 대기 ${waiting}`, 'warn') : el('span', 'small-muted', `${done} / ${group.items.length}`), meter);
+      block.append(head);
+      if (!open) { list.append(block); continue; }
+      for (const { item, number } of items) {
+        const selected = item.problemId === state.problemId;
+        const row = keyed(action('', () => openProblem(item.problemId), `online-row live-problem-row${selected ? ' selected' : ''}`), `problem:${item.problemId}`);
+        if (selected) row.setAttribute('aria-current', 'true');
+        row.setAttribute('aria-label', `${item.problemTitle || '문제'} 보기, ${problemResultLabel(item)}`);
+        const main = el('span', 'online-row-main');
+        const name = el('span', 'online-row-title');
+        if (number) name.append(el('span', 'live-problem-number', number));
+        name.append(el('span', '', item.problemTitle || '문제'));
+        const meta = [item.countedAttempts ? `정답 확인 ${item.countedAttempts}번` : '', item.draftUpdatedAt ? `${formatDateTime(item.draftUpdatedAt)} 저장` : ''].filter(Boolean).join(' · ');
+        main.append(name, el('span', 'small-muted', meta || '아직 시작하지 않음'));
+        row.append(main, pill(problemResultLabel(item), resultTone(item)));
+        block.append(row);
+      }
+      list.append(block);
+    }
+    if (!shown) list.append(emptyState('이 상태의 문제가 없습니다.', '', action('전체 보기', () => { state.problemFilter = 'all'; rerender(); }, 'button compact')));
+    column.append(summary, filters, list);
+    return column;
+  }
+
   function renderDetail() {
     const wrap = el('div', 'live-learning-detail');
     const student = state.overview?.items.find(row => row.enrollmentId === state.enrollmentId);
@@ -333,17 +445,7 @@ export function createLiveLearningTab({ client, cloudWorkspaceId, rerender, isAc
     }
     if (!state.detail.items.length) { wrap.append(emptyState('이 학생에게 보이는 문제가 없습니다.')); return wrap; }
     const split = el('div', 'live-split');
-    const list = el('div', 'online-list online-split-list'); list.setAttribute('data-scroll', 'problems');
-    for (const item of state.detail.items) {
-      const row = keyed(action('', () => openProblem(item.problemId), `online-row${item.problemId === state.problemId ? ' selected' : ''}`), `problem:${item.problemId}`);
-      if (item.problemId === state.problemId) row.setAttribute('aria-current', 'true');
-      row.setAttribute('aria-label', `${item.problemTitle || '문제'} 보기, ${problemResultLabel(item)}`);
-      const main = el('span', 'online-row-main');
-      main.append(el('span', 'online-row-title', item.problemTitle || '문제'), el('span', 'small-muted', `정답 확인 ${item.countedAttempts}번`));
-      row.append(main, pill(problemResultLabel(item), resultTone(item)));
-      list.append(row);
-    }
-    split.append(list);
+    split.append(renderProblemList());
     if (currentItem()) {
       const side = el('div', 'cloud-grading-side'); side.setAttribute('data-scroll', 'side');
       side.append(renderGradeForm());

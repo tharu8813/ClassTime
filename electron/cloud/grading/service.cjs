@@ -474,7 +474,12 @@ function createCloudGradingService({
   async function loadGradebook(cloudWorkspaceId) {
     const book = await requireClient().getGradebook({ workspaceId: cloudWorkspaceId });
     const title = await titleFor(cloudWorkspaceId);
-    for (const p of book.problems) p.title = await title(p.id);
+    const index = await problemIndex(cloudWorkspaceId);
+    for (const p of book.problems) {
+      p.title = await title(p.id);
+      // The Editor orders the columns by the open workspace's lessons, which use these ids.
+      p.localProblemId = index.legacy.get(p.id) || null;
+    }
     return book;
   }
 

@@ -34,9 +34,8 @@ import { openCloudAccountDialog } from './shared/cloud-account.mjs';
 import { renderCloudWorkspaceManager, openCloudImportDialog, openSyncConflictDialog } from './shared/cloud-workspace-ui.mjs';
 import { renderStartModeTabs } from './shared/start-mode-tabs.mjs';
 import { createCloudPublishClient, describePublishStatus } from './shared/cloud-publish-client.mjs';
-import { createPublishStatusBadge, openCloudPublishDialog } from './shared/cloud-publish-ui.mjs';
+import { createPublishStatusBadge } from './shared/cloud-publish-ui.mjs';
 import { createCloudGradingClient } from './shared/cloud-grading-client.mjs';
-import { openCloudGradingDialog } from './shared/cloud-grading-ui.mjs';
 import { emptyState, loadingState } from './shared/online-ui.mjs';
 import { openLoginScreen } from './shared/login-screen.mjs';
 
@@ -83,6 +82,19 @@ async function refreshPublishStatus() {
 // The mode switch outside this module needs to know whether a workspace is open: the
 // gradebook tab stays disabled until there is one.
 export function hasOpenWorkspace() { return !!state; }
+/** What 강의 운영 (teacher-online-manage.mjs) needs; null for an offline workspace, which keeps 성적 관리. */
+export function onlineManageContext() {
+  if (!state || !cloudMeta?.workspaceId) return null;
+  return { cloudWorkspaceId: cloudMeta.workspaceId, workspace: state.workspace, publication: publishMeta,
+    publishClient: getPublishClient(), gradingClient: getGradingClient() };
+}
+/** 강의 운영 changed the publish state: the 배포 view shows the same state when the teacher comes back. */
+export function notePublication(publication) {
+  if (!cloudMeta?.workspaceId) return;
+  publishMeta = publication || publishMeta;
+  refreshPublishBadge();
+}
+const openManagePage = page => window.dispatchEvent(new CustomEvent('classtime:teacher-manage', { detail: { page } }));
 export function setOpenedWorkspace(saved) {
   // A cancelled open carries no workspace; keep whatever is open now.
   if (!saved?.workspace) return false;
@@ -1804,63 +1816,70 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
       const actions = el('div', 'row-buttons workspace-heading-actions');
       const preview = action('학생 화면 미리보기', previewCurrent, 'button subtle', 'book');
       preview.disabled = !activeProblem;
-      const publishBadgeSlot = el('span', 'cloud-publish-badge-slot');
-      const openOnlinePublish = async (initialTab = 'publish') => {
-        if (!cloudMeta?.workspaceId) {
-          toast('온라인 강의에서만 게시할 수 있습니다. 먼저 온라인 강의로 올리세요.', 'info');
-          return;
-        }
-        await flushWorkspace();
-        await openCloudPublishDialog({
-          client: getPublishClient(),
-          cloudWorkspaceId: cloudMeta.workspaceId,
-          workspace: w,
-          initialTab,
-          onUpdated: updated => {
-            publishMeta = updated || publishMeta;
-            refreshPublishBadge();
-          }
-        });
-        void refreshPublishStatus();
-      };
-      refreshPublishBadge = () => {
-        if (!publishBadgeSlot.isConnected) return;
-        clear(publishBadgeSlot);
-        if (!cloudMeta?.workspaceId) return;
-        publishBadgeSlot.append(createPublishStatusBadge(publishMeta, { onClick: () => openOnlinePublish('publish') }));
-      };
-      refreshPublishBadge();
-      const onlinePublishBtn = action('게시·학생 관리', () => openOnlinePublish('publish'), 'button subtle', 'cloud');
-      onlinePublishBtn.title = '수업을 학생에게 게시하고 입장 코드와 참여 학생을 관리합니다.';
-      // Phase 6C: online submissions and official regrading for the linked cloud workspace.
-      const openOnlineGrading = async () => {
-        if (!cloudMeta?.workspaceId) {
-          toast('온라인 강의에서만 볼 수 있습니다. 먼저 온라인 강의로 올리세요.', 'info');
-          return;
-        }
-        await flushWorkspace();
-        await openCloudGradingDialog({ client: getGradingClient(), cloudWorkspaceId: cloudMeta.workspaceId, workspace: w, monaco });
-      };
-      const onlineGradingBtn = action('학습 현황·채점', openOnlineGrading, 'button subtle', 'chart');
-      onlineGradingBtn.title = '학생의 실시간 학습 현황과 제출을 보고 채점하거나 공지를 올립니다.';
-      // Online lectures lead with online actions; the .classtime file export stays as the offline
-      // path. A local workspace shows only what it can do, plus the way to bring it online.
-      const fileExport = action('학생용 수업 파일 만들기', publish, cloudMeta?.workspaceId ? 'button subtle' : 'button primary', 'export');
-      if (cloudMeta?.workspaceId) actions.append(preview, publishBadgeSlot, onlinePublishBtn, onlineGradingBtn, fileExport);
-      else {
-        const goOnline = action('온라인 강의로 올리기', () => openCloudImportDialog({ client: getCloudClient(), onImported: () => toast('온라인 강의로 올렸습니다. [온라인 강의]에서 열어 게시할 수 있습니다.', 'success') }), 'button subtle', 'cloud');
-        goOnline.title = '이 파일로 온라인 강의를 만들어 학생에게 게시합니다. 원본 파일은 그대로 남습니다.';
-        actions.append(preview, goOnline, fileExport);
-      }
-      // Readiness is a status chip beside the publish button it gates, not a separate strip.
-      readinessChip = el('div', 'teacher-readiness-chip');
-      readinessChip.append(el('span', 'teacher-readiness-dot'), readinessSummary);
-      readinessChip.title = '학생용 수업 파일을 만들기 전에 확인하는 필수 항목 상태입니다.';
-      quickActions.append(context, readinessChip, actions);
+      // The header keeps only what belongs to the open problem. Publishing, students and grading moved to
+      // the left menu: [배포] here, and the [강의 운영] / [성적 관리] mode for the rest.
+      actions.append(preview);
+      quickActions.append(context, actions);
       page.append(quickActions);
       ide.setSubtitle('');
-    } else page.append(readinessSummary);
-    page.append(publication);
+      renderDistributeView(ide.clearView('distribute'));
+    } else page.append(readinessSummary, publication);
+    function renderDistributeView(view) {
+      if (!view) { page.append(publication); return; }
+      const online = Boolean(cloudMeta?.workspaceId);
+      const wrap = el('div', 'teacher-distribute-view');
+      // Readiness is checked before any way of handing the lecture to students.
+      const ready = el('section', 'teacher-distribute-card');
+      readinessChip = el('div', 'teacher-readiness-chip');
+      readinessChip.append(el('span', 'teacher-readiness-dot'), readinessSummary);
+      readinessChip.title = '학생에게 나눠 주기 전에 확인하는 필수 항목 상태입니다.';
+      ready.append(el('h3', '', '배포 준비'), readinessChip, publication);
+      wrap.append(ready);
+      const fileExport = action('학생용 수업 파일 만들기', publish, online ? 'button subtle full' : 'button primary full', 'export');
+      fileExport.title = '학생이 ClassTime Student에서 여는 .classtime 파일을 만듭니다.';
+      const fileCard = el('section', 'teacher-distribute-card');
+      fileCard.append(el('h3', '', online ? 'PC 파일로도 나눠 주기' : '학생용 수업 파일'),
+        el('p', 'small-muted', online ? '온라인 대신 파일로 나눠 줄 때만 씁니다. 학생이 낸 제출 파일은 이 강의의 온라인 성적과 따로 관리됩니다.'
+          : '수업 파일을 만들어 학생에게 나눠 주고, 학생이 낸 제출 파일(.classresult)은 [성적 관리]에서 가져와 채점합니다.'),
+        fileExport);
+      if (online) {
+        const card = el('section', 'teacher-distribute-card is-online');
+        const head = el('div', 'teacher-distribute-head');
+        const badgeSlot = el('span', 'cloud-publish-badge-slot');
+        head.append(el('h3', '', '온라인 강의'), badgeSlot);
+        refreshPublishBadge = () => {
+          if (!badgeSlot.isConnected) return;
+          clear(badgeSlot);
+          if (!cloudMeta?.workspaceId) return;
+          badgeSlot.append(createPublishStatusBadge(publishMeta, { onClick: () => openManagePage('online-publish') }));
+        };
+        refreshPublishBadge();
+        const links = el('div', 'teacher-distribute-links');
+        for (const [target, label, icon, detail] of [
+          ['online-publish', '게시', 'cloud', '보일 수업과 마감'],
+          ['online-students', '학생', 'user', '참여 승인과 입장 코드'],
+          ['online-live', '학습 현황', 'chart', '지금 푸는 문제와 코드'],
+          ['online-grading', '제출·채점', 'checkCircle', '채점과 피드백']
+        ]) {
+          const link = action('', async () => { await flushWorkspace(); openManagePage(target); }, 'teacher-distribute-link', icon);
+          const text = el('span', 'teacher-distribute-link-text');
+          text.append(el('strong', '', label), el('span', 'small-muted', detail));
+          link.append(text);
+          links.append(link);
+        }
+        card.append(head, el('p', 'small-muted', '고친 내용은 [게시]에서 다시 게시해야 학생 화면에 반영됩니다. 모든 운영 기능은 위쪽 [강의 운영]에 있습니다.'), links);
+        wrap.append(card, fileCard);
+      } else {
+        refreshPublishBadge = () => {};
+        const goOnline = action('온라인 강의로 올리기', () => openCloudImportDialog({ client: getCloudClient(), onImported: () => toast('온라인 강의로 올렸습니다. [온라인 강의]에서 열어 게시할 수 있습니다.', 'success') }), 'button subtle full', 'cloud');
+        goOnline.title = '이 파일로 온라인 강의를 만들어 학생에게 게시합니다. 원본 파일은 그대로 남습니다.';
+        const onlineCard = el('section', 'teacher-distribute-card');
+        onlineCard.append(el('h3', '', '온라인으로 운영하기'),
+          el('p', 'small-muted', '온라인 강의로 올리면 입장 코드로 학생을 받고, 학습 현황을 실시간으로 보며 채점할 수 있습니다. 이 파일은 그대로 남습니다.'), goOnline);
+        wrap.append(fileCard, onlineCard);
+      }
+      view.append(wrap);
+    }
     const paintHistory = async ({ flush = false, force = false } = {}) => {
       const token = ++historyToken;
       if (flush) await flushWorkspace();

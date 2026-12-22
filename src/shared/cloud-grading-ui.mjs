@@ -19,6 +19,17 @@ function toIsoOrNull(localValue) {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
+/** Problems sorted by where they sit in the open workspace (lesson, then problem); unknown ones last, by title. */
+export function orderByLecture(problems = [], workspace = null) {
+  const position = new Map();
+  let n = 0;
+  for (const lesson of Array.isArray(workspace?.lessons) ? workspace.lessons : []) {
+    for (const problem of lesson?.problems || []) if (problem?.id) position.set(problem.id, n++);
+  }
+  const at = p => position.get(p.localProblemId) ?? position.get(p.id) ?? Infinity;
+  return [...problems].sort((a, b) => (at(a) - at(b)) || (at(a) === Infinity ? String(a.title || '').localeCompare(String(b.title || ''), 'ko', { numeric: true }) : 0));
+}
+
 function metricGrid(items) {
   const metrics = el('dl', 'online-metrics');
   for (const [label, value] of items) {
@@ -29,18 +40,23 @@ function metricGrid(items) {
   return metrics;
 }
 
-export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspace = null, initialTab = 'submissions', monaco = null } = {}) {
+export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspace = null, initialTab = 'submissions', monaco = null,
+  // Page mode (강의 운영): drawn into host and limited to some tabs.
+  host = null, tabs: allowedTabs = null, title: pageTitle = '', onController = null } = {}) {
   return new Promise(resolve => {
     const previous = document.activeElement;
     const lectureTitle = workspace?.title ? `「${workspace.title}」` : '온라인 강의';
-    const ui = createOnlineDialog({ id: 'cloud-grading-title', title: '학습 현황·채점', subtitle: lectureTitle, className: 'cloud-grading-dialog' });
+    const frameTitle = pageTitle || '학습 현황·채점';
+    const shownTabs = allowedTabs ? allowedTabs.map(id => TABS.find(([tab]) => tab === id)).filter(Boolean) : TABS;
+    const ui = createOnlineDialog({ id: `cloud-grading-title-${allowedTabs ? allowedTabs.join('-') : 'all'}`, title: frameTitle, subtitle: lectureTitle, className: 'cloud-grading-dialog', host });
     const { dialog, body } = ui;
+    let visible = true;
     const progressCard = el('section', 'cloud-grading-progress');
     progressCard.hidden = true;
     progressCard.setAttribute('aria-live', 'polite');
 
     const state = {
-      tab: TABS.some(([id]) => id === initialTab) ? initialTab : 'submissions', busy: false, busyText: '',
+      tab: shownTabs.some(([id]) => id === initialTab) ? initialTab : (shownTabs[0]?.[0] || 'submissions'), busy: false, busyText: '',
       filters: { search: '', status: '', problemId: '', sort: 'submitted_desc' },
       rows: [], nextCursor: null, loading: true, listError: false, selected: new Set(),
       gradebook: null, gradebookError: false, detailId: null, detail: null, detailError: false, code: null, lineSelection: null,
@@ -61,8 +77,8 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
     };
     // 실시간 학습 현황 탭: 탭이 보일 때만 폴링한다. 자동 갱신은 교사가 입력 중이면 화면을 다시 그리지 않는다.
     const live = createLiveLearningTab({
-      client, cloudWorkspaceId, monaco,
-      isActive: () => !closed && state.tab === 'live' && !state.detailId,
+      client, cloudWorkspaceId, monaco, workspace,
+      isActive: () => !closed && visible && state.tab === 'live' && !state.detailId,
       showError: err => showError(err),
       rerender: ({ auto = false, keepFocus = null } = {}) => {
         if (closed || state.tab !== 'live' || state.detailId) return;
@@ -123,7 +139,8 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       submissionViewer?.dispose(); submissionViewer = null;
       if (state.job?.jobId && !['done', 'cancelled'].includes(state.job.phase)) void client.cancelBatch(state.job.jobId);
       unsubscribe?.();
-      closeDialog(dialog, previous);
+      if (ui.embedded) dialog.remove();
+      else closeDialog(dialog, previous);
       resolve();
     }
 
@@ -763,13 +780,16 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
         detail: '점수를 누르면 제출을 엽니다. 마감 후 표시는 현재 설정된 마감 시각을 기준으로 합니다.',
         tools: [action('새로 고침', () => loadGradebook(), 'button subtle compact', 'refresh')]
       });
-      if (!book.students.length) { node.append(emptyState('아직 참여한 학생이 없습니다.', '게시·학생 관리에서 입장 코드를 만들어 학생에게 알려 주세요.')); body.append(node); return; }
-      const { wrap, body: rows } = table(['이름', ...book.problems.map(p => p.title), '합계'], { label: '온라인 성적표' });
+      if (!book.students.length) { node.append(emptyState('아직 참여한 학생이 없습니다.', '[강의 운영] → [학생]에서 입장 코드를 만들어 학생에게 알려 주세요.')); body.append(node); return; }
+      // Columns in the lecture's own lesson and problem order, students by name: not the server's order.
+      const problems = orderByLecture(book.problems, workspace);
+      const students = [...book.students].sort((a, b) => String(a.displayName || '').localeCompare(String(b.displayName || ''), 'ko', { numeric: true }));
+      const { wrap, body: rows } = table(['이름', ...problems.map(p => p.title), '합계'], { label: '온라인 성적표' });
       wrap.classList.add('cloud-gradebook');
-      for (const student of book.students) {
+      for (const student of students) {
         const tr = el('tr');
         tr.append(el('td', 'online-cell-name', student.displayName));
-        for (const problem of book.problems) {
+        for (const problem of problems) {
           const cell = student.problems.find(p => p.problemId === problem.id);
           const td = el('td');
           const status = describeSubmissionStatus(cell?.status || 'not_submitted');
@@ -889,14 +909,14 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
 
     function renderHead() {
       const open = Boolean(state.detailId), s = state.detail?.submission || state.rows.find(row => row.id === state.detailId);
-      ui.heading.textContent = !open ? '학습 현황·채점' : s ? `${s.studentName} · ${s.problemTitle}` : '제출';
+      ui.heading.textContent = !open ? frameTitle : s ? `${s.studentName} · ${s.problemTitle}` : '제출';
       const status = s && describeSubmissionStatus(s.status).label;
       ui.lead.textContent = !open ? lectureTitle : s ? [status, formatDateTime(s.submittedAt), s.order > 1 ? `${s.order}번째 제출` : '', s.isLate ? '마감 후 제출' : ''].filter(Boolean).join(' · ') : lectureTitle;
     }
 
     function renderFooter() {
       if (closed) return;
-      const close = action('닫기', requestClose, 'button subtle');
+      const close = ui.embedded ? null : action('닫기', requestClose, 'button subtle');
       if (state.detailId) {
         const ids = state.rows.filter(row => row.id).map(row => row.id), index = ids.indexOf(state.detailId);
         const step = (label, target, icon) => {
@@ -947,19 +967,36 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
 
     function render() {
       if (closed) return;
-      if (state.detailId) ui.hideTabs(); else ui.setTabs(TABS, state.tab, selectTab);
+      if (state.detailId || shownTabs.length < 2) ui.hideTabs(); else ui.setTabs(shownTabs, state.tab, selectTab);
       renderHead();
       renderBody();
     }
 
-    dialog.addEventListener('cancel', event => { event.preventDefault(); void requestClose(); });
-    dialog.addEventListener('close', () => finish());
+    if (!ui.embedded) {
+      dialog.addEventListener('cancel', event => { event.preventDefault(); void requestClose(); });
+      dialog.addEventListener('close', () => finish());
+    }
     ui.shell.append(ui.header, ui.tabs, ui.alert, progressCard, body, ui.footer);
     ui.open();
     render();
     if (state.tab === 'live') live.start();
     if (state.tab === 'announcements') void loadAnnouncements();
-    void loadSubmissions();
-    void loadGradebook();
+    // A page loads only what its own tabs show.
+    if (shownTabs.some(([id]) => id === 'submissions')) void loadSubmissions();
+    if (shownTabs.some(([id]) => id === 'gradebook')) void loadGradebook();
+    onController?.({
+      dispose: finish,
+      hasUnsent,
+      // Hidden pages stop the 10-second live refresh; shown again, they read the latest state.
+      setVisible(next) {
+        if (closed || visible === next) return;
+        visible = next;
+        if (!next) { live.stop(); return; }
+        if (state.tab === 'live' && !state.detailId) live.start();
+        else if (state.tab === 'submissions' && !state.detailId) void loadSubmissions();
+        else if (state.tab === 'gradebook' && !state.detailId) void loadGradebook();
+        else if (state.tab === 'announcements') void loadAnnouncements();
+      }
+    });
   });
 }

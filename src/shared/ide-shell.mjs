@@ -14,7 +14,8 @@ import { openStartupWizard } from './startup-wizard.mjs';
 // editor area with file tabs, bottom output panel and a status bar (REWORK 5.1, Q38).
 const PANEL_LABELS = { console: '콘솔', problems: '문제 설명', tests: '테스트 결과', diagnostics: '진단', database: 'DB' };
 const VIEW_ICONS = { explorer: 'folder', project: 'folderOpen', properties: 'settings', tests: 'checkCircle', workspace: 'settings', packs: 'box',
-  dashboard: 'chart', students: 'user', submissions: 'file', stats: 'checkCircle' };
+  dashboard: 'chart', students: 'user', submissions: 'file', stats: 'checkCircle', distribute: 'export',
+  'online-publish': 'cloud', 'online-students': 'user', 'online-live': 'chart', 'online-grading': 'checkCircle', 'online-gradebook': 'file', 'online-notices': 'bell' };
 const PANEL_ICONS = { console: 'terminal', problems: 'book', tests: 'checkCircle', diagnostics: 'warning', database: 'database' };
 const VIEW_LABELS = { explorer: '탐색기', properties: '속성', tests: '테스트', run: '실행', workspace: '워크스페이스 설정', packs: '실행 환경 팩',
   dashboard: '대시보드', students: '학생 관리', submissions: '제출 기록', stats: '통계' };

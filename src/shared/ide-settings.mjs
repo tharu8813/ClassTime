@@ -8,6 +8,8 @@ export const PANEL_TABS = Object.freeze(['console', 'problems', 'tests', 'diagno
 export const SIDE_VIEWS = Object.freeze(['explorer', 'properties', 'tests', 'run']);
 // The teacher's gradebook adds its own side views; keep them in the saved-layout vocabulary.
 const GRADEBOOK_VIEWS = Object.freeze(['dashboard', 'students', 'submissions', 'stats']);
+// 강의 운영 pages (online lecture) and the authoring 배포 view: kept across restarts like the others.
+const TEACHER_EXTRA_VIEWS = Object.freeze(['distribute', 'online-publish', 'online-students', 'online-live', 'online-grading', 'online-gradebook', 'online-notices']);
 export const FONT_FAMILIES = Object.freeze({ cascadia: 'Cascadia Code, Consolas, monospace', consolas: 'Consolas, monospace', d2coding: 'D2Coding, Consolas, monospace' });
 export const EDITOR_LANGUAGES = Object.freeze(['java', 'python', 'c', 'cpp', 'csharp']);
 export const EDITOR_LANGUAGE_LABELS = Object.freeze({ java: 'Java', python: 'Python', c: 'C', cpp: 'C++', csharp: 'C#' });
@@ -137,7 +139,7 @@ export function normalizeIdeSettings(s = {}) {
     testsPaneWidth: Number.isFinite(s.testsPaneWidth) ? Math.max(280, Math.min(720, s.testsPaneWidth)) : 420,
     sidebarCollapsed: s.sidebarCollapsed === true, panelCollapsed: s.panelCollapsed === true,
     activePanelTab: [...PANEL_TABS, 'database'].includes(s.activePanelTab) ? s.activePanelTab : 'console',
-    activeView: [...SIDE_VIEWS, 'project', 'workspace', 'packs', ...GRADEBOOK_VIEWS].includes(s.activeView) ? s.activeView : 'explorer' };
+    activeView: [...SIDE_VIEWS, 'project', 'workspace', 'packs', ...GRADEBOOK_VIEWS, ...TEACHER_EXTRA_VIEWS].includes(s.activeView) ? s.activeView : 'explorer' };
 }
 export function writeIdeSettings(settings) {
   const normalized = normalizeIdeSettings(settings), scope = globalThis.classtimeSettingsScope || 'teacher';

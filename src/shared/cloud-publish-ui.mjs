@@ -840,7 +840,9 @@ export async function openCloudPublishDialog({
       if (closed) return;
       const waiting = state.publication?.pendingStudents || 0;
       ui.lead.textContent = [workspace?.title ? `「${workspace.title}」` : '', SUBTITLES[state.tab]].filter(Boolean).join(' · ');
-      const tabItems = [['publish', '게시'], ['join-code', '입장 코드'], ['enrollments', waiting ? `참여 학생 (${waiting}명 대기)` : '참여 학생'], ['deadlines', '마감']].filter(([id]) => tabAllowed(id));
+      const tabItems = [['publish', '게시'], ['join-code', '입장 코드'], ['enrollments', waiting ? `참여 학생 (${waiting}명 대기)` : '참여 학생'], ['deadlines', '마감']].filter(([id]) => tabAllowed(id))
+        // A page lists its tabs in its own order: the one it opens on comes first.
+        .sort((a, b) => (allowedTabs ? allowedTabs.indexOf(a[0]) - allowedTabs.indexOf(b[0]) : 0));
       if (tabItems.length > 1) ui.setTabs(tabItems, state.tab, selectTab, { disabled: state.busy });
       else ui.hideTabs();
       // The panel is rebuilt after every change: keep the scroll position and the focused control.

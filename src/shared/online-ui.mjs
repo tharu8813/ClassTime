@@ -184,7 +184,7 @@ export function createOnlineDialog({ id, title, subtitle = '', className = '', c
     right.append(...shown);
     footer.append(left, right);
     // A page has no close button: an empty footer would only be a blank bar.
-    footer.hidden = Boolean(host) && !left.childNodes.length && !shown.length;
+    footer.hidden = Boolean(host) && !(left.children || left.childNodes || []).length && !shown.length;
   }
 
   return {

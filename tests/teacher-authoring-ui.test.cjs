@@ -48,11 +48,11 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
     if (channel === 'workspace:publish-check') return { revision, issues: [{ lessonId: 'lesson-1', problemId: 'problem-1', section: 'tests', message: '정답 설정 필요' }] };
     return [];
   } } };
-  const explorer = new Element('aside'), editorArea = new Element('section');
-  root.append(explorer, editorArea);
+  const explorer = new Element('aside'), editorArea = new Element('section'), distribute = new Element('aside');
+  root.append(explorer, editorArea, distribute);
   let menus;
   const ide = { element: root, editorArea, tabStrip: {}, breadcrumb: {},
-    view() {}, clearView(name) { if (name === 'explorer') { explorer.replaceChildren(); return explorer; } },
+    view() {}, clearView(name) { if (name === 'explorer') { explorer.replaceChildren(); return explorer; } if (name === 'distribute') { distribute.replaceChildren(); return distribute; } },
     setMenus(value) { menus = value; }, setStatus() {}, setSubtitle() {}, sidebarHeading() {}, clearPanel: () => new Element('section') };
   const { renderTeacherWorkspace, flushWorkspace, disposeWorkspaceEditor, revealAiWorkspaceTarget, setOpenedWorkspace, readAuthoringResume } = await import('../src/teacher-workspace.mjs?heading-test');
   t.after(disposeWorkspaceEditor);
@@ -60,7 +60,9 @@ test('교사 작업 화면 상단에 현재 수업과 문제 이름을 표시한
   const click = async node => { node.dispatchEvent(new Event('click')); await new Promise(resolve => setImmediate(resolve)); };
   await click(editorArea.find(node => node.textContent === '워크스페이스 열기'));
   assert.equal(editorArea.find(node => node.textContent === '워크스페이스 개요'), undefined);
-  assert.ok(editorArea.find(node => node.textContent === '배포 준비 1/2개 · 수정 항목 1개'));
+  // Readiness lives in the 배포 side view now, not above the editor.
+  assert.ok(distribute.find(node => node.textContent === '배포 준비 1/2개 · 수정 항목 1개'));
+  assert.equal(editorArea.find(node => node.textContent === '배포 준비 1/2개 · 수정 항목 1개'), undefined);
   assert.equal(explorer.find(node => node.title === '퀴즈 2').find(node => node.className?.includes('phase3-problem-warning')).hidden, false);
   assert.equal(explorer.find(node => node.title === '퀴즈 1').find(node => node.className?.includes('phase3-problem-warning')).hidden, true);
   assert.equal(explorer.find(node => node.textContent === '배포 준비 완료'), undefined);
@@ -420,8 +422,8 @@ test('배포 취소·실패·재시도와 검토 중 편집 변경을 구분하�
   const original = { window: global.window, document: global.document, localStorage: global.localStorage, setTimeout: global.setTimeout };
   t.after(() => Object.assign(global, original));
   global.setTimeout = (fn, ms) => { const timer = original.setTimeout(fn, ms); timer.unref(); return timer; };
-  const root = new Element('main'), explorer = new Element('aside'), editorArea = new Element('section');
-  root.append(explorer, editorArea);
+  const root = new Element('main'), explorer = new Element('aside'), editorArea = new Element('section'), distribute = new Element('aside');
+  root.append(explorer, editorArea, distribute);
   global.document = { createElement: tag => new Element(tag), createTextNode: text => Object.assign(new Element('#text'), { textContent: String(text) }), createElementNS: (_, tag) => new Element(tag), getElementById: () => root, body: root };
   global.localStorage = { getItem: () => null, setItem() {} };
   const workspace = createWorkspace();
@@ -440,15 +442,16 @@ test('배포 취소·실패·재시도와 검토 중 편집 변경을 구분하�
     return [];
   } } };
   const ide = { element: root, editorArea, tabStrip: {}, breadcrumb: {}, view() {},
-    clearView(name) { if (name === 'explorer') { explorer.replaceChildren(); return explorer; } },
+    clearView(name) { if (name === 'explorer') { explorer.replaceChildren(); return explorer; } if (name === 'distribute') { distribute.replaceChildren(); return distribute; } },
     setMenus() {}, setStatus() {}, setSubtitle() {}, sidebarHeading() {}, clearPanel: () => new Element('section') };
   const { renderTeacherWorkspace, setOpenedWorkspace, flushWorkspace, disposeWorkspaceEditor } = await import('../src/teacher-workspace.mjs?publication-flow-test');
   t.after(disposeWorkspaceEditor);
   setOpenedWorkspace({ workspace, revision }); renderTeacherWorkspace(ide, monaco);
   const click = async node => { assert.ok(node); node.dispatchEvent(new Event('click')); for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
-  const button = text => editorArea.find(node => node.tag === 'button' && node.textContent === text);
+  // 학생용 수업 파일 만들기 and its notices are in the 배포 side view; 미리보기 stays above the editor.
+  const button = text => root.find(node => node.tag === 'button' && node.textContent === text);
   const dialog = () => root.find(node => node.tag === 'dialog' && node.open);
-  const notice = text => editorArea.find(node => node.className === 'test-card publication-issues' && !node.hidden)?.find(node => node.textContent === text);
+  const notice = text => distribute.find(node => node.className === 'test-card publication-issues' && !node.hidden)?.find(node => node.textContent === text);
   const begin = () => click(button('학생용 수업 파일 만들기'));
   const confirm = () => click(dialog()?.find(node => node.textContent === '저장 위치 선택'));
   await begin(); await click(dialog().find(node => node.textContent === '취소'));

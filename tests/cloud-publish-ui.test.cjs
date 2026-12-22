@@ -268,7 +268,7 @@ test('openCloudPublishDialog 게시, 6자리 코드 1회 표시·복사, 수강�
   assert.deepEqual(copied, ['482913']);
 
   // Switch to 학생 tab and approve
-  const enrTab = dialog.find(n => n.tag === 'button' && n.getAttribute('role') === 'tab' && n.textContent.startsWith('학생'));
+  const enrTab = dialog.find(n => n.tag === 'button' && n.getAttribute('role') === 'tab' && n.textContent.startsWith('참여 학생'));
   enrTab.dispatchEvent(new Event('click'));
   await flush();
   assert.ok(dialog.text().includes('이학생'));
@@ -341,4 +341,37 @@ test('대기 학생 모두 승인: 모든 쪽을 읽고 승인하며 오류가 �
   assert.ok(dialog.text().includes('3명 중 1명을 승인하고 멈췄습니다'));
   await press('닫기');
   await done;
+});
+
+test('강의 운영 페이지 모드: 창 안에 그리고, 맡은 탭만 보이며, 다른 탭 링크는 해당 페이지로 넘긴다', async t => {
+  const publication = { workspaceId: '11111111-1111-4111-8111-111111111111', status: 'offline', isLive: false, joinEnabled: true,
+    activeStudents: 0, pendingStudents: 2, studentLimit: 30, hasUnpublishedChanges: false, activeJoinCode: null };
+  const dom = installDom(t, async channel => {
+    if (channel === 'cloud:publish-status') return { ok: true, publication };
+    if (channel === 'cloud:publish-validate') return { ok: true, valid: true, issues: [], summary: { lessonsCount: 0, problemsCount: 0, hiddenTestsCount: 0 } };
+    if (channel === 'cloud:publish-enrollments') return { ok: true, items: [] };
+    return { ok: true };
+  });
+  const { createCloudPublishClient } = await import('../src/shared/cloud-publish-client.mjs');
+  const { openCloudPublishDialog } = await import('../src/shared/cloud-publish-ui.mjs');
+  const host = new Element('div');
+  const navigated = [];
+  let controller = null;
+  const done = openCloudPublishDialog({ client: createCloudPublishClient(), cloudWorkspaceId: publication.workspaceId,
+    host, tabs: ['enrollments', 'join-code'], title: '학생', onNavigate: tab => navigated.push(tab), onController: c => { controller = c; } });
+  await flush();
+  assert.equal(dom.body.find(node => node.tag === 'dialog'), undefined, 'no modal dialog in page mode');
+  const page = host.find(node => node.tag === 'section' && node.className.includes('online-page'));
+  assert.ok(page);
+  assert.ok(page.find(node => node.tag === 'h2' && node.textContent === '학생'));
+  const tabs = page.all(node => node.getAttribute('role') === 'tab').map(node => node.textContent);
+  assert.deepEqual(tabs, ['참여 학생 (2명 대기)', '입장 코드'], 'the tab a page opens on comes first');
+  assert.equal(page.find(node => node.tag === 'button' && node.textContent === '닫기'), undefined, 'a page has no close button');
+  // 참여 학생 shows 입장 코드 link in the empty state; 게시 belongs to another page.
+  const goPublish = page.find(node => node.tag === 'button' && node.textContent === '게시하러 가기');
+  if (goPublish) { goPublish.dispatchEvent(new Event('click')); await flush(); assert.deepEqual(navigated, ['publish']); }
+  assert.ok(controller);
+  controller.dispose();
+  await done;
+  assert.equal(host.children.length, 0, 'disposing removes the page');
 });
