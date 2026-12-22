@@ -180,6 +180,16 @@ export function describePublishError(error) {
       issue
     };
   }
+  // Sign-in ended (another device, password change, expiry): the server message alone read like a refusal.
+  if (['session_expired', 'session_revoked', 'token_expired', 'unauthorized'].includes(code)) {
+    return { title: '다시 로그인하세요', message: '이 PC의 로그인이 끝났습니다. 계정에서 다시 로그인한 뒤 다시 시도하세요. 강의 내용은 이 PC에 그대로 있습니다.', isPlanLimit: false, code, issue };
+  }
+  if (code === 'forbidden' || code === 'workspace_permission_required') {
+    return { title: '이 강의를 바꿀 권한이 없습니다', message: '강의 소유자나 편집 권한이 있는 선생님만 할 수 있습니다. 공동 관리 권한이 바뀌었다면 강의를 다시 여세요.', isPlanLimit: false, code, issue };
+  }
+  if (code === 'rate_limited') {
+    return { title: '요청이 너무 많습니다', message: '잠시 기다린 뒤 다시 시도하세요.', isPlanLimit: false, code, issue };
+  }
   if (code === 'network_unavailable' || code === 'network_timeout') {
     return {
       title: '인터넷 연결을 확인하세요',

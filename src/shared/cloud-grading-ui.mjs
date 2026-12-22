@@ -70,6 +70,9 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
     // Parts of the current view that are painted again on their own.
     let listHost = null, problemHost = null, codeHost = null, sideHost = null, noticeHost = null, selectAll = null;
     const writeButtons = new Set();
+    // Only a page that shows 제출 목록 reloads it after a write (성적표 and 학습 현황 open a submission too).
+    const listShown = shownTabs.some(([id]) => id === 'submissions');
+    const refreshListIfShown = () => { if (listShown) void loadSubmissions(); };
 
     const describeTarget = () => {
       const file = submissionViewer?.activeFile, sel = state.lineSelection;
@@ -108,7 +111,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
     const unsubscribe = client.subscribe(event => {
       if (closed || !event || event.cloudWorkspaceId !== cloudWorkspaceId) return;
       if (event.type === 'batch_progress') {
-        if (!state.job || state.job.jobId === event.jobId || !state.job.jobId) state.job = { ...event };
+        if (!state.job || state.job.jobId === event.jobId || !state.job.jobId) state.job = { ...event, stopping: Boolean(state.job?.stopping && state.job.jobId === event.jobId) };
         renderProgress();
       }
     });
@@ -184,10 +187,17 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
       row.append(el('span', '', describeBatchProgress(job)));
       if (ended) row.append(action('숨기기', () => { state.job = null; renderProgress(); }, 'button subtle compact'));
       else if (job.jobId) {
-        row.append(action('채점 멈추기', async () => {
+        // One stop request per job: repeated clicks while the runner winds down sent a request each.
+        const stop = action(job.stopping ? '멈추는 중…' : '채점 멈추기', async () => {
+          if (job.stopping) return;
+          job.stopping = true;
+          stop.disabled = true;
+          stop.textContent = '멈추는 중…';
           const res = await client.cancelBatch(job.jobId);
-          if (!res?.ok) showError(res?.error);
-        }, 'button subtle compact', 'stop'));
+          if (!res?.ok) { job.stopping = false; if (state.job === job) renderProgress(); showError(res?.error); }
+        }, 'button subtle compact', 'stop');
+        stop.disabled = Boolean(job.stopping);
+        row.append(stop);
       }
       progressCard.append(row);
       if (!ended) progressCard.append(bar);
@@ -519,7 +529,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
         }
       }
       await refreshDetail();
-      void loadSubmissions();
+      refreshListIfShown();
       if (state.gradebook) void loadGradebook();
     }
 
@@ -625,7 +635,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
         Object.assign(draft, { score: '', passed: false, reason: '' });
         toast('점수를 저장했습니다.', 'success');
         await refreshDetail();
-        void loadSubmissions();
+        refreshListIfShown();
         if (state.gradebook) void loadGradebook();
       }, 'button compact', 'save'));
       manual.append(form);
@@ -682,7 +692,7 @@ export async function openCloudGradingDialog({ client, cloudWorkspaceId, workspa
         state.lineSelection = null;
         submissionViewer?.clearSelection();
         await refreshDetail();
-        void loadSubmissions();
+        refreshListIfShown();
       }, 'button compact', 'edit'));
       node.append(form);
       return node;

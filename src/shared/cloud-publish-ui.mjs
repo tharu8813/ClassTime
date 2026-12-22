@@ -103,7 +103,10 @@ export async function openCloudPublishDialog({
       deadlineSaved: new Map(), // problemId -> iso string | null, only what was saved in this window
       deadlineDrafts: new Map(),
       bulkScope: '',
-      bulkValue: ''
+      bulkValue: '',
+      // What the teacher typed in 예약 게시 but did not save: the panel is redrawn after every change
+      // (a finished load, a page shown again) and used to wipe these inputs.
+      scheduleDraft: null
     };
 
     const lessons = Array.isArray(workspace?.lessons) ? workspace.lessons.filter(l => typeof l?.id === 'string' && l.id) : [];
@@ -326,7 +329,7 @@ export async function openCloudPublishDialog({
       return node;
     }
 
-    function saveSettings(message, changes) {
+    function saveSettings(message, changes, onSaved = () => {}) {
       return run('설정을 저장하는 중…', async () => {
         const pub = state.publication;
         const res = await client.updateSettings({
@@ -338,6 +341,7 @@ export async function openCloudPublishDialog({
           ...changes
         });
         if (!res?.ok) { showPublishError(res?.error); return; }
+        onSaved();
         setPublication(res.publication);
         toast(message, 'success');
         // The settings revision changed, so the next publish needs a fresh selection.
@@ -353,12 +357,18 @@ export async function openCloudPublishDialog({
         : '정한 시각에 자동으로 시작하고 끝냅니다', scheduled || state.scheduleOpen, open => { state.scheduleOpen = open; });
       const form = el('div', 'online-form');
       const grid = el('div', 'online-form-grid');
-      const startInput = dateTimeInput(toLocalDateTimeValue(pub?.scheduledStartAt), '게시 시작 시각');
-      const endInput = dateTimeInput(toLocalDateTimeValue(pub?.scheduledEndAt), '게시 종료 시각');
+      const draft = state.scheduleDraft;
+      const startInput = dateTimeInput(draft ? draft.start : toLocalDateTimeValue(pub?.scheduledStartAt), '게시 시작 시각');
+      const endInput = dateTimeInput(draft ? draft.end : toLocalDateTimeValue(pub?.scheduledEndAt), '게시 종료 시각');
+      startInput.setAttribute('data-focus-key', 'schedule-start');
+      endInput.setAttribute('data-focus-key', 'schedule-end');
+      const keep = () => { state.scheduleDraft = { start: startInput.value, end: endInput.value }; };
+      startInput.addEventListener('input', keep);
+      endInput.addEventListener('input', keep);
       grid.append(field('시작 (비우면 예약 없음)', startInput), field('종료 (비우면 계속 게시)', endInput));
       const buttons = el('div', 'row-buttons');
-      const save = action('예약 저장', () => saveSettings('예약을 저장했습니다.', { scheduledStartAt: toIsoOrNull(startInput.value), scheduledEndAt: toIsoOrNull(endInput.value) }), 'button compact');
-      const remove = action('예약 지우기', () => saveSettings('예약을 지웠습니다.', { scheduledStartAt: null, scheduledEndAt: null }), 'button subtle compact');
+      const save = action('예약 저장', () => saveSettings('예약을 저장했습니다.', { scheduledStartAt: toIsoOrNull(startInput.value), scheduledEndAt: toIsoOrNull(endInput.value) }, () => { state.scheduleDraft = null; }), 'button compact');
+      const remove = action('예약 지우기', () => saveSettings('예약을 지웠습니다.', { scheduledStartAt: null, scheduledEndAt: null }, () => { state.scheduleDraft = null; }), 'button subtle compact');
       save.disabled = remove.disabled = startInput.disabled = endInput.disabled = state.busy || !pub;
       buttons.append(save);
       if (scheduled) buttons.append(remove);
@@ -863,7 +873,8 @@ export async function openCloudPublishDialog({
       const attempt = promise => promise.catch(error => ({ ok: false, error }));
       const [pubRes, valRes] = await Promise.all([attempt(client.getStatus(cloudWorkspaceId)), attempt(client.validate(cloudWorkspaceId))]);
       if (closed) return;
-      if (pubRes?.ok) state.publication = pubRes.publication;
+      // setPublication: the left-menu badges and the 배포 view follow what this page just read.
+      if (pubRes?.ok) setPublication(pubRes.publication);
       else state.statusError = describePublishError(pubRes?.error).message;
       if (valRes?.ok) state.validation = valRes;
       else state.validationError = describePublishError(valRes?.error).message;
@@ -880,7 +891,12 @@ export async function openCloudPublishDialog({
       dispose: () => finish({ force: true }),
       hasUnsent: () => false,
       // Shown again after another page: the status may have changed meanwhile (another teacher, a student request).
-      setVisible(visible) { if (visible && !closed && !state.busy) void loadAll(); }
+      setVisible(visible) {
+        if (closed) return;
+        // The code was shown once "until you leave this screen": leaving the page counts too.
+        if (!visible) { if (state.oneTimeJoinCode) { state.oneTimeJoinCode = null; if (!state.busy) render(); } return; }
+        if (!state.busy) void loadAll();
+      }
     });
     void loadAll();
   });

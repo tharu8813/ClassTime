@@ -268,3 +268,68 @@ test('목록 전체 채점: 이미 채점한 제출은 확인을 받고, 검색 
   click(button(dialog, '닫기'));
   await done;
 });
+
+test('성적표 페이지에서 연 제출에 점수를 저장해도 보이지 않는 제출 목록은 다시 부르지 않고, 채점 멈추기는 한 번만 보낸다', async t => {
+  const W = '9a2b7c1d-0000-4000-8000-0000000000f0';
+  const SUB = '9a2b7c1d-0000-4000-8000-0000000000f1';
+  const PROB = '9a2b7c1d-0000-4000-8000-0000000000f2';
+  const JOB = '9a2b7c1d-0000-4000-8000-0000000000f3';
+  const calls = [];
+  let dom, finishBatch;
+  const submission = { id: SUB, studentName: '김학생', problemId: PROB, problemTitle: '덧셈', status: 'submitted', maxPoints: 10 };
+  dom = installDom(t, async (channel, payload) => {
+    calls.push(channel);
+    switch (channel) {
+      case 'cloud:grading-get-gradebook': return { ok: true, problems: [{ id: PROB, title: '덧셈', maxPoints: 10 }],
+        students: [{ enrollmentId: 'e1', displayName: '김학생', officialScoreTotal: 0, gradedMaxPointsTotal: 0, problems: [{ problemId: PROB, status: 'submitted', submissionId: SUB }] }],
+        stats: { students: 1 } };
+      case 'cloud:grading-get-submission-detail': return { ok: true, submission, grades: [], feedback: [], resubmissionRequests: [], testResults: [] };
+      case 'cloud:grading-load-submission-code': return { ok: true, manifest: {}, files: [] };
+      case 'cloud:grading-record-manual-grade': return { ok: true, grade: { score: payload.score } };
+      case 'cloud:grading-list-submissions': return { ok: true, items: [submission], page: { nextCursor: null } };
+      case 'cloud:grading-grade-batch':
+        dom.emit({ type: 'batch_progress', cloudWorkspaceId: W, jobId: JOB, phase: 'grading', total: 1, completed: 0, failed: 0 });
+        return new Promise(resolve => { finishBatch = () => resolve({ ok: true, jobId: JOB, total: 1, completed: 0, failed: 0, cancelled: true, skippedLimited: [] }); });
+      case 'cloud:grading-cancel-batch': return { ok: true };
+      case 'window:confirm': return true;
+      default: return { ok: true };
+    }
+  });
+  const { createCloudGradingClient } = await import('../src/shared/cloud-grading-client.mjs');
+  const { openCloudGradingDialog } = await import('../src/shared/cloud-grading-ui.mjs');
+  const client = createCloudGradingClient();
+
+  const host = new Element('div');
+  let ctl = null;
+  const book = openCloudGradingDialog({ client, cloudWorkspaceId: W, host, tabs: ['gradebook'], title: '온라인 성적표', onController: c => { ctl = c; } });
+  await flush();
+  click(host.find(n => n.tag === 'button' && n.textContent === '제출 완료'));
+  await flush();
+  const score = host.find(n => n.tag === 'input' && n.type === 'number');
+  const reason = host.find(n => n.tag === 'textarea' && n.placeholder?.startsWith('예: 채점 환경'));
+  score.value = '7'; score.dispatchEvent(new Event('input'));
+  reason.value = '직접 확인'; reason.dispatchEvent(new Event('input'));
+  click(button(host, '점수 저장'));
+  await flush(20);
+  assert.ok(calls.includes('cloud:grading-record-manual-grade'));
+  assert.ok(!calls.includes('cloud:grading-list-submissions'), 'the gradebook page has no submission list to reload');
+  ctl.dispose();
+  await book;
+
+  // 제출·채점 page: stopping a batch sends one request however often the button is pressed.
+  const listHost = new Element('div');
+  let listCtl = null;
+  const list = openCloudGradingDialog({ client, cloudWorkspaceId: W, host: listHost, tabs: ['submissions'], title: '제출·채점', onController: c => { listCtl = c; } });
+  await flush();
+  click(button(listHost, '목록 전체 채점'));
+  await flush();
+  const stop = button(listHost, '채점 멈추기');
+  click(stop); click(stop); click(stop);
+  await flush();
+  assert.equal(calls.filter(c => c === 'cloud:grading-cancel-batch').length, 1);
+  assert.equal(stop.disabled, true);
+  finishBatch();
+  await flush(20);
+  listCtl.dispose();
+  await list;
+});

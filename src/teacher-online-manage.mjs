@@ -27,6 +27,13 @@ const TAB_PAGE = { publish: 'online-publish', deadlines: 'online-publish', enrol
 export function onlineManagePageFor(tab) { return TAB_PAGE[tab] || null; }
 
 /**
+ * The lecture was closed while its second mode (강의 운영, or 성적 관리 for a file) was showing: another account
+ * signed in, or co-manage access ended. Its pages would keep acting on a lecture that is no longer open,
+ * so the teacher goes back to the workspace (start screen).
+ */
+export function leaveManageModeOnClose(mode, open) { return mode === 'gradebook' && !open; }
+
+/**
  * Small counts on the left menu so the state is readable without opening a page:
  * 게시 shows the publish state, 학생 shows how many requests wait for approval.
  */
@@ -106,8 +113,12 @@ export function renderOnlineManage(host, { ide, controller, context, monaco = nu
     pages.clear();
     clear(host);
   };
-  // The publish state for the menu badges, even before 게시 is opened.
-  Promise.resolve(context.publishClient?.getStatus?.(context.cloudWorkspaceId))
-    .then(res => { if (res?.ok) updated(res.publication); }).catch(() => {});
-  show(ONLINE_MANAGE_PAGES.includes(ide.settings?.activeView) ? ide.settings.activeView : ONLINE_MANAGE_PAGES[0]);
+  const first = ONLINE_MANAGE_PAGES.includes(ide.settings?.activeView) ? ide.settings.activeView : ONLINE_MANAGE_PAGES[0];
+  // The publish state for the menu badges, even before 게시 is opened. A 게시 or 학생 page reads it itself
+  // and reports it through onUpdated, so opening on one of those asks the server only once.
+  if (PAGES[first].kind !== 'publish') {
+    Promise.resolve(context.publishClient?.getStatus?.(context.cloudWorkspaceId))
+      .then(res => { if (res?.ok) updated(res.publication); }).catch(() => {});
+  }
+  show(first);
 }

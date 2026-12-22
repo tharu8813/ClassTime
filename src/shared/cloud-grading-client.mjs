@@ -117,6 +117,10 @@ export function describeGradingError(error) {
     network_timeout: ['인터넷 연결을 확인하세요', '서버 응답이 늦습니다. 잠시 후 다시 시도하세요.'],
     not_configured: ['온라인 기능을 쓸 수 없습니다', '이 버전에서는 아직 온라인 계정을 사용할 수 없습니다.'],
     unauthorized: ['로그인이 필요합니다', '교사 계정으로 로그인한 뒤 다시 시도하세요.'],
+    session_expired: ['다시 로그인하세요', '이 PC의 로그인이 끝났습니다. 계정에서 다시 로그인한 뒤 다시 시도하세요. 쓰던 피드백과 점수는 이 화면에 남아 있습니다.'],
+    session_revoked: ['다시 로그인하세요', '다른 기기에서 로그아웃했거나 비밀번호가 바뀌어 이 PC의 로그인이 끝났습니다. 다시 로그인한 뒤 시도하세요.'],
+    token_expired: ['다시 로그인하세요', '로그인이 만료되었습니다. 다시 로그인한 뒤 시도하세요.'],
+    rate_limited: ['요청이 너무 많습니다', '잠시 기다린 뒤 다시 시도하세요.'],
     not_ready: ['준비되지 않았습니다', error?.message || '온라인 채점 기능을 사용할 수 없는 환경입니다.']
   };
   const key = map[issue] ? issue : code;

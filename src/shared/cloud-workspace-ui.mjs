@@ -6,6 +6,7 @@ import { createOnlineDialog, emptyState, loadingState, moreMenu, pill as createP
 import { collaborationCapabilities, filterCollaborationScope } from './cloud-collaboration-review.mjs';
 import { bindCollaborationReview } from './cloud-collaboration-session.mjs';
 import { createCollaborationDialogs } from './cloud-collaboration-dialogs.mjs';
+import { setTeacherInboxSource } from './notification-center.mjs';
 import {
   createCloudWorkspaceClient,
   computeQuotaSummary,
@@ -522,9 +523,10 @@ export function renderCloudWorkspaceManager(host, {
   let sortBy = 'updatedDesc';
   const review = collaborationReview?.enabled === true;
   const boundReview = review && typeof collaborationReview.invoke === 'function';
-  let reviewPort = null, reviewDialogs = null, inboxBtn = null;
+  let reviewPort = null, reviewDialogs = null, inboxBtn = null, withdrawInbox = () => {};
   const dialogs = () => boundReview ? reviewDialogs : collaborationReview;
   function clearReviewBinding() {
+    withdrawInbox();withdrawInbox=()=>{};
     reviewDialogs?.dispose();reviewPort?.dispose();reviewDialogs=null;reviewPort=null;
     if (!boundReview && review) collaborationReview.dispose?.();
   }
@@ -1002,6 +1004,10 @@ export function renderCloudWorkspaceManager(host, {
         if(!current()){port?.dispose();return;}
         if(!port){items=[];entitlements=null;usage=null;loadError='공동 관리 세션을 확인하지 못했습니다. 새로 고침하거나 다시 로그인하세요.';paintQuota();return;}
         reviewPort=port;
+        // The bell (알림 센터) lists invitations through this same session; it never binds one of its own,
+        // which would replace this lease in the main process.
+        withdrawInbox();
+        withdrawInbox=setTeacherInboxSource(()=>port.isCurrent()?port.invoke('cloud:workspace-collaboration-inbox',{}):null);
         reviewDialogs=createCollaborationDialogs({review:true,invoke:port.invoke,isCurrent:port.isCurrent,onChanged:message=>{
           if(!port.isCurrent())return;
           void load();
