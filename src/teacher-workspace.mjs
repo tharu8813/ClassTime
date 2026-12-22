@@ -1963,7 +1963,9 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         clone.problems.forEach(renewProblemIds);
         w.lessons.push(clone); changed(); render(); };
       const deleteLesson = async () => {
-        if (!await confirmAction('수업을 삭제할까요?', '수업 삭제', { detail: '현재 상태를 저장한 뒤 이력에서 복원할 수 있습니다.', warning: true })) return false;
+        // Name what goes with it: a lesson can hold dozens of problems with tests and answers.
+        const count = lesson.problems.length;
+        if (!await confirmAction('수업을 삭제할까요?', '수업 삭제', { detail: `「${lesson.title}」 수업${count ? `과 문제 ${count}개(시작 코드·완성 코드·테스트 포함)가 함께 삭제됩니다.` : '에는 문제가 없습니다.'}\n현재 상태를 저장한 뒤 삭제하므로 저장 이력에서 복원할 수 있습니다. 이미 배포한 수업 파일과 받은 제출은 그대로입니다.`, warning: true })) return false;
         if (state?.workspace !== w || !w.lessons.includes(lesson)) return false;
         await flushWorkspace();
         if (state?.workspace !== w || !w.lessons.includes(lesson)) return false;
@@ -2090,7 +2092,7 @@ export function renderTeacherWorkspace(outer, monaco, javaLsp = null, csharpLsp 
         problemActions.append(moveProblemUp, moveProblemDown,
           action('복제', () => { const clone = structuredClone(problem); renewProblemIds(clone); clone.title += ' (복사)'; lesson.problems.push(clone); activeProblem = clone.id; authoringSection = 'details'; changed(); render(); }, 'button compact'),
           action('문제 삭제', async () => {
-            if (!await confirmAction('문제를 삭제할까요?', '문제 삭제', { detail: '삭제하기 전에 현재 코드를 저장합니다.', warning: true })) return;
+            if (!await confirmAction('문제를 삭제할까요?', '문제 삭제', { detail: `「${problem.title}」의 시작 코드·완성 코드·테스트 ${problem.tests?.length || 0}개가 삭제됩니다.\n삭제하기 전에 현재 상태를 저장하므로 저장 이력에서 복원할 수 있습니다. 이미 배포한 수업 파일과 받은 제출은 그대로입니다.`, warning: true })) return;
             const current = () => state?.workspace === w && w.lessons.includes(lesson) && lesson.problems.includes(problem);
             if (!current()) return;
             await flushWorkspace(); if (!current()) return;

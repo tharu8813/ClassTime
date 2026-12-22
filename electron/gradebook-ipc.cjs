@@ -12,6 +12,8 @@ const { LIMITS } = require('../core/package-engine.cjs');
 const { encodeCsv } = require('../core/csv.cjs');
 const { writeAtomic, writeIfUnchanged, fingerprint } = require('../core/atomic-file.cjs');
 const { workspaceBackupDirectory } = require('../core/workspace-files.cjs');
+// Student names and lesson titles become suggested file names: no path separators or reserved characters.
+const fileStem = text => String(text ?? '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/[. ]+$/, '');
 function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains, dbService = null, keyring = null, userData = null) {
   // External-IDE problems (C5) are rebuilt and run on this PC; DB problems use this PC's DB server.
   const { judgeExternal } = require('../core/external-ide/judge.cjs');
@@ -237,7 +239,7 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
     const { createSubmission } = require('../core/submission.cjs');
     const submission = withBook(workspaceApi.getFilename(), book => book.submission(p?.id));
     const { profile } = submission.session;
-    const choice = await dialog.showSaveDialog({ defaultPath: `${profile.className || ''}반_${profile.number || ''}번_${profile.name}_제출${submission.sequence}.classresult`,
+    const choice = await dialog.showSaveDialog({ defaultPath: `${fileStem(`${profile.className || ''}반_${profile.number || ''}번_${profile.name}_제출${submission.sequence}`) || 'ClassTime_제출'}.classresult`,
       filters: [{ name: 'ClassTime 제출 파일', extensions: ['classresult'] }] });
     if (choice.canceled || !choice.filePath) return null;
     const target = choice.filePath.toLowerCase().endsWith('.classresult') ? choice.filePath : choice.filePath + '.classresult';
@@ -315,7 +317,9 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   ipcMain.handle('teacher:export-csv', trackFileOperation(async (_e, p) => {
     const filename = workspaceApi.getFilename(), scope = p?.scope || 'latest';
     if (!['latest', 'all'].includes(scope)) throw new Error('성적표 내보내기 범위 오류');
-    const choice = await dialog.showSaveDialog({ defaultPath: scope === 'latest' ? 'ClassTime_공식성적.csv' : 'ClassTime_제출이력.csv', filters: [{ name: 'CSV 성적표', extensions: ['csv'] }] });
+    // Name the file after the workspace, so the CSVs of several classes are not all "ClassTime_공식성적.csv".
+    const title = fileStem(openWorkspace(filename).workspace.title) || 'ClassTime';
+    const choice = await dialog.showSaveDialog({ defaultPath: `${title}_${scope === 'latest' ? '공식성적' : '제출이력'}.csv`, filters: [{ name: 'CSV 성적표', extensions: ['csv'] }] });
     if (choice.canceled || !choice.filePath) return null;
     const target = choice.filePath.toLowerCase().endsWith('.csv') ? choice.filePath : choice.filePath + '.csv';
     const rows = withBook(filename, book => book.exportRows(scope));
@@ -325,4 +329,4 @@ function registerGradebookHandlers(ipcMain, dialog, workspaceApi, getToolchains,
   ipcMain.handle('teacher:compare', (_e, p) => withBook(workspaceApi.getFilename(), book => book.compare(p?.first, p?.second)));
   return { importResults, busyReason: () => processing ? '제출 가져오기·재채점이 진행 중입니다.' : deleting || fileOperations ? '성적 또는 학생 파일 작업이 진행 중입니다.' : null };
 }
-module.exports = { registerGradebookHandlers };
+module.exports = { registerGradebookHandlers, fileStem };
