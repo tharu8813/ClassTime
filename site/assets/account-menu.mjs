@@ -37,16 +37,20 @@ async function mount() {
   pending.className = 'sa-pending';
   pending.setAttribute('aria-hidden', 'true');
   slot.replaceChildren(pending);
+  let css = null;
   try {
-    const css = document.createElement('link');
+    // config.js first: a host without the account pages (the GitHub Pages copy on its custom domain, a local
+    // preview) fails here, before a stylesheet that would only 404 is added to the page.
+    await loadScript(`${root}assets/config.js`);
+    css = document.createElement('link');
     css.rel = 'stylesheet';
     css.href = `${root}assets/site-account.css`;
     document.head.append(css);
-    await loadScript(`${root}assets/config.js`);
     const { mountSiteAccount } = await import(`${root}assets/js/site-account.mjs`);
     await mountSiteAccount(slot);
   } catch {
-    // No account pages here (local homepage preview): keep the plain links.
+    // No account pages here: keep the plain links to the ClassTime website.
+    css?.remove();
     links(`${WEBSITE}account/`);
   }
 }

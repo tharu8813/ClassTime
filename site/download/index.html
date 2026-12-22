@@ -62,12 +62,12 @@
         <div class="sec-head rv">
           <span class="kicker">Installers</span>
           <h2 id="pkg-title" class="h-lg">Windows 설치 파일</h2>
-          <p class="lead">GitHub Releases에서 최신 설치 파일을 받을 수 있습니다.</p>
+          <p class="lead">GitHub Releases의 최신 릴리스에서 학생용(<code>ClassTime-Student-…</code>)과 교사용(<code>ClassTime-Teacher-…</code>) 중 하나를 받으세요. 설치 파일은 약 300MB이며, 받은 뒤 <a href="#verify">설치 전 확인</a>을 따라 주세요.</p>
         </div>
 
         <div class="notice-box warn rv" style="margin-bottom:1.5rem">
-          <p><strong>ClassTime 2.0 온라인 연결 안내</strong></p>
-          <p>현재 릴리스된 설치 파일은 <strong>오프라인 수업 모드</strong>로 즉시 동작합니다. 온라인 클라우드 로그인·동기화 기능은 별도로 검증하고 승인한 비공개 교육용 설치본에서만 제공할 예정입니다. 공개 GitHub 설치 파일을 받는 것만으로 온라인 참여 권한이 부여되지 않습니다.</p>
+          <p><strong>온라인 수업 참여 안내</strong></p>
+          <p>설치하면 <strong>오프라인 수업 파일</strong>(<code>.classtime</code>, <code>.classworkspace</code>)은 계정 없이 바로 쓸 수 있습니다. 온라인 수업은 비공개로 운영하며, 선생님이 안내한 설치본과 계정으로 강의 코드를 등록하고 <strong>선생님의 승인</strong>을 받아야 열립니다. 설치 파일을 받는 것만으로는 온라인 수업에 참여할 수 없고, 교사 계정은 가입으로 만들 수 없습니다.</p>
         </div>
 
         <div class="program-grid">
@@ -78,7 +78,7 @@
             <p>수업을 열고 문제를 풀며 정답 확인과 제출을 진행하는 학생 전용 프로그램입니다.</p>
             <ul class="ticks">
               <li><code>.classtime</code> 오프라인 수업 파일 열기 및 <code>.classresult</code> 저장</li>
-              <li>승인된 비공개 온라인 설치본 검증 후 6자리 코드 참여 및 자동 저장·온라인 제출 지원</li>
+              <li>온라인: 강의 코드 등록과 선생님 승인 후 게시된 수업 학습, 자동 저장·온라인 제출</li>
               <li>Java 실행 환경(JDK) 기본 포함</li>
             </ul>
             <div class="program-actions">
@@ -94,7 +94,7 @@
             <p>워크스페이스에서 문제를 만들고 배포하며 학생 제출물을 공식 채점하는 교사 전용 프로그램입니다.</p>
             <ul class="ticks">
               <li><code>.classworkspace</code> 제작, <code>.classtime</code> 배포, <code>.classresult</code> 수집·재채점</li>
-              <li>승인된 비공개 온라인 설치본 검증 후 클라우드 동기화·온라인 게시·성적표 관리 지원</li>
+              <li>온라인: 지정된 교사 계정으로 클라우드 동기화, 수업 게시·학생 승인, 성적표 관리</li>
               <li>Java 실행 환경(JDK) 기본 포함 및 <code>.ctpack</code> 실행 환경 팩 제작</li>
             </ul>
             <div class="program-actions">
@@ -106,8 +106,36 @@
       </div>
     </section>
 
+    <!-- VERIFY BEFORE INSTALL -->
+    <section class="sec" id="verify" aria-labelledby="verify-title">
+      <div class="wrap">
+        <div class="sec-head rv">
+          <span class="kicker">Before you install</span>
+          <h2 id="verify-title" class="h-lg">설치 전 확인</h2>
+          <p class="lead">공식 주소에서 받은 파일인지 확인한 뒤 설치하세요. 학교 PC는 관리자 정책에 따라 설치가 막힐 수 있습니다.</p>
+        </div>
+        <div class="spec-grid">
+          <article class="spec-card rv">
+            <h3>공식 파일인지 확인</h3>
+            <p><strong>SHA-256 값 비교</strong></p>
+            <p>설치 파일은 <a href="https://github.com/tharu8813/ClassTime/releases/latest">GitHub Releases</a>에서만 받으세요. 같은 릴리스의 <code>SHA256SUMS.txt</code> 값과 PowerShell에서 <code>Get-FileHash .\설치파일.exe</code>로 계산한 값이 같아야 합니다.</p>
+          </article>
+          <article class="spec-card rv">
+            <h3>Windows 보호 경고</h3>
+            <p><strong>"Windows의 PC 보호" 창이 뜰 때</strong></p>
+            <p>새로 배포된 파일은 Microsoft SmartScreen이 경고할 수 있습니다. 위 SHA-256 값이 같을 때만 <strong>추가 정보</strong> → <strong>실행</strong>을 누르세요. 값이 다르거나 다른 곳에서 받은 파일이면 실행하지 마세요.</p>
+          </article>
+          <article class="spec-card rv">
+            <h3>업데이트</h3>
+            <p><strong>새 버전은 설치 파일로</strong></p>
+            <p>새 릴리스가 나오면 같은 역할의 새 설치 파일을 받아 덮어 설치합니다. 업데이트 전에 수업 파일과 워크스페이스를 백업해 두세요.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <!-- SYSTEM REQUIREMENTS -->
-    <section class="sec" id="requirements" aria-labelledby="req-title">
+    <section class="sec sec-white" id="requirements" aria-labelledby="req-title">
       <div class="wrap">
         <div class="sec-head rv">
           <span class="kicker">System requirements</span>
@@ -135,7 +163,7 @@
     </section>
 
     <!-- RUNTIMES -->
-    <section class="sec sec-white" id="runtimes" aria-labelledby="rt-title">
+    <section class="sec" id="runtimes" aria-labelledby="rt-title">
       <div class="wrap">
         <div class="sec-head rv">
           <span class="kicker">Supported languages</span>
